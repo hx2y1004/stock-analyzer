@@ -3841,6 +3841,8 @@ def _kr_short_brief(ticker, stock_data=None):
         return None
     if not k or not k.get("available"):
         return None
+    if k.get("kind") == "lending":                     # 에프앤가이드 예비 — 공매도 잔고가 아님을 분명히
+        return f"대차잔고 비중 {k['lending_pct']:.2f}% ({k['as_of']} 기준, 에프앤가이드 주간 — 공매도 순보유잔고 아님, 참고)"
     out = f"상장주식 대비 공매도 순보유잔고 {k['balance_pct']:.2f}% ({k['as_of']} 기준, T+2 공시)"
     ch = [f"{lab} {k[key]:+.2f}%p" for lab, key in (("전일 대비", "change_1d_pp"), ("5거래일 대비", "change_5d_pp")) if k.get(key) is not None]
     if ch:

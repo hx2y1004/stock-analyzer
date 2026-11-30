@@ -57,6 +57,20 @@
   뉴스·애널리스트는 맥락과 무관하게 먼저 시작, 맥락이 정말 없으면 재분석은 백그라운드(8초만 대기, AI 는 보충 요청으로).
   응답에 `ai_pending` → 기다리는 중엔 실패 배너 안 띄움. 로그 `[extra] ticker=… total=… parts={…} ctx=yes|no problems=[…]`.
 
+### 국내 공매도: 차단 진단 보강 + 에프앤가이드 예비 (PR #115)
+- 운영 `/api/debug/ai` → `kr_short.bulk_count 0`, `last_error "JSON 아님(<html><head>)"` — KRX 가 운영 IP 에 JSON 대신 HTML(차단·점검 페이지)을 준다.
+  원인 문구를 보려고 `describe_response()`: `HTTP 코드 · title=… · body=(스크립트·스타일·태그 제거 앞 200자)` 를 last_error 에 기록.
+  KRX 요청 헤더에 `Origin: https://data.krx.co.kr` · `Accept-Language` 추가 (Referer=srtLoader · 브라우저 UA 는 기존).
+- 에프앤가이드: `comp.fnguide.com` 은 전부 `wcomp.fnguide.com` 으로 이동(구 SVD_*.asp 는 404). 새 Snapshot(`/CompanyInfo/Snapshot?cmp_cd=005930`, 비로그인)
+  인라인 JSON 에 `snpBalanceChart`(대차잔고비중, 주간) · `snpShortChart`(차입공매도비중, 주간)가 있다.
+  - **공매도 순보유잔고는 없다.** 대차잔고(빌린 주식 잔고)는 다른 지표 → `kind="lending"`, 화면 '대차잔고 (참고)' · 배지 '참고' · 공매도 단계 기준 미적용,
+    AI 프롬프트에도 '공매도 순보유잔고 아님' 명시. 실측(11.23): 005930 대차 1.46%(KRX 공매도 잔고 0.08%), 247540 대차 12.25%(공매도 잔고 5.25%).
+  - 차입공매도비중(주간)은 KRX 일별 거래 비중과 정의가 달라(247540 주간 35.9% vs KRX 8.3%) 쓰지 않음.
+  - 사용: 종목 상세에서만 — KRX 일괄 자료가 없고 KRX 종목별도 실패했을 때. 정상 12시간 · 실패 10분, 리다이렉트 안 따라감(ETF 는 ETF 화면 302 → 숨김).
+    스크리너 배치(`fallback=False`)는 절대 안 부름. 오류는 `fnguide_error` 로 따로(KRX `last_error` 를 덮지 않음).
+- 이 클라우드 환경 허용 목록에 `wcomp.fnguide.com` 추가. 운영 서버는 허용 목록 개념 없음.
+- 버전: main.js v116, sa-v107.
+
 ### 국내 공매도 잔고 운영 장애 수정 (PR #114)
 - 증상: 운영에서 한국 종목 공매도 잔고 전부 미표시(삼성전자·에코프로비엠, 스크리너 한국 공매도 0종목).
 - 클라우드 실호출(2026-11-30 월 13:42 KST): 005930·247540 모두 HTTP 200·정상 자료(기준 11.25), 날짜 범위(11.09~11.30) 계산도 정상 → 코드 로직 문제 아님.
