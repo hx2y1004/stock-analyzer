@@ -669,8 +669,9 @@ def apply_extra_exits(sig_rows, feats, strategies, assessments):
 
 
 # ── 배치 본체 ──────────────────────────────────────────────────────────────────
-def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None):
-    """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용)."""
+def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True):
+    """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용).
+    fresh_macro=True(기본): 배치 시작 때 매크로 국면·선행지표를 캐시 대신 지금 1회 새로 받아 진입 조건에 쓴다 (실패하면 기존 캐시)."""
     if not _RUN_LOCK.acquire(blocking=False):
         return {"ok": False, "error": "이미 실행 중"}
     t0 = time.time()
@@ -694,7 +695,10 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         # 매크로 국면 + 선행지표 요약: 배치당 1회만 (종목별 중복 조회 없음, 실패하면 국면 연동 없이 기존 규칙)
         if macro is None and D.get("macro_ctx"):
             try:
-                macro = D["macro_ctx"](market) or {}
+                macro = D["macro_ctx"](market, force_refresh=fresh_macro) or {}
+                rf = macro.get("refresh") or {}
+                log(f"{market} 매크로 국면 {macro.get('label') or '중립'}({macro.get('regime') or 'neutral'}) · "
+                    f"{rf.get('note') or ('강제 갱신' if fresh_macro else '캐시 사용')}")
             except Exception as e:
                 log(f"매크로 국면 조회 실패: {e}")
                 macro = {}
@@ -714,7 +718,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 log(f"스크리너 반영 실패: {e}")
         as_of = max((x["date"] for x in feats.values()), default=None)
         summary = {"market": market, "as_of": str(as_of), "tickers": len(feats), "vix": vix,
-                   "macro": {k: macro.get(k) for k in ("regime", "label", "score", "line")} if macro else None,
+                   "macro": {k: macro.get(k) for k in ("regime", "label", "score", "line", "refresh")} if macro else None,
                    "macro_adjust": {}, "holds": {"earnings": 0, "macro": 0},
                    "tracked": 0, "candidates": {}, "rejected": {}, "signals": {}, "ai_calls_used": 0}
 

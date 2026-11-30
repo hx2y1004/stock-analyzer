@@ -335,6 +335,7 @@ def _yf_get(symbols):
 
 
 _LEAD = {"data": None, "exp": 0.0, "busy": False}
+_LEAD_FORCE = {"at": None, "ok": None, "fallback": None, "error": None}   # 마지막 강제 갱신 결과 (진단용)
 _LEAD_LOCK = _threading.Lock()
 
 
@@ -354,8 +355,33 @@ def leading_refresh(fred_get=None, yf_get=None, now=None):
     return data if ok else None
 
 
-def leading_snapshot(now=None, background=True):
-    """캐시된 선행지표 (없으면 None). 만료됐으면 백그라운드 스레드 1개로만 갱신 — 요청을 기다리게 하지 않는다."""
+def leading_force_refresh(fred_get=None, yf_get=None, now=None):
+    """AI 봇 배치 시작용: 6시간 캐시를 무시하고 지금 1회 동기 갱신 (성공하면 캐시도 새 값 · 6시간).
+    네트워크 오류 등으로 실패해도 예외를 올리지 않고 **기존 캐시**를 돌려준다 (기존 캐시의 만료 시각도 유지).
+    → {"data", "ok", "fallback", "fetched_at", "error"} — fallback=True 면 data 는 기존 캐시(없으면 None)."""
+    now = _time.time() if now is None else now
+    with _LEAD_LOCK:
+        prev_exp, had = _LEAD["exp"], _LEAD["data"] is not None
+    err = None
+    try:
+        got = leading_refresh(fred_get, yf_get, now=now)
+    except Exception as e:                     # leading_refresh 는 원래 예외를 삼키지만, 배치를 멈추지 않게 한 번 더
+        got, err = None, f"{type(e).__name__}: {e}"[:200]
+    with _LEAD_LOCK:
+        if not got and had:
+            _LEAD["exp"] = max(_LEAD["exp"], prev_exp)   # 실패했다고 멀쩡한 기존 캐시를 15분으로 줄이지 않음
+        data = _LEAD["data"]
+    res = {"data": data, "ok": bool(got), "fallback": not got,
+           "fetched_at": (data or {}).get("fetched_at"), "error": err or (None if got else "선행지표 3종 모두 받지 못함")}
+    _LEAD_FORCE.update(at=_datetime.utcnow().isoformat() + "Z", ok=res["ok"], fallback=res["fallback"], error=res["error"])
+    return res
+
+
+def leading_snapshot(now=None, background=True, force_refresh=False, fred_get=None, yf_get=None):
+    """캐시된 선행지표 (없으면 None). 만료됐으면 백그라운드 스레드 1개로만 갱신 — 요청을 기다리게 하지 않는다.
+    force_refresh=True (AI 봇 배치용): 캐시를 무시하고 지금 1회 동기 갱신, 실패하면 기존 캐시 (예외 없음)."""
+    if force_refresh:
+        return leading_force_refresh(fred_get, yf_get, now=now)["data"]
     now = _time.time() if now is None else now
     with _LEAD_LOCK:
         data, stale, busy = _LEAD["data"], now >= _LEAD["exp"], _LEAD["busy"]

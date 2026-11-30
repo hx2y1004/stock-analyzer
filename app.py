@@ -721,11 +721,13 @@ def market_overview():
                     "kr_status": kr, "us_status": us, "kr_holiday": kr["holiday"], "us_holiday": us["holiday"]})
 
 
-def _market_overview_payload():
-    """6개 지수 + 미 10년물·금·달러 인덱스 + 매크로 국면. 홈 시황 캐시(1분)를 공유한다 (한 번의 yf.download)."""
+def _market_overview_payload(force_refresh=False):
+    """6개 지수 + 미 10년물·금·달러 인덱스 + 매크로 국면. 홈 시황 캐시(1분)를 공유한다 (한 번의 yf.download).
+    force_refresh=True (AI 봇 배치): 캐시를 건너뛰고 새로 받는다. 이때는 VIX·거시 지표를 실제로 받았을 때만 캐시를 덮어쓴다
+    (실패한 응답이 기존 캐시를 지우지 않게 — 호출 쪽이 기존 캐시로 폴백)."""
     now = time.time()
     c = _MARKET_OVERVIEW_CACHE
-    if c["data"] and (now - c["ts"]) < _MARKET_OVERVIEW_TTL:
+    if not force_refresh and c["data"] and (now - c["ts"]) < _MARKET_OVERVIEW_TTL:
         # 선행지표가 비어 있던 응답인데 그새 백그라운드 갱신이 끝났으면 1분을 기다리지 않고 다시 만든다
         if not (c["data"].get("leading_indicators") is None and macro_mod.leading_snapshot(background=False)):
             return c["data"]
@@ -794,9 +796,27 @@ def _market_overview_payload():
         "us_open": _is_market_open("AAPL"),
         "fetched_at": datetime.utcnow().isoformat() + "Z",
     }
-    if out:
+    if out and (not force_refresh or _overview_macro_ok(payload)):
         _MARKET_OVERVIEW_CACHE.update(ts=now, data=payload)
     return payload
+
+
+def _overview_macro_ok(d):
+    """시황 응답에 국면 판정 입력(VIX + 거시 지표 1개 이상)이 실제로 들어 있는지."""
+    d = d or {}
+    vix = any(it.get("symbol") == "^VIX" and it.get("value") is not None for it in (d.get("indices") or []))
+    m = d.get("macro") or {}
+    return vix and any(m.get(k) for k in ("tnx", "gold", "dxy"))
+
+
+def _kst_hm(iso):
+    """UTC ISO('...Z') → 'MM-DD HH:MM KST' (실패하면 원문)."""
+    try:
+        from zoneinfo import ZoneInfo
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        return t.astimezone(ZoneInfo("Asia/Seoul")).strftime("%m-%d %H:%M KST")
+    except Exception:
+        return str(iso or "—")
 
 
 def _save_breadth(market, payload):
@@ -821,10 +841,20 @@ def _save_breadth(market, payload):
 _REGIME_EN = {"risk_on": "Risk-On", "neutral": "중립", "risk_off": "Risk-Off"}
 
 
-def bot_macro_context(market):
-    """AI 봇 배치용 매크로 국면 + 선행지표 1줄 (배치 시작 때 1회). 홈 시황 캐시·선행지표 6시간 캐시·시장 폭 표만 읽는다.
-    → {"regime", "label", "score", "line", "leading"} — 자료가 없으면 regime neutral (봇은 기존 규칙 그대로)."""
-    snap = get_macro_snapshot(is_korean=(market == "KR"))
+def bot_macro_context(market, force_refresh=False):
+    """AI 봇 배치용 매크로 국면 + 선행지표 1줄 (배치 시작 때 1회). 기본은 홈 시황 캐시·선행지표 6시간 캐시·시장 폭 표만 읽는다.
+    force_refresh=True (장 마감 배치): 선행지표 3종 → 홈 시황(VIX·10년물·금·달러)을 지금 1회 새로 받아 캐시까지 갱신한 뒤 국면 판정.
+    실패한 항목은 예외 없이 기존 캐시로 폴백. 시장 폭은 캐시 없이 DB(market_breadth_daily)를 매번 직접 읽으므로 항상 저장된 최신값.
+    → {"regime", "label", "score", "line", "leading", "refresh"} — 자료가 없으면 regime neutral (봇은 기존 규칙 그대로).
+    refresh = {"forced", "leading", "macro", "note"} — 로그용 갱신 상태 (note 는 1줄)."""
+    refresh = {"forced": bool(force_refresh)}
+    if force_refresh:
+        try:
+            lf = macro_mod.leading_force_refresh()          # 먼저 선행지표 → 아래 시황 국면 판정에 반영
+            refresh["leading"] = {"ok": lf["ok"], "fallback": lf["fallback"], "fetched_at": lf["fetched_at"], "error": lf["error"]}
+        except Exception as e:                              # 이론상 안 오지만 배치를 멈추지 않게
+            refresh["leading"] = {"ok": False, "fallback": True, "fetched_at": None, "error": str(e)[:200]}
+    snap = get_macro_snapshot(is_korean=(market == "KR"), force_refresh=force_refresh, status=refresh)
     reg = snap.get("regime") or {}
     regime = reg.get("regime") or "neutral"
     parts = [f"매크로 {reg.get('label') or '중립'}({_REGIME_EN.get(regime, '중립')}, 점수 {int(reg.get('score') or 0):+d})"]
@@ -842,16 +872,44 @@ def bot_macro_context(market):
             parts.append(f"시장 폭 {br['label']}")
     except Exception:
         db.session.rollback()
+    if force_refresh:
+        lr, mr = refresh.get("leading") or {}, refresh.get("macro") or {}
+        def _p(name, r):
+            if r.get("ok"):
+                return f"{name} 최신 {_kst_hm(r.get('fetched_at'))}"
+            return f"{name} 폴백(기존 캐시 {_kst_hm(r['fetched_at']) if r.get('fetched_at') else '없음'})"
+        refresh["note"] = f"{_p('시황', mr)} · {_p('선행지표', lr)}"
+    else:
+        refresh["note"] = "캐시 사용"
     return {"regime": regime, "label": reg.get("label") or "중립", "score": reg.get("score"),
-            "line": " · ".join(parts), "leading": reg.get("leading_indicators") or {}}
+            "line": " · ".join(parts), "leading": reg.get("leading_indicators") or {}, "refresh": refresh}
 
 
 _MACRO_FAIL = {"ts": 0.0}
 _MACRO_MAX_AGE = 15 * 60          # 종목 분석은 15분 안의 홈 시황 캐시를 그대로 쓴다 (없으면 한 번 받아 채움)
 
 
-def get_macro_snapshot(is_korean=False):
-    """→ {tnx, gold, dxy, regime} (각 지표는 없으면 None). 실패해도 예외 없이 빈 국면(0점)을 돌려준다."""
+def get_macro_snapshot(is_korean=False, force_refresh=False, status=None):
+    """→ {tnx, gold, dxy, regime} (각 지표는 없으면 None). 실패해도 예외 없이 빈 국면(0점)을 돌려준다.
+    force_refresh=True (AI 봇 배치): 15분 캐시를 무시하고 지금 새로 받는다. 받지 못하면 기존 캐시(나이 무관)로 폴백.
+    status(dict) 를 넘기면 status["macro"] = {"ok", "fallback", "fetched_at", "error"} 를 채운다."""
+    if force_refresh:
+        c = _MARKET_OVERVIEW_CACHE
+        prev = c.get("data")
+        try:
+            d, err = _market_overview_payload(force_refresh=True), None
+        except Exception as e:
+            d, err = None, f"{type(e).__name__}: {e}"[:200]
+        ok = _overview_macro_ok(d)
+        if not ok:
+            app.logger.warning(f"[macro] 봇 배치 강제 갱신 실패 → 기존 캐시 사용 ({err or 'VIX·거시 지표 없음'})")
+            d = prev if _overview_macro_ok(prev) else (prev or d)
+        if status is not None:
+            status["macro"] = {"ok": ok, "fallback": not ok, "fetched_at": (d or {}).get("fetched_at"),
+                               "error": None if ok else (err or "VIX·거시 지표를 받지 못함")}
+        m = (d or {}).get("macro") or {}
+        reg = m.get("regime_kr" if is_korean else "regime") or macro_mod.macro_regime()
+        return {"tnx": m.get("tnx"), "gold": m.get("gold"), "dxy": m.get("dxy"), "regime": reg}
     try:
         c = _MARKET_OVERVIEW_CACHE
         now = time.time()
@@ -7066,7 +7124,7 @@ bot_engine.init({
     "compute_dcf": compute_dcf, "get_financials": _get_financials, "get_risk_free_rate": _get_risk_free_rate,
     "fetch_upcoming_events": fetch_upcoming_events, "fetch_kr_news": fetch_kr_news, "fetch_news": fetch_news,
     "earnings": earnings_mod.get_earnings,                       # 한국 종목 실적일 (6시간 캐시, 8단계)
-    "macro_ctx": lambda m: bot_macro_context(m),                 # 매크로 국면 + 선행지표 (배치당 1회, 8단계)
+    "macro_ctx": lambda m, force_refresh=False: bot_macro_context(m, force_refresh=force_refresh),   # 매크로 국면 + 선행지표 (배치당 1회, 8단계 · 배치는 강제 갱신)
     "notify": notifier.dispatch,
     "sync": bot_trader.sync, "snapshot": bot_trader.snapshot_all, "day_change": bot_trader.day_change_pct,
 })
