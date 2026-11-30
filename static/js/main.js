@@ -215,7 +215,36 @@ function _renderMacroStrip(m) {
     </div>`;
   el.innerHTML = tnx + gold + dxy + reg;
   el.classList.remove('hidden');
+  // 모바일 '주요 지수' 탭 아래 1줄 요약 바: 매크로 국면 [경계 Risk-Off] 상세 →  (누르면 '거시 · 선행' 탭)
+  const bar = document.getElementById('mdMbar');
+  if (bar) {
+    const en = r.regime === 'risk_on' ? 'Risk-On' : r.regime === 'risk_off' ? 'Risk-Off' : '';
+    bar.innerHTML = `<span class="md-mbar-k">매크로 국면</span>`
+      + `<span class="md-mbar-v tone-${tone}">${r.available === false ? '자료 없음' : _esc(r.label || '중립')}${en ? ` <small>${en}</small>` : ''}</span>`
+      + '<span class="md-mbar-go">상세 →</span>';
+    bar.classList.remove('hidden');
+  }
 }
+
+// 모바일 '시장 현황' 내부 탭 (PC 는 CSS 로 탭 바·요약 바를 숨기고 전부 펼침)
+function setMdTab(t) {
+  const card = document.getElementById('mdCardMain');
+  if (!card) return;
+  card.classList.toggle('mt-idx', t !== 'macro');
+  card.classList.toggle('mt-macro', t === 'macro');
+  card.querySelectorAll('.md-mtabs .pf-subtab').forEach((b) => {
+    const on = b.dataset.mt === (t === 'macro' ? 'macro' : 'idx');
+    b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+  });
+}
+document.addEventListener('click', (e) => {
+  const tb = e.target.closest('.md-mtabs .pf-subtab');
+  if (tb) { setMdTab(tb.dataset.mt); return; }
+  if (e.target.closest('#mdMbar')) {
+    setMdTab('macro');
+    document.getElementById('mdCardMain')?.scrollIntoView({ block: 'nearest' });
+  }
+});
 
 async function loadMarketOverview() {
   const el = document.getElementById('mdIndices');
@@ -4057,6 +4086,13 @@ async function loadKrFlow(ticker) {
   cur.innerHTML = _krFlowHTML(d);
   _bindKrFlowChart(cur, d);
 }
+// 모바일 X축: 2자리 일자('16'), 월이 바뀌는 날만 '12/1' — 360px 에서도 10개가 겹치지 않게 (PC 는 MM.DD 그대로)
+function _kfShortLabel(daily, i) {
+  const [m, dd] = String(daily[i].label || '').split('.');
+  if (!dd) return _esc(daily[i].label || '');
+  const prev = i > 0 ? String(daily[i - 1].label || '').split('.')[0] : m;
+  return prev !== m ? `${+m}/${+dd}` : dd;
+}
 function _krFlowHTML(d) {
   const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
   const kpi = (label, k) => `
@@ -4084,12 +4120,13 @@ function _krFlowHTML(d) {
         <div class="kf-chart" role="list">${d.daily.map((x, i) => `
           <button type="button" class="kf-col" role="listitem" data-i="${i}" aria-label="${x.label} 외국인 ${_eok(x.foreign_krw)}원, 기관 ${_eok(x.inst_krw)}원">
             <span class="kf-bars">${bar(x.foreign_krw, 'f')}${bar(x.inst_krw, 'i')}</span>
-            <span class="kf-x">${x.label}</span></button>`).join('')}</div>
+            <span class="kf-x"><span class="kf-x-pc">${x.label}</span><span class="kf-x-m">${_kfShortLabel(d.daily, i)}</span></span></button>`).join('')}</div>
         <p class="kf-tip" id="kfTip">막대를 누르면 그날 금액이 보여요.</p>
       </div>
       <p class="fj-note kf-note">순매수 주수 × 그날 종가로 계산한 추정 금액 · ${d.as_of.slice(5).replace('-', '.')} 기준 (네이버 증권)</p>
     </section>`;
 }
+const _kfHover = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
 function _bindKrFlowChart(root, d) {
   const tip = root.querySelector('#kfTip');
   root.querySelectorAll('.kf-col').forEach((b) => {
@@ -4099,6 +4136,7 @@ function _bindKrFlowChart(root, d) {
       const x = d.daily[+b.dataset.i];
       if (tip) tip.innerHTML = `<b>${x.label}</b> 외국인 <span class="${x.foreign_krw >= 0 ? 'up' : 'down'}">${_eok(x.foreign_krw)}원</span> · 기관 <span class="${x.inst_krw >= 0 ? 'up' : 'down'}">${_eok(x.inst_krw)}원</span> · 종가 ${Math.round(x.close).toLocaleString('ko-KR')}원`;
     };
-    b.addEventListener('click', show); b.addEventListener('mouseenter', show); b.addEventListener('focus', show);
+    b.addEventListener('click', show); b.addEventListener('focus', show);
+    if (_kfHover) b.addEventListener('mouseenter', show);   // 터치 기기는 hover 없음 → 터치한 날짜만 강조 (남은 hover 가 강조를 뺏지 않게)
   });
 }
