@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=139" />
+  <link rel="stylesheet" href="/static/css/style.css?v=140" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -150,15 +150,14 @@
           </div>
         </div>
       </div>
-      <!-- 모바일(767px 이하) 전용 내부 탭: 주요 지수 | 거시 · 선행 (PC 는 숨기고 전부 펼침) -->
+      <!-- 모바일(767px 이하) 전용 내부 탭: 주요 지수 | 거시 · 선행 [국면 배지] · 본문 좌우 스와이프 (PC 는 숨기고 전부 펼침) -->
       <div class="pf-subtabs md-mtabs" role="tablist" aria-label="시장 현황 보기">
         <button type="button" role="tab" class="pf-subtab active" id="mdTab-idx" data-mt="idx" aria-selected="true" aria-controls="mdIndices">주요 지수</button>
-        <button type="button" role="tab" class="pf-subtab" id="mdTab-macro" data-mt="macro" aria-selected="false" aria-controls="mdMacro" tabindex="-1">거시 · 선행</button>
+        <button type="button" role="tab" class="pf-subtab" id="mdTab-macro" data-mt="macro" aria-selected="false" aria-controls="mdMacro" tabindex="-1">거시 · 선행<span class="md-mtab-badge hidden" id="mdTabBadge"></span></button>
       </div>
       <div id="mdIndices" class="md-indices">
         <div class="pf-loading">불러오는 중...</div>
       </div>
-      <button type="button" class="md-mbar hidden" id="mdMbar" aria-label="거시 · 선행 탭 열기"></button>
       <div id="mdMacro" class="md-macro hidden" aria-label="거시 지표"></div>
       <div id="mdLead" class="md-lead hidden" aria-label="선행지표"></div>
     </div>
@@ -564,6 +563,6 @@
   <script src="/static/js/notify.js?v=10"></script>
   <script src="/static/js/alerts.js?v=2"></script>
   <script src="/static/js/hsort.js?v=1"></script>
-  <script src="/static/js/main.js?v=117"></script>
+  <script src="/static/js/main.js?v=118"></script>
 </body>
 </html>

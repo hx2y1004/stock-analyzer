@@ -7466,28 +7466,37 @@ body.al-lock { overflow: hidden; }
 .ab-rg.rg-risk_on { color: #34d399; }
 .ab-rg.rg-neutral { color: var(--text2); }
 
-/* ── 모바일 UX (PR #117): 시장 현황 내부 탭 · 수급 차트 짧은 날짜 ─────────────────── */
-.md-mtabs, .md-mbar { display: none; }
+/* ── 모바일 UX (PR #117, #118): 시장 현황 내부 탭(국면 배지 · 스와이프) · 수급 차트 짧은 날짜 ───── */
+.md-mtabs { display: none; }
 .kf-x-m { display: none; }
 @media (max-width: 767px) {
   .md-mtabs { display: flex; gap: 4px; margin: 2px 0 12px; border-bottom: 1px solid var(--border); }
-  .md-mtabs .pf-subtab { flex: 1 1 0; justify-content: center; height: 38px; font-size: 13.5px; }
+  .md-mtabs .pf-subtab { flex: 1 1 0; justify-content: center; align-items: center; gap: 6px; height: 38px; font-size: 13.5px; }
+  .md-mtab-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-weight: 700;
+    line-height: 1; background: rgba(148, 163, 184, .16); color: var(--text2); }
+  .md-mtab-badge.hidden { display: none; }
+  .md-mtab-badge.tone-off { background: rgba(248, 113, 113, .16); color: var(--sem-down, #f87171); }
+  .md-mtab-badge.tone-on { background: rgba(52, 211, 153, .16); color: var(--sem-up, #34d399); }
   .md-card-main.mt-idx #mdMacro, .md-card-main.mt-idx #mdLead { display: none !important; }
-  .md-card-main.mt-macro #mdIndices, .md-card-main.mt-macro #mdMbar { display: none !important; }
+  .md-card-main.mt-macro #mdIndices { display: none !important; }
   .md-card-main.mt-macro #mdMacro { margin-top: 0; padding-top: 0; border-top: 0; }
   .md-card-main #mdIndices { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }   /* 핵심 6개 2×3 */
   .md-card-main #mdIndices .md-idx { padding: 4px 12px; min-width: 0; }
   .md-card-main #mdIndices .md-idx:nth-child(2n+1) { border-left: none; padding-left: 0; }
-  .md-mbar:not(.hidden) { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 14px; padding: 11px 12px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-family: inherit; font-size: 13px; cursor: pointer; text-align: left; }
-  .md-mbar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .md-mbar-k { color: var(--text2); flex: none; }
-  .md-mbar-v { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .md-mbar-v small { font-size: 11.5px; font-weight: 600; color: var(--text2); }
-  .md-mbar-v.tone-on { color: var(--sem-up, #34d399); } .md-mbar-v.tone-off { color: var(--sem-down, #f87171); }
-  .md-mbar-go { margin-left: auto; flex: none; color: var(--accent); font-weight: 600; }
+  /* 스와이프: 본문은 세로 스크롤만 브라우저에 맡기고(pan-y), 수평 드래그는 손을 따라 이동 후 탭 전환 */
+  .md-card-main { overflow: hidden; }
+  .md-card-main #mdIndices, .md-card-main #mdMacro, .md-card-main #mdLead { touch-action: pan-y; transform: translateX(var(--md-dx, 0px)); transition: transform .22s ease; }
+  .md-card-main.md-dragging #mdIndices, .md-card-main.md-dragging #mdMacro, .md-card-main.md-dragging #mdLead { transition: none; }
+  .md-card-main.md-slide-l #mdIndices, .md-card-main.md-slide-l #mdMacro, .md-card-main.md-slide-l #mdLead { animation: mdSlideL .24s ease-out; }
+  .md-card-main.md-slide-r #mdIndices, .md-card-main.md-slide-r #mdMacro, .md-card-main.md-slide-r #mdLead { animation: mdSlideR .24s ease-out; }
   /* 수급 차트: 10개 날짜 모두 표시 (짧은 라벨), 누른 날짜만 밝은 볼드 */
   .kf-x-pc { display: none; }
   .kf-x-m { display: inline; }
   .kf-x { margin: 0; font-size: 10.5px; overflow: hidden; }
+}
+@keyframes mdSlideL { from { transform: translateX(48px); opacity: .25; } to { transform: translateX(0); opacity: 1; } }
+@keyframes mdSlideR { from { transform: translateX(-48px); opacity: .25; } to { transform: translateX(0); opacity: 1; } }
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+  .md-card-main.md-slide-l #mdIndices, .md-card-main.md-slide-l #mdMacro, .md-card-main.md-slide-l #mdLead,
+  .md-card-main.md-slide-r #mdIndices, .md-card-main.md-slide-r #mdMacro, .md-card-main.md-slide-r #mdLead { animation: none; }
 }
