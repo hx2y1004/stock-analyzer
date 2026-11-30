@@ -2725,10 +2725,21 @@ async function loadKrShort(ticker) {
   if (slot) slot.outerHTML = _fjKrShortHTML(d);
 }
 const _pp = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%p`;
+// 에프앤가이드 대차잔고(KRX 공매도 잔고를 못 받았을 때의 참고 지표) — 공매도 잔고와 다른 값이라 이름·배지를 따로
+const _SI_TIP_LEND = '대차잔고 비중 = 빌려 간 주식(대차거래) 잔고 ÷ 상장주식수. 공매도에 쓰일 수 있는 물량이라 참고용이며, KRX 공매도 순보유잔고와는 다른 지표예요. KRX 자료를 받지 못해 에프앤가이드 주간 값을 대신 보여 줍니다.';
 function _renderKrShortCell(d) {
   const cell = document.getElementById('shortCell');
   if (!cell) return;
   cell.classList.remove('hidden');
+  if (d.kind === 'lending') {
+    _siLabel('대차잔고 (참고)', _SI_TIP_LEND);
+    document.getElementById('shortPct').textContent = `${d.lending_pct.toFixed(2)}%`;
+    document.getElementById('shortSub').textContent = `에프앤가이드 · 기준 ${d.as_of_label} (주간)`;
+    const b0 = document.getElementById('shortBadge');
+    b0.className = 'si-badge si-norm'; b0.textContent = '참고';
+    _fitShortCell();
+    return;
+  }
   _siLabel('공매도 잔고', _SI_TIP_KR);
   document.getElementById('shortPct').textContent = `${d.balance_pct.toFixed(2)}%`;
   document.getElementById('shortSub').textContent =
@@ -2739,6 +2750,14 @@ function _renderKrShortCell(d) {
   _fitShortCell();
 }
 function _fjKrShortHTML(d) {
+  if (d.kind === 'lending') {
+    return `
+      <div class="fj-short">
+        <span class="fj-short-h">대차잔고 (참고) <span class="si-info" tabindex="0" title="${_SI_TIP_LEND}" aria-label="${_SI_TIP_LEND}">ⓘ</span></span>
+        <span class="fj-short-v"><span class="fj-si">상장주식 대비 대차잔고 <b>${d.lending_pct.toFixed(2)}%</b></span><span class="fj-si">기준 ${d.as_of_label} (주간 · 에프앤가이드)</span><span class="fj-si">KRX 공매도 잔고를 받지 못해 대신 표시</span></span>
+        <span class="si-badge si-norm">참고</span>
+      </div>`;
+  }
   const ch = (v, lab) => (v == null ? '' : `<span class="fj-si ${v > 0 ? 'si-up' : v < 0 ? 'si-dn' : ''}">${lab} ${_pp(v)}</span>`);
   const parts = [
     `<span class="fj-si">상장주식 대비 잔고 <b>${d.balance_pct.toFixed(2)}%</b></span>`,

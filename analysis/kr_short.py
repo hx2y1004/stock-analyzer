@@ -44,6 +44,11 @@ TRADE_READY_HOUR = 22     # KRX 당일 공매도 거래 자료 제공 시각(KST
 MAX_ENTRIES = 300
 KST = timezone(timedelta(hours=9))
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+ORIGIN = "https://data.krx.co.kr"
+# 2순위 (종목 상세에서만): 에프앤가이드 Snapshot 의 '대차잔고비중'(주간). KRX 공매도 순보유잔고와 다른 지표라 kind="lending" 으로 구분
+FNGUIDE_URL = "https://wcomp.fnguide.com/CompanyInfo/Snapshot?cmp_cd={code}"
+FN_TTL = 12 * 3600
+FN_NEG_TTL = 10 * 60
 D = {}
 
 # 잔고 비중(%) 단계: 0.5 미만 낮음 · 0.5~2 보통 · 2~5 주의 · 5 이상 높음
@@ -179,19 +184,37 @@ def _default_get():
     return requests.post
 
 
+def describe_response(r, limit=200):
+    """진단 문구: 'HTTP 403 · title=Access Denied · body=…(태그 제거 앞 200자)'. 차단 페이지가 왜 막았는지 바로 보이게."""
+    import html as _html
+    import re as _re
+    text = getattr(r, "text", "") or ""
+    m = _re.search(r"<title[^>]*>(.*?)</title>", text, _re.I | _re.S)
+    title = _html.unescape(" ".join(m.group(1).split()))[:80] if m else ""
+    body = _re.sub(r"(?is)<(script|style|title)[^>]*>.*?</\1>", " ", text)
+    body = _html.unescape(_re.sub(r"<[^>]+>", " ", body))
+    body = " ".join(body.split())[:limit]
+    parts = [f"HTTP {getattr(r, 'status_code', '?')}"]
+    if title:
+        parts.append(f"title={title}")
+    parts.append(f"body={body}" if body else "body=(비어 있음)")
+    return " · ".join(parts)
+
+
 def _rows(post, bld, screen, ref_code, data):
     """KRX getJsonData 1회 → OutBlock_1 목록 | None (HTTP 오류 · JSON 아님 · 'LOGOUT' 등 차단 응답)."""
     r = post(URL, data={"bld": bld, "locale": "ko_KR", "share": "1", "money": "1", "csvxls_isNo": "false", **data},
-             headers={"Referer": LOADER.format(screen=screen, code=ref_code), "X-Requested-With": "XMLHttpRequest",
-                      "User-Agent": UA, "Accept": "application/json, text/javascript, */*; q=0.01"},
+             headers={"Referer": LOADER.format(screen=screen, code=ref_code), "Origin": ORIGIN, "X-Requested-With": "XMLHttpRequest",
+                      "User-Agent": UA, "Accept": "application/json, text/javascript, */*; q=0.01",
+                      "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"},
              timeout=TIMEOUT)
     if getattr(r, "status_code", 0) != 200:
-        _note_fail(f"HTTP {getattr(r, 'status_code', '?')}")
+        _note_fail(describe_response(r))
         return None
     try:
         js = r.json()
     except Exception:
-        _note_fail("JSON 아님(" + (getattr(r, "text", "") or "")[:40].replace("\n", " ") + ")")
+        _note_fail("JSON 아님 · " + describe_response(r))
         return None
     rows = js.get("OutBlock_1") if isinstance(js, dict) else None
     return rows if isinstance(rows, list) else None
@@ -202,7 +225,7 @@ def _query(post, bld, screen, code, start, end):
     return _rows(post, bld, screen, code, {"searchType": "2", "isuCd": isin(code), "strtDd": start, "endDd": end})
 
 
-_diag = {"last_error": None, "last_error_at": None}
+_diag = {"last_error": None, "last_error_at": None, "fnguide_error": None}
 
 
 def _note_fail(msg):
@@ -408,11 +431,68 @@ def _per_stock(code, post, now):
             _per_last[0] = time.time()
 
 
-def get_short(ticker, post=None, now=None, fallback=True):
+# ── 2순위: 에프앤가이드 대차잔고 (종목 상세에서만 · 스크리너 배치 금지) ─────────────────────────────
+_fn_cache: "OrderedDict[str, tuple[float, dict | None]]" = OrderedDict()
+_fn_lock = threading.Lock()
+
+
+def parse_fnguide(text):
+    """Snapshot HTML 의 snpBalanceChart(대차잔고비중, 주간) → {"lending_pct", "as_of"} | None."""
+    import json as _json
+    import re as _re
+    m = _re.search(r'snpBalanceChart\s*:\s*(\{"header".*?\]\})\s*,', text or "", _re.S)
+    if not m:
+        return None
+    try:
+        rows = _json.loads(m.group(1)).get("data") or []
+    except Exception:
+        return None
+    rows = [r for r in rows if _num(r.get("BALANCE_RT")) is not None and _date(r.get("TRD_DT"))]
+    if not rows:
+        return None
+    last = max(rows, key=lambda r: _date(r["TRD_DT"]))
+    v = _num(last["BALANCE_RT"])
+    return {"lending_pct": round(v, 2), "as_of": _date(last["TRD_DT"])} if 0 <= v <= 100 else None
+
+
+def _fnguide(code, get=None, now=None):
+    """에프앤가이드 대차잔고 요약 | None. 정상 12시간 · 실패 10분 캐시. ETF 는 ETF 화면으로 이동(302) → None."""
+    now = time.time() if now is None else now
+    with _fn_lock:
+        hit = _fn_cache.get(code)
+        if hit and hit[0] > now:
+            return hit[1]
+    out = None
+    try:
+        if get is None:
+            import requests
+            get = requests.get
+        r = get(FNGUIDE_URL.format(code=code), headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"},
+                timeout=TIMEOUT, allow_redirects=False)
+        if getattr(r, "status_code", 0) == 200:
+            p = parse_fnguide(getattr(r, "text", ""))
+            if p:
+                out = {"available": True, "kind": "lending", "lending_pct": p["lending_pct"], "balance_pct": None,
+                       "as_of": p["as_of"].isoformat(), "as_of_label": p["as_of"].strftime("%m.%d"),
+                       "change_1d_pp": None, "change_5d_pp": None, "trade_pct": None, "trade_as_of": None, "trade_as_of_label": None,
+                       "level": None, "label": "참고", "source": "FnGuide"}
+        elif not (300 <= getattr(r, "status_code", 0) < 400):   # 3xx = ETF 등 대상 아님 (오류 아님)
+            _diag["fnguide_error"] = describe_response(r, 80)
+    except Exception as e:
+        _diag["fnguide_error"] = f"FnGuide 실패: {str(e)[:60]}"
+    with _fn_lock:
+        _fn_cache[code] = (now + (FN_TTL if out else FN_NEG_TTL), out)
+        _fn_cache.move_to_end(code)
+        while len(_fn_cache) > MAX_ENTRIES:
+            _fn_cache.popitem(last=False)
+    return out
+
+
+def get_short(ticker, post=None, now=None, fallback=True, fn_get=None):
     """→ 잔고 요약 dict 또는 {"available": False, "reason": ...}.
-    1순위 전종목 일괄 자료(6시간, 실패 시 마지막 성공 자료 유지) → 일괄 자료를 아직 못 받았을 때만 종목별 예비 조회
-    (종목당 6시간 · 실패 15분, 한 번에 하나 · 1초 간격). fallback=False(스크리너 배치)면 예비 조회를 하지 않는다 —
-    KRX 장애 때 수백 종목을 종목별로 다시 두드리지 않게."""
+    1순위 전종목 일괄 자료(6시간, 실패 시 마지막 성공 자료 유지) → 일괄 자료를 아직 못 받았을 때만
+    예비 ① KRX 종목별(한 번에 하나 · 1초 간격) ② 에프앤가이드 대차잔고(kind="lending", 12시간 · 실패 10분).
+    fallback=False(스크리너 배치)면 예비를 전혀 쓰지 않는다 — KRX·에프앤가이드에 수백 건을 보내 재차단되지 않게."""
     if not is_supported(ticker):
         return {"available": False, "reason": "not_supported"}
     code = code_of(ticker)
@@ -427,6 +507,10 @@ def get_short(ticker, post=None, now=None, fallback=True):
             _cache.move_to_end(code)
             return hit[1]
     res = _per_stock(code, post, now) if (not data and fallback) else None   # 일괄 자료에 없는 종목 = KRX 잔고 대상 아님 (ETF 등)
+    if res is None and not data and fallback:
+        fn = _fnguide(code, fn_get, now)                # 자체 캐시(12시간 · 실패 10분)
+        if fn:
+            return fn
     out = res or {"available": False, "reason": "not_listed" if data else "fetch_failed"}
     if not data and not fallback:
         return out                                      # 배치용 실패는 캐시하지 않음 (일괄 자료가 오면 바로 반영)
