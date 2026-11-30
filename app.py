@@ -7228,7 +7228,20 @@ def _kr_short_save(payload):
         ai_cache.put(_KR_SHORT_KEY, None, "kr_short_bulk", payload, None, 2 * 86400, use_mem=False)
 
 
-kr_short.init({"load": _kr_short_load, "save": _kr_short_save})
+def _kr_short_block_load():
+    with app.app_context():
+        hit = ai_cache.get("kr_short_block", use_mem=False)
+        return hit[0] if hit else None
+
+
+def _kr_short_block_save(payload):
+    with app.app_context():          # 차단 백오프 시각을 저장 → 재시작해도 KRX 를 바로 다시 두드리지 않음
+        ai_cache.put("kr_short_block", None, "kr_short_block", payload, None,
+                     max(60, int(payload.get("until", 0) - time.time())), use_mem=False)
+
+
+kr_short.init({"load": _kr_short_load, "save": _kr_short_save,
+               "load_block": _kr_short_block_load, "save_block": _kr_short_block_save})
 if os.environ.get("SCREENER_SCHEDULER", "1") != "0":
     _krs_warm = threading.Timer(45, lambda: kr_short.bulk_get())   # 서버 시작 45초 뒤 한 번 미리 받아 둠 (백그라운드)
     _krs_warm.daemon = True
