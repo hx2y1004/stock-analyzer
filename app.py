@@ -6997,6 +6997,8 @@ def debug_ai():
     test = request.args.get("test") == "1"
     if test:
         out["test_reply"] = _ai_chat("짧게 답하세요.", "한국어로 '정상'이라고만 답하세요.", max_tokens=20, label="debug")
+    # 국내 공매도(KRX) 일괄 자료 상태: 종목 수 · 기준일 · 다음 갱신 · 마지막 오류(HTTP 코드·차단 응답)
+    out["kr_short"] = kr_short.status()
     return jsonify(out)
 
 
@@ -7203,9 +7205,32 @@ def _scr_us_short(t):
 screener_signals.init({
     "app": app, "db": db, "Model": ScreenerSignal, "Snapshot": ScreenerSnapshot,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
-    "fetch": {"earn": earnings_mod.get_earnings, "flow": kr_flow.get_flow, "kr_short": kr_short.get_short, "us_short": _scr_us_short},
+    # 국내 공매도는 전종목 일괄 자료만 (종목별 예비 조회 금지 — KRX 에 수백 건을 연속으로 보내지 않게)
+    "fetch": {"earn": earnings_mod.get_earnings, "flow": kr_flow.get_flow,
+              "kr_short": lambda t: kr_short.get_short(t, fallback=False), "us_short": _scr_us_short},
 })
 screener_signals.start()                  # 선행지표 요약을 백그라운드로 천천히 (동시 3개)
+
+# 국내 공매도 전종목 일괄 자료: 마지막 성공 자료를 ai_cache 에 보관 → 재시작 직후에도 바로 표시, KRX 장애 때도 유지
+_KR_SHORT_KEY = "kr_short_bulk"
+
+
+def _kr_short_load():
+    with app.app_context():
+        hit = ai_cache.get(_KR_SHORT_KEY, use_mem=False)
+        return hit[0] if hit else None
+
+
+def _kr_short_save(payload):
+    with app.app_context():
+        ai_cache.put(_KR_SHORT_KEY, None, "kr_short_bulk", payload, None, 2 * 86400, use_mem=False)
+
+
+kr_short.init({"load": _kr_short_load, "save": _kr_short_save})
+if os.environ.get("SCREENER_SCHEDULER", "1") != "0":
+    _krs_warm = threading.Timer(45, lambda: kr_short.bulk_get())   # 서버 시작 45초 뒤 한 번 미리 받아 둠 (백그라운드)
+    _krs_warm.daemon = True
+    _krs_warm.start()
 trend_setups.start()
 
 
