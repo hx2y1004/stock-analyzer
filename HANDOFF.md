@@ -76,7 +76,18 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
-### 국내 공매도: KRX IP 차단 시 8시간 백오프 (PR #116)
+### AI 봇 배치: 매크로 국면 강제 갱신 (PR #120)
+- 문제: 장 마감 배치(한국 15:45 · 미국 16:30 ET = 겨울 06:30 KST)가 최대 6시간 묵은 선행지표 캐시로 국면을 판정해 진입이 잘못 보류될 수 있었음.
+- `analysis/macro.py`: `leading_force_refresh()` / `leading_snapshot(force_refresh=True)` — 6시간 캐시 무시하고 즉시 1회 동기 갱신,
+  성공하면 캐시 갱신(6시간). 실패하면 예외 없이 **기존 캐시** 반환(만료 시각도 유지), `_LEAD_FORCE` 에 마지막 결과. 평소 홈 조회는 그대로.
+- `app.py`: `bot_macro_context(market, force_refresh=True)` = 선행지표 강제 갱신 → `get_macro_snapshot(force_refresh=True)`
+  (`_market_overview_payload(force_refresh=True)` 로 VIX·10년물·금·달러 새로 받아 홈 시황 캐시도 갱신. VIX+거시 1개 이상 받았을 때만 캐시 덮어씀,
+  아니면 기존 캐시로 폴백). 시장 폭은 캐시 없이 DB 를 매번 읽어 항상 최신. 결과에 `refresh` {forced, macro, leading, note}.
+- `bot_engine.run_market(..., fresh_macro=True)`: 배치 시작 때 `macro_ctx(market, force_refresh=True)` 1회, 로그 1줄
+  `US 매크로 국면 경계(risk_off) · 시황 최신 11-30 06:31 KST · 선행지표 폴백(기존 캐시 11-30 00:10 KST)`, 배치 요약 `macro.refresh` 에도 저장.
+- 테스트: `tests/test_macro_force_refresh.py` (저장소 첫 테스트 파일, 네트워크 없음, `python tests/test_macro_force_refresh.py`).
+
+
 - 운영 `/api/debug/ai` 진단 결과 KRX 응답: "자동화 수단을 통한 비정상 대량 조회가 감지되어 해당 IP의 접속이 일시적으로 제한되었습니다".
   15분마다 재시도하면 차단이 연장될 수 있어:
   - `is_block_message()`: '이용 제한' · '자동화 수단' · '비정상 대량' · '접속이 (일시적으로) 제한' 감지 → `KRXBlocked` 예외로 같은 배치의 나머지 요청도 보내지 않음
