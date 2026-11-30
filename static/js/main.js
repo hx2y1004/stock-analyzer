@@ -222,7 +222,7 @@ function _renderMacroStrip(m) {
     else {
       badge.textContent = r.label || '중립';
       badge.className = `md-mtab-badge tone-${tone}`;
-      badge.closest('.pf-subtab')?.setAttribute('aria-label', `거시 · 선행, 매크로 국면 ${r.label || '중립'}`);
+      badge.closest('.md-mtab')?.setAttribute('aria-label', `거시 · 선행, 매크로 국면 ${r.label || '중립'}`);
     }
   }
 }
@@ -241,15 +241,26 @@ function setMdTab(t, dir = 0) {
   }
   card.classList.toggle('mt-idx', t !== 'macro');
   card.classList.toggle('mt-macro', t === 'macro');
-  card.querySelectorAll('.md-mtabs .pf-subtab').forEach((b) => {
+  card.querySelectorAll('#mdTabs .md-mtab').forEach((b) => {
     const on = b.dataset.mt === (t === 'macro' ? 'macro' : 'idx');
     b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
   });
 }
-document.addEventListener('click', (e) => {
-  const tb = e.target.closest('.md-mtabs .pf-subtab');
-  if (tb) setMdTab(tb.dataset.mt);
-});
+// 시장 현황 탭 이벤트는 카드 안에서만 (내 포트폴리오 '#pfSubTabs' 와 클래스 · 셀렉터 · 핸들러 공유 없음)
+(function bindMdTabs() {
+  const bar = document.getElementById('mdTabs');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => {
+    const tb = e.target.closest('.md-mtab');
+    if (tb && bar.contains(tb)) setMdTab(tb.dataset.mt);
+  });
+  bar.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const next = document.getElementById('mdCardMain')?.classList.contains('mt-macro') ? 'idx' : 'macro';
+    setMdTab(next);
+    document.getElementById(`mdTab-${next}`)?.focus();
+  });
+})();
 
 // 모바일 카드 본문 좌우 스와이프: 수평 이동이 수직보다 클 때만 (세로 스크롤은 브라우저가 처리 — CSS touch-action: pan-y)
 (function bindMdSwipe() {
@@ -3843,7 +3854,7 @@ function searchAndAnalyze(ticker) {
 const _pfRisk = { sub: 'hold', data: null, stale: true, loading: false };
 function selectPfSub(sub, focus) {
   _pfRisk.sub = sub;
-  document.querySelectorAll('.pf-subtab').forEach((b) => {
+  document.querySelectorAll('#pfSubTabs .pf-subtab').forEach((b) => {   // 내 포트폴리오 탭만 (시장 현황 탭과 분리)
     const on = b.dataset.sub === sub;
     b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
     if (on && focus) b.focus();
@@ -3856,7 +3867,7 @@ function selectPfSub(sub, focus) {
   if (sub === 'risk' && (_pfRisk.stale || !_pfRisk.data)) loadPfRisk();
 }
 (function initPfSubTabs() {
-  const tabs = [...document.querySelectorAll('.pf-subtab')];
+  const tabs = [...document.querySelectorAll('#pfSubTabs .pf-subtab')];
   tabs.forEach((b, i) => {
     b.addEventListener('click', () => selectPfSub(b.dataset.sub));
     b.addEventListener('keydown', (e) => {

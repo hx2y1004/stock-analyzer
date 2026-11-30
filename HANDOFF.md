@@ -71,6 +71,10 @@
   본문은 `touch-action: pan-y` 라 세로 스크롤은 그대로. 드래그 중 `--md-dx` 로 손을 따라오고(넘길 수 없는 쪽은 0.15배),
   60px 넘거나 빠른 플릭(30px·250ms)이면 전환 + 슬라이드 애니메이션(`md-slide-l/r`, reduced-motion 이면 끔). 헤더(한국/미국 토글)에서 시작한 터치는 무시.
   캐시: main.js v118, style.css v140, SW sa-v109.
+- **PR #119 긴급 수정**: 모바일에서 시장 현황 탭을 누르면 '내 포트폴리오' 내용이 사라지던 버그. 원인 — 시장 현황 탭이 `.pf-subtab` 클래스를
+  같이 써서 `initPfSubTabs` 의 `document.querySelectorAll('.pf-subtab')` 클릭 핸들러가 붙었고, `selectPfSub(undefined)` 가
+  `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
+  **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
 ### 국내 공매도: KRX IP 차단 시 8시간 백오프 (PR #116)
 - 운영 `/api/debug/ai` 진단 결과 KRX 응답: "자동화 수단을 통한 비정상 대량 조회가 감지되어 해당 IP의 접속이 일시적으로 제한되었습니다".

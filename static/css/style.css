@@ -7471,7 +7471,13 @@ body.al-lock { overflow: hidden; }
 .kf-x-m { display: none; }
 @media (max-width: 767px) {
   .md-mtabs { display: flex; gap: 4px; margin: 2px 0 12px; border-bottom: 1px solid var(--border); }
-  .md-mtabs .pf-subtab { flex: 1 1 0; justify-content: center; align-items: center; gap: 6px; height: 38px; font-size: 13.5px; }
+  /* 시장 현황 전용 탭 (내 포트폴리오 .pf-subtab 와 같은 모양, 클래스는 분리) */
+  .md-mtab { flex: 1 1 0; display: inline-flex; justify-content: center; align-items: center; gap: 6px; height: 38px; padding: 0 10px;
+    border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; margin-bottom: -1px;
+    color: var(--text2); font-size: 13.5px; font-weight: 600; font-family: inherit; cursor: pointer; white-space: nowrap; }
+  .md-mtab:hover, .md-mtab.active { color: var(--text); }
+  .md-mtab.active { border-bottom-color: var(--accent); }
+  .md-mtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .md-mtab-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-weight: 700;
     line-height: 1; background: rgba(148, 163, 184, .16); color: var(--text2); }
   .md-mtab-badge.hidden { display: none; }
