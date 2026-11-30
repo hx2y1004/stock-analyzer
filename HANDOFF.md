@@ -66,6 +66,11 @@
   월이 바뀌는 날만 `12/1`, `_kfShortLabel`) 두 개로 그리고 CSS 가 화면 폭에 따라 하나만 보임 → 360px 에서도 10개 항상 표시, 누른 날짜만 밝은 볼드.
   터치 기기(hover 없음)에서는 `mouseenter` 강조를 붙이지 않음(`_kfHover`) — 남아 있는 hover 가 터치한 날짜 강조를 뺏지 않게.
 - 캐시: main.js v117, style.css v139, SW sa-v108.
+- **PR #118 후속**: `#mdMbar` 요약 바(`상세 →`) 제거 → `거시 · 선행` 탭 라벨 옆 국면 배지 `#mdTabBadge`(경계/중립/우호, `_renderMacroStrip` 이 채움)로
+  컨트롤을 탭 1줄로 통일. 카드 본문 좌우 스와이프(`bindMdSwipe`, 767px 이하만): 첫 8px 이동에서 |dx|>|dy| 일 때만 수평으로 판정,
+  본문은 `touch-action: pan-y` 라 세로 스크롤은 그대로. 드래그 중 `--md-dx` 로 손을 따라오고(넘길 수 없는 쪽은 0.15배),
+  60px 넘거나 빠른 플릭(30px·250ms)이면 전환 + 슬라이드 애니메이션(`md-slide-l/r`, reduced-motion 이면 끔). 헤더(한국/미국 토글)에서 시작한 터치는 무시.
+  캐시: main.js v118, style.css v140, SW sa-v109.
 
 ### 국내 공매도: KRX IP 차단 시 8시간 백오프 (PR #116)
 - 운영 `/api/debug/ai` 진단 결과 KRX 응답: "자동화 수단을 통한 비정상 대량 조회가 감지되어 해당 IP의 접속이 일시적으로 제한되었습니다".

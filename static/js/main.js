@@ -215,21 +215,30 @@ function _renderMacroStrip(m) {
     </div>`;
   el.innerHTML = tnx + gold + dxy + reg;
   el.classList.remove('hidden');
-  // 모바일 '주요 지수' 탭 아래 1줄 요약 바: 매크로 국면 [경계 Risk-Off] 상세 →  (누르면 '거시 · 선행' 탭)
-  const bar = document.getElementById('mdMbar');
-  if (bar) {
-    const en = r.regime === 'risk_on' ? 'Risk-On' : r.regime === 'risk_off' ? 'Risk-Off' : '';
-    bar.innerHTML = `<span class="md-mbar-k">매크로 국면</span>`
-      + `<span class="md-mbar-v tone-${tone}">${r.available === false ? '자료 없음' : _esc(r.label || '중립')}${en ? ` <small>${en}</small>` : ''}</span>`
-      + '<span class="md-mbar-go">상세 →</span>';
-    bar.classList.remove('hidden');
+  // 모바일 '거시 · 선행' 탭 라벨 옆 국면 배지 (경계 / 중립 / 우호) — 기본 탭에서도 국면을 한눈에
+  const badge = document.getElementById('mdTabBadge');
+  if (badge) {
+    if (r.available === false) { badge.classList.add('hidden'); badge.textContent = ''; }
+    else {
+      badge.textContent = r.label || '중립';
+      badge.className = `md-mtab-badge tone-${tone}`;
+      badge.closest('.pf-subtab')?.setAttribute('aria-label', `거시 · 선행, 매크로 국면 ${r.label || '중립'}`);
+    }
   }
 }
 
-// 모바일 '시장 현황' 내부 탭 (PC 는 CSS 로 탭 바·요약 바를 숨기고 전부 펼침)
-function setMdTab(t) {
+// 모바일 '시장 현황' 내부 탭 (PC 는 CSS 로 탭 바를 숨기고 전부 펼침). dir: 스와이프로 넘길 때 들어오는 방향(-1 왼쪽으로 · 1 오른쪽으로)
+function setMdTab(t, dir = 0) {
   const card = document.getElementById('mdCardMain');
   if (!card) return;
+  const changed = card.classList.contains('mt-macro') !== (t === 'macro');
+  card.style.removeProperty('--md-dx');
+  card.classList.remove('md-slide-l', 'md-slide-r');
+  if (changed) {
+    const d = dir || (t === 'macro' ? -1 : 1);       // 탭 눌러도 같은 방향 감각: 거시 · 선행은 오른쪽에서 들어옴
+    void card.offsetWidth;                            // 애니메이션 다시 시작
+    card.classList.add(d < 0 ? 'md-slide-l' : 'md-slide-r');
+  }
   card.classList.toggle('mt-idx', t !== 'macro');
   card.classList.toggle('mt-macro', t === 'macro');
   card.querySelectorAll('.md-mtabs .pf-subtab').forEach((b) => {
@@ -239,12 +248,47 @@ function setMdTab(t) {
 }
 document.addEventListener('click', (e) => {
   const tb = e.target.closest('.md-mtabs .pf-subtab');
-  if (tb) { setMdTab(tb.dataset.mt); return; }
-  if (e.target.closest('#mdMbar')) {
-    setMdTab('macro');
-    document.getElementById('mdCardMain')?.scrollIntoView({ block: 'nearest' });
-  }
+  if (tb) setMdTab(tb.dataset.mt);
 });
+
+// 모바일 카드 본문 좌우 스와이프: 수평 이동이 수직보다 클 때만 (세로 스크롤은 브라우저가 처리 — CSS touch-action: pan-y)
+(function bindMdSwipe() {
+  const card = document.getElementById('mdCardMain');
+  if (!card || !window.matchMedia) return;
+  const mq = matchMedia('(max-width: 767px)');
+  let sx = 0, sy = 0, st = 0, mode = null;           // mode: null(판정 전) | 'h'(수평) | 'v'(세로 → 무시)
+  const isMacro = () => card.classList.contains('mt-macro');
+  card.addEventListener('touchstart', (e) => {
+    mode = null;
+    if (!mq.matches || e.touches.length !== 1 || e.target.closest('.md-head-main')) { mode = 'v'; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+  }, { passive: true });
+  card.addEventListener('touchmove', (e) => {
+    if (mode === 'v') return;
+    const dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+    if (mode === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      mode = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+      if (mode === 'v') return;
+      card.classList.add('md-dragging');
+    }
+    // 넘길 수 있는 방향은 손을 따라오고, 끝 쪽(더 넘길 탭 없음)은 살짝만 끌림
+    const ok = isMacro() ? dx > 0 : dx < 0;
+    card.style.setProperty('--md-dx', `${Math.round(ok ? dx * 0.6 : dx * 0.15)}px`);
+  }, { passive: true });
+  const end = (e) => {
+    if (mode !== 'h') { mode = null; return; }
+    mode = null;
+    card.classList.remove('md-dragging');
+    const t = e.changedTouches && e.changedTouches[0];
+    const dx = t ? t.clientX - sx : 0;
+    const fast = Math.abs(dx) > 30 && Date.now() - st < 250;
+    if ((Math.abs(dx) > 60 || fast) && (isMacro() ? dx > 0 : dx < 0)) setMdTab(isMacro() ? 'idx' : 'macro', dx < 0 ? -1 : 1);
+    else card.style.setProperty('--md-dx', '0px');   // 제자리로 (transition)
+  };
+  card.addEventListener('touchend', end, { passive: true });
+  card.addEventListener('touchcancel', end, { passive: true });
+})();
 
 async function loadMarketOverview() {
   const el = document.getElementById('mdIndices');
