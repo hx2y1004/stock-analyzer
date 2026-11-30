@@ -33,8 +33,11 @@ BLD_BAL = "dbms/MDC_OUT/STAT/srt/MDCSTAT30502_OUT"     # 종목별 잔고 추이
 BLD_TRD = "dbms/MDC_OUT/STAT/srt/MDCSTAT30102_OUT"     # 종목별 거래 추이 (예비)
 BULK_BAL = "dbms/MDC_OUT/STAT/srt/MDCSTAT30501_OUT"    # 전종목 잔고 (1순위)
 BULK_TRD = "dbms/MDC_OUT/STAT/srt/MDCSTAT30101_OUT"    # 전종목 거래 (1순위)
-TTL = 6 * 3600            # 정상 6시간 (잔고는 하루 1번 · T+2)
-NEG_TTL = 15 * 60         # 실패 15분 뒤 다시 (그동안 마지막 성공 자료 유지)
+TTL = 12 * 3600           # 정상 12시간 (잔고는 하루 1번 · T+2 → 하루 1~2회 갱신이면 충분, 재차단 위험 최소화)
+NEG_TTL = 15 * 60         # 일반 실패 15분 뒤 다시 (그동안 마지막 성공 자료 유지)
+BLOCK_BACKOFF = 8 * 3600  # KRX 'IP 접속 제한(자동화 수단·비정상 대량 조회)' 응답이면 8시간 KRX 호출 전부 중단 → 차단 자연 해제 대기
+# KRX 차단 안내 문구 (2026-11-30 운영: "자동화 수단을 통한 비정상 대량 조회가 감지되어 해당 IP의 접속이 일시적으로 제한되었습니다")
+BLOCK_PATTERNS = ("이용 제한", "이용제한", "자동화 수단", "자동화수단", "비정상 대량", "접속이 일시적으로 제한", "접속이 제한")
 STALE_MAX = 24 * 3600     # 재시작 직후 저장 자료를 쓰는 최대 나이
 TIMEOUT = 6
 PER_STOCK_GAP = 1.0       # 예비 종목별 조회 간격(초)
@@ -201,8 +204,47 @@ def describe_response(r, limit=200):
     return " · ".join(parts)
 
 
+class KRXBlocked(RuntimeError):
+    """KRX 가 이 IP 를 일시 차단 (BLOCK_BACKOFF 동안 KRX 호출 금지)."""
+
+
+_block = {"until": 0.0, "reason": None, "loaded": False}
+
+
+def is_block_message(text):
+    t = text or ""
+    return any(p in t for p in BLOCK_PATTERNS)
+
+
+def blocked_until(now=None):
+    """차단 백오프가 끝나는 시각(ts) | 0. 재시작 직후엔 저장해 둔 값을 한 번 읽는다."""
+    now = time.time() if now is None else now
+    if not _block["loaded"]:
+        _block["loaded"] = True
+        try:
+            saved = D["load_block"]() if D.get("load_block") else None
+            if saved and (saved.get("until") or 0) > now:
+                _block.update(until=float(saved["until"]), reason=saved.get("reason"))
+        except Exception:
+            pass
+    return _block["until"] if _block["until"] > now else 0.0
+
+
+def _mark_blocked(reason, now=None):
+    now = time.time() if now is None else now
+    _block.update(until=now + BLOCK_BACKOFF, reason=(reason or "")[:300], loaded=True)
+    try:
+        if D.get("save_block"):
+            D["save_block"]({"until": _block["until"], "reason": _block["reason"]})
+    except Exception:
+        pass
+
+
 def _rows(post, bld, screen, ref_code, data):
-    """KRX getJsonData 1회 → OutBlock_1 목록 | None (HTTP 오류 · JSON 아님 · 'LOGOUT' 등 차단 응답)."""
+    """KRX getJsonData 1회 → OutBlock_1 목록 | None (HTTP 오류 · JSON 아님 · 'LOGOUT' 등 차단 응답).
+    IP 차단 안내가 오면 KRXBlocked — 같은 배치의 나머지 요청도 보내지 않고 BLOCK_BACKOFF 동안 KRX 를 부르지 않는다."""
+    if blocked_until():
+        raise KRXBlocked(_block["reason"] or "KRX 접속 제한 백오프 중")
     r = post(URL, data={"bld": bld, "locale": "ko_KR", "share": "1", "money": "1", "csvxls_isNo": "false", **data},
              headers={"Referer": LOADER.format(screen=screen, code=ref_code), "Origin": ORIGIN, "X-Requested-With": "XMLHttpRequest",
                       "User-Agent": UA, "Accept": "application/json, text/javascript, */*; q=0.01",
@@ -210,11 +252,17 @@ def _rows(post, bld, screen, ref_code, data):
              timeout=TIMEOUT)
     if getattr(r, "status_code", 0) != 200:
         _note_fail(describe_response(r))
+        if is_block_message(getattr(r, "text", "")):
+            _mark_blocked(_diag["last_error"])
+            raise KRXBlocked(_diag["last_error"])
         return None
     try:
         js = r.json()
     except Exception:
         _note_fail("JSON 아님 · " + describe_response(r))
+        if is_block_message(getattr(r, "text", "")):
+            _mark_blocked(_diag["last_error"])
+            raise KRXBlocked(_diag["last_error"])
         return None
     rows = js.get("OutBlock_1") if isinstance(js, dict) else None
     return rows if isinstance(rows, list) else None
@@ -353,7 +401,8 @@ def fetch_bulk(post, now=None):
 
 
 def bulk_get(post=None, now=None, wait=20, background=True):
-    """일괄 자료 (만료면 갱신 — 한 번에 하나만). 갱신이 실패하면 **마지막 성공 자료를 그대로** 쓰고 15분 뒤 다시."""
+    """일괄 자료 (만료면 갱신 — 한 번에 하나만). 갱신이 실패하면 **마지막 성공 자료를 그대로** 쓰고 15분 뒤 다시,
+    KRX 가 IP 를 차단했으면(KRXBlocked) BLOCK_BACKOFF(8시간) 뒤 다시."""
     now = time.time() if now is None else now
     post = post or _default_get()
     if not _bulk["loaded"]:
@@ -367,6 +416,10 @@ def bulk_get(post=None, now=None, wait=20, background=True):
             pass
     if now < _bulk["exp"]:
         return _bulk["data"]
+    bu = blocked_until(now)
+    if bu:                                              # 차단 백오프 중: KRX 를 부르지 않고 있는 자료로
+        _bulk["exp"] = max(_bulk["exp"], bu)
+        return _bulk["data"]
     if _bulk["data"] and background:                    # 이미 자료가 있으면 갱신은 뒤에서 — 요청은 기다리지 않음
         if not _bulk_lock.locked():
             threading.Thread(target=bulk_get, kwargs={"post": post, "now": None, "background": False},
@@ -379,6 +432,10 @@ def bulk_get(post=None, now=None, wait=20, background=True):
             return _bulk["data"]
         try:
             got = fetch_bulk(post, now)
+        except KRXBlocked as e:
+            _note_fail(f"KRX IP 접속 제한 — {BLOCK_BACKOFF // 3600}시간 호출 중단 · {str(e)[:220]}")
+            _bulk["exp"] = max(now + BLOCK_BACKOFF, _block["until"])
+            return _bulk["data"]
         except Exception as e:
             cause = _diag["last_error"] if _diag["last_error_at"] and _diag["last_error"] and not _diag["last_error"].startswith("일괄") else str(e)[:80]
             _note_fail(f"일괄 조회 실패 — {cause}")        # 원인(HTTP 코드·차단 응답)을 남김
@@ -401,13 +458,18 @@ def bulk_get(post=None, now=None, wait=20, background=True):
 
 
 def status():
-    """진단용: 일괄 자료 기준일·종목 수·마지막 오류."""
+    """진단용: 일괄 자료 기준일·종목 수·마지막 오류·차단 백오프."""
+    bu = blocked_until()
     return {"bulk_count": len(_bulk["data"]), "as_of": _bulk["as_of"], "trade_as_of": _bulk["trade_as_of"],
-            "fetched_at": _bulk["fetched_at"], "next_refresh_in_sec": max(0, round(_bulk["exp"] - time.time())), **_diag}
+            "fetched_at": _bulk["fetched_at"], "next_refresh_in_sec": max(0, round(_bulk["exp"] - time.time())),
+            "blocked_until": datetime.fromtimestamp(bu, KST).isoformat(timespec="seconds") if bu else None,
+            "block_reason": _block["reason"] if bu else None, **_diag}
 
 
 def _per_stock(code, post, now):
-    """예비: 종목별 조회 (일괄 자료에 없는 종목만). 한 번에 하나씩 · 요청 간격 PER_STOCK_GAP 초."""
+    """예비: 종목별 조회 (일괄 자료에 없는 종목만). 한 번에 하나씩 · 요청 간격 PER_STOCK_GAP 초. 차단 백오프 중이면 안 부름."""
+    if blocked_until():
+        return None
     today = datetime.fromtimestamp(now, KST).date()
     start, end = (today - timedelta(days=21)).strftime("%Y%m%d"), today.strftime("%Y%m%d")
     with _per_lock:
@@ -490,7 +552,7 @@ def _fnguide(code, get=None, now=None):
 
 def get_short(ticker, post=None, now=None, fallback=True, fn_get=None):
     """→ 잔고 요약 dict 또는 {"available": False, "reason": ...}.
-    1순위 전종목 일괄 자료(6시간, 실패 시 마지막 성공 자료 유지) → 일괄 자료를 아직 못 받았을 때만
+    1순위 전종목 일괄 자료(12시간, 실패 시 마지막 성공 자료 유지 · IP 차단이면 8시간 KRX 중단) → 일괄 자료를 아직 못 받았을 때만
     예비 ① KRX 종목별(한 번에 하나 · 1초 간격) ② 에프앤가이드 대차잔고(kind="lending", 12시간 · 실패 10분).
     fallback=False(스크리너 배치)면 예비를 전혀 쓰지 않는다 — KRX·에프앤가이드에 수백 건을 보내 재차단되지 않게."""
     if not is_supported(ticker):

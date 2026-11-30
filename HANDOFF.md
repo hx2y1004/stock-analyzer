@@ -57,6 +57,15 @@
   뉴스·애널리스트는 맥락과 무관하게 먼저 시작, 맥락이 정말 없으면 재분석은 백그라운드(8초만 대기, AI 는 보충 요청으로).
   응답에 `ai_pending` → 기다리는 중엔 실패 배너 안 띄움. 로그 `[extra] ticker=… total=… parts={…} ctx=yes|no problems=[…]`.
 
+### 국내 공매도: KRX IP 차단 시 8시간 백오프 (PR #116)
+- 운영 `/api/debug/ai` 진단 결과 KRX 응답: "자동화 수단을 통한 비정상 대량 조회가 감지되어 해당 IP의 접속이 일시적으로 제한되었습니다".
+  15분마다 재시도하면 차단이 연장될 수 있어:
+  - `is_block_message()`: '이용 제한' · '자동화 수단' · '비정상 대량' · '접속이 (일시적으로) 제한' 감지 → `KRXBlocked` 예외로 같은 배치의 나머지 요청도 보내지 않음
+  - `BLOCK_BACKOFF = 8시간`: 그동안 일괄·종목별·서버 시작 미리 받기 등 **모든 KRX 호출 중단**(`_rows` 맨 앞에서 확인), 마지막 성공 자료가 있으면 그대로 표시,
+    종목 상세는 에프앤가이드 대차잔고(참고), 스크리너 배치는 아무것도 안 부름. 차단 시각은 ai_cache `kr_short_block` 에 저장 → 재시작해도 유지.
+  - 정상 캐시 TTL 6시간 → **12시간**. 일반 실패(차단 문구 없는 HTML·HTTP 오류)는 기존처럼 15분.
+  - `/api/debug/ai` `kr_short` 에 `blocked_until` · `block_reason`.
+
 ### 국내 공매도: 차단 진단 보강 + 에프앤가이드 예비 (PR #115)
 - 운영 `/api/debug/ai` → `kr_short.bulk_count 0`, `last_error "JSON 아님(<html><head>)"` — KRX 가 운영 IP 에 JSON 대신 HTML(차단·점검 페이지)을 준다.
   원인 문구를 보려고 `describe_response()`: `HTTP 코드 · title=… · body=(스크립트·스타일·태그 제거 앞 200자)` 를 last_error 에 기록.
