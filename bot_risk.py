@@ -58,6 +58,30 @@ def gap_check(exec_price, ref_price, target_price, guard):
     return True, None, info
 
 
+# ── 실적 발표일 블랙아웃 (Phase 2) ───────────────────────────────────────────────────
+EARN_BEFORE, EARN_AFTER = 3, 1           # D-3 ~ D+1 신규 매수 보류
+
+
+def earnings_blackout(dates, as_of, before=EARN_BEFORE, after=EARN_AFTER):
+    """dates: 실적 발표일 후보('YYYY-MM-DD' · date, None 섞여도 됨). as_of 기준 D-3 ~ D+1 안에 하나라도 있으면
+    → 'D-2' · 'D-DAY' · 'D+1' 라벨, 없으면 None. 날짜를 읽지 못하면 건너뜀."""
+    from datetime import date as _date
+    best = None
+    for v in dates or []:
+        if not v:
+            continue
+        try:
+            d = v if isinstance(v, _date) else _date.fromisoformat(str(v)[:10])
+        except ValueError:
+            continue
+        k = (d - as_of).days
+        if -after <= k <= before and (best is None or abs(k) < abs(best)):
+            best = k
+    if best is None:
+        return None
+    return "D-DAY" if best == 0 else (f"D-{best}" if best > 0 else f"D+{-best}")
+
+
 # ── 2) 최소 거래대금 ─────────────────────────────────────────────────────────────
 TURNOVER_DAYS = 20
 MIN_TURNOVER_DEFAULT = {"KR": 3_000_000_000, "US": 5_000_000}

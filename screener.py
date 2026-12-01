@@ -295,10 +295,26 @@ def fetch_fundamentals(ticker):
     return out
 
 
+def next_earnings_of(ticker, today=None):
+    """다음 실적 발표일 'YYYY-MM-DD'(한국 날짜) | None. analysis/earnings.get_earnings(6시간 캐시)를 그대로 쓰고,
+    ETF·미지원·실패는 조용히 None — 펀더멘탈 6초 순환을 멈추거나 늦추지 않는다 (earnings 자체가 4초 제한)."""
+    fn = D.get("earnings")
+    if not fn:
+        return None
+    try:
+        r = fn(ticker) or {}
+        n = r.get("next_earnings") if r.get("available") else None
+        return str(n.get("date_kst") or n.get("date"))[:10] if n else None
+    except Exception:
+        return None
+
+
 def refresh_fundamentals(ticker):
-    """펀더멘탈을 받아 스냅샷에 저장. 실패해도 갱신 시각은 남겨 같은 종목만 계속 붙잡지 않게 한다."""
+    """펀더멘탈을 받아 스냅샷에 저장. 실패해도 갱신 시각은 남겨 같은 종목만 계속 붙잡지 않게 한다.
+    다음 실적일(next_earnings_date)도 함께 — 새 값이 없을 때 기존 값이 최근(어제 이후)이면 남겨 D+1 블랙아웃을 지킨다."""
     M, db = D["Model"], D["db"]
     data = fetch_fundamentals(ticker)
+    ned = next_earnings_of(ticker)
     with D["app"].app_context():
         r = M.query.filter_by(ticker=ticker).first()
         if r is None:
@@ -306,10 +322,28 @@ def refresh_fundamentals(ticker):
         for k, v in data.items():
             if v is not None or k in ("target_price",):
                 setattr(r, k, v)
+        if hasattr(r, "next_earnings_date"):
+            keep = r.next_earnings_date and r.next_earnings_date >= (datetime.utcnow() - timedelta(days=2)).date().isoformat()
+            if ned or not keep:
+                r.next_earnings_date = ned
         r.fund_updated_at = r.updated_at = datetime.utcnow()
         derive(r)
         db.session.commit()
         return {k: getattr(r, k) for k in ("fundamental_score", "per", "pbr", "upside_pct")}
+
+
+def earnings_dates(tickers):
+    """{ticker: next_earnings_date} — DB 조회만 (외부 호출 0). AI 봇 실적 블랙아웃 1순위."""
+    M = D["Model"]
+    want = sorted({(t or "").upper() for t in tickers if t})
+    if not want or not hasattr(M, "next_earnings_date"):
+        return {}
+    out = {}
+    for i in range(0, len(want), 300):
+        for t, d in M.query.with_entities(M.ticker, M.next_earnings_date).filter(M.ticker.in_(want[i:i + 300])).all():
+            if d:
+                out[t] = d
+    return out
 
 
 def _next_stale():

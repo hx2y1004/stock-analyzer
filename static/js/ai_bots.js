@@ -60,14 +60,23 @@
           ${runs.length ? `<ul class="ab-log-list">${runs.map((x) => `<li><b>${esc(x.market)}</b> ${esc(x.as_of)} · ${x.skipped ? '휴장/장중 — 추적만' : `${x.tickers}종목 분석 · 신호 ${x.signals}건 · AI ${x.ai_calls ?? 0}회`}${runMacro(x)}</li>`).join('')}</ul>`
             : '<p class="ab-muted">아직 실행된 배치가 없습니다.</p>'}</section>
         <section><h3 class="ab-h3">진행 방식</h3>
-          <p class="ab-log-p">장 마감 후 신호 → 다음 장 시가 체결 → 장중 5분마다 손절·익절 확인 · AI 평가 하루 최대 ${OV.ai_budget_limit}회 · 실적 발표 3일 이내 신규 진입 보류(한국·미국 공통, 실적 일정이 없는 종목만 생략) · 매크로 국면이 Risk-Off(경계)면 AI 봇 신규 진입 기준 강화(보유 종목 손절·익절은 그대로) · 수수료 매수·매도 각 0.15%</p></section>
+          <p class="ab-log-p">장 마감 후 신호 → 다음 장 시가 체결 → 장중 5분마다 손절·익절 확인 · AI 평가 하루 최대 ${OV.ai_budget_limit}회 · 수수료 매수·매도 각 0.15%</p>
+          <ul class="ab-log-guards">
+            <li><b>최소 거래대금</b> 최근 20일 평균 국내 30억 원 · 미국 $5M 미만은 후보 제외</li>
+            <li><b>시가 갭 가드</b> 안정 3% · 균형/기준선 4% · 공격 6% 넘게 갭상승하거나 기대수익의 35% 이상을 이미 소진하면 <em>갭 과열 보류</em></li>
+            <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
+            <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지</li>
+            <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(보유 손절·익절은 그대로)</li>
+          </ul></section>
       </div>
       <h3 class="ab-h3">봇별 규칙</h3>
       <div class="ab-log-rules">${OV.bots.map((b) => `
         <div class="ab-log-rule"><b>${esc(b.emoji)} ${esc(b.name)}</b>
           <div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>
           <div><span>한도</span>${esc(b.summary.limits)}</div>
-          ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}</div>`).join('')}</div>`;
+          ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
+          ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
+          ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}</div>`).join('')}</div>`;
   }
   // 최근 실행 줄 끝: 국면 · 보류 집계 (8단계)
   function runMacro(x) {
@@ -351,6 +360,8 @@
         <div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>
         <div><span>한도</span>${esc(b.summary.limits)} · ${esc(b.summary.fee)}</div>
         ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
+        ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
+        ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
         <div><span>성적</span>평균 수익 ${pct(s.avg_win_pct)} / 손실 ${pct(s.avg_loss_pct)} · 청산 ${s.trades || 0}회${s.skipped ? ` · 계좌 사정으로 건너뜀 ${s.skipped}` : ''}</div></div>
       <div class="ab-tabbar">
         <div class="ab-tabs" role="tablist" aria-label="봇 상세">

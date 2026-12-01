@@ -378,6 +378,7 @@ class ScreenerSnapshot(db.Model):
     price_updated_at  = db.Column(db.DateTime)
     tech_updated_at   = db.Column(db.DateTime)
     fund_updated_at   = db.Column(db.DateTime, index=True)
+    next_earnings_date = db.Column(db.String(10))   # 다음 실적 발표일 'YYYY-MM-DD'(한국 날짜). 펀더멘탈 7일 순환 때 함께 저장, 없으면 NULL (AI 봇 실적 블랙아웃)
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
 
 

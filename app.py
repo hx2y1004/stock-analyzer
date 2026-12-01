@@ -280,6 +280,18 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] disclosure_alerts 컬럼: {e}")
 
+    # 스크리너 스냅샷 다음 실적일 (2026-12, AI 봇 Phase 2 실적 블랙아웃). 없을 때만 추가 — PostgreSQL · SQLite 공통
+    #   (SQLite 는 ADD COLUMN IF NOT EXISTS 를 지원하지 않아, 컬럼 목록을 먼저 보고 없을 때만 ALTER 하는 같은 효과의 방식)
+    try:
+        from sqlalchemy import inspect as _sa_inspect4, text as _text_e
+        _cols4 = {c["name"] for c in _sa_inspect4(db.engine).get_columns("screener_snapshots")}
+        if "next_earnings_date" not in _cols4:
+            with db.engine.begin() as _ce:
+                _ce.execute(_text_e("ALTER TABLE screener_snapshots ADD COLUMN next_earnings_date VARCHAR(10)"))
+            print("[migration] screener_snapshots.next_earnings_date 추가")
+    except Exception as e:
+        print(f"[migration] next_earnings_date 컬럼: {e}")
+
     # 공시 백필 표시 컬럼 (2026-12, 내부자 매도 PR). 백필로 저장한 행은 어떤 알림도 보내지 않는다. 운영 PostgreSQL · 로컬 SQLite 모두 무중단
     try:
         from sqlalchemy import inspect as _sa_inspect3, text as _text_b
@@ -1569,6 +1581,7 @@ LOGO_URL_TEMPLATE = os.environ.get("LOGO_URL_TEMPLATE", "https://financialmodeli
 def _inject_logo_tpl():
     return {"logo_url_template": LOGO_URL_TEMPLATE}
 import krx_ref
+import bot_risk
 
 
 def _no_store(resp):
@@ -7135,6 +7148,8 @@ bot_engine.init({
     "compute_dcf": compute_dcf, "get_financials": _get_financials, "get_risk_free_rate": _get_risk_free_rate,
     "fetch_upcoming_events": fetch_upcoming_events, "fetch_kr_news": fetch_kr_news, "fetch_news": fetch_news,
     "earnings": earnings_mod.get_earnings,                       # 한국 종목 실적일 (6시간 캐시, 8단계)
+    "earnings_peek": earnings_mod.peek,                          # 실적 블랙아웃 폴백: 메모리 캐시만 (Phase 2)
+    "recent_disclosures": lambda t: disclosures.recent_for_prompt(t, days=14, limit=4),   # AI 프롬프트 공시·내부자 (DB 만)
     "macro_ctx": lambda m, force_refresh=False: bot_macro_context(m, force_refresh=force_refresh),   # 매크로 국면 + 선행지표 (배치당 1회, 8단계 · 배치는 강제 갱신)
     "notify": notifier.dispatch,
     "sync": bot_trader.sync, "snapshot": bot_trader.snapshot_all, "day_change": bot_trader.day_change_pct,
@@ -7258,7 +7273,9 @@ screener.init({
     "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
     "kr_integration": fetch_naver_integration, "kr_per_basis": kr_per_basis,
     "sector_snapshot": lambda m: sector_map.get(m),
+    "earnings": earnings_mod.get_earnings,                       # 펀더멘탈 7일 순환 때 다음 실적일도 저장 (Phase 2)
 })
+bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙아웃 1순위: 스냅샷 DB 조회만
 trend_setups.init({
     "app": app, "db": db, "Model": TrendSetup, "Snap": ScreenerSnapshot, "universe": bot_engine.universe,
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
@@ -7795,8 +7812,19 @@ def _bot_summary(st, p):
         if mc:
             macro_txt = "매크로 Risk-Off면 AI 검증에 경계 국면을 반영해 보수적으로 판단"
         exit_ = f"손절 -{ex['stop_pct']:g}% · 목표 +{ex['target_pct_min']:g}~{ex['target_pct_max']:g}% · 최대 {ex['time_stop_days']}거래일"
+    # Phase 1·2 방어 규칙 (bot_risk 기본값과 같은 값을 파라미터에서 읽음)
+    g = bot_risk.entry_guard(st.key, p)
+    sec = r.get("max_sector_weight", bot_risk.SECTOR_MAX)
+    cb = None if st.key in bot_risk.CONTROL_KEYS else ((mc.get("cash_buffer") if mc else None) or bot_risk.CASH_BUFFER_DEFAULTS.get(st.key))
+    earn = ("실적 D-3~D+1 신규 보류(미국 종목만 · 한국 실적일 미적용)" if st.key in bot_risk.CONTROL_KEYS
+            else "실적 D-3~D+1 신규 보류")
+    guard = (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 또는 기대수익 {g['gap_upside_ratio'] * 100:g}% 소진 시 갭 과열 보류 · {earn} · "
+             f"동일 섹터 {sec * 100:g}% 상한(지주·기타 제외) · "
+             + (f"현금 버퍼 방어 {cb['defensive'] * 100:g}% / 위험 {cb['danger'] * 100:g}%" if cb else "현금 버퍼 미적용(대조군)"))
+    data_ = ("AI 검증에 최근 14일 공시·수주·내부자 매수/매도 반영" if st.use_ai
+             else "AI·매크로·현금 버퍼 미적용 — 갭 가드·최소 거래대금·섹터 상한은 적용")
     return {"rule": rule, "exit": exit_, "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
-            "macro": macro_txt or None}
+            "macro": macro_txt or None, "guard": guard, "data": data_}
 
 
 _BOT_ACCT_CACHE = {}                 # user_id -> (시각, 계좌 dict). 개요·상세·차트 마지막 점이 같은 평가를 쓰도록

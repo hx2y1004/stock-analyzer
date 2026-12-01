@@ -76,6 +76,22 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### AI 봇 Phase 2: 공시·내부자 프롬프트 · 실적 블랙아웃 · /ai-bots 규칙 문구 (2026-12-01)
+- **공시·내부자 → AI 프롬프트** (외부 호출 0): `disclosures.recent_for_prompt(t, 14일, 최대 4건)` 가 `disclosure_events` 에서
+  `MM/DD [긍정|주의] 분류: 요약` 줄을 만들고(8-K 기타 제외), `bot_engine.get_or_create_assessment(..., disclosures=)` 가 있을 때만
+  `[최근 14일 공시·내부자 — 보조 컨텍스트]` 섹션 + '수주·자사주·내부자 매수 긍정 / 유상증자·내부자 대량 매도 감점 참고'. 없으면 섹션 생략.
+  공시 조회는 AI 평가하는 종목만, 넣은 줄은 평가 payload 에 보관. 기준선 정량(AI 없음)은 변화 없음.
+- **실적 블랙아웃 D-3 ~ D+1**: `screener_snapshots.next_earnings_date`(VARCHAR(10), 시작 때 없으면 추가) 를 펀더멘탈 7일 순환이 1종목 갱신할 때
+  `earnings.get_earnings` 로 함께 저장(새 스레드 없음 · 실패·ETF NULL · 새 값이 없으면 어제 이후 기존 값 유지).
+  배치: 스냅샷(DB) → 펀더멘탈 실적일 → `earnings.peek`(캐시, 예정일 + 직전 발표일=D+1) 중 하나라도 창 안이면 신규 보류
+  `실적 블랙아웃 D-2`/`D-DAY`/`D+1`, 블랙아웃 종목은 **AI 평가도 하지 않음**(예산 절약), 로그 `실적 블랙아웃 후보 N종목 (D-2 x …)`,
+  요약 `earnings_blackout`. 대조군 정책 그대로: 기준선 정량은 미국 종목만 적용(한국 실적일 미적용).
+- **/ai-bots 문구**: `진행 방식` 에 거래대금 · 갭 가드 · 실적 블랙아웃 · 포트폴리오 리스크 · AI 맥락 5줄. `_bot_summary` 에 `guard`(갭 상한 · 실적 · 섹터 · 현금 버퍼)
+  · `data`(AI 맥락 / 대조군 미적용 항목) 추가 → 실행 로그 그리드 · 상세 `전략 규칙` 에 '방어' · 'AI 맥락' 줄. PC 에서 규칙을 펼치면
+  상세 패널이 내용 높이만큼 늘어 '성적' 줄이 잘리지 않음(`:has(> #abRules:not([hidden]))`).
+- 테스트 `tests/test_bot_phase2.py` 34건(경계값 · 외부 호출 0 소켓 차단 확인 · 스냅샷 저장/조회 · 배치 통합 · 대조군). 기존 '실적 발표 D-N 임박 보류' 문구가
+  '실적 블랙아웃 D-N' 으로 바뀜. 캐시: ai_bots.js v23, style.css v144, SW sa-v114.
+
 ### AI 봇 Phase 1: 시가 갭 가드 · 최소 거래대금 · 포트폴리오 리스크 (2026-12-01)
 - 새 모듈 `bot_risk.py`(순수 계산 · 네트워크/스레드 없음). 파라미터는 `DEFAULT_STRATEGIES` 에 추가 → 시작 때 `seed_strategies` 가 DB 의
   기존 전략 행에 **없는 키만** 채움(로컬 확인: 4개 전략 모두 추가, 기존 `max_positions` 6/10/10/10 그대로).

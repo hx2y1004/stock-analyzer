@@ -233,6 +233,32 @@ def query(market="ALL", category="ALL", ticker=None, days=14, limit=50, q=None, 
     return [to_dict(r) for r in rows]
 
 
+PROMPT_TONE = {"contract": "긍정", "buyback": "긍정", "insider_buy": "긍정", "offering": "주의", "insider_sell": "주의"}
+
+
+def recent_for_prompt(ticker, days=14, limit=4, now=None):
+    """AI 봇 진입 검증 프롬프트용 최근 days 일 공시·내부자 요약 — DB(disclosure_events) 조회만, 외부 호출 0.
+    → ['11/27 [주의] 내부자 매도: 부사장 홍길동 -12,000주 (추정 약 23.0억 원)', …] 최신순 최대 limit 건 (없으면 빈 목록).
+    8-K 기타 주요사항(material_8k)은 매수 근거와 거리가 멀어 뺀다."""
+    E = D["DisclosureEvent"]
+    since = (now or _utcnow()) - timedelta(days=days)
+    try:
+        rows = (E.query.filter(E.ticker == (ticker or "").upper(), E.disclosed_at >= since, E.category != "material_8k")
+                .order_by(E.disclosed_at.desc(), E.id.desc()).limit(limit).all())
+    except Exception:
+        D["db"].session.rollback()
+        return []
+    out = []
+    for r in rows:
+        cat = _norm_category(r)
+        tone = "주의" if r.sentiment == "negative" else PROMPT_TONE.get(cat, "참고")
+        label = "계약 해지" if (cat == "contract" and r.sentiment == "negative") else CATEGORY_KO.get(cat, cat)
+        body = (r.summary or r.title or "").replace("\n", " ").strip()
+        d = (r.disclosed_at + timedelta(hours=9)) if r.market == "KR" else (r.disclosed_at - timedelta(hours=5))
+        out.append(f"{d.strftime('%m/%d')} [{tone}] {label}: {body[:90]}")
+    return out
+
+
 def _norm_category(r):
     """예전에 material_8k 로 저장된 8-K Item 1.01 은 contract 로 보여 준다."""
     if r.category == "material_8k" and r.source == "SEC" and "Item 1.01" in (r.summary or ""):
