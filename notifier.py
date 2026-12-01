@@ -227,6 +227,7 @@ def notify_user(user_id, kind, title, body, link, tag=None):
 
 # ── 공시·수주 레이더 알림 (disclosures.py → 새로 저장된 공시만) ─────────────────────────────
 DISC_LABEL = {("DART", "contract"): "DART 수주", ("DART", "buyback"): "DART 자사주", ("DART", "offering"): "DART 유상증자", ("DART", "insider_buy"): "DART 내부자 매수",
+              ("DART", "insider_sell"): "DART 내부자 매도", ("SEC", "insider_sell"): "SEC 내부자 매도",
               ("SEC", "insider_buy"): "SEC 내부자 매수", ("SEC", "material_8k"): "SEC 8-K",
               ("SEC", "offering"): "SEC 유상증자", ("SEC", "buyback"): "SEC 자사주", ("SEC", "contract"): "SEC 계약"}
 
@@ -263,6 +264,7 @@ def dispatch_disclosures(events):
 
 
 def _dispatch_disclosures(events):
+    events = [e for e in events if not getattr(e, "is_backfill", False)]     # 14일 소급 백필 건은 알림 없음
     if not events:
         return 0
     N, db = D["Notification"], D["db"]

@@ -1563,7 +1563,7 @@ function _renderAiStatus(st) {
 }
 
 // ── 최근 주요 공시 (공시·수주 레이더 DB, 30일 · 최대 5건). 1건 이상일 때만 뉴스 위에 보인다 ──
-const _DISC_LABEL = { contract: '수주·계약', buyback: '자사주·소각', insider_buy: '내부자 매수', offering: '유상증자·주의', material_8k: '8-K 주요사항' };
+const _DISC_LABEL = { contract: '수주·계약', buyback: '자사주·소각', insider_buy: '내부자 매수', insider_sell: '내부자 매도', offering: '유상증자·주의', material_8k: '8-K 주요사항' };
 async function loadDisclosures(ticker) {
   const el = document.getElementById('discBlock');
   if (!el) return;
@@ -2730,7 +2730,8 @@ function renderFundamental(details, stock) {
   const sc = (window._lastAnalysis && window._lastAnalysis.scorecard) || null;
   const top = `<div class="fj-grid">${_fjHealthCard(sc, stock)}${_fjQuarterCard(stock)}</div>`
     + (/\.(KS|KQ)$/i.test((stock && stock.ticker) || '') ? '<div id="fjFlow" class="fj-flow-slot"></div>' : '')
-    + (_earnEligible(stock) ? '<div id="fjEarn" class="fj-flow-slot"></div>' : '');
+    + (_earnEligible(stock) ? '<div id="fjEarn" class="fj-flow-slot"></div>' : '')
+    + (_insiderEligible(stock) ? '<div id="fjInsider" class="fj-flow-slot"></div>' : '');
 
   // ── 3. 세부 지표 · 항목별 판단 (기본 접힘) ─────────────────────
   const detailHTML = _scDetailHTML(sc, stock);
@@ -2743,6 +2744,56 @@ function renderFundamental(details, stock) {
   el.innerHTML = top + html + more;
   if (document.getElementById('fjFlow')) loadKrFlow(stock.ticker);
   if (document.getElementById('fjEarn')) loadEarnings(stock.ticker);
+  if (document.getElementById('fjInsider')) loadInsider(stock.ticker);
+}
+
+// ── 최근 내부자 거래 (한국 DART elestock · 미국 SEC Form 4/yfinance) — 자료 없으면 카드째 숨김 ─────────
+const _insMem = {};
+function _insiderEligible(stock) {
+  const t = (stock && stock.ticker) || '';
+  if (!t || stock.quote_type === 'ETF') return false;
+  return /\.(KS|KQ)$/i.test(t) ? /^\d{5}0\./.test(t) : /^[A-Z][A-Z0-9.\-]{0,9}$/.test(t);
+}
+function _insShares(v, kr) {
+  if (v == null) return '';
+  return `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toLocaleString(kr ? 'ko-KR' : 'en-US')}주`;
+}
+function _insiderHTML(d) {
+  const kr = d.market === 'KR';
+  const rows = d.items.map((x) => {
+    const buy = x.side === 'buy';
+    const big = !buy && (x.reasons || []).some((r) => /\$|처분|억/.test(r));
+    const cluster = !buy && (x.reasons || []).some((r) => /집중/.test(r));
+    const badge = buy ? '매수' : cluster && !big ? '집중 매도' : kr ? '매도' : '대량 매도';
+    const sub = [_insShares(x.shares, kr), x.value_text ? (kr ? `추정 약 ${x.value_text}` : x.value_text) : '',
+      x.rate_delta != null ? `지분 ${x.rate_delta > 0 ? '+' : ''}${x.rate_delta.toFixed(2)}%p${x.rate != null ? ` → ${x.rate}%` : ''}` : '']
+      .filter(Boolean).join(' · ');
+    const why = !buy && (x.reasons || []).length ? `<div class="ins-why">${_esc(x.reasons.join(' · '))}</div>` : '';
+    const dd = String(x.date || '').slice(5).replace('-', '.');
+    const who = `<b>${_esc(x.who || '내부자')}</b>${x.role ? ` <small>${_esc(x.role)}</small>` : ''}`;
+    return `<li class="ins-row">
+      <span class="ins-badge ${buy ? 'buy' : 'sell'}">${badge}</span>
+      <div class="ins-main">${x.url ? `<a href="${_esc(x.url)}" target="_blank" rel="noopener">${who}</a>` : who}
+        ${sub ? `<div class="ins-sub">${_esc(sub)}</div>` : ''}${why}</div>
+      <time class="ins-date" datetime="${_esc(x.date)}">${_esc(dd)}</time></li>`;
+  }).join('');
+  return `<section class="fj-box ins-card" aria-label="최근 내부자 거래">
+    <div class="fj-box-h"><h4>최근 내부자 거래</h4><span class="ins-rule">${_esc(d.rule || '')}</span></div>
+    <ul class="ins-list">${rows}</ul>
+    <p class="fj-note">최근 90일 · ${_esc(d.source || '')}${kr ? ' · 신규 임원 선임·주식 보상도 증감으로 보고될 수 있어요' : ''}</p>
+  </section>`;
+}
+async function loadInsider(ticker) {
+  const slot = document.getElementById('fjInsider');
+  if (!slot) return;
+  let d = _insMem[ticker];
+  if (!d) {
+    try { d = await (await fetch(`/api/stock/${encodeURIComponent(ticker)}/insider`)).json(); } catch (e) { d = null; }
+    if (d) _insMem[ticker] = d;
+  }
+  const cur = document.getElementById('fjInsider');                // 그새 다른 종목으로 바뀌었으면 그리지 않음
+  if (!cur || !window._lastStock || window._lastStock.ticker !== ticker) return;
+  cur.innerHTML = d && d.available && (d.items || []).length ? _insiderHTML(d) : '';
 }
 
 const _FS_SHORT = {

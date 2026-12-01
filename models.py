@@ -448,8 +448,10 @@ class DropHoldState(db.Model):
 
 class DisclosureEvent(db.Model):
     """공시·수주 레이더 (disclosures.py). 한국 DART · 미국 SEC EDGAR 핵심 공시 1건 = 1행. 30일 지나면 정리.
-    category: contract(수주·공급계약) | buyback(자사주 취득·소각) | offering(유상증자) | insider_buy(Form 4 장내 매수) | material_8k
-    sentiment: positive | negative | neutral. external_id 로 중복 저장을 막는다 (DART:접수번호 / SEC:accession)."""
+    category: contract(수주·공급계약) | buyback(자사주 취득·소각) | offering(유상증자) | insider_buy(내부자 매수)
+              | insider_sell(내부자 매도 — 한국 1억 원·0.05%p 이상, 미국 $1M·보유 10%·14일 집중 매도) | material_8k
+    sentiment: positive | negative | neutral. external_id 로 중복 저장을 막는다 (DART:접수번호 / SEC:accession).
+    is_backfill: 14일 소급 백필로 저장한 행 → 어떤 알림도 보내지 않는다 (기존 행은 NULL = 정기 수집)."""
     __tablename__ = "disclosure_events"
     id          = db.Column(db.Integer, primary_key=True)
     market      = db.Column(db.String(4), nullable=False, index=True)        # KR | US
@@ -464,6 +466,7 @@ class DisclosureEvent(db.Model):
     external_id = db.Column(db.String(120), nullable=False, unique=True)
     disclosed_at = db.Column(db.DateTime, nullable=False, index=True)        # UTC
     created_at  = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    is_backfill = db.Column(db.Boolean, default=False)
 
 
 class StockAlertRule(db.Model):

@@ -7506,3 +7506,27 @@ body.al-lock { overflow: hidden; }
   .md-card-main.md-slide-l #mdIndices, .md-card-main.md-slide-l #mdMacro, .md-card-main.md-slide-l #mdLead,
   .md-card-main.md-slide-r #mdIndices, .md-card-main.md-slide-r #mdMacro, .md-card-main.md-slide-r #mdLead { animation: none; }
 }
+
+/* ── 내부자 매수 · 매도 (PR #121): 종목 상세 '최근 내부자 거래' · 공시 레이더 '내부자 매도' 필터 ─────────── */
+.ins-card { gap: 10px; }
+.ins-rule { font-size: 11.5px; color: var(--text2); }
+.ins-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ins-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--border-soft, var(--border)); }
+.ins-row:first-child { border-top: 0; padding-top: 2px; }
+.ins-badge { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid; white-space: nowrap; line-height: 1.5; }
+.ins-badge.buy { color: var(--green); border-color: rgba(63,185,80,.45); background: rgba(63,185,80,.1); }
+.ins-badge.sell { color: var(--red); border-color: rgba(248,81,73,.45); background: rgba(248,81,73,.1); }
+.ins-main { min-width: 0; font-size: 13.5px; color: var(--text); line-height: 1.45; }
+.ins-main a { color: inherit; text-decoration: none; }
+.ins-main a:hover b { text-decoration: underline; }
+.ins-main small { color: var(--text2); font-size: 12px; }
+.ins-sub { font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ins-why { font-size: 12px; color: var(--red); margin-top: 1px; overflow-wrap: anywhere; }
+.ins-date { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 2px; }
+#dsCats .ds-cat-warn.active { background: rgba(248,81,73,.14); border-color: rgba(248,81,73,.55); color: var(--red); }
+@media (max-width: 767px) {
+  .ins-row { grid-template-columns: auto minmax(0, 1fr); }
+  .ins-date { grid-column: 2; grid-row: 1; justify-self: end; padding-top: 0; }
+  .ins-main { grid-column: 1 / -1; }
+  .ins-rule { flex-basis: 100%; }
+}
