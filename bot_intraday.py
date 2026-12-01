@@ -10,7 +10,8 @@
   당일 중복 진입 차단(대기 · 보유 · 최근 24시간 신호 · 오늘 체결 · 최근 갭 기각) → 최소 거래대금(전일 종가 × 20일 평균 거래량) →
   실적 블랙아웃 D-3 ~ D+1 → 매크로 Risk-Off 강화(국면 점수 ≤ -5 신규 보류, 신뢰도 85↑) → 최대 보유 종목 수 →
   손절·목표(plan_levels) · 손익비 → 갭 가드(전일 종가 대비 현재가 6% 초과 또는 기대수익 35% 소진 → SKIPPED_GAP 기록) →
-  AI(3일 안 평가 재사용, 없으면 신규 — 장중 하루 10회 · 전체 AI_DAILY_BUDGET 안) → 신호 ACTIVE(현재가 체결) →
+  AI(3일 안 평가 재사용, 없으면 신규 — 장중 하루 10회 · 전체 AI_DAILY_BUDGET 안, 신규 직전에만 뉴스 헤드라인 최대 5건 · 2.5초 제한)
+  → 신호 ACTIVE(현재가 체결) →
   봇 계좌 동기화(bot_trader: 섹터 30% · 국면 현금 버퍼 · 비중 50%).
 · 기록: ai_signals.evidence_json 의 entry_source='intraday_breakout', size_mult=0.5, reason 앞 '⚡ 장중 돌파'.
 """
@@ -27,9 +28,17 @@ SOURCE = "intraday_breakout"
 SIZE_MULT = 0.5
 TAG = "⚡ 장중 돌파"
 AI_REUSE_DAYS = 3
+NEWS_MAX = 5                      # 신규 AI 평가에 넣는 뉴스 헤드라인 최대 개수 (배치와 같은 형식)
 MAX_CANDIDATES = 12               # 한 번(5분)에 볼 후보 상한 (점수순)
 KR_WINDOW = ((9, 10), (15, 10))   # 한국 장중 진입 허용 시각
 US_OPEN_DELAY, US_CLOSE_GUARD = 10, 20     # 미국: 개장 10분 후 ~ 마감 20분 전
+
+
+def news_timeout():
+    try:
+        return max(0.1, float(os.environ.get("BOT_INTRADAY_NEWS_TIMEOUT", "2.5")))
+    except ValueError:
+        return 2.5
 
 
 def ai_cap():
@@ -146,8 +155,39 @@ def recent_assessment(ticker, today, days=AI_REUSE_DAYS):
             .order_by(A.as_of.desc(), A.id.desc()).first())
 
 
+def fetch_news(ticker, timeout=None):
+    """신규 AI 평가 직전에만: 기존 뉴스 헬퍼(bot_engine._news_for — 한국 네이버 · 미국 yfinance)를 최대 timeout 초(기본 2.5)만
+    기다려 헤드라인 최대 5건. 시간 초과 · 실패 · 빈 결과는 모두 [] (예외 없음 → 공시·내부자 요약만으로 평가 진행).
+    늦은 호출은 기다리지 않는다: 작업 스레드는 이 호출 하나만 하고 끝나면 사라진다 (상주 스레드 아님)."""
+    import concurrent.futures as cf
+    be = _be()
+    app = be.D.get("app")
+
+    def job():
+        if app is None:
+            return be._news_for(ticker)
+        with app.app_context():                         # 미국 뉴스 번역 캐시 등 DB 를 쓰는 경로가 있어 앱 컨텍스트 안에서
+            try:
+                return be._news_for(ticker)
+            finally:
+                try:
+                    be.D["db"].session.remove()
+                except Exception:
+                    pass
+
+    ex = cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="intraday-news")
+    try:
+        got = ex.submit(job).result(timeout=timeout if timeout is not None else news_timeout())
+        return [n for n in (got or []) if isinstance(n, dict) and (n.get("title") or n.get("title_orig"))][:NEWS_MAX]
+    except Exception:
+        return []
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)     # 시간 초과여도 여기서 기다리지 않음
+
+
 def assess(c, today, macro_line, kst_day, stats):
-    """3일 안 평가 재사용 → 없으면 장중 캡(10) · 전체 예산(60) 안에서만 신규 1회. → 평가 | None"""
+    """3일 안 평가 재사용(뉴스 · 공시 조회도 하지 않음) → 없으면 장중 캡(10) · 전체 예산(60) 안에서만 신규 1회.
+    신규일 때만 뉴스 헤드라인(최대 5건, 2.5초 제한) + 최근 14일 공시·내부자를 넣는다. → 평가 | None"""
     be = _be()
     a = recent_assessment(c["ticker"], today)
     if a is not None:
@@ -167,9 +207,11 @@ def assess(c, today, macro_line, kst_day, stats):
             be.D["db"].session.rollback()
     x = {"close": c["price"], "chg_pct": c.get("change_pct"), "rsi": None, "vol_ratio": None, "above_cloud": None, "bb_pos": None}
     fund = {"fund_score": c.get("fund_score")}
+    news = fetch_news(c["ticker"])                  # 신규 AI 호출 직전에만 (실패 · 시간 초과면 [] → 공시·내부자만)
+    stats["news"] = stats.get("news", 0) + len(news)
     _intraday_ai_add(kst_day)                       # 호출 전에 센다 (실패해도 캡은 지킴)
     stats["ai_new"] += 1
-    return be.get_or_create_assessment(c["ticker"], c["name"], today, x, fund, [], macro_line, disc)
+    return be.get_or_create_assessment(c["ticker"], c["name"], today, x, fund, news, macro_line, disc)
 
 
 # ── 본체 ──────────────────────────────────────────────────────────────────────
