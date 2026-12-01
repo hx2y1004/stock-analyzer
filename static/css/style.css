@@ -7573,3 +7573,25 @@ body.al-lock { overflow: hidden; }
 .ab-ib { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 0 7px; height: 18px; border-radius: 999px;
   font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; vertical-align: middle;
   color: #f5c451; background: rgba(245, 196, 81, .12); border: 1px solid rgba(245, 196, 81, .45); }
+
+/* ── AI 봇 Phase 4: AI ROI 실증 · 주간 손절 오답노트 (PR #127) ──────────────────────── */
+.ab-roi, .ab-pm { display: flex; flex-direction: column; gap: 12px; }
+.ab-roi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ab-roi-card { min-width: 0; padding: 14px; border-radius: 12px; background: var(--bg3); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.ab-roi-card .ab-h3 { margin: 0; font-size: 14px; }
+.ab-roi-sub { margin: 0; font-size: 12px; }
+.ab-roi-wait { margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bg2, rgba(255,255,255,.04)); color: var(--text2); font-size: 13px; }
+.ab-roi-big { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ab-roi-big small { font-size: 12px; font-weight: 600; color: var(--text2); margin-left: 4px; }
+.ab-roi-dl { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.ab-roi-dl > div { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.ab-roi-dl dt { color: var(--text2); white-space: nowrap; }
+.ab-roi-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ab-roi-dl small { color: var(--text2); font-size: 11.5px; }
+.ab-pm-sum { margin: 0; font-size: 14px; }
+.ab-pm-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.ab-pm-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.ab-pm-pat { min-width: 0; overflow-wrap: anywhere; }
+.ab-pm-num { color: var(--text2); font-variant-numeric: tabular-nums; }
+.ab-pm-wr { color: var(--red); }
+@media (max-width: 1023px) { .ab-roi-grid { grid-template-columns: minmax(0, 1fr); } }

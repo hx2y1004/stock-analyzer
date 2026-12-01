@@ -36,9 +36,9 @@ US_OPEN_DELAY, US_CLOSE_GUARD = 10, 20     # 미국: 개장 10분 후 ~ 마감 2
 
 def news_timeout():
     try:
-        return max(0.1, float(os.environ.get("BOT_INTRADAY_NEWS_TIMEOUT", "2.5")))
+        return max(0.1, float(os.environ.get("BOT_INTRADAY_NEWS_TIMEOUT", "4")))
     except ValueError:
-        return 2.5
+        return 4.0
 
 
 def ai_cap():
@@ -156,19 +156,28 @@ def recent_assessment(ticker, today, days=AI_REUSE_DAYS):
 
 
 def fetch_news(ticker, timeout=None):
-    """신규 AI 평가 직전에만: 기존 뉴스 헬퍼(bot_engine._news_for — 한국 네이버 · 미국 yfinance)를 최대 timeout 초(기본 2.5)만
-    기다려 헤드라인 최대 5건. 시간 초과 · 실패 · 빈 결과는 모두 [] (예외 없음 → 공시·내부자 요약만으로 평가 진행).
+    """신규 AI 평가 직전에만: 헤드라인 최대 5건을 최대 timeout 초(기본 4)만 기다린다.
+    · 한국: 기존 뉴스 헬퍼(bot_engine._news_for — 네이버)
+    · 미국: 번역 단계 없이 yfinance 원문(app.fetch_news 의 title_orig)을 그대로 — 영문 헤드라인을 프롬프트에 넣는다
+    시간 초과 · 실패 · 빈 결과는 모두 [] (예외 없음 → 공시·내부자 요약만으로 평가 진행).
     늦은 호출은 기다리지 않는다: 작업 스레드는 이 호출 하나만 하고 끝나면 사라진다 (상주 스레드 아님)."""
     import concurrent.futures as cf
     be = _be()
     app = be.D.get("app")
 
+    us = not (ticker or "").upper().endswith((".KS", ".KQ"))
+
+    def get():
+        if us:
+            return us_headlines_raw(ticker)
+        return be._news_for(ticker)
+
     def job():
         if app is None:
-            return be._news_for(ticker)
-        with app.app_context():                         # 미국 뉴스 번역 캐시 등 DB 를 쓰는 경로가 있어 앱 컨텍스트 안에서
+            return get()
+        with app.app_context():                         # 뉴스 헬퍼가 캐시(DB)를 쓰는 경로가 있어 앱 컨텍스트 안에서
             try:
-                return be._news_for(ticker)
+                return get()
             finally:
                 try:
                     be.D["db"].session.remove()
@@ -183,6 +192,25 @@ def fetch_news(ticker, timeout=None):
         return []
     finally:
         ex.shutdown(wait=False, cancel_futures=True)     # 시간 초과여도 여기서 기다리지 않음
+
+
+def us_headlines_raw(ticker):
+    """미국 종목 영문 원문 헤드라인 (번역 없음). 기존 app.fetch_news(yfinance) 를 쓰되 제목은 원문(title_orig)으로 고정."""
+    be = _be()
+    fn = be.D.get("fetch_news_raw")
+    if fn is None:
+        import yfinance as yf
+        rows = be.D["fetch_news"](yf.Ticker(ticker)) or []
+    else:
+        rows = fn(ticker) or []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        t = r.get("title_orig") or r.get("title")
+        if t:
+            out.append({"title": t, "title_orig": t, "desc": r.get("desc") or "", "lang": "en"})
+    return out
 
 
 def assess(c, today, macro_line, kst_day, stats):
@@ -207,7 +235,7 @@ def assess(c, today, macro_line, kst_day, stats):
             be.D["db"].session.rollback()
     x = {"close": c["price"], "chg_pct": c.get("change_pct"), "rsi": None, "vol_ratio": None, "above_cloud": None, "bb_pos": None}
     fund = {"fund_score": c.get("fund_score")}
-    news = fetch_news(c["ticker"])                  # 신규 AI 호출 직전에만 (실패 · 시간 초과면 [] → 공시·내부자만)
+    news = fetch_news(c["ticker"])                  # 신규 AI 호출 직전에만 (미국은 영문 원문, 실패 · 시간 초과면 [] → 공시·내부자만)
     stats["news"] = stats.get("news", 0) + len(news)
     _intraday_ai_add(kst_day)                       # 호출 전에 센다 (실패해도 캡은 지킴)
     stats["ai_new"] += 1
@@ -312,7 +340,7 @@ def _run(market, now, cands, macro):
         krx_prev = be.D["krx_prev"](t) if (market == "KR" and be.D.get("krx_prev")) else None
         ref, ref_src = bot_risk.pick_ref(c.get("prev_close"), krx_prev)
         ok, gwhy, ginfo = bot_risk.gap_check(c["price"], ref, target, guard)
-        ev = {"entry_source": SOURCE, "size_mult": SIZE_MULT, "pivot": c["pivot"], "pivot_kind": c.get("pivot_kind"),
+        ev = {"entry_source": SOURCE, "size_mult": SIZE_MULT, "pivot": c["pivot"], "pivot_kind": c.get("pivot_kind"), "gap_open": c["price"],
               "prev_close": c.get("prev_close"), "ref": ref, "ref_src": ref_src, "gap": ginfo, "total_score": c["total_score"],
               "breakout_at": c.get("breakout_at"), "macro": {k: macro.get(k) for k in ("regime", "label", "score")}}
         base = dict(strategy_key=STRATEGY, ticker=t, name=c["name"], market=market, side="BUY", signal_date=today,

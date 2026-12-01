@@ -7184,6 +7184,30 @@ bot_engine.D["split_market"] = splits.check_market
 bot_engine.D["split_guard"] = splits.guard_drop
 bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 기준가 (캐시만, 네트워크 없음)
 bot_engine.D["TrendSetup"] = TrendSetup                        # Phase 3 장중 돌파 후보 (DB 만)
+# Phase 4: AI ROI 실증 스냅샷 · 주간 손절 오답노트 (AI 호출 0, 새 스레드 없음)
+import bot_report
+
+
+def _owner_user_ids():
+    """주간 오답노트 알림 받을 소유자 user_id 목록 (TOSS_OWNER_USER_IDS · TOSS_OWNER_EMAIL)."""
+    ids = {int(i) for i in os.environ.get("TOSS_OWNER_USER_IDS", "").replace(" ", "").split(",") if i.isdigit()}
+    emails = [e.strip().lower() for e in os.environ.get("TOSS_OWNER_EMAIL", "").split(",") if e.strip()]
+    if emails:
+        ids |= {u.id for u in User.query.filter(db.func.lower(User.email).in_(emails)).all()}
+    return sorted(ids)
+
+
+def _latest_prices(tickers):
+    """스크리너 스냅샷의 최근 가격 {ticker: price} (DB 만) — ROI ③ 5거래일이 안 된 갭 보류 종목의 대체 기준."""
+    want = sorted({t for t in tickers if t})
+    return {r.ticker: r.price for r in ScreenerSnapshot.query.with_entities(ScreenerSnapshot.ticker, ScreenerSnapshot.price)
+            .filter(ScreenerSnapshot.ticker.in_(want)).all() if r.price} if want else {}
+
+
+bot_report.init({"app": app, "db": db, "ai_cache": ai_cache, "AiStockAssessment": AiStockAssessment, "AiSignal": AiSignal,
+                 "notify_user": notifier.notify_user, "owner_ids": _owner_user_ids, "latest_prices": _latest_prices})
+bot_engine.D["roi_batch"] = bot_report.on_batch
+bot_engine.D["weekly_tick"] = bot_report.weekly_tick
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
@@ -7899,7 +7923,15 @@ def ai_bots_overview():
                          "holds": d.get("holds"), "macro_adjust": d.get("macro_adjust")})
         except Exception:
             pass
+    try:
+        roi = bot_report.get_snapshot()                 # 저장된 스냅샷 (없으면 1회 즉석 계산 · 저장)
+        postmortem = bot_report.latest_postmortem()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[BOTREPORT] overview: {e}")
+        roi, postmortem = None, None
     return jsonify({"bots": bots, "comparison": cmp_, "next_batch": bot_engine.next_batch_times(),
+                    "roi": roi, "weekly_postmortem": postmortem,
                     "initial_capital": bot_trader.INITIAL, "recent_runs": runs,
                     "ai_budget_limit": bot_engine.ai_budget_limit(), "kr_earnings_filter": "active",
                     "disclaimer": BOT_DISCLAIMER})

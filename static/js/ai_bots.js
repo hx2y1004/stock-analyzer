@@ -38,6 +38,8 @@
     renderLog();
     renderCards();
     renderCompare();
+    renderRoi();
+    renderPostmortem();
   }
 
   function fmtWhen(iso) {
@@ -152,6 +154,59 @@
       </div>
       <p class="ab-note">${enough ? '더 좋은 쪽을 굵게 표시합니다. 거래가 적을 때는 차이가 우연일 수 있습니다.'
         : '아직 청산된 거래가 없어 비교할 수 없습니다. 거래가 쌓이면 AI 필터가 수익률·승률·낙폭을 실제로 개선하는지 여기서 확인할 수 있습니다.'}</p>`;
+  }
+
+  // ── Phase 4: AI ROI 실증 (3종) · 주간 손절 오답노트 ──────────────────────────
+  const pp = (v) => v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%p`;
+  const roiCard = (title, sub, body, status) => `<article class="ab-roi-card"><h3 class="ab-h3">${title}</h3><p class="ab-muted ab-roi-sub">${sub}</p>
+    ${status ? `<p class="ab-roi-wait">${esc(status)}</p>` : ''}${body}</article>`;
+  function renderRoi() {
+    const r = OV.roi, el = $('#abRoi');
+    if (!el) return;
+    if (!r) { el.hidden = true; return; }
+    el.hidden = false;
+    const a = r.approval || {}, ap = a.approved || {}, rj = a.rejected || {};
+    const c1 = roiCard('AI 승인 vs 기각', 'AI 평가 뒤 5 · 20거래일 실제 수익률', a.ready ? `
+      <div class="ab-roi-big ${dirCls(a.gap5_pp)}">${pp(a.gap5_pp)} <small>5일 격차</small></div>
+      <dl class="ab-roi-dl">
+        <div><dt>승인</dt><dd>5일 ${pct(ap.avg5)} · 20일 ${ap.n20 >= a.min_n ? pct(ap.avg20) : '—'} · 승률 ${ap.win5 ?? '—'}% <small>n=${ap.n}</small></dd></div>
+        <div><dt>기각</dt><dd>5일 ${pct(rj.avg5)} · 20일 ${rj.n20 >= a.min_n ? pct(rj.avg20) : '—'} · 승률 ${rj.win5 ?? '—'}% <small>n=${rj.n}</small></dd></div>
+        <div><dt>20일 격차</dt><dd>${a.gap20_pp != null ? pp(a.gap20_pp) : esc(a.status20 || '—')}</dd></div>
+      </dl>` : '', a.ready ? null : a.status);
+    const rows = ((r.regime || {}).rows || []);
+    const c2 = roiCard('국면별 AI 봇 vs 대조군', 'AI 봇 3종 평균 − 기준선 정량 (청산 수익률)', `<dl class="ab-roi-dl">${rows.map((x) => `
+      <div><dt>${esc(x.label)}</dt><dd>${x.excess_pp != null
+        ? `<b class="${dirCls(x.excess_pp)}">${pp(x.excess_pp)}</b> <small>AI ${pct(x.ai.avg)} (n=${x.ai.n}) · 대조군 ${pct(x.control.avg)} (n=${x.control.n})</small>`
+        : `<span class="ab-muted">${esc(x.status)}</span>`}</dd></div>`).join('')}</dl>`, null);
+    const g = r.gap_guard || {};
+    const c3 = roiCard('시가 갭 가드 회피 효과', `갭 과열 보류 종목의 ${esc(g.basis || '5거래일 뒤')} 수익률`, g.status ? '' : `
+      <div class="ab-roi-big">${g.avoided_pct}% <small>손실 회피 비율</small></div>
+      <dl class="ab-roi-dl">
+        <div><dt>보류 뒤 평균</dt><dd class="${dirCls(g.avg_after)}">${pct(g.avg_after)}</dd></div>
+        <div><dt>손실 회피</dt><dd>${g.avoided}건 / ${g.n}건</dd></div>
+      </dl>`, g.status);
+    el.innerHTML = `<div class="ab-cmp-head2"><h2 class="card-title" id="abRoiTitle">AI ROI 실증</h2>
+      <span class="ab-muted">${r.as_of ? esc(r.as_of) + ' 기준 · ' : ''}장 마감 배치 뒤 하루 1번 DB 집계 (AI 호출 없음)</span></div>
+      <div class="ab-roi-grid">${c1}${c2}${c3}</div>
+      <p class="ab-note">표본이 적으면 우연일 수 있어 기준(①·③ ${a.min_n || 5}건 · ② 국면별 ${(r.regime || {}).min_n || 3}건) 전에는 '표본 수집 중'으로 표시합니다.</p>`;
+  }
+  function renderPostmortem() {
+    const p = OV.weekly_postmortem, el = $('#abPm');
+    if (!el) return;
+    el.hidden = false;
+    if (!p) {
+      el.innerHTML = `<div class="ab-cmp-head2"><h2 class="card-title" id="abPmTitle">주간 손절 오답노트</h2></div>
+        <p class="ab-muted">매주 토요일 오전에 최근 30일 청산 거래를 돌아봅니다. 아직 만든 오답노트가 없어요.</p>`;
+      return;
+    }
+    const weak = p.weak || [];
+    el.innerHTML = `<div class="ab-cmp-head2"><h2 class="card-title" id="abPmTitle">주간 손절 오답노트</h2>
+      <span class="ab-muted">${esc(p.week || '')} · ${esc((p.generated_at || '').slice(0, 10))} 생성</span></div>
+      ${p.total ? `<p class="ab-pm-sum">최근 ${p.days}일 청산 <b>${p.total}건</b> · 승률 <b>${p.win_rate}%</b> · 평균 ${pct(p.avg_pnl)} · 손절 ${p.stop_losses}건</p>
+      <h3 class="ab-h3">승률 하위 패턴 Top ${weak.length}</h3>
+      <ol class="ab-pm-list">${weak.map((w) => `<li><span class="ab-pm-pat"><b>${esc(w.bot_label)}</b> · ${esc(w.tag)} · ${esc(w.rr)}</span>
+        <span class="ab-pm-num"><b class="ab-pm-wr">승률 ${w.win_rate}%</b> · 평균 ${pct(w.avg_pnl)} · ${w.n}건${w.n < 2 ? ' <small>(표본 1건)</small>' : ''}</span></li>`).join('')}</ol>`
+        : '<p class="ab-muted">최근 30일 동안 청산된 거래가 없어 돌아볼 패턴이 없습니다. (알림도 보내지 않았어요)</p>'}`;
   }
 
   // ── 차트 ──────────────────────────────────────────────────────────────
