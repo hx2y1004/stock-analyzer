@@ -25,6 +25,8 @@ import pandas as pd
 
 import market_hours
 
+import bot_risk
+
 D = {}                      # app.py 가 넘겨주는 의존성 (app, db, 모델, 헬퍼 함수)
 _RUN_LOCK = threading.Lock()
 
@@ -37,10 +39,14 @@ DEFAULT_STRATEGIES = [
             "entry": {"vol_ratio_min": 1.5, "rsi_min": 50, "rsi_max": 70, "require_catalyst": True},
             "ai_conf_min": 75,
             # 매크로 Risk-Off(analysis/macro.py) 때 신규 진입만 강화: 신뢰도 커트라인 상향, 국면 점수 ≤ -5(극단적 경계)면 신규 보류
-            "macro": {"risk_off_conf_min": 85, "risk_off_block_score": -5},
+            # cash_buffer: 방어(defensive)·위험(danger) 국면에서 매수 후 남아야 할 최소 현금 비중 (bot_risk, Phase 1)
+            "macro": {"risk_off_conf_min": 85, "risk_off_block_score": -5, "cash_buffer": {"defensive": 0.20, "danger": 0.50}},
+            # 시가 갭 가드 (bot_risk, Phase 1): 기준가 대비 시가 갭 상한 · 기대수익 소진 비율
+            "entry_guard": {"max_gap_pct": 0.06, "gap_upside_ratio": 0.35},
             "exit": {"stop_pct": 4.0, "stop_atr_mult": 1.5, "target_pct_min": 8.0, "target_pct_max": 12.0,
                      "rr_min": 1.8, "trail_trigger_pct": 6.0, "trail_pct": 3.0, "time_stop_days": 10},
-            "risk": {"max_weight": 0.15, "max_positions": 6, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0},
+            "risk": {"max_weight": 0.15, "max_positions": 6, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0,
+                     "max_sector_weight": 0.30},
             "fee_pct": 0.15,
         },
     },
@@ -52,10 +58,13 @@ DEFAULT_STRATEGIES = [
             "breakout": {"vol_ratio_min": 1.3, "rsi_min": 45, "rsi_max": 68},
             "rebound": {"fund_min": 70, "rsi_max": 30, "bb_max": 20, "vol_ratio_min": 1.0},
             "ai_conf_min": 75,
-            "macro": {"risk_off_conf_min": 82, "risk_off_fund_min": 75},     # Risk-Off 때 신뢰도 75→82 · 펀더멘탈 65→75 (기준선 정량엔 적용 안 함)
+            "macro": {"risk_off_conf_min": 82, "risk_off_fund_min": 75,      # Risk-Off 때 신뢰도 75→82 · 펀더멘탈 65→75 (기준선 정량엔 적용 안 함)
+                      "cash_buffer": {"defensive": 0.30, "danger": 0.50}},
+            "entry_guard": {"max_gap_pct": 0.04, "gap_upside_ratio": 0.35},       # 기준선 정량도 같은 값(0.04)을 복사해 씀
             "exit": {"stop_pct_min": 6.0, "stop_pct_max": 7.0, "stop_atr_mult": 2.0, "rr_min": 2.0, "target_rr": 2.5,
                      "trail_trigger_pct": 10.0, "trail_pct": 5.0, "time_stop_days": 25, "trend_exit": True},
-            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0},
+            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0,
+                     "max_sector_weight": 0.30},
             "fee_pct": 0.15,
         },
     },
@@ -65,10 +74,13 @@ DEFAULT_STRATEGIES = [
             "horizon_days": 60,
             "fund_min": 80, "upside_min_pct": 15.0, "bb_max": 30, "vix_max": 30,
             "ai_conf_min": 80,
-            "macro": {"risk_off_ai_context": True},                          # VIX 30 보류 유지 + AI 검증에 Risk-Off 컨텍스트로 보수적 판단
+            "macro": {"risk_off_ai_context": True,                           # VIX 30 보류 유지 + AI 검증에 Risk-Off 컨텍스트로 보수적 판단
+                      "cash_buffer": {"defensive": 0.40, "danger": 0.50}},
+            "entry_guard": {"max_gap_pct": 0.03, "gap_upside_ratio": 0.35},
             "exit": {"stop_pct": 10.0, "target_pct_min": 15.0, "target_pct_max": 25.0, "rr_min": 1.5,
                      "time_stop_days": 60},
-            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 2, "daily_loss_limit_pct": 2.0},
+            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 2, "daily_loss_limit_pct": 2.0,
+                     "max_sector_weight": 0.30},
             "fee_pct": 0.15,
         },
     },
@@ -85,6 +97,8 @@ COMMON = {"vol_ratio_floor": 0.3, "earnings_block_days": 3, "cooldown_hours": 24
 CONTROL_KEYS = ("baseline_quant",)
 
 FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT")
+# 체결 전 종료(매수 없음): 손절가 이하 시가 · 손익비 붕괴(CANCELLED), 시가 갭 가드 기각(SKIPPED_GAP, Phase 1)
+UNFILLED_STATUSES = ("CANCELLED", "SKIPPED_GAP")
 
 
 def init(deps):
@@ -576,7 +590,8 @@ def track_signals(market, data, strategies, commit=True):
         if sig.status == "PENDING":
             if bars.empty:
                 continue
-            _try_fill(sig, float(bars.iloc[0]["Open"]), bars.index[0].date(), ex)
+            _try_fill(sig, float(bars.iloc[0]["Open"]), bars.index[0].date(), ex,
+                      guard=bot_risk.entry_guard(st["key"], p), ref=sig.price_at_signal)
             changed += 1
             if sig.status != "ACTIVE":
                 continue
@@ -589,11 +604,23 @@ def track_signals(market, data, strategies, commit=True):
     return changed
 
 
-def _try_fill(sig, op, day, ex):
-    """B 방식 체결: 신호 다음 장 시가로 체결. 시가가 손절가 이하이거나 갭 상승으로 손익비가 기준 미만이면 취소."""
+def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
+    """B 방식 체결: 신호 다음 장 시가로 체결. 시가가 손절가 이하이거나 갭 상승으로 손익비가 기준 미만이면 취소.
+    guard(bot_risk.entry_guard)가 있으면 시가 갭 가드: 기준가(ref, 없으면 신호 종가) 대비 갭이 성향별 상한을 넘거나
+    기대수익의 35% 이상을 이미 소진했으면 SKIPPED_GAP (매수 없음). 기준가가 없으면 가드는 건너뛴다."""
     if op <= sig.stop_price:
         sig.status, sig.status_reason = "CANCELLED", f"다음 장 시가 {op:.2f}가 손절가 이하"
         return False
+    if guard:
+        ref = ref if (ref and ref > 0) else sig.price_at_signal
+        ok, why, info = bot_risk.gap_check(op, ref, sig.target_price, guard)
+        if info.get("skipped_guard"):
+            log(f"[intraday] 갭 가드 건너뜀 (기준가 없음) 신호 #{sig.id} {sig.ticker}")
+        elif not ok:
+            sig.status = "SKIPPED_GAP"
+            sig.status_reason = f"{why} (기준 {ref_src or '신호 종가'} {ref:,.2f} → 시가 {op:,.2f})"[:200]
+            log(f"[intraday] 매수 기각 신호 #{sig.id} {sig.strategy_key} {sig.ticker}: {sig.status_reason}")
+            return False
     rr = (sig.target_price - op) / (op - sig.stop_price) if op < sig.target_price else 0
     if rr < ex["rr_min"]:
         sig.status, sig.status_reason = "CANCELLED", f"갭 상승으로 손익비 {rr:.2f} < {ex['rr_min']}"
@@ -778,10 +805,15 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         recent |= {(r.strategy_key, r.ticker) for r in
                    S.query.filter(S.market == market, S.status.in_(["PENDING", "ACTIVE"])).all()}
         cand = {}          # ticker → [(strat, path, qscore, ev)]
+        liq_out, liq_floor = 0, bot_risk.min_turnover(market)
         for t, x in feats.items():
             if x["date"] != as_of:                       # 오늘 봉이 없는 종목(거래정지 등)
                 continue
             if x["vol_ratio"] is None or x["vol_ratio"] < COMMON["vol_ratio_floor"]:
+                continue
+            # 최소 거래대금 (Phase 1): 최근 20거래일 평균 종가×거래량 < 국내 30억 · 미국 $5M → 슬리피지 위험, AI 예산 아낌
+            if not bot_risk.liquidity_ok(data[t], market)[0]:
+                liq_out += 1
                 continue
             for st in strategies:
                 if (st["key"], t) in recent:
@@ -789,6 +821,10 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 ok, path, qs, ev = quant_pass(st, x)
                 if ok:
                     cand.setdefault(t, []).append((st, path, qs, ev))
+        summary["liquidity_excluded"] = liq_out
+        log(f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < "
+            f"{liq_floor / 1e8:,.0f}억 원)" if market == "KR" else
+            f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < ${liq_floor / 1e6:,.0f}M)")
         for st in strategies:
             summary["candidates"][st["key"]] = sum(1 for v in cand.values() for c in v if c[0]["key"] == st["key"])
 
@@ -973,7 +1009,7 @@ def _notify(new_objs, open_before_ids):
     if not fn:
         return 0
     S = D["AiSignal"]
-    closed = (S.query.filter(S.id.in_(open_before_ids), S.status.in_(list(FINAL_STATUSES) + ["CANCELLED"])).all()
+    closed = (S.query.filter(S.id.in_(open_before_ids), S.status.in_(list(FINAL_STATUSES) + list(UNFILLED_STATUSES))).all()
               if open_before_ids else [])
     return fn(new_objs, closed)
 
@@ -1368,7 +1404,9 @@ def intraday_check(market, quotes=None):
         o, h, l, c, day = q
         ex, fee = st["params"]["exit"], st["params"].get("fee_pct", 0.15)
         if sig.status == "PENDING":
-            if not _try_fill(sig, o, day, ex):
+            krx_prev = D["krx_prev"](sig.ticker) if (market == "KR" and D.get("krx_prev") and day == today) else None
+            ref, ref_src = bot_risk.pick_ref(sig.price_at_signal, krx_prev)
+            if not _try_fill(sig, o, day, ex, guard=bot_risk.entry_guard(st["key"], st["params"]), ref=ref, ref_src=ref_src):
                 continue
             filled += 1
         if sig.filled_date and day < sig.filled_date:

@@ -19,6 +19,7 @@
     PENDING: ['체결 대기', 'wait'], ACTIVE: ['진행 중', 'live'], TARGET_HIT: ['익절', 'win'],
     STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링', 'trail'], TIME_STOP: ['기간만료', 'time'],
     TREND_EXIT: ['추세 이탈', 'time'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
+    SKIPPED_GAP: ['갭 과열 보류', 'off'],
   };
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];

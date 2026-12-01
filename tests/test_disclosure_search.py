@@ -127,4 +127,12 @@ with A.app.app_context():
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
-sys.exit(1 if failed else 0)
+
+
+def test_all_checks_passed():
+    """pytest 용: 위 검사는 import 때 실행된다. 하나라도 실패하면 여기서 실패."""
+    assert failed == 0, f"{failed} checks failed (위 ✗ 출력 참고)"
+
+
+if __name__ == "__main__":
+    sys.exit(1 if failed else 0)

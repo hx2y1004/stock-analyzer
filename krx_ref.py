@@ -94,6 +94,16 @@ def prev_for_today(ref):
     return ref["prev"]
 
 
+def cached_prev_today(ticker):
+    """캐시에 이미 있는 값만으로 오늘 기준 KRX 전일 종가 (네트워크 호출 없음). 오늘(KST) 받은 캐시가 아니면 None.
+    AI 봇 시가 갭 가드가 쓴다 — 섹터맵 · 종목 상세 등이 채워 둔 캐시를 재사용."""
+    with _LOCK:
+        hit = _CACHE.get((ticker or "").upper())
+    if not hit or datetime.fromtimestamp(hit[0], _KST).date() != today_kst():
+        return None
+    return prev_for_today(hit[1])
+
+
 def prev_closes_today(tickers):
     """{ticker: 오늘 기준 전일 종가} (한국 종목만)."""
     return {t: p for t, r in refs(tickers).items() if (p := prev_for_today(r))}

@@ -4,6 +4,8 @@
 - 신호와 계좌를 맞춘다(sync): 신호가 체결(ACTIVE)되면 그 체결가로 매수, 청산되면 청산가로 매도.
   매매는 사용자 모의투자와 같은 공용 함수(paper_buy / paper_sell)로 하고 수수료만 0.15%.
 - 매수 수량 = 봇 총자산 × 종목당 최대 비중 ÷ 체결가 (현금이 모자라면 현금 한도까지, 1주 미만이면 건너뜀)
+- 포트폴리오 리스크 가드(bot_risk.portfolio_check, Phase 1): 최대 보유 종목 수 → 섹터 비중 30% → 방어·위험 국면 현금 버퍼.
+  위반하면 bot_positions 에 SKIPPED + '[리스크] …' 사유 (신호 자체의 성과 추적은 그대로).
 - 하루 손실 한도 = 직전 거래일 스냅샷 대비 현재 총자산 변화 (실제 계좌 기준)
 
 app.py 와 순환 import 를 피하려고 필요한 것은 init(deps) 로 받는다.
@@ -14,6 +16,8 @@ import json
 import math
 import threading
 from datetime import datetime, timedelta
+
+import bot_risk
 
 D = {}
 _SYNC_LOCK = threading.Lock()
@@ -75,19 +79,42 @@ def _fx():
         return 1350.0
 
 
-def equity(user, prices=None, fx=None):
-    """(총자산, 현금, 평가금액) 원화. prices 가 없으면 현재가 조회(캐시)."""
+def holding_values(user, prices=None, fx=None):
+    """[(ticker, 평가액 원화)] — prices 에 없으면 현재가 조회(캐시) · 그것도 없으면 매입가."""
     H = D["PaperHolding"]
     fx = fx or _fx()
-    cash = user.cash_balance if user.cash_balance is not None else INITIAL
-    pos = 0.0
+    out = []
     for h in H.query.filter_by(user_id=user.id).all():
         p = (prices or {}).get(h.ticker)
         if p is None:
             p = D["price"](h.ticker) or h.purchase_price
         v = p * h.quantity
-        pos += v if (h.currency or "USD") == "KRW" else v * fx
+        out.append((h.ticker, v if (h.currency or "USD") == "KRW" else v * fx))
+    return out
+
+
+def equity(user, prices=None, fx=None, values=None):
+    """(총자산, 현금, 평가금액) 원화. prices 가 없으면 현재가 조회(캐시). values(holding_values 결과)를 넘기면 다시 계산하지 않음."""
+    cash = user.cash_balance if user.cash_balance is not None else INITIAL
+    pos = sum(v for _, v in (values if values is not None else holding_values(user, prices, fx)))
     return cash + pos, cash, pos
+
+
+def regime_for(market):
+    """매수 직전 국면 단계 (bot_risk.regime_level). market_breadth 추세(DB) + 홈 시황 매크로 국면 캐시만 — 네트워크 없음.
+    자료가 없거나 실패하면 normal (안전 통과)."""
+    state = mreg = None
+    try:
+        if D.get("breadth"):
+            state = (D["breadth"](market) or {}).get("state")
+    except Exception:
+        D["db"].session.rollback()
+    try:
+        if D.get("macro_cached"):
+            mreg = D["macro_cached"](market)
+    except Exception:
+        mreg = None
+    return bot_risk.regime_level(state, mreg)
 
 
 def snapshot_all(prices=None):
@@ -128,6 +155,7 @@ def _sync(prices):
     fx = _fx()
     out = {"bought": 0, "sold": 0, "skipped": 0}
     linked = {p.signal_id for p in P.query.with_entities(P.signal_id).all()}
+    regimes = {}                                         # 시장별 국면 (이번 sync 에서 1번만)
 
     # 1) 매수: 체결가가 있는(=체결된) 신호 중 아직 계좌에 반영 안 된 것. 체결 순서대로
     todo = (Sig.query.filter(Sig.fill_price.isnot(None), Sig.status.in_(["ACTIVE"] + list(FINAL)))
@@ -138,19 +166,34 @@ def _sync(prices):
         u, st = users.get(sig.strategy_key), strategies.get(sig.strategy_key)
         if not u or not st:
             continue
-        risk = json.loads(st.params_json).get("risk", {})
-        fee = json.loads(st.params_json).get("fee_pct", 0.15) / 100
+        params = json.loads(st.params_json)
+        risk = params.get("risk", {})
+        fee = params.get("fee_pct", 0.15) / 100
         open_n = P.query.filter_by(user_id=u.id, status="OPEN").count()
         reason, qty = None, 0
-        if open_n >= risk.get("max_positions", 10):
-            reason = f"최대 보유 {risk.get('max_positions')}종목 도달"
+        mp = bot_risk.max_positions(sig.strategy_key, risk)
+        if open_n >= mp:
+            reason = f"[리스크] 최대 보유 {mp}종목 도달"
         else:
-            tot, cash, _ = equity(u, prices, fx)
+            vals = holding_values(u, prices, fx)
+            tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
             qty = math.floor(tot * risk.get("max_weight", 0.1) / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
                 reason = "현금 또는 종목당 비중 한도로 1주도 살 수 없음"
+            else:
+                mk = sig.market or ("KR" if sig.ticker.upper().endswith((".KS", ".KQ")) else "US")
+                if mk not in regimes:
+                    regimes[mk] = regime_for(mk)
+                level, why = regimes[mk]
+                ok, reason, _info = bot_risk.portfolio_check(
+                    sig.strategy_key, params, open_count=open_n, total=tot, cash=cash, new_amount=qty * px_krw,
+                    ticker=sig.ticker, holdings=vals, level=level, fee=fee)
+                if not ok and level != "normal" and "현금 버퍼" in (reason or ""):
+                    reason = f"{reason} ({why})"[:200]
+                if not ok:
+                    log(f"리스크 가드 매수 보류 신호 #{sig.id} {sig.strategy_key} {sig.ticker}: {reason}")
         if reason:
             db.session.add(P(signal_id=sig.id, strategy_key=sig.strategy_key, user_id=u.id, ticker=sig.ticker,
                              name=sig.name, currency="KRW" if sig.market == "KR" else "USD",

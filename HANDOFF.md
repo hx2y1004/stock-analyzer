@@ -76,6 +76,27 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### AI 봇 Phase 1: 시가 갭 가드 · 최소 거래대금 · 포트폴리오 리스크 (2026-12-01)
+- 새 모듈 `bot_risk.py`(순수 계산 · 네트워크/스레드 없음). 파라미터는 `DEFAULT_STRATEGIES` 에 추가 → 시작 때 `seed_strategies` 가 DB 의
+  기존 전략 행에 **없는 키만** 채움(로컬 확인: 4개 전략 모두 추가, 기존 `max_positions` 6/10/10/10 그대로).
+- **시가 갭 가드** (`bot_engine._try_fill` — 장중 5분 체결 · 장 마감 일봉 추적 체결 공통): 손절가 이하 시가(CANCELLED) 판정 다음,
+  손익비 판정 전에 `gap = (시가 − 기준가)/기준가` 가 `entry_guard.max_gap_pct`(안정 0.03 · 균형 0.04 · 공격 0.06 · 기준선 0.04) 초과
+  또는 기대수익 `(목표 − 기준)/기준` > 0 이고 `gap > 기대수익 × 0.35` 면 `ai_signals.status = SKIPPED_GAP`(매수 없음, fill_price NULL),
+  `status_reason` 에 갭률 · 기준가 출처, 로그 `[BOT] [intraday] 매수 기각 …`. 기준가 = 신호 종가(`price_at_signal`), 장중 국내는
+  `krx_ref.cached_prev_today`(오늘 받은 캐시만, 신호 종가와 ±30% 안일 때). 기준가가 없으면 가드는 건너뜀.
+  - `SKIPPED_GAP` 참조 반영: `bot_engine.UNFILLED_STATUSES`(취소 알림 대상), notifier 라벨 '시가 갭 과열로 매수 보류'(signal_cancel),
+    `/api/ai-bots/overview` `signals.skipped_gap`, ai_bots.js 배지 '갭 과열 보류', 종목 상세 봇 카드. FINAL 이 아니라 승률·손익비·MDD 집계에 안 들어감.
+- **최소 거래대금** (`run_market` 정량 1차 직전, 이미 받은 1년 일봉 재사용): 최근 20거래일(부족하면 있는 구간) 평균 종가×거래량,
+  결측·0 제외, 값이 없으면 제외. 국내 30억 원 · 미국 $5M(`BOT_MIN_TURNOVER_KR` / `BOT_MIN_TURNOVER_US`). 요약 `liquidity_excluded` + 로그.
+- **포트폴리오 리스크** (`bot_trader._sync` 매수 직전, 순서): ① `risk.max_positions`(없을 때만 공격 8 · 균형 10 · 안정 12 · 기준선 10)
+  ② 섹터 `(같은 섹터 평가액 + 신규 매수액)/총자산 > risk.max_sector_weight 0.30` 차단 — `sector_universe.json` 1회 캐시, 매핑 없음 · '지주·기타'는 통과
+  ③ 국면: 시장 폭(`market_breadth.trend`, DB) `weak`(약세 동조)=위험, `weakening`·`bearish_divergence`=방어 + 홈 시황 매크로 캐시
+  (`_MARKET_OVERVIEW_CACHE`, 네트워크 없음) Risk-Off=방어 · 점수 ≤ -5=위험, 둘 중 높은 단계. 매수 후 현금 비중 < 버퍼면 차단
+  (`macro.cash_buffer`: 공격 20% · 균형 30% · 안정 40%, 위험 50%. 기준선 정량은 대조군이라 제외). 자료 없음 · 실패 → 정상(통과).
+  위반 시 기존 관례대로 `bot_positions` SKIPPED + `skip_reason '[리스크] …'`(신호 성과 추적은 그대로), 로그 `[BOTACC] 리스크 가드 매수 보류`.
+- 테스트: `tests/test_bot_phase1.py` 51건(순수 + 로컬 DB 통합: 장중 갭 기각 · KRX 기준가 체결 · 계좌 동기화 섹터/버퍼 차단 · 대시보드 API).
+  `tests/` 4개 파일 모두 pytest 로도 실행 가능(`python -m pytest tests/`). 화면 변경은 배지 문구뿐 — 정적 캐시 버전도 올림.
+
 ### 공시·수주 레이더 검색 · 내 종목만 (PR #122)
 - API `/api/disclosures`: `q`(최대 50자) → `disclosures.query(q=…)` 가 **보관 중인 30일 전체**에서 티커·종목명(`name`)·제목·요약을
   `ilike`(PostgreSQL ILIKE · SQLite lower() LIKE)로 찾음. `%`·`_`·`\` 는 이스케이프(글자 그대로). market·category(별칭 `cat`)와 AND, 최신순.
