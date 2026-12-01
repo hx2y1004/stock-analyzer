@@ -465,8 +465,19 @@ def _ai_pace():
         _AI_LAST_CALL[0] = time.time()
 
 
-def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None):
-    """같은 종목·날짜 평가가 있으면 재사용. 없으면 예산 안에서 1회 생성. 예산 초과·실패면 None."""
+def disclosure_context(lines):
+    """최근 14일 공시·내부자 요약 → 프롬프트 보조 섹션 (내역이 없으면 빈 문자열 — 섹션 자체를 넣지 않음)."""
+    lines = [l for l in (lines or []) if l][:5]
+    if not lines:
+        return ""
+    return ("[최근 14일 공시·내부자 — 보조 컨텍스트]\n" + "\n".join(f"- {l}" for l in lines) + "\n"
+            "수주·계약 · 자사주 · 내부자 매수는 긍정 참고, 유상증자 · 내부자 대량 매도는 보수적으로 감점 참고하세요. "
+            "이 목록에 없는 공시를 지어내지 마세요.\n")
+
+
+def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None, disclosures=None):
+    """같은 종목·날짜 평가가 있으면 재사용. 없으면 예산 안에서 1회 생성. 예산 초과·실패면 None.
+    disclosures: 최근 14일 공시·내부자 요약 줄(DB 조회 결과, 최대 5건) — 있으면 프롬프트 보조 섹션으로."""
     Model, db = D["AiStockAssessment"], D["db"]
     row = Model.query.filter_by(ticker=ticker, as_of=as_of).first()
     if row:
@@ -489,8 +500,9 @@ def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None
         }
         ctx_line = (f"[시장 국면 — 보조 컨텍스트] {macro_line}\n"
                     "국면이 Risk-Off(경계)면 신규 매수 근거를 더 엄격하게 보고, 그 외에는 종목 자체 근거를 우선하세요.\n") if macro_line else ""
+        disc_ctx = disclosure_context(disclosures)
         user = (f"종목: {name} ({ticker})\n[정량 지표]\n{json.dumps(facts, ensure_ascii=False)}\n"
-                f"[최근 뉴스]\n{json.dumps(heads, ensure_ascii=False)}\n{ctx_line}\n"
+                f"[최근 뉴스]\n{json.dumps(heads, ensure_ascii=False)}\n{disc_ctx}{ctx_line}\n"
                 "이 종목에 대해 앞으로 2~8주 매수 관점의 위험·호재를 평가하세요. 숫자를 새로 만들지 말고 주어진 정보만 쓰세요.\n"
                 '출력 JSON: {"confidence": 0~100 정수(매수 근거의 신뢰도), "verdict": "pass"|"caution"|"reject", '
                 '"catalyst": 단기 호재·모멘텀 근거가 뉴스에 있으면 true, "fatal_risk": 상장폐지·분식·대규모 소송·급격한 실적 붕괴 등 치명적 악재면 true, '
@@ -513,7 +525,8 @@ def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None
                     catalyst=bool(out.get("catalyst")), fatal_risk=bool(out.get("fatal_risk")),
                     structural_risk=bool(out.get("structural_risk")),
                     summary=str(out.get("summary") or "")[:300],
-                    payload_json=json.dumps({"out": out, "facts": facts, "news": heads}, ensure_ascii=False),
+                    payload_json=json.dumps({"out": out, "facts": facts, "news": heads,
+                                             "disclosures": [l for l in (disclosures or [])][:5]}, ensure_ascii=False),
                     model_used=D["last_model"]())
         db.session.add(row)
         try:
@@ -839,11 +852,33 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 fund[t] = {}
             time.sleep(0.3)
 
-        # 6) AI 평가: 보유(ACTIVE) 종목 먼저, 그다음 AI 봇 후보 (종목당 1회 공유)
+        # 5.5) 실적 발표일 블랙아웃 (Phase 2): 스냅샷 next_earnings_date(DB) → 펀더멘탈의 실적일 → earnings 메모리 캐시
+        #      (예정일 · 직전 발표일) 중 하나라도 D-3 ~ D+1 이면 신규 매수 보류. 외부 호출 0 (DB · 캐시만)
+        snap_ed = {}
+        if D.get("snapshot_earnings"):
+            try:
+                snap_ed = D["snapshot_earnings"](ranked) or {}
+            except Exception as e:
+                db.session.rollback()
+                log(f"스냅샷 실적일 조회 실패: {e}")
+        blackout = {}
+        for t in ranked:
+            fd0 = fund.setdefault(t, {})
+            fd0["earnings_dates"] = [snap_ed.get(t), fd0.get("earnings_date")] + _peek_earnings_dates(t)
+            b = bot_risk.earnings_blackout(fd0["earnings_dates"], as_of)
+            if b:
+                blackout[t] = b
+        if blackout:
+            from collections import Counter
+            cnt = Counter(blackout.values())
+            log(f"run {market}: 실적 블랙아웃 후보 {len(blackout)}종목 ({', '.join(f'{k} {v}' for k, v in sorted(cnt.items()))})")
+        summary["earnings_blackout"] = blackout
+
+        # 6) AI 평가: 보유(ACTIVE) 종목 먼저, 그다음 AI 봇 후보 (종목당 1회 공유). 실적 블랙아웃 종목은 AI 예산을 쓰지 않음
         ai_keys = {s["key"] for s in strategies if s["use_ai"]}
         active = S.query.filter(S.market == market, S.status == "ACTIVE").all()
         need_ai = [s.ticker for s in active if s.strategy_key in ai_keys]
-        need_ai += [t for t in ranked if any(c[0]["use_ai"] for c in cand[t])]
+        need_ai += [t for t in ranked if any(c[0]["use_ai"] for c in cand[t]) and t not in blackout]
         seen, assess = set(), {}
         before = _budget_used(datetime.now(_tz("KR")).date())
         for t in need_ai:
@@ -853,7 +888,13 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             if dry_run:
                 continue
             news = _news_for(t)
-            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, macro.get("line"))
+            disc = []
+            if D.get("recent_disclosures"):
+                try:
+                    disc = D["recent_disclosures"](t) or []          # 최근 14일 공시·내부자 (DB 만)
+                except Exception:
+                    db.session.rollback()
+            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, macro.get("line"), disc)
             if a is not None:
                 assess[t] = a
         summary["ai_calls_used"] = _budget_used(datetime.now(_tz("KR")).date()) - before
@@ -887,7 +928,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     continue
                 why = _final_check(st, path, x, fd, assess.get(t), vix, as_of)
                 if why:
-                    if why.startswith("실적 발표"):
+                    if why.startswith("실적"):
                         summary["holds"]["earnings"] += 1
                     elif note and "Risk-Off" in why:
                         summary["holds"]["macro"] += 1
@@ -1054,19 +1095,33 @@ def _news_for(ticker):
         return []
 
 
+def _peek_earnings_dates(ticker):
+    """earnings 메모리 캐시만 (네트워크 없음) → [다음 예정일, 직전 발표일] (D+1 판정용). 없으면 빈 목록."""
+    fn = D.get("earnings_peek")
+    if not fn:
+        return []
+    try:
+        r = fn(ticker) or {}
+    except Exception:
+        return []
+    if not r.get("available"):
+        return []
+    n = r.get("next_earnings") or {}
+    last = next((h.get("report_date") for h in reversed(r.get("history") or []) if h.get("report_date")), None)
+    return [n.get("date_kst") or n.get("date"), last]
+
+
 def _final_check(st, path, x, fd, a, vix, as_of):
     """펀더멘탈·실적일·VIX·AI 조건. 통과면 None, 아니면 사유."""
     p = st["params"]
-    ed = fd.get("earnings_date")
+    # 실적 발표일 블랙아웃 D-3 ~ D+1 (Phase 2). 후보 날짜: 스냅샷 · 펀더멘탈 실적일 · earnings 캐시(예정 · 직전).
     # 한국 종목 실적일(8단계)은 대조군(기준선 정량)에 적용하지 않음 — 미국 종목 실적일 필터는 예전처럼 모든 봇 공통
     kr_control = st["key"] in CONTROL_KEYS and x.get("market", "") == "KR"
-    if ed and not kr_control:
-        try:
-            days = (date.fromisoformat(str(ed)[:10]) - as_of).days
-            if 0 <= days <= COMMON["earnings_block_days"]:
-                return f"실적 발표 D-{days} 임박 보류"
-        except Exception:
-            pass
+    if not kr_control:
+        b = bot_risk.earnings_blackout(fd.get("earnings_dates") or [fd.get("earnings_date")], as_of,
+                                       before=COMMON["earnings_block_days"])
+        if b:
+            return f"실적 블랙아웃 {b}"
     fs = fd.get("fund_score")
     if st["kind"] == "swing":
         need = p["rebound"]["fund_min"] if path == "rebound" else p["fund_min"]

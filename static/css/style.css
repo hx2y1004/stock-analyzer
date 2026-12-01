@@ -7557,3 +7557,14 @@ body.al-lock { overflow: hidden; }
   .ds-q-input { font-size: 16px; }                                       /* iOS 확대 방지 */
   .ds-mine { padding: 0 11px; font-size: 13px; }
 }
+
+/* ── AI 봇 Phase 1·2 규칙 문구 (PR #124) ──────────────────────────────────────────── */
+.ab-log-guards { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.6; color: var(--text2); }
+.ab-log-guards b { color: var(--text); font-weight: 700; margin-right: 4px; }
+.ab-log-guards em { font-style: normal; color: var(--text); }
+.ab-rules span, .ab-log-rule span { white-space: nowrap; }
+@media (min-width: 769px) {
+  /* '전략 규칙'을 펼치면 패널이 내용 높이만큼 늘어나 마지막 '성적' 줄까지 다 보이게 (접으면 예전처럼 차트 높이에 맞춤) */
+  .ab-duo > .ab-detail:has(> #abRules:not([hidden])) { contain: none; overflow: visible; }
+  .ab-duo > .ab-detail:has(> #abRules:not([hidden])) > .ab-panels { flex: 1 1 auto; min-height: 200px; max-height: 420px; }
+}
