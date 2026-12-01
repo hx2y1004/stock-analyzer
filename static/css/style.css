@@ -7568,3 +7568,8 @@ body.al-lock { overflow: hidden; }
   .ab-duo > .ab-detail:has(> #abRules:not([hidden])) { contain: none; overflow: visible; }
   .ab-duo > .ab-detail:has(> #abRules:not([hidden])) > .ab-panels { flex: 1 1 auto; min-height: 200px; max-height: 420px; }
 }
+
+/* ── AI 봇 Phase 3: ⚡ 장중 돌파 배지 (PR #125) ─────────────────────────────────── */
+.ab-ib { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 0 7px; height: 18px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap; vertical-align: middle;
+  color: #f5c451; background: rgba(245, 196, 81, .12); border: 1px solid rgba(245, 196, 81, .45); }

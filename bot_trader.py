@@ -178,7 +178,9 @@ def _sync(prices):
             vals = holding_values(u, prices, fx)
             tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
-            qty = math.floor(tot * risk.get("max_weight", 0.1) / px_krw)
+            # Phase 3: 공격형 ⚡ 장중 돌파 진입은 일반 1종목 비중의 50% (evidence_json size_mult)
+            mult = 0.5 if (sig.evidence_json and "intraday_breakout" in sig.evidence_json) else 1.0
+            qty = math.floor(tot * risk.get("max_weight", 0.1) * mult / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
                 reason = "현금 또는 종목당 비중 한도로 1주도 살 수 없음"

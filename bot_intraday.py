@@ -1,0 +1,326 @@
+"""AI 봇 Phase 3 — 공격형 모멘텀 × 장중 돌파(trend_setups ⚡) 50% 분할 진입.
+
+· 새 스레드 없음: bot_engine 스케줄러의 장중 5분 체크 맨 끝(보유 손절·익절 · 대기 신호 체결 · 모의 자동 청산 · 종목 알림 다음)에서
+  run(market) 을 부르고, 예외는 여기서 모두 삼켜 5분 체크에 영향을 주지 않는다.
+· 공격형 모멘텀(aggressive_momentum) 봇만. 균형형 · 안정형 · 기준선 정량은 건드리지 않는다.
+· 시간: 한국 09:10 ~ 15:10 KST, 미국 개장 10분 후 ~ 마감 20분 전 (조기폐장일은 market_hours 의 실제 마감 기준).
+· 후보: trend_setups 표(DB)에서 이번 세션 실시간값이 있고(live_at ≥ computed_at) 현재가 > 돌파 기준가(pivot)인 종목.
+  시세는 섹터맵 15분 갱신 · '현시점 갱신'이 채워 둔 값만 쓴다 (여기서 시세를 새로 받지 않음).
+· 방어선 (Phase 1 · 2 와 같은 기준):
+  당일 중복 진입 차단(대기 · 보유 · 최근 24시간 신호 · 오늘 체결 · 최근 갭 기각) → 최소 거래대금(전일 종가 × 20일 평균 거래량) →
+  실적 블랙아웃 D-3 ~ D+1 → 매크로 Risk-Off 강화(국면 점수 ≤ -5 신규 보류, 신뢰도 85↑) → 최대 보유 종목 수 →
+  손절·목표(plan_levels) · 손익비 → 갭 가드(전일 종가 대비 현재가 6% 초과 또는 기대수익 35% 소진 → SKIPPED_GAP 기록) →
+  AI(3일 안 평가 재사용, 없으면 신규 — 장중 하루 10회 · 전체 AI_DAILY_BUDGET 안) → 신호 ACTIVE(현재가 체결) →
+  봇 계좌 동기화(bot_trader: 섹터 30% · 국면 현금 버퍼 · 비중 50%).
+· 기록: ai_signals.evidence_json 의 entry_source='intraday_breakout', size_mult=0.5, reason 앞 '⚡ 장중 돌파'.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import date, datetime, timedelta
+
+import bot_risk
+
+STRATEGY = "aggressive_momentum"
+SOURCE = "intraday_breakout"
+SIZE_MULT = 0.5
+TAG = "⚡ 장중 돌파"
+AI_REUSE_DAYS = 3
+MAX_CANDIDATES = 12               # 한 번(5분)에 볼 후보 상한 (점수순)
+KR_WINDOW = ((9, 10), (15, 10))   # 한국 장중 진입 허용 시각
+US_OPEN_DELAY, US_CLOSE_GUARD = 10, 20     # 미국: 개장 10분 후 ~ 마감 20분 전
+
+
+def ai_cap():
+    try:
+        return max(0, int(os.environ.get("BOT_INTRADAY_AI_CAP", "10")))
+    except ValueError:
+        return 10
+
+
+def _be():
+    import bot_engine
+    return bot_engine
+
+
+def is_intraday(sig):
+    """신호가 장중 돌파 진입인지 (evidence_json 의 entry_source)."""
+    raw = getattr(sig, "evidence_json", None)
+    if not raw or SOURCE not in raw:
+        return False
+    try:
+        return (json.loads(raw) or {}).get("entry_source") == SOURCE
+    except (ValueError, TypeError):
+        return False
+
+
+def size_mult(sig):
+    return SIZE_MULT if is_intraday(sig) else 1.0
+
+
+# ── 시간 가드 ────────────────────────────────────────────────────────────────
+def window_ok(market, now=None):
+    """한국 09:10 ~ 15:10, 미국 정규장 개장 10분 후 ~ 마감 20분 전. 휴장 · 주말이면 False."""
+    import market_hours
+    be = _be()
+    now = (now or datetime.now(be._tz(market))).astimezone(be._tz(market))
+    win = market_hours.session_window(market, now.date())
+    if not win:
+        return False
+    hm = now.hour * 60 + now.minute
+    if market == "KR":
+        lo, hi = KR_WINDOW[0][0] * 60 + KR_WINDOW[0][1], KR_WINDOW[1][0] * 60 + KR_WINDOW[1][1]
+        o, c = win[0][0] * 60 + win[0][1], win[1][0] * 60 + win[1][1]
+        lo, hi = max(lo, o + 10), min(hi, c - 20)           # 연초 10:00 개장 · 수능일 등 늦은 개장도 맞춰 줄임
+    else:
+        lo = win[0][0] * 60 + win[0][1] + US_OPEN_DELAY
+        hi = win[1][0] * 60 + win[1][1] - US_CLOSE_GUARD
+    return lo <= hm < hi
+
+
+# ── 후보 (trend_setups, DB 만) ─────────────────────────────────────────────────────
+def candidates(market, limit=MAX_CANDIDATES):
+    """trend_setups 에서 지금 ⚡ 장중 돌파인 종목 (점수순). → [{ticker, name, prev_close, price, pivot, avg_volume20, total_score, ...}]"""
+    be = _be()
+    M = be.D.get("TrendSetup")
+    if M is None:
+        return []
+    rows = (M.query.filter(M.market == market, M.pivot.isnot(None), M.live_price.isnot(None), M.live_at.isnot(None))
+            .order_by(M.total_score.desc()).limit(200).all())
+    out = []
+    for r in rows:
+        if not (r.computed_at and r.live_at >= r.computed_at and r.live_price > r.pivot):
+            continue
+        out.append({"ticker": r.ticker, "name": r.name or r.ticker, "prev_close": r.price, "price": float(r.live_price),
+                    "pivot": r.pivot, "pivot_kind": r.pivot_kind, "avg_volume20": r.avg_volume20,
+                    "total_score": r.total_score or 0, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
+                    "change_pct": r.live_change_pct, "high52": r.high52,
+                    "breakout_at": r.breakout_at.isoformat() + "Z" if r.breakout_at else None})
+        if len(out) >= limit:
+            break
+    return out
+
+
+# ── 당일 중복 진입 ─────────────────────────────────────────────────────────────
+def blocked_today(ticker, today, now_utc=None):
+    """대기·보유 중 · 최근 24시간 안 신호(배치 · 장중) · 오늘 체결 · 최근 4일 안 체결 전 기각(SKIPPED_GAP · CANCELLED) → 사유 | None."""
+    be = _be()
+    S = be.D["AiSignal"]
+    now_utc = now_utc or datetime.utcnow()
+    for s in S.query.filter(S.strategy_key == STRATEGY, S.ticker == ticker).order_by(S.id.desc()).limit(20).all():
+        if s.status in ("PENDING", "ACTIVE"):
+            return "이미 대기 · 보유 중"
+        if s.created_at and s.created_at >= now_utc - timedelta(hours=24):
+            return "오늘 이미 신호 있음"
+        if s.filled_date and s.filled_date >= today:
+            return "오늘 이미 체결"
+        if s.status in be.UNFILLED_STATUSES and s.signal_date and s.signal_date >= today - timedelta(days=4):
+            return f"최근 {s.status} 기각"
+    return None
+
+
+# ── AI 평가 (3일 재사용 · 장중 하루 10회) ────────────────────────────────────────────
+def _cap_key(day):
+    return f"bot_ai_intraday:{day.isoformat()}"
+
+
+def intraday_ai_used(day):
+    be = _be()
+    hit = be.D["ai_cache"].get(_cap_key(day), use_mem=False)
+    return int((hit[0] or {}).get("n", 0)) if hit else 0
+
+
+def _intraday_ai_add(day):
+    be = _be()
+    n = intraday_ai_used(day) + 1
+    be.D["ai_cache"].put(_cap_key(day), None, "bot_ai_budget", {"n": n}, None, 3 * 86400, use_mem=False)
+    return n
+
+
+def recent_assessment(ticker, today, days=AI_REUSE_DAYS):
+    """최근 days 일 안(오늘 포함) ai_stock_assessments → 가장 최근 1건 | None (신규 AI 호출 없음)."""
+    be = _be()
+    A = be.D["AiStockAssessment"]
+    return (A.query.filter(A.ticker == ticker, A.as_of >= today - timedelta(days=days))
+            .order_by(A.as_of.desc(), A.id.desc()).first())
+
+
+def assess(c, today, macro_line, kst_day, stats):
+    """3일 안 평가 재사용 → 없으면 장중 캡(10) · 전체 예산(60) 안에서만 신규 1회. → 평가 | None"""
+    be = _be()
+    a = recent_assessment(c["ticker"], today)
+    if a is not None:
+        stats["ai_reused"] += 1
+        return a
+    if intraday_ai_used(kst_day) >= ai_cap():
+        stats["ai_capped"] += 1
+        return None
+    if be._budget_used(kst_day) >= be.ai_budget_limit():
+        stats["ai_capped"] += 1
+        return None
+    disc = []
+    if be.D.get("recent_disclosures"):
+        try:
+            disc = be.D["recent_disclosures"](c["ticker"]) or []
+        except Exception:
+            be.D["db"].session.rollback()
+    x = {"close": c["price"], "chg_pct": c.get("change_pct"), "rsi": None, "vol_ratio": None, "above_cloud": None, "bb_pos": None}
+    fund = {"fund_score": c.get("fund_score")}
+    _intraday_ai_add(kst_day)                       # 호출 전에 센다 (실패해도 캡은 지킴)
+    stats["ai_new"] += 1
+    return be.get_or_create_assessment(c["ticker"], c["name"], today, x, fund, [], macro_line, disc)
+
+
+# ── 본체 ──────────────────────────────────────────────────────────────────────
+def run(market, now=None, cands=None, macro=None):
+    """장중 5분 체크 말미 훅. 예외는 삼키고 요약만 돌려준다 (5분 손절·익절 체크와 격리)."""
+    be = _be()
+    try:
+        return _run(market, now, cands, macro)
+    except Exception as e:
+        try:
+            be.D["db"].session.rollback()
+        except Exception:
+            pass
+        be.log(f"[intraday] {market} 장중 돌파 진입 오류 (무시): {str(e)[:160]}")
+        return {"error": str(e)[:200]}
+
+
+def _run(market, now, cands, macro):
+    be = _be()
+    S, db = be.D["AiSignal"], be.D["db"]
+    now = now or datetime.now(be._tz(market))
+    if not window_ok(market, now):
+        return {"skipped": "시간 밖"}
+    st = next((s for s in be.load_strategies() if s["key"] == STRATEGY), None)
+    if st is None:
+        return {"skipped": "공격형 모멘텀 비활성"}
+    today = now.astimezone(be._tz(market)).date()
+    kst_day = datetime.now(be._tz("KR")).date()
+    cands = candidates(market) if cands is None else cands
+    stats = {"market": market, "candidates": len(cands), "entered": [], "skipped_gap": [], "rejected": {},
+             "ai_new": 0, "ai_reused": 0, "ai_capped": 0}
+    if not cands:
+        return stats
+    # 매크로 국면 (홈 시황 캐시만 — 네트워크 없음) → 공격형 Risk-Off 강화 · 극단 보류
+    if macro is None and be.D.get("macro_cached"):
+        try:
+            m = be.D["macro_cached"](market) or {}
+            macro = {"regime": m.get("regime"), "label": m.get("label"), "score": m.get("score"),
+                     "line": f"매크로 {m.get('label') or '중립'}(점수 {m.get('score')})" if m.get("regime") else ""}
+        except Exception:
+            macro = {}
+    macro = macro or {}
+    q, note, block = be.macro_adjust(st, macro)
+    if block:
+        stats["rejected"]["*"] = block
+        be.log(f"[intraday] {market} 장중 돌파 보류 — {block}")
+        return stats
+    st_eff = dict(st, params=q)
+    p = q
+    # 하루 신규 · 최대 보유 (배치와 같은 한도. 장중 진입도 오늘 신규로 센다)
+    risk = p.get("risk") or {}
+    open_n = S.query.filter(S.strategy_key == STRATEGY, S.status.in_(["PENDING", "ACTIVE"])).count()
+    max_pos = bot_risk.max_positions(STRATEGY, risk)
+    since = datetime.utcnow() - timedelta(hours=20)
+    new_today = S.query.filter(S.strategy_key == STRATEGY, S.created_at >= since,
+                               S.status.notin_(list(be.UNFILLED_STATUSES))).count()
+    max_new = int(risk.get("max_new_per_day", 3))
+    snap_ed = {}
+    if be.D.get("snapshot_earnings"):
+        try:
+            snap_ed = be.D["snapshot_earnings"]([c["ticker"] for c in cands]) or {}
+        except Exception:
+            db.session.rollback()
+    floor = bot_risk.min_turnover(market)
+    guard = bot_risk.entry_guard(STRATEGY, p)
+    new_objs = []
+
+    def reject(t, why):
+        stats["rejected"][t] = why
+
+    for c in cands:
+        t = c["ticker"]
+        if open_n >= max_pos:
+            reject(t, f"최대 보유 {max_pos}종목")
+            continue
+        if new_today >= max_new:
+            reject(t, f"하루 신규 {max_new}건 도달")
+            continue
+        why = blocked_today(t, today)
+        if why:
+            reject(t, why)
+            continue
+        turnover = (c.get("prev_close") or 0) * (c.get("avg_volume20") or 0)
+        if not turnover or turnover < floor:
+            reject(t, f"거래대금 부족 ({turnover:,.0f} < {floor:,.0f})")
+            continue
+        dates = [snap_ed.get(t)] + be._peek_earnings_dates(t)
+        bo = bot_risk.earnings_blackout(dates, today)
+        if bo:
+            reject(t, f"실적 블랙아웃 {bo}")
+            continue
+        # 장중엔 일봉 ATR 이 없다 → ATR 손절은 쓰지 않고 % 손절(공격형 -4%)만 (ATR 을 크게 두면 plan_levels 가 % 손절을 고른다)
+        x = {"close": c["price"], "atr": c["price"], "high60": None}
+        e, stop, target, rr, rej = be.plan_levels(st_eff, "momentum", x, {})
+        if rej:
+            reject(t, rej)
+            continue
+        krx_prev = be.D["krx_prev"](t) if (market == "KR" and be.D.get("krx_prev")) else None
+        ref, ref_src = bot_risk.pick_ref(c.get("prev_close"), krx_prev)
+        ok, gwhy, ginfo = bot_risk.gap_check(c["price"], ref, target, guard)
+        ev = {"entry_source": SOURCE, "size_mult": SIZE_MULT, "pivot": c["pivot"], "pivot_kind": c.get("pivot_kind"),
+              "prev_close": c.get("prev_close"), "ref": ref, "ref_src": ref_src, "gap": ginfo, "total_score": c["total_score"],
+              "breakout_at": c.get("breakout_at"), "macro": {k: macro.get(k) for k in ("regime", "label", "score")}}
+        base = dict(strategy_key=STRATEGY, ticker=t, name=c["name"], market=market, side="BUY", signal_date=today,
+                    price_at_signal=c["price"], entry_price=e, target_price=round(target, 4), stop_price=round(stop, 4),
+                    rr=round(rr, 2), quant_score=int(c["total_score"]))
+        if not ok:
+            sig = S(**base, confidence=None, reason=f"{TAG} · 갭 과열로 매수 보류",
+                    evidence_json=json.dumps(ev, ensure_ascii=False, default=str), status="SKIPPED_GAP",
+                    status_reason=f"{gwhy} (기준 {ref_src} {ref:,.2f} → 현재가 {c['price']:,.2f})"[:200])
+            db.session.add(sig)
+            db.session.commit()
+            stats["skipped_gap"].append(t)
+            be.log(f"[intraday] {market} {TAG} {t} 매수 기각: {sig.status_reason}")
+            continue
+        a = assess(c, today, macro.get("line"), kst_day, stats)
+        if a is None:
+            reject(t, "AI 평가 없음 (장중 캡 · 예산 · 실패)")
+            continue
+        if a.verdict == "reject" or a.fatal_risk:
+            reject(t, "AI 거부 / 치명적 악재")
+            continue
+        if p["entry"].get("require_catalyst") and not a.catalyst:
+            reject(t, "AI 단기 호재 미확인")
+            continue
+        conf = round(0.6 * (a.confidence or 0) + 0.4 * c["total_score"])
+        if conf < p["ai_conf_min"]:
+            reject(t, f"신뢰도 {conf} < {p['ai_conf_min']}" + (" (Risk-Off 상향)" if note else ""))
+            continue
+        ev["ai_reused"] = a.as_of != today
+        sig = S(**base, confidence=int(conf), assessment_id=a.id,
+                reason=(f"{TAG} · {c.get('pivot_kind') or '기준가'} {c['pivot']:,.2f} 돌파 · 50% 분할 진입 · 손익비 {rr:.1f}"
+                        + (f" · {a.summary}" if a.summary else ""))[:300],
+                evidence_json=json.dumps(ev, ensure_ascii=False, default=str),
+                status="ACTIVE", fill_price=c["price"], filled_date=today, peak_price=c["price"], holding_days=0)
+        db.session.add(sig)
+        db.session.commit()
+        new_objs.append(sig)
+        stats["entered"].append(t)
+        open_n += 1
+        new_today += 1
+        be.log(f"[intraday] {market} {TAG} {t} 진입 (현재가 {c['price']:,.2f}, 신뢰도 {conf}, AI {'재사용' if ev['ai_reused'] else '신규'})")
+    if new_objs:
+        try:
+            if be.D.get("notify"):
+                be.D["notify"](new_objs, [])
+        except Exception as e:
+            db.session.rollback()
+            be.log(f"[intraday] 알림 실패: {e}")
+        stats["account"] = be._sync_accounts(prices={c["ticker"]: c["price"] for c in cands})
+    if stats["entered"] or stats["skipped_gap"] or stats["ai_new"]:
+        be.log(f"[intraday] {market} 장중 돌파 요약 후보 {stats['candidates']} · 진입 {stats['entered']} · 갭 기각 {stats['skipped_gap']} · "
+               f"AI 신규 {stats['ai_new']}/재사용 {stats['ai_reused']}/캡 {stats['ai_capped']} (장중 AI 오늘 {intraday_ai_used(kst_day)}/{ai_cap()})")
+    return stats

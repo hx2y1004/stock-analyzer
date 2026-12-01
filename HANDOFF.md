@@ -76,6 +76,24 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### AI 봇 Phase 3: 공격형 모멘텀 × ⚡ 장중 돌파 50% 분할 진입 (2026-12-01)
+- 새 모듈 `bot_intraday.py`. 스케줄러 장중 5분 체크(`intraday_check` → 모의 자동 청산 → 종목 알림) **맨 끝**에서 `bot_intraday.run(market)`,
+  예외는 모듈 안에서 모두 삼키고 요약만 돌려줌(바깥에도 try/except 한 번 더). 새 스레드 · 새 외부 시세 호출 없음.
+- 공격형 모멘텀만: 다른 3개 봇 신호 · 계좌 · 규칙 변화 없음 (bot_trader 50% 비중은 `entry_source='intraday_breakout'` 신호에만).
+- 시간 가드 `window_ok`: 한국 09:10~15:10 KST(늦은 개장일은 개장+10분 · 마감-20분으로 줄임), 미국 `market_hours.session_window` 개장+10분 ~ 마감-20분(조기폐장 12:40).
+- 후보 `candidates`: `trend_setups` DB 에서 이번 세션 실시간값(live_at ≥ computed_at)이 있고 현재가 > pivot, 점수순 최대 12개.
+- 방어선(순서): 당일 중복(대기·보유 · 24시간 안 신호 · 오늘 체결 · 최근 4일 체결 전 기각) → 거래대금(전일 종가 × avg_volume20 ≥ 30억 / $5M)
+  → 실적 블랙아웃 D-3~D+1(스냅샷 + earnings 캐시) → 매크로(홈 시황 캐시 `macro_cached`, 점수 ≤ -5 전부 보류 · Risk-Off 신뢰도 85)
+  → 최대 보유 6 · 하루 신규 3(배치와 같은 한도) → `plan_levels`(장중엔 ATR 없음 → % 손절 -4%, 목표 +8~12%) → 갭 가드(전일 종가 · 국내 KRX 캐시
+  기준 6% 또는 기대수익 35% → `SKIPPED_GAP` 신호 기록, AI 호출 없음) → AI → 신뢰도 0.6×AI + 0.4×셋업 점수 ≥ 75(Risk-Off 85) · 단기 호재 필수.
+- AI: 최근 3일(오늘 포함) `ai_stock_assessments` 가 있으면 재사용(호출 0). 없을 때만 신규 — 장중 카운터 ai_cache `bot_ai_intraday:{KST 날짜}`
+  하루 `BOT_INTRADAY_AI_CAP`(기본 10) + 전체 `AI_DAILY_BUDGET`(60) 둘 다 남아야 함. 신규 평가에도 Phase 2 최근 14일 공시·내부자 주입. 뉴스는 넣지 않음(추가 호출 방지).
+- 진입: 신호 `ACTIVE` · 현재가 체결 · `reason '⚡ 장중 돌파 · …'` · `evidence_json {entry_source, size_mult 0.5, pivot, prev_close, gap, ai_reused}`
+  → `_sync_accounts` → `bot_trader` 가 `max_weight × 0.5` 로 매수 + Phase 1 섹터 30% · 현금 버퍼.
+- 청산: 진입일 봉은 진입 전 고가·저가를 모르므로 장중 체크 · 일봉 추적 모두 현재가/종가로만 판정(진입 전 저가로 가짜 손절 방지). 다음 날부터는 기존과 같음.
+- 화면: `_bot_summary` 공격형에만 `intraday`(장중 줄), 진행 방식 '⚡ 장중 돌파 (공격형만)', 신호·포지션 dict `entry_source` → `⚡ 장중 돌파` 배지(`.ab-ib`).
+- 테스트 `tests/test_bot_phase3.py` 38건. 캐시: ai_bots.js v24, style.css v145, SW sa-v115.
+
 ### AI 봇 Phase 2: 공시·내부자 프롬프트 · 실적 블랙아웃 · /ai-bots 규칙 문구 (2026-12-01)
 - **공시·내부자 → AI 프롬프트** (외부 호출 0): `disclosures.recent_for_prompt(t, 14일, 최대 4건)` 가 `disclosure_events` 에서
   `MM/DD [긍정|주의] 분류: 요약` 줄을 만들고(8-K 기타 제외), `bot_engine.get_or_create_assessment(..., disclosures=)` 가 있을 때만

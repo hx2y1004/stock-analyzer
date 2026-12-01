@@ -7183,6 +7183,8 @@ splits.init({
 bot_engine.D["split_market"] = splits.check_market
 bot_engine.D["split_guard"] = splits.guard_drop
 bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 기준가 (캐시만, 네트워크 없음)
+bot_engine.D["TrendSetup"] = TrendSetup                        # Phase 3 장중 돌파 후보 (DB 만)
+bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
 # 공시·수주 레이더 (DART · SEC EDGAR). 새 스레드 없이 봇 스케줄러 루프에서 주기적으로 (DART 15분 · SEC 30분)
@@ -7368,6 +7370,7 @@ def _signal_dict(s):
         "fill_price": s.fill_price, "filled_date": s.filled_date.isoformat() if s.filled_date else None,
         "exit_price": s.exit_price, "exit_date": s.exit_date.isoformat() if s.exit_date else None,
         "pnl_pct": s.pnl_pct, "holding_days": s.holding_days,
+        "entry_source": "intraday_breakout" if (s.evidence_json and "intraday_breakout" in s.evidence_json) else "batch",
     }
 
 
@@ -7823,8 +7826,13 @@ def _bot_summary(st, p):
              + (f"현금 버퍼 방어 {cb['defensive'] * 100:g}% / 위험 {cb['danger'] * 100:g}%" if cb else "현금 버퍼 미적용(대조군)"))
     data_ = ("AI 검증에 최근 14일 공시·수주·내부자 매수/매도 반영" if st.use_ai
              else "AI·매크로·현금 버퍼 미적용 — 갭 가드·최소 거래대금·섹터 상한은 적용")
+    intraday = None
+    if st.key == "aggressive_momentum":                 # Phase 3 (공격형 전용)
+        import bot_intraday
+        intraday = (f"⚡ 장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
+                    f"추세 셋업 돌파 종목만 · 3일 안 AI 평가 재사용 · 일일 AI 최대 {bot_intraday.ai_cap()}회 · 위 방어 규칙 동일 적용")
     return {"rule": rule, "exit": exit_, "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
-            "macro": macro_txt or None, "guard": guard, "data": data_}
+            "macro": macro_txt or None, "guard": guard, "data": data_, "intraday": intraday}
 
 
 _BOT_ACCT_CACHE = {}                 # user_id -> (시각, 계좌 dict). 개요·상세·차트 마지막 점이 같은 평가를 쓰도록
@@ -7957,6 +7965,7 @@ def ai_bots_detail(key):
                 "value_krw": round(cur * pos.quantity * (fx if pos.currency == "USD" else 1)),
                 "filled_date": sig.filled_date.isoformat() if (sig and sig.filled_date) else None,
                 "holding_days": sig.holding_days if sig else None, "signal_id": pos.signal_id,
+                "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
             })
     acct = {p_.signal_id: p_ for p_ in BotPosition.query.filter_by(strategy_key=key).all()}
     log_rows = AiSignal.query.filter_by(strategy_key=key).order_by(AiSignal.signal_date.desc(), AiSignal.id.desc()).limit(100).all()
