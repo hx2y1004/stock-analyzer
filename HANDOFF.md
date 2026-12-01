@@ -76,6 +76,14 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 공시·수주 레이더 검색 · 내 종목만 (PR #122)
+- API `/api/disclosures`: `q`(최대 50자) → `disclosures.query(q=…)` 가 **보관 중인 30일 전체**에서 티커·종목명(`name`)·제목·요약을
+  `ilike`(PostgreSQL ILIKE · SQLite lower() LIKE)로 찾음. `%`·`_`·`\` 는 이스케이프(글자 그대로). market·category(별칭 `cat`)와 AND, 최신순.
+  `mine=1` → 로그인 사용자의 `notifier._user_tickers`(보유 실제·모의 + 관심종목)만, 비로그인은 무시. 응답에 `q`·`mine`·`can_mine`·`mine_count`.
+- 화면: `#dsQ` 검색창(250ms 디바운스 · Enter 즉시 · ✕/Esc 지우기) + `#dsMine` '★ 내 종목만'(서버 `can_mine` 일 때만 보임),
+  URL `?tab=disclosures&q=&mine=1` 동기화(새로고침 유지), 0건이면 "'검색어' 관련 최근 공시가 없어요" + 검색 초기화.
+  모바일은 필터를 접어도 검색 줄은 항상 보임. 테스트 `tests/test_disclosure_search.py`(25건). 캐시: screener.js v15, style.css v143, SW sa-v112.
+
 ### 내부자 매도(한·미) · 한국 내부자 매수 기준 · 14일 백필 (PR #121)
 - **분류 `analysis/insider.py`** (네트워크 없음, 레이더·종목 상세 공용)
   - 한국 elestock 1행: 증감 주수 + → `insider_buy`, − → `insider_sell`. 추정 금액(|증감| × 섹터맵 현재가) **1억 원 이상** 또는

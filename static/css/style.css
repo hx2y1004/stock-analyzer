@@ -7530,3 +7530,30 @@ body.al-lock { overflow: hidden; }
   .ins-main { grid-column: 1 / -1; }
   .ins-rule { flex-basis: 100%; }
 }
+
+/* ── 공시·수주 레이더 검색 · 내 종목만 (PR #122) ─────────────────────────────────── */
+.ds-search { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ds-q { position: relative; flex: 1 1 auto; min-width: 0; max-width: 420px; }
+.ds-q-ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text2); pointer-events: none; }
+.ds-q-input { width: 100%; height: 38px; padding: 0 36px 0 34px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg3);
+  color: var(--text); font: inherit; font-size: 14px; box-sizing: border-box; }
+.ds-q-input::placeholder { color: var(--text2); }
+.ds-q-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(88,166,255,.18); }
+.ds-q-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.ds-q-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text2); font-size: 14px; line-height: 1; cursor: pointer; }
+.ds-q-clear:hover, .ds-q-clear:focus-visible { color: var(--text); background: var(--bg2, rgba(255,255,255,.06)); }
+.ds-mine { flex: 0 0 auto; height: 38px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  color: var(--text2); font: inherit; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ds-mine:hover { color: var(--text); }
+.ds-mine.active { color: #f5c451; border-color: rgba(245,196,81,.6); background: rgba(245,196,81,.12); }
+.ds-mine:focus-visible, .ds-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ds-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; overflow-wrap: anywhere; }
+.ds-reset { padding: 7px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg3); color: var(--text);
+  font: inherit; font-size: 13px; cursor: pointer; }
+@media (max-width: 767px) {
+  .ds-head:not(.m-open) > .ds-search { display: flex !important; }       /* 필터를 접어도 검색창 · 내 종목만은 항상 보임 */
+  .ds-q { max-width: none; }
+  .ds-q-input { font-size: 16px; }                                       /* iOS 확대 방지 */
+  .ds-mine { padding: 0 11px; font-size: 13px; }
+}

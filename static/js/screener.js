@@ -23,7 +23,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
   const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
-    tMarket: 'ALL', tPattern: 'all', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0 };
+    tMarket: 'ALL', tPattern: 'all', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false };
   const TABS = ['screen', 'trends', 'disclosures', 'compare'];
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
@@ -35,6 +35,7 @@
     const qm = (q.get('market') || '').toUpperCase();
     if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else S.market = qm; }
     if (S.tab === 'disclosures' && D_CATS.includes(q.get('cat'))) S.dCat = q.get('cat');
+    if (S.tab === 'disclosures') { S.dQ = (q.get('q') || '').trim().slice(0, 50); S.dMine = q.get('mine') === '1'; }
     if (S.tab === 'trends' && ['all', 'perfect', 'breakout', 'stage2', 'high52'].includes(q.get('pattern'))) S.tPattern = q.get('pattern');
     if (q.get('preset')) S.preset = q.get('preset');
     const t = (q.get('tickers') || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
@@ -43,7 +44,8 @@
   function writeUrl() {
     const q = new URLSearchParams();
     if (S.tab === 'compare') { q.set('tab', 'compare'); if (S.cmp.length) q.set('tickers', S.cmp.join(',')); }
-    else if (S.tab === 'disclosures') { q.set('tab', 'disclosures'); if (S.dMarket !== 'ALL') q.set('market', S.dMarket); if (S.dCat !== 'ALL') q.set('cat', S.dCat); }
+    else if (S.tab === 'disclosures') { q.set('tab', 'disclosures'); if (S.dMarket !== 'ALL') q.set('market', S.dMarket); if (S.dCat !== 'ALL') q.set('cat', S.dCat);
+      if (S.dQ) q.set('q', S.dQ); if (S.dMine) q.set('mine', '1'); }
     else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); }
     else { if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
     const u = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
@@ -712,6 +714,12 @@
   function paintDsFilters() {
     $$('#dsMarket button').forEach((x) => { const on = x.dataset.m === S.dMarket; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on); });
     $$('#dsCats button').forEach((x) => { const on = x.dataset.c === S.dCat; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on); });
+    const qi = $('#dsQ');
+    if (qi && document.activeElement !== qi && qi.value !== S.dQ) qi.value = S.dQ;
+    const cl = $('#dsQClear');
+    if (cl) cl.hidden = !(qi && qi.value);
+    const mb = $('#dsMine');
+    if (mb) { mb.classList.toggle('active', S.dMine); mb.setAttribute('aria-pressed', S.dMine ? 'true' : 'false'); }
   }
   async function loadDisclosures() {
     paintDsFilters();
@@ -723,16 +731,18 @@
     if (S.dCtrl) S.dCtrl.abort();
     const ctrl = window.AbortController ? new AbortController() : null;
     S.dCtrl = ctrl;
-    const want = { market: S.dMarket, category: S.dCat };
+    const want = { market: S.dMarket, category: S.dCat, q: S.dQ, mine: S.dMine };
     let d;
     try {
       const q = new URLSearchParams({ market: want.market, category: want.category, days: '14', limit: '100' });
+      if (want.q) q.set('q', want.q);
+      if (want.mine) q.set('mine', '1');
       d = await (await fetch('/api/disclosures?' + q, ctrl ? { signal: ctrl.signal } : {})).json();
     } catch (e) {
       if (e && e.name === 'AbortError') return;                 // 더 새 요청이 있음
       d = null;
     }
-    if (my !== S.dSeq || want.market !== S.dMarket || want.category !== S.dCat) return;
+    if (my !== S.dSeq || want.market !== S.dMarket || want.category !== S.dCat || want.q !== S.dQ || want.mine !== S.dMine) return;
     S.dCtrl = null;
     list.classList.remove('is-loading');
     if (!d) { list.innerHTML = '<div class="card ab-empty">불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</div>'; return; }
@@ -741,9 +751,19 @@
     const st = d.status || {};
     S.dCount = items.length;
     renderDsStatus(st, !!d.can_refresh);
+    // '★ 내 종목만' 은 로그인 사용자만 (서버가 알려 줌). 비로그인인데 URL 에 mine=1 이 있으면 조용히 끈다
+    const mb = $('#dsMine');
+    if (mb) mb.hidden = !d.can_mine;
+    if (!d.can_mine && S.dMine) { S.dMine = false; writeUrl(); paintDsFilters(); }
+    const asof = $('#dsAsof');
+    if (asof) asof.textContent = want.q ? `'${want.q}' 검색 · 저장된 최근 ${d.days || 30}일 공시 전체에서` : '한국 OpenDART 15분 · 미국 SEC EDGAR 30분마다 확인 · 최근 14일';
     if (!items.length) {
       const running = ['KR', 'US'].some((m) => st[m] && st[m].backfill && st[m].backfill.state === 'running');
-      list.innerHTML = `<div class="card ab-empty">${running ? '최근 14일치 공시를 모으는 중입니다. 찾는 대로 여기에 바로 채워져요.' : '조건에 맞는 공시가 아직 없습니다.'}</div>`;
+      const filtered = !!(want.q || (want.mine && d.mine));
+      let msg = running ? '최근 14일치 공시를 모으는 중입니다. 찾는 대로 여기에 바로 채워져요.' : '조건에 맞는 공시가 아직 없습니다.';
+      if (want.q) msg = `'${esc(want.q)}' 관련 최근 공시가 없어요`;
+      else if (want.mine && d.mine) msg = d.mine_count === 0 ? '보유·관심종목이 아직 없어요. 종목을 추가하면 여기에 모아 보여 드려요.' : '내 보유·관심종목의 최근 공시가 없어요';
+      list.innerHTML = `<div class="card ab-empty ds-empty">${msg}${filtered ? '<button type="button" class="ds-reset" id="dsReset">검색 초기화</button>' : ''}</div>`;
       return;
     }
     list.innerHTML = items.map((e) => {
@@ -824,6 +844,30 @@
   });
   $$('#dsMarket button').forEach((b) => b.addEventListener('click', () => { S.dMarket = b.dataset.m; b.blur(); writeUrl(); loadDisclosures(); }));
   $$('#dsCats button').forEach((b) => b.addEventListener('click', () => { S.dCat = b.dataset.c; b.blur(); writeUrl(); loadDisclosures(); }));
+  // 검색: 250ms 디바운스 · Enter 즉시 · ✕ 지우기. 같은 검색어면 다시 부르지 않음
+  (function bindDsSearch() {
+    const qi = $('#dsQ'), cl = $('#dsQClear'), mb = $('#dsMine');
+    if (!qi) return;
+    let timer = null;
+    const apply = () => {
+      clearTimeout(timer); timer = null;
+      const v = qi.value.trim().slice(0, 50);
+      if (v === S.dQ) return;
+      S.dQ = v; writeUrl(); loadDisclosures();
+    };
+    qi.addEventListener('input', () => { cl.hidden = !qi.value; clearTimeout(timer); timer = setTimeout(apply, 250); });
+    qi.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); apply(); }
+      else if (e.key === 'Escape' && qi.value) { e.preventDefault(); qi.value = ''; cl.hidden = true; apply(); }
+    });
+    qi.addEventListener('search', () => { if (!qi.value) apply(); });       // 브라우저 기본 지우기(type=search)
+    cl.addEventListener('click', () => { qi.value = ''; cl.hidden = true; apply(); qi.focus(); });
+    mb.addEventListener('click', () => { S.dMine = !S.dMine; mb.blur(); writeUrl(); loadDisclosures(); });
+    $('#dsList').addEventListener('click', (e) => {
+      if (!e.target.closest('#dsReset')) return;
+      clearTimeout(timer); qi.value = ''; S.dQ = ''; S.dMine = false; writeUrl(); loadDisclosures();
+    });
+  })();
 
   // ── 시작 ───────────────────────────────────────────────────────────────
   (async function init() {
