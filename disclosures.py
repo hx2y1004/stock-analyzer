@@ -27,11 +27,14 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from analysis import insider as INS
+
 D = {}
 KST, ET_TZ = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
 
-CATEGORIES = ("contract", "buyback", "offering", "insider_buy", "material_8k")
-CATEGORY_KO = {"contract": "수주", "buyback": "자사주", "offering": "유상증자", "insider_buy": "내부자 매수", "material_8k": "8-K"}
+CATEGORIES = ("contract", "buyback", "offering", "insider_buy", "insider_sell", "material_8k")
+CATEGORY_KO = {"contract": "수주", "buyback": "자사주", "offering": "유상증자", "insider_buy": "내부자 매수",
+               "insider_sell": "내부자 매도", "material_8k": "8-K"}
 RETENTION_DAYS = 30
 TICK_BUDGET = 30.0              # 초. 한 번의 tick 에서 정기 수집에 쓰는 최대 시간
 BACKFILL_MARKET_BUDGET = 20.0   # 초. 백필은 시장마다 따로 (한국이 다 써도 미국은 자기 20초로 같은 tick 에 진행)
@@ -50,12 +53,14 @@ DART_BACKFILL_PAGES = 30              # 유형마다 최대 30쪽(100건씩)
 DART_BACKFILL_PAGES_BY_TYPE = {"D": 60}   # 지분공시는 하루 수백 건이라 14일치를 보려면 쪽이 더 필요
 DART_ELESTOCK_PER_RUN = 15            # 임원·주요주주 소유보고(elestock.json) 호출 상한: 정기 수집 한 번에
 DART_ELESTOCK_BACKFILL_PER_RUN = 40   # 백필 한 tick 에 (남은 후보는 다음 tick 에 이어서)
-INSIDER_MIN_KRW = 30_000_000          # 추정 매수 금액(증감 주수 × 현재가)이 이보다 작으면 노이즈로 제외
-INSIDER_MIN_SHARES = 100              # 현재가를 모를 때는 증감 주수 기준
+# 한국 내부자 매수·매도 노이즈 기준은 analysis/insider.py (추정 1억 원 이상 또는 지분율 증감 0.05%p 이상)
 INSIDER_PENDING_MAX = 300             # 정기 수집 대기열 상한 (API 오류가 길어져도 무한히 쌓이지 않게)
 DART_BACKFILL_DOCS = 30               # 공급계약 원문(계약금액·매출 대비 %) 조회 상한
 SEC_BACKFILL_FORM4 = 600              # Form 4 XML 조회 상한 (전체)
 SEC_BACKFILL_FORM4_PER_CO = 10        # 회사마다 최신 Form 4 최대 10건
+SEC_SELL_BACKFILL_FORM4 = 2000        # 내부자 매도 소급(Form 4 만): 전체 상한
+SEC_SELL_BACKFILL_FORM4_PER_CO = 8    # 내부자 매도 소급: 회사마다 최신 8건
+BACKFILL_GAP = 0.1                    # 초. 백필에서 회사(·쪽) 사이 쉬는 간격 (SEC 요청 자체는 sec_get 이 0.2초 간격)
 BACKFILL_MAX_ERRORS = 20              # 같은 단계에서 연속 오류가 이만큼이면 오류로 끝낸다 (무한 반복 방지)
 DART_FATAL = {"010": "등록되지 않은 DART API 키", "011": "사용할 수 없는 DART API 키", "012": "접근할 수 없는 IP (DART)",
               "901": "DART API 키 기간 만료"}
@@ -125,9 +130,11 @@ def targets():
 
 
 # ── 저장 · 알림 · 정리 (모든 수집기 공통) ─────────────────────────────────────────
-def save_events(events):
-    """새 external_id 만 저장 → 새로 저장된 행 목록. 중복은 조용히 건너뛴다."""
+def save_events(events, is_backfill=False):
+    """새 external_id 만 저장 → 새로 저장된 행 목록. 중복은 조용히 건너뛴다.
+    is_backfill=True(14일 소급 백필): 행에 is_backfill 을 표시 → 공시 레이더 알림 · 내 종목 맞춤 알림 모두 이 행은 보내지 않는다."""
     E, db = D["DisclosureEvent"], D["db"]
+    bf = {"is_backfill": True} if (is_backfill and hasattr(E, "is_backfill")) else {}
     events = [e for e in events if e and e.get("external_id")]
     if not events:
         return []
@@ -145,7 +152,7 @@ def save_events(events):
         rows.append(E(market=e["market"], ticker=e["ticker"], name=(e.get("name") or e["ticker"])[:200], source=e["source"],
                       category=e["category"], sentiment=e.get("sentiment") or "neutral", title=e["title"][:300],
                       summary=(e.get("summary") or "")[:500] or None, source_url=(e.get("source_url") or "")[:500] or None,
-                      external_id=xid[:120], disclosed_at=e.get("disclosed_at") or _utcnow()))
+                      external_id=xid[:120], disclosed_at=e.get("disclosed_at") or _utcnow(), **bf))
     if not rows:
         return []
     try:
@@ -167,6 +174,7 @@ def save_events(events):
 
 def _notify(rows):
     fn = D.get("notify")
+    rows = [r for r in (rows or []) if not getattr(r, "is_backfill", False)]      # 백필 건은 절대 알림 없음
     if not fn or not rows:
         return 0
     try:
@@ -321,7 +329,7 @@ def _dart_contract_detail(key, rcept_no, get):
         return {}
 
 
-# ── 한국 내부자 매수: 임원·주요주주특정증권등소유상황보고서 → elestock.json 증감 수 ──
+# ── 한국 내부자 매수·매도: 임원·주요주주특정증권등소유상황보고서 → elestock.json 증감 수 ──
 _INSIDER_REPORTS = ("임원·주요주주특정증권등소유상황보고서", "임원주요주주특정증권등소유상황보고서")
 _dart_ins_pending = []          # 정기 수집에서 호출 상한에 걸려 다음 run 으로 넘긴 후보 [{"it", "hit", "tries"}]
 
@@ -331,17 +339,8 @@ def is_insider_report(report_nm):
     return any(k in n for k in _INSIDER_REPORTS)
 
 
-def _int(v):
-    """'1,234' · '-500' · '+30' → int, '-'·빈 값 → None."""
-    t = re.sub(r"[,\s]", "", str(v if v is not None else ""))
-    if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", t):
-        return None
-    return int(float(t))
-
-
-def _clean(v):
-    t = str(v or "").strip()
-    return "" if t in ("-", "없음", "해당없음", "해당사항없음") else t
+_int = INS.to_int
+_clean = INS.clean
 
 
 def _kst_at(it, day):
@@ -354,29 +353,21 @@ def _kst_at(it, day):
 
 
 def insider_event(it, hit, row, price, day):
-    """목록 1건 + elestock 행 → insider_buy 이벤트 | None.
-    특정증권등 소유 증감 수(sp_stock_lmp_irds_cnt) 가 양수(순매수)이고, 추정 금액(증감 주수 × 현재가)이 3,000만 원 이상
-    (현재가를 모르면 100주 이상)일 때만."""
-    irds = _int(row.get("sp_stock_lmp_irds_cnt"))
-    if not irds or irds <= 0:
-        return None
-    est = irds * price if price else None
-    if est is not None and est < INSIDER_MIN_KRW:
-        return None
-    if est is None and irds < INSIDER_MIN_SHARES:
+    """목록 1건 + elestock 행 → insider_buy(증감 +) · insider_sell(증감 −) 이벤트 | None.
+    노이즈 제외: 추정 금액(|증감 주수| × 현재가) 1억 원 이상 또는 지분율 증감 0.05%p 이상만 (analysis/insider.kr_change)."""
+    c = INS.kr_change(row, price)
+    if not c:
         return None
     t, nm = hit
-    pos = _clean(row.get("isu_exctv_ofcps")) or _clean(row.get("isu_main_shrholdr")) or "임원·주요주주"
-    who = _clean(row.get("repror")) or _clean(it.get("flr_nm"))
-    head = f"{pos} {who}".strip()
+    who = c["who"] or _clean(it.get("flr_nm"))
+    head = f"{c['position']} {who}".strip()
     fix = "정정" in _norm_report(it.get("report_nm"))[:8]
-    rate = _clean(row.get("sp_stock_lmp_rate"))
-    extra = [f"추정 약 {fmt_krw(est)}" if est is not None else "", f"지분 {rate}%" if rate else ""]
-    extra = ", ".join(x for x in extra if x)
+    buy = c["side"] == "buy"
     rno = str(it.get("rcept_no"))
-    return {"market": "KR", "ticker": t, "name": it.get("corp_name") or nm, "source": "DART", "category": "insider_buy",
-            "sentiment": "positive", "title": f"{head} 지분 매수" + (" (정정)" if fix else ""),
-            "summary": f"{head} +{irds:,}주" + (f" ({extra})" if extra else ""),
+    return {"market": "KR", "ticker": t, "name": it.get("corp_name") or nm, "source": "DART",
+            "category": "insider_buy" if buy else "insider_sell", "sentiment": "positive" if buy else "negative",
+            "title": f"{head} 지분 {'매수' if buy else '매도'}" + (" (정정)" if fix else ""),
+            "summary": f"{head} {INS.kr_summary(c)}",
             "source_url": f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rno}",
             "external_id": f"DART:{rno}", "disclosed_at": _kst_at(it, day)}
 
@@ -572,7 +563,7 @@ def _dart_backfill(key, tg, now, deadline, get, emit):
 
 
 def collect_dart(tg=None, now=None, deadline=None, get=None, backfill=False, emit=None):
-    """오늘(한국 날짜) 공시목록 → 대상 종목의 공급계약·자사주·유상증자 · 임원·주요주주 순매수(insider_buy) 이벤트 목록.
+    """오늘(한국 날짜) 공시목록 → 대상 종목의 공급계약·자사주·유상증자 · 임원·주요주주 매수(insider_buy)·매도(insider_sell) 이벤트 목록.
     backfill=True 면 최근 14일 (진행 상태는 _bf["KR"], 끝나면 _bf["KR"]["done"] = True)."""
     key = os.environ.get("DART_API_KEY", "").strip()
     if not key:
@@ -785,8 +776,10 @@ def _flag(v):
 
 
 def parse_form4(xml_text):
-    """Form 4 XML → {symbol, owners:[{name, role}], buys:[{date, shares, price}], shares, value, avg_price}.
-    buys 는 실제 장내 매수(transactionCode == 'P', 취득 'A')만. 옵션 행사(M)·증여(G)·보상(A)·매도(S) 등은 버린다."""
+    """Form 4 XML → {symbol, owners:[{name, role}], buys:[{date, shares, price}], shares, value, avg_price, sells, sell}.
+    buys 는 실제 장내 매수(transactionCode == 'P', 취득 'A')만. 옵션 행사(M)·증여(G)·보상(A)·세금 원천징수(F) 등은 버린다.
+    sells 는 장내 매도(transactionCode == 'S', 처분 'D') 행, sell 은 그 합계
+    {shares, value, avg_price, date, stake_pct(거래 후 보유 대비 이번 처분 비율 %, 보유 수를 모르면 None)}."""
     xml_text = re.sub(r"^\s*<\?xml[^>]*\?>", "", xml_text or "").strip()
     root = ET.fromstring(xml_text)
     owners = []
@@ -804,10 +797,28 @@ def parse_form4(xml_text):
             if _flag(rel.findtext("isOther")) and rel.findtext("otherText"):
                 roles.append(rel.findtext("otherText").strip())
         owners.append({"name": nm, "role": " · ".join(dict.fromkeys(roles)) or "내부자"})
-    buys = []
+    buys, sells = [], []
     for tx in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
         code = (tx.findtext("transactionCoding/transactionCode") or "").strip().upper()
         ad = _txt(tx, "transactionAmounts/transactionAcquiredDisposedCode")
+        if code == "S" and (not ad or ad.upper() == "D"):
+            try:
+                ssh = float(_txt(tx, "transactionAmounts/transactionShares") or 0)
+            except ValueError:
+                ssh = 0
+            try:
+                spx = float(_txt(tx, "transactionAmounts/transactionPricePerShare") or "nan")
+            except ValueError:
+                spx = float("nan")
+            try:
+                post = float(_txt(tx, "postTransactionAmounts/sharesOwnedFollowingTransaction") or "nan")
+            except ValueError:
+                post = float("nan")
+            if ssh > 0:
+                sells.append({"date": _txt(tx, "transactionDate"), "shares": ssh, "price": None if spx != spx else spx,
+                              "post": None if post != post else post,
+                              "own": (_txt(tx, "ownershipNature/directOrIndirectOwnership") or "D").upper()})
+            continue
         if code != "P" or (ad and ad.upper() != "A"):
             continue
         try:
@@ -825,7 +836,76 @@ def parse_form4(xml_text):
     value = sum(b["shares"] * b["price"] for b in priced) if priced else None
     avg = (value / sum(b["shares"] for b in priced)) if priced else None
     return {"symbol": (root.findtext("issuer/issuerTradingSymbol") or "").strip().upper(), "owners": owners,
-            "buys": buys, "shares": shares, "value": value, "avg_price": avg}
+            "buys": buys, "shares": shares, "value": value, "avg_price": avg, "sells": sells, "sell": _sell_total(sells)}
+
+
+def _sell_total(sells):
+    """매도 행 → 합계. stake_pct: 소유 형태(직접 D / 간접 I)별로 '이번 처분 ÷ (처분 + 마지막 매도 뒤 보유)' 중 큰 값."""
+    if not sells:
+        return None
+    sh = sum(s["shares"] for s in sells)
+    priced = [s for s in sells if s["price"]]
+    value = sum(s["shares"] * s["price"] for s in priced) if priced else None
+    avg = value / sum(s["shares"] for s in priced) if priced else None
+    stake = None
+    for own in {s["own"] for s in sells}:
+        g = [s for s in sells if s["own"] == own]
+        post = g[-1]["post"]
+        if post is not None:
+            sold = sum(s["shares"] for s in g)
+            pct = 100.0 * sold / (sold + post) if (sold + post) > 0 else None
+            stake = pct if stake is None or (pct is not None and pct > stake) else stake
+    dates = sorted(s["date"] for s in sells if s["date"])
+    return {"shares": sh, "value": value, "avg_price": avg, "date": dates[-1] if dates else None, "stake_pct": stake}
+
+
+_sell_log = INS.SellLog()        # 집중 매도 판정용 최근 30일 매도 이력 (필터 미달 소액 포함). ai_cache 에 저장 → 재시작에도 유지
+_sell_log_state = {"loaded": False, "saved_at": 0.0}
+
+
+def _sell_log_ready():
+    if not _sell_log_state["loaded"]:
+        _sell_log_state["loaded"] = True
+        try:
+            if D.get("state_load"):
+                _sell_log.load(D["state_load"]("insider_sell_log") or {})
+        except Exception as e:
+            log(f"매도 이력 읽기 실패: {e}")
+    return _sell_log
+
+
+def _sell_log_flush(force=False):
+    if not _sell_log.dirty or not D.get("state_save"):
+        return
+    if not force and time.time() - _sell_log_state["saved_at"] < 60:
+        return
+    try:
+        D["state_save"]("insider_sell_log", _sell_log.dump(), 31 * 86400)
+        _sell_log_state["saved_at"] = time.time()
+    except Exception as e:
+        log(f"매도 이력 저장 실패: {e}")
+
+
+def form4_sell_event(p, t, acc):
+    """Form 4 매도 → (category, sentiment, title, summary) | None. 매도 이력에 넣고 $1M · 보유 10% · 14일 집중 매도 중 하나면 '내부자 매도'."""
+    s = p.get("sell")
+    if not s:
+        return None
+    log_ = _sell_log_ready()
+    owners = [o["name"] for o in p["owners"] if o.get("name")] or ["내부자"]
+    for o in owners:
+        log_.add(t, o, s["date"], s["value"], acc)
+    near = log_.owners_near(t, s["date"])
+    reasons = INS.us_sell_reasons(s["value"], s["stake_pct"], len(near))
+    if not reasons:
+        return None
+    o = p["owners"][0] if p["owners"] else {"name": "내부자", "role": "내부자"}
+    who = f"{_name_order(o['name'])} ({o['role']})" + (f" 외 {len(p['owners']) - 1}명" if len(p["owners"]) > 1 else "")
+    px = f" × ${s['avg_price']:,.2f}" if s.get("avg_price") else ""
+    tot = f" · 총 {INS.fmt_usd(s['value'])}" if s.get("value") else ""
+    cluster = any("집중" in r for r in reasons)
+    title = "Form 4 · 내부자 " + ("집중 매도" if cluster and not any(("$" in r or "처분" in r) for r in reasons) else "대량 매도")
+    return ("insider_sell", "negative", title, f"{who} · {s['shares']:,.0f}주{px}{tot} 장내 매도 — {' · '.join(reasons)}")
 
 
 def form4_summary(p):
@@ -1221,6 +1301,7 @@ def _sec_backfill(cik2t, now, deadline, get, emit):
     SEC 가 막으면(403/429) 위치를 그대로 두고 쉰 뒤 같은 회사부터 다시."""
     st = _bf["US"]
     E = D["DisclosureEvent"]
+    f4_only = tuple(st.get("kinds") or ()) == ("f4",)  # 내부자 매도 소급: Form 4 만 (8-K·424B5 문서는 건너뜀)
     if "ciks" not in st:
         st.update(ciks=sorted(cik2t), i=0, cur=None, calls=0, f4=0, docs=0, tries=0,
                   since=(now.astimezone(ET_TZ).date() - timedelta(days=BACKFILL_DAYS)).isoformat())
@@ -1260,11 +1341,13 @@ def _sec_backfill(cik2t, now, deadline, get, emit):
                 log(f"SEC 제출 목록 파싱 실패 CIK {cik}: {e}")
                 rows = []
             # 8-K 중 문서 확인이 필요 없는 것(3.02 유상증자 · 1.01/2.01/2.02)은 바로 저장
-            emit([ev for ev in (sec_8k_event(f["items"], cik, f["accession"], t, nm, f["at"])
-                                for f in rows if f["form"].startswith("8-K") and not needs_8k_doc(f["items"])) if ev])
-            docs = sorted([("424" if f["form"] == "424B5" else "8k", f["at"], f["accession"], f["doc"], f["items"]) for f in rows
-                           if f["form"] == "424B5" or (f["form"].startswith("8-K") and needs_8k_doc(f["items"]))],
-                          key=lambda x: x[1], reverse=True)
+            if not f4_only:
+                emit([ev for ev in (sec_8k_event(f["items"], cik, f["accession"], t, nm, f["at"])
+                                    for f in rows if f["form"].startswith("8-K") and not needs_8k_doc(f["items"])) if ev])
+            docs = [] if f4_only else sorted(
+                [("424" if f["form"] == "424B5" else "8k", f["at"], f["accession"], f["doc"], f["items"]) for f in rows
+                 if f["form"] == "424B5" or (f["form"].startswith("8-K") and needs_8k_doc(f["items"]))],
+                key=lambda x: x[1], reverse=True)
             f4 = sorted([("f4", f["at"], f["accession"], f["doc"], []) for f in rows if f["form"] in ("4", "4/A")],
                         key=lambda x: x[1], reverse=True)
             accs = [x[2] for x in docs + f4]
@@ -1273,7 +1356,7 @@ def _sec_backfill(cik2t, now, deadline, get, emit):
                 have = {x[0] for x in D["db"].session.query(E.external_id)
                         .filter(E.external_id.in_([f"SEC:{a}" for a in accs])).all()}
             q = [x for x in docs if f"SEC:{x[2]}" not in have][:SEC_BACKFILL_DOCS_PER_CO] + \
-                [x for x in f4 if f"SEC:{x[2]}" not in have][:SEC_BACKFILL_FORM4_PER_CO]
+                [x for x in f4 if f"SEC:{x[2]}" not in have][:(SEC_SELL_BACKFILL_FORM4_PER_CO if f4_only else SEC_BACKFILL_FORM4_PER_CO)]
             st["cur"] = {"q": q, "k": 0}
         cur = st["cur"]
         while cur["k"] < len(cur["q"]):                # 이 회사 문서 확인 · Form 4 → 찾는 대로 바로 저장
@@ -1283,7 +1366,8 @@ def _sec_backfill(cik2t, now, deadline, get, emit):
                 st["note"] = "SEC 요청 제한(403/429) — 잠시 뒤 이어서"
                 return
             kind, at, acc, doc, items = cur["q"][cur["k"]]
-            if (kind == "f4" and st["f4"] >= SEC_BACKFILL_FORM4) or (kind != "f4" and st["docs"] >= SEC_BACKFILL_DOCS):
+            if (kind == "f4" and st["f4"] >= (SEC_SELL_BACKFILL_FORM4 if f4_only else SEC_BACKFILL_FORM4)) \
+                    or (kind != "f4" and st["docs"] >= SEC_BACKFILL_DOCS):
                 cur["k"] += 1
                 continue
             if kind != "f4":                           # 8-K(8.01/7.01) · 424B5: 문서 앞 16KB
@@ -1316,13 +1400,20 @@ def _sec_backfill(cik2t, now, deadline, get, emit):
                 log(f"Form 4 XML 파싱 실패 {acc}: {e}")
                 continue
             _sec["seen"].add(acc)
+            base = {"market": "US", "ticker": t, "name": nm, "source": "SEC",
+                    "source_url": f"{_filing_dir(cik, acc)}/{acc}-index.htm", "disclosed_at": at}
             if p["buys"]:
-                emit([{"market": "US", "ticker": t, "name": nm, "source": "SEC", "category": "insider_buy",
-                       "sentiment": "positive", "title": "Form 4 · 내부자 장내 매수", "summary": form4_summary(p),
-                       "source_url": f"{_filing_dir(cik, acc)}/{acc}-index.htm", "external_id": f"SEC:{acc}",
-                       "disclosed_at": at}])
+                emit([{**base, "category": "insider_buy", "sentiment": "positive", "title": "Form 4 · 내부자 장내 매수",
+                       "summary": form4_summary(p), "external_id": f"SEC:{acc}"}])
+            sv = form4_sell_event(p, t, acc)
+            if sv:
+                emit([{**base, "category": sv[0], "sentiment": sv[1], "title": sv[2], "summary": sv[3],
+                       "external_id": f"SEC:{acc}" + (":S" if p["buys"] else "")}])
         st["cur"], st["i"] = None, st["i"] + 1
+        _sell_log_flush()
+        time.sleep(BACKFILL_GAP)
     st["done"] = True
+    _sell_log_flush(force=True)
 
 
 def collect_sec(tg=None, now=None, deadline=None, get=None, backfill=False, emit=None):
@@ -1383,6 +1474,14 @@ def collect_sec(tg=None, now=None, deadline=None, get=None, backfill=False, emit
                 if p and p["buys"]:
                     ev = {"category": "insider_buy", "sentiment": "positive", "title": "Form 4 · 내부자 장내 매수",
                           "summary": form4_summary(p)}
+                sv = form4_sell_event(p, t, f["accession"]) if p else None
+                if sv:
+                    sell_ev = {"category": sv[0], "sentiment": sv[1], "title": sv[2], "summary": sv[3]}
+                    if ev:                                # 같은 신고에 매수·매도가 함께 → 매도는 별도 id 로
+                        out.append({**sell_ev, "market": "US", "ticker": t, "name": nm or f["company"], "source": "SEC",
+                                    "source_url": index_url, "external_id": f"SEC:{f['accession']}:S", "disclosed_at": f["updated"]})
+                    else:
+                        ev = sell_ev
             elif form == "424B5":                      # 공모·ATM 유상증자: 설명서 앞 16KB (채권 발행은 거름)
                 budget -= 1
                 url = _primary_doc_url(f["cik"], f["accession"], "424B5", get=get)
@@ -1423,6 +1522,7 @@ def collect_sec(tg=None, now=None, deadline=None, get=None, backfill=False, emit
             log(f"EFTS 자사주 수집 실패: {e}")
     if len(_sec["seen"]) > 20000:
         _sec["seen"].clear()
+    _sell_log_flush()
     return out
 
 
@@ -1492,7 +1592,7 @@ def _run_efts_backfill(now, tg, budget=None, get=None):
         if st["cands"] is None:
             st["cands"] = efts_candidates(cik2t, now, EFTS_BACKFILL_DAYS, get=get, deadline=deadline)
         evs = collect_sec_buybacks(cik2t, now, get=get, deadline=deadline, doc_budget=EFTS_BACKFILL_DOCS_PER_RUN, cands=st["cands"])
-        n = len(save_events(evs))                      # 과거 공시라 알림 없음
+        n = len(save_events(evs, is_backfill=True))    # 과거 공시라 알림 없음
     except Exception as e:
         D["db"].session.rollback()
         log(f"EFTS 백필 오류: {str(e)[:80]}")
@@ -1508,6 +1608,9 @@ def _run_efts_backfill(now, tg, budget=None, get=None):
 BACKFILL_IF_MISSING = {"US": ("offering", "buyback")}
 # 한국 내부자 매수(PR #88): 최근 14일에 KR insider_buy 가 0건이면 지분공시(D)만 14일 소급 (B·I 는 이미 채워져 있으므로)
 KR_INSIDER_BACKFILL_TYPES = ("D",)
+# 내부자 매도(PR #121): 최근 14일 insider_sell 0건이면 한국은 지분공시(D)만, 미국은 Form 4 만 14일 소급 — 시장마다 1번
+# (ai_cache 'disc_sell_backfill_{시장}' 에 끝난 표시를 남겨 재시작해도 다시 돌지 않음. 0건이 정상인 날도 있으므로)
+SELL_BACKFILL_MARK_TTL = 30 * 86400
 
 
 def _check_backfill():
@@ -1522,10 +1625,12 @@ def _check_backfill():
             cats = BACKFILL_IF_MISSING.get(m)
             missing = (not empty and bool(cats)
                        and E.query.filter(E.market == m, E.category.in_(cats)).first() is None)
-            ins_missing = False
+            ins_missing = sell_missing = False
+            since = _utcnow() - timedelta(days=BACKFILL_DAYS)
             if m == "KR" and not empty:
-                since = _utcnow() - timedelta(days=BACKFILL_DAYS)
                 ins_missing = E.query.filter(E.market == "KR", E.category == "insider_buy", E.disclosed_at >= since).first() is None
+            if not empty and not _sell_backfill_marked(m):
+                sell_missing = E.query.filter(E.market == m, E.category == "insider_sell", E.disclosed_at >= since).first() is None
         except Exception as e:
             D["db"].session.rollback()
             log(f"백필 확인 실패 {m}: {e}")
@@ -1534,10 +1639,32 @@ def _check_backfill():
             start_backfill([m], reason="DB 0건")
         elif missing:
             start_backfill([m], reason=f"{'·'.join(cats)} 0건 → 새 분류 소급")
-        elif ins_missing:
-            start_backfill([m], reason=f"최근 {BACKFILL_DAYS}일 내부자 매수 0건 → 지분공시(D) 소급", types=KR_INSIDER_BACKFILL_TYPES)
+        elif ins_missing or sell_missing:
+            what = "내부자 매수·매도" if (ins_missing and sell_missing) else ("내부자 매수" if ins_missing else "내부자 매도")
+            if m == "KR":
+                start_backfill([m], reason=f"최근 {BACKFILL_DAYS}일 {what} 0건 → 지분공시(D) 소급", types=KR_INSIDER_BACKFILL_TYPES)
+            else:
+                start_backfill([m], reason=f"최근 {BACKFILL_DAYS}일 내부자 매도 0건 → Form 4 소급", kinds=("f4",))
+            _bf[m]["sell_mark"] = sell_missing
         else:
             _backfilled[m] = True
+
+
+def _sell_backfill_marked(m):
+    """이 시장의 내부자 매도 14일 소급을 이미 끝냈는지 (ai_cache 표시). 확인할 수 없으면 False."""
+    try:
+        return bool(D["state_load"](f"disc_sell_backfill_{m}")) if D.get("state_load") else False
+    except Exception:
+        return False
+
+
+def _mark_sell_backfill(m, st):
+    try:
+        if D.get("state_save"):
+            D["state_save"](f"disc_sell_backfill_{m}", {"at": _utcnow().isoformat() + "Z", "saved": st.get("saved", 0),
+                                                         "state": st.get("state") or "done"}, SELL_BACKFILL_MARK_TTL)
+    except Exception as e:
+        log(f"매도 백필 표시 저장 실패: {e}")
 
 
 def _bf_status(m):
@@ -1552,21 +1679,24 @@ def _bf_status(m):
             "started": st.get("started"), "finished": st.get("finished")}
 
 
-def start_backfill(markets=("KR", "US"), reason="수동", types=None):
+def start_backfill(markets=("KR", "US"), reason="수동", types=None, kinds=None):
     """14일 백필을 (다시) 시작한다. 진행 상태를 비우고 다음 run 부터 이어서 처리.
-    types: 한국 공시유형만 골라서 (예: ("D",) = 지분공시만). 없으면 DART_BACKFILL_TYPES 전부."""
+    types: 한국 공시유형만 골라서 (예: ("D",) = 지분공시만). 없으면 DART_BACKFILL_TYPES 전부.
+    kinds: 미국 ("f4",) = Form 4 만 (내부자 매수·매도 소급)."""
     for m in markets:
         _backfilled[m] = False
         _bf[m] = {"started": _utcnow().isoformat() + "Z", "saved": 0}
         if types and m == "KR":
             _bf[m]["types"] = tuple(types)
+        if kinds and m == "US":
+            _bf[m]["kinds"] = tuple(kinds)
         STATUS[m]["backfill"] = _bf_status(m)
         log(f"{m} 최근 {BACKFILL_DAYS}일 백필 시작 ({reason})")
 
 
 def _run_backfill(now, tg, budget=None):
     """진행 중인 백필을 시장마다 독립 예산(기본 20초)으로 이어서 한다. 찾은 공시는 그 자리에서 바로 저장(커밋)하고,
-    알림은 절대 보내지 않는다. → {시장: 이번에 저장한 건수}"""
+    알림은 절대 보내지 않는다(행에 is_backfill=True — 내 종목 맞춤 알림도 이 표시로 건너뜀). → {시장: 이번에 저장한 건수}"""
     res = {}
     for m in ("KR", "US"):
         if _backfilled[m] is not False:
@@ -1577,7 +1707,7 @@ def _run_backfill(now, tg, budget=None):
         def emit(evs, m=m, st=st):
             if not evs:
                 return
-            rows = save_events(evs)                   # notify 없음 (과거 공시)
+            rows = save_events(evs, is_backfill=True)  # notify 없음 (과거 공시) · is_backfill 표시
             st["saved"] = st.get("saved", 0) + len(rows)
             res[m] += len(rows)
 
@@ -1590,6 +1720,8 @@ def _run_backfill(now, tg, budget=None):
         if st.get("done"):
             _backfilled[m] = True
             st["finished"] = _utcnow().isoformat() + "Z"
+            if st.get("sell_mark") and st.get("state") != "error":
+                _mark_sell_backfill(m, st)
             log(f"{m} 백필 {'완료' if st.get('state') != 'error' else '중단'}: {st.get('saved', 0)}건 저장 "
                 f"(요청 {st.get('calls', 0)}회, 알림 없음){' — ' + st['note'] if st.get('note') else ''}")
         STATUS[m]["backfill"] = _bf_status(m)

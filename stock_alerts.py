@@ -4,7 +4,8 @@
 - 목표가 이상 · 손절가 이하: 장중 5분 체크(bot_engine 스케줄러, 시장별 정규장 + _RUN_LOCK 안)에서 판정. 한 번 울리면 그 조건을 자동 해제.
 - RSI(14, 일봉 + 현재가) ≤ 30 · ≥ 70: 켠 종목만 30분 캐시로 계산, 같은 (사용자, 종목, 종류) 24시간 쿨다운.
 - 공시 · 내부자 매수 · 실적 D-1 (30분마다, 시장 시간과 무관):
-  · 공시: disclosures.py 가 저장한 DisclosureEvent (DART 공급계약·자사주·유상증자·임원 장내 매수 / SEC Form 4 매수·8-K).
+  · 공시: disclosures.py 가 저장한 DisclosureEvent (DART 공급계약·자사주·유상증자·임원 매수·매도 / SEC Form 4 매수·대량 매도·8-K).
+    내부자 매도(insider_sell)는 rule_type 'insider_sell'. 14일 소급 백필로 저장한 행(is_backfill)은 절대 보내지 않는다.
     알림 규칙 종목도 수집 대상에 들어간다(disclosures.targets). 공시 레이더 알림을 이미 받는 사용자(보유·관심)는 겹치지 않게 건너뜀.
   · 미국 내부자 매수: analysis.advanced.recent_insider_buys (yfinance insider_transactions, 종목별 6시간 캐시).
     같은 종목 SEC Form 4 매수 공시가 ±3일 안에 이미 있으면 중복이라 건너뜀.
@@ -34,7 +35,7 @@ MAX_RULES_PER_USER = 50
 PUSH_BUNDLE_AT = 4
 LOG_KEEP_DAYS = 90
 TYPE_KO = {"target": "목표가 도달", "stop": "손절가 도달", "rsi_low": "RSI 과매도", "rsi_high": "RSI 과매수",
-           "disclosure": "신규 공시", "insider_buy": "내부자 매수", "earnings": "실적 발표 D-1"}
+           "disclosure": "신규 공시", "insider_buy": "내부자 매수", "insider_sell": "내부자 매도", "earnings": "실적 발표 D-1"}
 
 _rsi_cache = {}            # ticker -> (expires, rsi)
 _insider_cache = {}        # ticker -> (expires, [buys])
@@ -300,10 +301,13 @@ def check_events(now=None, force=False):
         if r.ticker.upper() in (radar.get(r.user_id) or set()):
             continue                                        # 공시 레이더 알림으로 이미 받음
         for e in by_t.get(r.ticker.upper(), []):
+            if getattr(e, "is_backfill", False):
+                continue                                    # 14일 소급 백필 건은 '신규'가 아님 → 절대 보내지 않음
             if r.created_at and e.disclosed_at < r.created_at - timedelta(hours=1):
                 continue                                    # 규칙을 만들기 전 공시는 보내지 않음
-            typ = "insider_buy" if e.category == "insider_buy" else "disclosure"
-            _fire(out, r, typ, f"disc:{e.external_id}", f"{'🟢 내부자 매수' if typ == 'insider_buy' else '📢 신규 공시'} · {who(r)}",
+            typ = e.category if e.category in ("insider_buy", "insider_sell") else "disclosure"
+            head = {"insider_buy": "🟢 내부자 매수", "insider_sell": "🔴 내부자 매도"}.get(typ, "📢 신규 공시")
+            _fire(out, r, typ, f"disc:{e.external_id}", f"{head} · {who(r)}",
                   f"[{e.source}] {e.title}" + (f" — {e.summary}" if e.summary else ""))
     # ② 미국 내부자 매수 (yfinance, 6시간 캐시)
     sec_buys = {}

@@ -280,6 +280,17 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] disclosure_alerts 컬럼: {e}")
 
+    # 공시 백필 표시 컬럼 (2026-12, 내부자 매도 PR). 백필로 저장한 행은 어떤 알림도 보내지 않는다. 운영 PostgreSQL · 로컬 SQLite 모두 무중단
+    try:
+        from sqlalchemy import inspect as _sa_inspect3, text as _text_b
+        _cols3 = {c["name"] for c in _sa_inspect3(db.engine).get_columns("disclosure_events")}
+        if "is_backfill" not in _cols3:
+            with db.engine.begin() as _cb:
+                _cb.execute(_text_b("ALTER TABLE disclosure_events ADD COLUMN is_backfill BOOLEAN DEFAULT FALSE"))
+            print("[migration] disclosure_events.is_backfill 추가")
+    except Exception as e:
+        print(f"[migration] is_backfill 컬럼: {e}")
+
 
 class NumpyEncoder(json.JSONEncoder):
     def default(self, obj):
@@ -3790,7 +3801,7 @@ def _lead(text, max_chars=160):
 
 
 # 공시·수주 레이더(disclosure_events) → 종목 상세 · AI 급등락 사유. DB 조회만 (외부 호출 없음)
-DISC_LABEL_KO = {"contract": "수주·계약", "buyback": "자사주·소각", "insider_buy": "내부자 매수",
+DISC_LABEL_KO = {"contract": "수주·계약", "buyback": "자사주·소각", "insider_buy": "내부자 매수", "insider_sell": "내부자 매도",
                  "offering": "유상증자·주의", "material_8k": "8-K 주요사항"}
 
 
@@ -7157,13 +7168,32 @@ bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분�
 bot_engine.D["split_evidence"] = splits.history_evidence
 # 공시·수주 레이더 (DART · SEC EDGAR). 새 스레드 없이 봇 스케줄러 루프에서 주기적으로 (DART 15분 · SEC 30분)
 import disclosures
+
+
+def _disc_kr_prices():
+    """섹터맵 스냅샷의 한국 종목 현재가 {ticker: price} (메모리 · DB 에 이미 있는 값, 네트워크 없음)."""
+    import sector_map as _sm
+    return {m_["ticker"]: m_["price"] for g_ in ((_sm.get("KR") or {}).get("groups") or [])
+            for m_ in (g_.get("members") or []) if m_.get("price")}
+
+
+def _disc_state_load(key):
+    """공시 레이더 작은 상태(집중 매도 판정용 매도 이력 · 매도 백필 끝 표시)를 ai_cache 에서 읽는다 → dict | None."""
+    with app.app_context():
+        hit = ai_cache.get(key, use_mem=False)
+        return hit[0] if hit else None
+
+
+def _disc_state_save(key, payload, ttl):
+    with app.app_context():
+        ai_cache.put(key, None, key[:40], payload, None, int(ttl), use_mem=False)
 import sector_map as _sector_map_for_disc
 disclosures.init({
     "app": app, "db": db, "DisclosureEvent": DisclosureEvent, "Holding": Holding, "PaperHolding": PaperHolding,
     "WatchlistItem": WatchlistItem, "StockAlertRule": StockAlertRule,
     "universe": _sector_map_for_disc.universe, "notify": notifier.dispatch_disclosures,
-    "kr_prices": lambda: {m_["ticker"]: m_["price"] for g_ in ((_sector_map_for_disc.get("KR") or {}).get("groups") or [])
-                          for m_ in (g_.get("members") or []) if m_.get("price")},   # 내부자 매수 소액 필터용 (네트워크 없음)
+    "kr_prices": lambda: _disc_kr_prices(),                  # 내부자 매수·매도 소액 필터용 (네트워크 없음)
+    "state_load": lambda k: _disc_state_load(k), "state_save": lambda k, v, ttl: _disc_state_save(k, v, ttl),
 })
 with app.app_context():
     disclosures.migrate_8k_contract()
@@ -7634,7 +7664,7 @@ def signal_subscription_put():
 # ── 공시·수주 레이더 ─────────────────────────────────────────────────────────────
 @app.route("/api/disclosures")
 def disclosures_list():
-    """?market=ALL|KR|US &category=ALL|contract|buyback|insider_buy|offering|material_8k &ticker= &days=14 &limit=50"""
+    """?market=ALL|KR|US &category=ALL|contract|buyback|insider_buy|insider_sell|offering|material_8k &ticker= &days=14 &limit=50"""
     a = request.args
     market = (a.get("market") or "ALL").upper()
     category = (a.get("category") or "ALL").lower()
@@ -7924,6 +7954,60 @@ def stock_kr_short(ticker):
     except Exception as e:
         app.logger.warning(f"[kr_short] {t}: {str(e)[:80]}")
         return jsonify({"available": False, "reason": "error"})
+
+
+@app.route("/api/stock/<path:ticker>/insider")
+def stock_insider(ticker):
+    """종목 상세 '최근 내부자 거래' (최근 90일, 최대 8건). 정상 6시간 · 실패 15분 음성 캐시 · 외부 요청 타임아웃 4초.
+    한국: OpenDART elestock.json — 추정 1억 원 이상 또는 지분율 0.05%p 이상 매수·매도.
+    미국: yfinance insider_transactions — 매수 전부 + 매도는 $1M 이상 또는 14일 안 2명 이상 집중 매도,
+          여기에 공시 레이더(SEC Form 4)가 저장한 '보유 10% 이상 처분' 등 매도 신고를 더한다.
+    → {"available", "market", "items":[{date, side, who, role, shares, value, value_text, rate_delta, rate, reasons, url}], "source"}"""
+    from datetime import date
+    from analysis import insider as _ins
+    t = (ticker or "").strip().upper()[:30]
+    kr = t.endswith((".KS", ".KQ"))
+    try:
+        if kr:
+            key = os.environ.get("DART_API_KEY", "").strip()
+            cc = _load_dart_corp_codes().get(t.split(".")[0]) if key else None
+            if not cc:
+                return jsonify({"available": False, "market": "KR", "reason": "no_dart" if not key else "no_corp", "items": []})
+            rows = _ins.cached(f"kr:{t}", lambda: _ins.kr_fetch_rows(key, cc, requests.get))
+            if rows is None:
+                return jsonify({"available": False, "market": "KR", "reason": "error", "items": []})
+            items = _ins.kr_recent_from_rows(rows, price=_disc_kr_prices().get(t))
+            return jsonify({"available": bool(items), "market": "KR", "items": items, "source": "OpenDART 임원·주요주주 소유보고",
+                            "rule": "추정 1억 원 이상 또는 지분율 0.05%p 이상"})
+        if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", t):
+            return jsonify({"available": False, "market": "US", "items": []})
+
+        def _us():
+            import concurrent.futures as _cf
+            with _cf.ThreadPoolExecutor(max_workers=1) as ex:     # yfinance 는 타임아웃 인자가 없어 4초로 묶는다
+                return _ins.us_recent_from_df(ex.submit(lambda: yf.Ticker(t).insider_transactions).result(timeout=_ins.DETAIL_TIMEOUT))
+        items = _ins.cached(f"us:{t}", _us)
+        if items is None:
+            items = []
+        items = [dict(x, who=disclosures._name_order(x["who"])) for x in items]   # 'TETER TIMOTHY S' → 'Timothy S Teter' (레이더와 같은 표기)
+        # 공시 레이더 SEC Form 4 매도(보유 10% 처분 등) 중 yfinance 목록에 ±4일(신고는 거래 후 영업일 2일 안) 매도가 없는 것만 더한다
+        try:
+            for e in disclosures.query("US", "insider_sell", t, 30, 10):
+                d = (e.get("disclosed_at") or "")[:10]
+                if d and not any(x["side"] == "sell" and abs((date.fromisoformat(x["date"]) - date.fromisoformat(d)).days) <= 4 for x in items):
+                    items.append({"date": d, "side": "sell", "who": (e.get("summary") or "").split(" · ")[0][:80] or "내부자",
+                                  "role": "", "shares": None, "value": None, "value_text": "", "rate_delta": None, "rate": None,
+                                  "reasons": [(e.get("summary") or "").split(" — ")[-1][:80]] if " — " in (e.get("summary") or "") else [],
+                                  "url": e.get("source_url")})
+        except Exception:
+            db.session.rollback()
+        items.sort(key=lambda x: x["date"], reverse=True)
+        items = items[:_ins.DETAIL_LIMIT]
+        return jsonify({"available": bool(items), "market": "US", "items": items, "source": "SEC Form 4 (yfinance)",
+                        "rule": "매수 전부 · 매도는 $1M 이상, 보유 10% 이상 처분, 14일 내 2명 이상 집중 매도"})
+    except Exception as e:
+        app.logger.warning(f"[insider] {t}: {str(e)[:80]}")
+        return jsonify({"available": False, "reason": "error", "items": []})
 
 
 @app.route("/api/stock/<path:ticker>/flow")

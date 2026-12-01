@@ -76,6 +76,23 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 내부자 매도(한·미) · 한국 내부자 매수 기준 · 14일 백필 (PR #121)
+- **분류 `analysis/insider.py`** (네트워크 없음, 레이더·종목 상세 공용)
+  - 한국 elestock 1행: 증감 주수 + → `insider_buy`, − → `insider_sell`. 추정 금액(|증감| × 섹터맵 현재가) **1억 원 이상** 또는
+    지분율 증감 **|0.05%p| 이상**만 (현재가를 모르면 지분율만). 예전 매수 기준(3,000만 원 · 100주)은 이것으로 바뀜.
+  - 미국 Form 4 매도('S' · 처분 'D'): 신고 합계 **$1M 이상** · 거래 후 보유 대비 **10% 이상 처분** · **14일 안 서로 다른 내부자 2명 이상 매도**
+    중 하나면 `insider_sell`(소액 매도도 `SellLog` 이력에는 넣어 집중 매도 판정, ai_cache `insider_sell_log` 31일). 세금 원천(F)·옵션 행사(M) 제외.
+    같은 신고에 매수·매도가 함께면 매도는 `SEC:{acc}:S`.
+- **백필 푸시 금지**: `disclosure_events.is_backfill`(시작 때 ALTER 로 추가, 기존 행 NULL). 백필 저장은 `save_events(..., is_backfill=True)`,
+  `disclosures._notify` · `notifier.dispatch_disclosures` · `stock_alerts.check_events` 세 곳 모두 이 행을 건너뜀
+  (맞춤 알림은 `created_at` 2일 기준이라 표시 없이는 백필 행도 '신규'로 보였음).
+- **14일 백필**: 첫 tick 에 최근 14일 `insider_sell` 0건이면 KR=지분공시(D)만 · US=Form 4 만(`kinds=("f4",)`, 회사당 8건 · 전체 2,000건)
+  14일 소급 → 끝나면 ai_cache `disc_sell_backfill_{KR|US}`(30일) 표시로 재시작해도 다시 안 돎. 회사 사이 0.1초, SEC 0.2초 간격, elestock 은 기존 corp_code 캐시.
+- **알림**: 맞춤 알림 `rule_type='insider_sell'`(🔴 내부자 매도), 레이더 알림 라벨 'DART/SEC 내부자 매도'. 중복은 기존 `disc:{external_id}`.
+- **화면**: 레이더 필터 '내부자 매도'(적색 `ds-cat-warn`, 배지 '내부자 매도 · 주의'), 종목 상세 투자 판단 탭 `#fjInsider` '최근 내부자 거래'
+  (`/api/stock/<t>/insider`: 한국 elestock — 이 환경은 DART 키가 없어 실데이터 미확인, 미국 yfinance + 레이더 SEC 매도 ±4일 병합, 자료 없으면 숨김).
+- 테스트: `tests/test_insider_sell.py` (41건, 로컬 DB 에 ZZT 시험 행을 만들고 지움). 캐시: main.js v120, screener.js v14, style.css v142, SW sa-v111.
+
 ### AI 봇 배치: 매크로 국면 강제 갱신 (PR #120)
 - 문제: 장 마감 배치(한국 15:45 · 미국 16:30 ET = 겨울 06:30 KST)가 최대 6시간 묵은 선행지표 캐시로 국면을 판정해 진입이 잘못 보류될 수 있었음.
 - `analysis/macro.py`: `leading_force_refresh()` / `leading_snapshot(force_refresh=True)` — 6시간 캐시 무시하고 즉시 1회 동기 갱신,

@@ -25,7 +25,7 @@
   const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
     tMarket: 'ALL', tPattern: 'all', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0 };
   const TABS = ['screen', 'trends', 'disclosures', 'compare'];
-  const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'offering'];
+  const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
   // ── URL ────────────────────────────────────────────────────────────────
   function readUrl() {
@@ -700,7 +700,7 @@
 
   // ── 공시·수주 레이더 (DART · SEC EDGAR) ──────────────────────────────────
   // 유형 배지: 호재 초록 / 주의 빨강 / 중립 회색 (sentiment 기준)
-  const D_LABEL = { contract: '수주', buyback: '자사주', offering: '유상증자 · 주의', insider_buy: '내부자 매수', material_8k: '8-K' };
+  const D_LABEL = { contract: '수주', buyback: '자사주', offering: '유상증자 · 주의', insider_buy: '내부자 매수', insider_sell: '내부자 매도 · 주의', material_8k: '8-K' };
   function dTime(iso) {
     const d = new Date(iso);
     if (isNaN(d)) return {};
