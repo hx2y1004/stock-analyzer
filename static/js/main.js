@@ -1819,7 +1819,7 @@ function _renderScoreBreakdown(analysis) {
   el.innerHTML = `
     <div class="sb-item sb-${t.tone}" title="하단 기술적 분석 게이지와 같은 값 · 비중 ${Math.round((w.tech || 0) * 100)}%">
       <span class="sb-k">기술</span><b>${t.score}점</b><span class="sb-tag">${t.label}</span></div>
-    <div class="sb-item sb-${fBand}" title="투자 판단 4팩터 종합 · 비중 ${Math.round((w.fund || 0) * 100)}%">
+    <div class="sb-item sb-${fBand}" title="Quality·Value·Growth 평균 (Momentum 은 기술 점수와 겹쳐 종합에서 제외) · 비중 ${Math.round((w.fund || 0) * 100)}%">
       <span class="sb-k">펀더멘탈</span>${f ? `<b>${f.score}점</b><span class="sb-tag">${f.grade || '—'}</span>` : '<b class="sb-na">자료 없음</b>'}</div>
     <div class="sb-item sb-macro sb-${m ? (m.score > 0 ? 'bull' : m.score < 0 ? 'bear' : 'neu') : 'neu'}" title="${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함)">
       <span class="sb-k">매크로</span><b>${m ? (m.score > 0 ? '+' : m.score < 0 ? '' : '±') + m.score : '±0'}</b><span class="sb-tag">${m ? _esc(m.label || '중립') : '없음'}</span></div>`;
@@ -1842,12 +1842,26 @@ function renderVerdict(analysis, stock) {
   document.getElementById('targetPrice').textContent =
     (_noEntry && analysis.target_price == null) ? '관망' : fmt(analysis.target_price, cur);
   document.getElementById('stopLoss').textContent    = fmt(analysis.stop_loss,    cur);
-  // 현재가 대비 거리
-  const _cp = Number(stock.current_price ?? stock.price);
-  const _dist = (v) => (v != null && _cp > 0 ? `${v >= _cp ? '+' : ''}${((v / _cp - 1) * 100).toFixed(1)}%` : '');
+  // 거리 %: 진입 추천가가 있으면 목표·손절·손절 거리·R:R 모두 '진입 추천가' 기준 (서버 risk_reward_ratio 와 같은 기준).
+  // 기준 현재가는 화면 상단과 같은 값(서버 apply_live_price 의 ref_price = stock.current_price)
+  const _cp = Number(analysis.ref_price ?? stock.current_price ?? analysis.analysis_price);
+  const _entry = analysis.entry_price != null ? Number(analysis.entry_price) : null;
+  const _ref = _entry > 0 ? _entry : _cp;
+  const _refName = _entry > 0 ? '진입 추천가 대비' : '현재가 대비';
+  const _pctStr = (p) => `${p >= 0 ? '+' : ''}${p.toFixed(1)}%`;
+  const _dist = (v) => (v != null && _ref > 0 ? _pctStr((v / _ref - 1) * 100) : '');
   const _sd = document.getElementById('stopDist'), _td = document.getElementById('targetDist');
-  if (_sd) { _sd.textContent = _dist(analysis.stop_loss); _sd.title = '현재가 대비'; }
-  if (_td) { _td.textContent = analysis.target_price != null ? _dist(analysis.target_price) : ''; _td.title = '현재가 대비'; }
+  if (_sd) { _sd.textContent = _dist(analysis.stop_loss); _sd.title = _refName; }
+  if (_td) { _td.textContent = analysis.target_price != null ? _dist(analysis.target_price) : ''; _td.title = _refName; }
+  // 진입 추천가 아래: 현재가 대비 (= -diff_pct). 서버 값 우선, 없으면 같은 식으로 계산
+  const _diff = analysis.diff_pct != null ? Number(analysis.diff_pct)
+    : (_entry > 0 && _cp > 0 ? (_cp - _entry) / _cp * 100 : null);
+  const _ed = document.getElementById('entryDist');
+  if (_ed) {
+    _ed.innerHTML = (_diff != null && Math.abs(_diff) >= 0.05)
+      ? `<span class="ed-k">현재가 대비</span> <b>${_pctStr(-_diff)}</b>` : (_diff != null ? '현재가 수준' : '');
+    _ed.title = '(진입 추천가 − 현재가) / 현재가';
+  }
   _renderScoreBreakdown(analysis);
   _setVerdictPaperBuy(analysis, stock);
 
@@ -1861,12 +1875,8 @@ function renderVerdict(analysis, stock) {
 
   if (rec) {
     // 진입 신뢰도 기반 동적 설명
-    const curPrice = stock && stock.price;
     const conf = analysis.entry_confidence; // immediate / wait / patient
-    let diff = 0;
-    if (analysis.entry_price != null && curPrice != null) {
-      diff = (curPrice - analysis.entry_price) / curPrice * 100;
-    }
+    const diff = _diff != null ? _diff : 0;   // (현재가 - 진입 추천가) / 현재가 × 100 — 예전엔 없는 stock.price 를 읽어 항상 0.0%
     const confMap = {
       immediate: { txt: '즉시 진입 가능' },
       wait:      { txt: `약 ${diff.toFixed(1)}% 풀백까지 limit 주문` },
@@ -1892,7 +1902,9 @@ function renderVerdict(analysis, stock) {
       strong:  { cls: 'strong',  icon: _ic.up,   label: '강한 매수 신호', desc: strongDesc },
       neutral: { cls: 'neutral', icon: _ic.wait, label: '풀백 대기 권장', desc: neutralDesc },
       avoid:   { cls: 'avoid',   icon: _ic.warn, label: '진입 비추천',
-                 desc: '추세가 약하거나 손익비 부족 — 관망 권장' },
+                 desc: analysis.rr_avoid && rr != null
+                   ? `손익비 1:${rr.toFixed(2)} (1.5 미만) — ${analysis.target_basis ? _esc(analysis.target_basis) + '까지 ' : ''}여유 부족, 관망 권장`
+                   : '추세가 약하거나 손익비 부족 — 관망 권장' },
     };
     const r = recMap[rec] || recMap.neutral;
     banner.className = `trade-rec-banner ${r.cls}`;
@@ -1911,6 +1923,8 @@ function renderVerdict(analysis, stock) {
   const metaItems = [];
   if (rr != null)  metaItems.push(`R:R <strong>1:${rr.toFixed(2)}</strong>`);
   if (sdp != null) metaItems.push(`손절 거리 <strong>${sdp}%</strong>`);
+  if (analysis.target_basis && analysis.target_price != null) metaItems.push(`목표 근거 <strong>${_esc(analysis.target_basis)}</strong>`);
+  if (_entry > 0 && (rr != null || sdp != null)) metaItems.push(`<span class="meta-ref">진입 추천가 기준</span>`);
   if (sdp != null && sdp > 15) metaItems.push(`<span class="meta-warn">변동성 큼</span>`);
   if (metaItems.length) {
     meta.innerHTML = metaItems.join(' · ');

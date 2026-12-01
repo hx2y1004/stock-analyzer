@@ -353,18 +353,33 @@ def _analyze_fundamental(df, info):
 TECH_WEIGHT, FUND_WEIGHT = 0.55, 0.45
 
 
+def fund_qvg_score(scorecard):
+    """펀더멘털 점수 = Quality·Value·Growth 중 값이 있는 팩터의 평균 (Momentum 제외). 없으면 (None, {}).
+
+    반환: (점수 0~100 또는 None, {"grade", "factors": 사용한 팩터 이름})."""
+    from analysis.advanced import _grade_from_score
+    f = ((scorecard or {}).get("factors") or {})
+    used = [(k, (f.get(k) or {}).get("score")) for k in ("quality", "value", "growth")]
+    used = [(k, float(v)) for k, v in used if v is not None]
+    if not used:
+        return None, {}
+    sc = sum(v for _, v in used) / len(used)
+    return sc, {"grade": _grade_from_score(sc), "factors": [k for k, _ in used]}
+
+
 def combine_scores(tech_gauge, scorecard, macro=None):
     """종합 점수(-100~+100) = 기술 55% + 펀더멘털 45% (+ 매크로 보정 -6~+6). 펀더멘털이 없으면 기술 100%.
 
     - 기술: 하단 '기술적 분석' 반원 게이지 값(6축 평균, 0~100)을 그대로 쓴다 → (값 - 50) × 2
       → 상단 종합 판단과 하단 게이지가 같은 기술 평가를 공유한다.
-    - 펀더멘털: 4팩터(Quality·Value·Growth·Momentum) 종합 점수(0~100) → (값 - 50) × 2
+    - 펀더멘털: Quality·Value·Growth 3팩터 평균(0~100) → (값 - 50) × 2.
+      Momentum 팩터(1·6개월 수익률 등)는 가격 추세라 기술 게이지와 겹친다 → 종합 점수에서는 빼서 이중 반영을 막는다.
+      화면의 4팩터 표시(overall 포함)는 그대로 둔다.
     """
     tv = (tech_gauge or {}).get("value")
     tv = 50.0 if tv is None else float(tv)
     tech_norm = (tv - 50.0) * 2
-    ov = (((scorecard or {}).get("factors") or {}).get("overall") or {})
-    fv = ov.get("score")
+    fv, ov = fund_qvg_score(scorecard)
     if fv is not None:
         fund_norm = (float(fv) - 50.0) * 2
         combined = TECH_WEIGHT * tech_norm + FUND_WEIGHT * fund_norm
@@ -381,7 +396,8 @@ def combine_scores(tech_gauge, scorecard, macro=None):
     breakdown = {
         "tech": {"score": round(tv), "norm": round(tech_norm, 1), "tone": tone,
                  "label": {"bull": "강세", "bear": "약세"}.get(tone, "중립")},
-        "fund": ({"score": round(float(fv)), "norm": round(fund_norm, 1), "grade": ov.get("grade")}
+        "fund": ({"score": round(float(fv)), "norm": round(fund_norm, 1), "grade": ov.get("grade"),
+                  "basis": "QVG", "factors": ov.get("factors")}
                  if fv is not None else None),
         "weights": w,
         "macro": ({"score": m_adj, "regime": macro.get("regime"), "label": macro.get("label"),
@@ -466,12 +482,12 @@ def build_price_plan(close, stop_loss, entry_price, entry_low, entry_high, targe
     def pct(v):
         return round((v - close) / close * 100, 1)
 
-    risk_now = close - stop
-    reward_ref = lo                                   # 보수적으로 목표/저항 구간의 아래쪽 끝까지만
-    rr_now = round((reward_ref - close) / risk_now, 2) if risk_now > 0 else None
+    # 손익비는 카드(analyze_signals)와 같은 rr_ratio 한 식: 목표 모드면 목표가(저항선)까지, 저항 모드면 저항 구간 하단까지
+    reward_ref = target_price if (mode == "target" and target_price) else lo
+    rr_now = rr_ratio(close, stop, reward_ref)
     rr_entry = None
-    if entry_price and trade_recommendation in ("strong", "neutral") and entry_price > stop:
-        rr_entry = round((reward_ref - entry_price) / (entry_price - stop), 2)
+    if entry_price and target_price and stop_loss is not None:
+        rr_entry = rr_ratio(entry_price, stop_loss, target_price)   # = analysis.risk_reward_ratio
 
     return {
         "mode": mode,                               # target / resistance
@@ -485,6 +501,107 @@ def build_price_plan(close, stop_loss, entry_price, entry_low, entry_high, targe
         "rr_entry":    rr_entry,                    # 진입 추천가에 사면
         "ordered":     bool(stop <= sup_low <= sup < close < lo <= hi),
     }
+
+
+RR_MIN = 1.5                  # 손익비가 이보다 낮으면 진입 비추천(avoid)
+RES_MIN_GAP_ATR = 0.5         # 현재가 위 0.5 ATR 안의 저항은 '이미 맞닿은 고점' 으로 보고 목표에서 건너뛴다
+
+
+def entry_confidence_of(diff_pct):
+    """(현재가 - 진입 추천가) / 현재가 × 100 → immediate(<0.5%) / wait(<2%) / patient."""
+    if diff_pct is None:
+        return None
+    return "immediate" if diff_pct < 0.5 else "wait" if diff_pct < 2.0 else "patient"
+
+
+def apply_live_price(result, price):
+    """화면 상단에 보이는 현재가(실시간가)로 diff_pct · entry_confidence 를 다시 계산 → 카드 '현재가 대비' 와 상단 가격이 같은 기준.
+
+    진입·목표·손절 · 손익비는 진입 추천가 기준이라 그대로 둔다. ref_price = 계산에 쓴 현재가."""
+    try:
+        price = float(price)
+    except (TypeError, ValueError):
+        return result
+    if not result or price <= 0:
+        return result
+    result["ref_price"] = round(price, 4)
+    e = result.get("entry_price")
+    if e:
+        d = round((price - float(e)) / price * 100, 2)
+        result["diff_pct"] = d
+        result["entry_confidence"] = entry_confidence_of(d)
+    return result
+
+
+def rr_ratio(entry, stop, target):
+    """손익비 = (목표 - 진입) / (진입 - 손절). 카드 · 가격 구간 맵 · 회피 판정이 모두 이 한 식을 쓴다."""
+    try:
+        entry, stop, target = float(entry), float(stop), float(target)
+    except (TypeError, ValueError):
+        return None
+    if entry <= stop:
+        return None
+    return round((target - entry) / (entry - stop), 2)
+
+
+def resistance_levels(df, bb_upper=None, analyst_target=None):
+    """목표가 후보 저항선 [(가격, 이름)] — 20·60일 고점 · 52주 고점 · BB 상단 · 애널리스트 컨센서스 목표가."""
+    out = []
+    try:
+        hi = df["High"].astype(float)
+        for n, name in ((20, "20일 고점"), (60, "60일 고점"), (252, "52주 고점")):
+            if len(hi) >= min(n, 2):
+                v = float(hi.tail(n).max())
+                if v > 0 and not np.isnan(v):
+                    out.append((v, name))
+    except Exception:
+        pass
+    for v, name in ((bb_upper, "BB 상단"), (analyst_target, "애널리스트 목표가")):
+        v = _f(v)
+        if v is not None and v > 0:
+            out.append((v, name))
+    return out
+
+
+def pick_target(close, atr, levels, fallback_mult):
+    """현재가보다 의미 있게 위(+0.5 ATR 이상)에 있는 가장 가까운 저항선을 목표로 → (목표가, 근거, 폴백 여부).
+
+    모든 저항선이 현재가 아래(또는 0.5 ATR 안 — 이미 고점에 붙은 신고가 구간)이면 현재가 + ATR × fallback_mult."""
+    atr = atr if atr and atr > 0 else close * 0.02
+    floor = close + atr * RES_MIN_GAP_ATR
+    above = sorted((v, n) for v, n in levels if v >= floor)
+    if above:
+        return round(above[0][0], 2), above[0][1], False
+    return round(close + atr * fallback_mult, 2), f"ATR×{fallback_mult:g} (신고가 구간)", True
+
+
+MACD_CROSS_POINTS = (15, 11, 8)     # 교차 당일 · 1일 뒤 · 2일 뒤. 3일째부터는 일반 위·아래 ±5
+
+
+def macd_cross_age(df, lookback=3):
+    """최근 lookback 봉 안의 MACD·시그널 교차 → (방향 1 골든 / -1 데드 / 0 없음, 경과 일수 0~lookback-1).
+
+    교차 뒤 지금도 같은 쪽에 있어야 인정한다 (교차 직후 되돌아갔으면 0). 값이 없으면 (0, 0)."""
+    try:
+        m = df["MACD"].astype(float).to_numpy()
+        s = df["MACD_signal"].astype(float).to_numpy()
+    except Exception:
+        return 0, 0
+    n = len(m)
+    if n < 2 or np.isnan(m[-1]) or np.isnan(s[-1]):
+        return 0, 0
+    side = 1 if m[-1] > s[-1] else -1 if m[-1] < s[-1] else 0
+    if side == 0:
+        return 0, 0
+    for age in range(min(lookback, n - 1)):
+        i = n - 1 - age
+        a0, b0, a1, b1 = m[i - 1], s[i - 1], m[i], s[i]
+        if any(np.isnan(v) for v in (a0, b0, a1, b1)):
+            break
+        d = 1 if (a0 < b0 and a1 > b1) else -1 if (a0 > b0 and a1 < b1) else 0
+        if d:
+            return (d, age) if d == side else (0, 0)
+    return 0, 0
 
 
 def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
@@ -596,7 +713,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
                 )
             else:
                 signals.append({"type": "bearish", "text": "볼린저밴드 상단 돌파 — 과매수 주의"})
-                score -= 5
+                score -= 10                 # 하단 이탈 +10 과 대칭 (0~100 축이 0 · 100 양끝을 모두 쓴다)
                 bb_state, bb_color = "상단 돌파 (과매수)", "bearish"
                 bb_desc = (
                     f"현재가({_fp(close)})가 볼린저밴드 상단({_fp(bb_upper)})을 돌파했습니다. "
@@ -736,7 +853,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
                 )
             else:
                 signals.append({"type": "bearish", "text": f"RSI {rsi:.1f} — 과매수 구간"})
-                score -= 5
+                score -= 10                 # 과매도 +10 과 대칭
                 rsi_state, rsi_color = f"{rsi:.1f} — 과매수", "bearish"
                 rsi_desc = (
                     f"RSI가 {rsi:.1f}로 과매수 기준선(70)을 상회합니다. "
@@ -796,21 +913,24 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
     hist_trend = "확대" if hist_expanding else "축소" if hist_expanding is False else "—"
 
     if not any(np.isnan(v) for v in [macd, macd_sig, prev_macd, prev_sig]):
-        golden = prev_macd < prev_sig and macd > macd_sig
-        dead   = prev_macd > prev_sig and macd < macd_sig
+        cross_dir, cross_age = macd_cross_age(df)
+        golden = cross_dir == 1
+        dead   = cross_dir == -1
+        cross_pts = MACD_CROSS_POINTS[cross_age] if cross_dir else 5
+        _ago = "" if not cross_dir or cross_age == 0 else f" ({cross_age}일 전)"
         if golden:
-            signals.append({"type": "bullish", "text": "MACD 골든크로스 — 매수 신호"})
-            score += 15
-            macd_state, macd_color = "골든크로스 (매수)", "bullish"
+            signals.append({"type": "bullish", "text": f"MACD 골든크로스{_ago} — 매수 신호"})
+            score += cross_pts
+            macd_state, macd_color = f"골든크로스{_ago} (매수)", "bullish"
             macd_desc = (
                 f"MACD({macd:.4f})가 시그널선({macd_sig:.4f})을 아래에서 위로 돌파하는 "
                 f"골든크로스가 발생했습니다. 단기 상승 전환 신호로 해석되며 "
                 f"매수 타이밍으로 주목받습니다. 히스토그램이 0선 위로 전환 중입니다."
             )
         elif dead:
-            signals.append({"type": "bearish", "text": "MACD 데드크로스 — 매도 신호"})
-            score -= 15
-            macd_state, macd_color = "데드크로스 (매도)", "bearish"
+            signals.append({"type": "bearish", "text": f"MACD 데드크로스{_ago} — 매도 신호"})
+            score -= cross_pts
+            macd_state, macd_color = f"데드크로스{_ago} (매도)", "bearish"
             macd_desc = (
                 f"MACD({macd:.4f})가 시그널선({macd_sig:.4f})을 위에서 아래로 돌파하는 "
                 f"데드크로스가 발생했습니다. 단기 하락 전환 신호로 해석되며 "
@@ -917,15 +1037,19 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
     })
 
     # ── 6축 점수 (0~100, 50 = 중립): 카드별 가감점을 그 카드의 최대 가감폭으로 정규화 ──
-    _AXIS_MAX = [35, 10, 25, 10, 15, 10]       # MA(4×5+15) · BB(-5~+10) · 일목(±25) · RSI(±10) · MACD(±15) · 수급(±10)
+    _AXIS_MAX = [35, 10, 25, 10, 15, 10]       # MA(4×5+15) · BB(±10) · 일목(±25) · RSI(±10) · MACD(±15, 교차 뒤 11·8·5) · 수급(±10)
     _prev_s = 0
     for _i, _cur in enumerate(_snaps[:6]):
         _delta = _cur - _prev_s
         _prev_s = _cur
         details[_i]["axis"] = round(max(0.0, min(100.0, 50 + 50 * _delta / _AXIS_MAX[_i])), 1)
     # BB 는 중심선 위·아래에서 점수를 주지 않으므로(MA20 과 중복) 가감점이 0 이면 밴드 내 위치로 25~75 를 매긴다
+    # 단, 강한 상승 중 상단 돌파는 '점수를 깎지 않는다'(=중립 50)일 뿐 가점이 아니다 → 위치로 75 를 주지 않는다
     if len(details) > 1 and _snaps[1] - _snaps[0] == 0 and bb_position is not None:
-        details[1]["axis"] = round(max(25.0, min(75.0, 25 + bb_position * 0.5)), 1)
+        if bb_tip == "upper_break":
+            details[1]["axis"] = 50.0
+        else:
+            details[1]["axis"] = round(max(25.0, min(75.0, 25 + bb_position * 0.5)), 1)
     tech_gauge = _tech_gauge(details[:6], overheat_reasons, adx_v, adx_regime, pdi_v, mdi_v)
 
     # ── 펀더멘털 분석 추가 ────────────────────────────
@@ -999,6 +1123,9 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
             vol_spike_down = True                         # 음봉 거래량 급증은 가점 없음 (매도세 신호로만 표시)
 
     # ── 추세 강도별 진입·손절·목표 (월가 정통 로직) ────
+    # 목표가는 고정 배수(손절폭×3 · 4ATR) 대신 위쪽 실제 저항선 → 손익비 1.5 미만 회피 필터가 실제로 작동한다
+    _res_levels = resistance_levels(df, bb_upper=bb_upper, analyst_target=(info or {}).get("targetMeanPrice"))
+    target_basis = None
     is_breakout    = _year_high > 0 and close >= _year_high * 0.995
     rsi_overheated = (not np.isnan(rsi)) and rsi > 70
 
@@ -1028,10 +1155,8 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         entry_raw = min(entry_raw, close)                          # limit buy
         entry_price = round(entry_raw, 2)
 
-        # ── 4) 목표: R:R 1:3 ──
-        risk = entry_price - stop_loss
-        target_price = round(entry_price + risk * 3, 2) if risk > 0 \
-                       else round(close + atr_use * 4, 2)
+        # ── 4) 목표: 가장 가까운 실제 저항선 (신고가 구간만 ATR×4) ──
+        target_price, target_basis, _ = pick_target(close, atr_use, _res_levels, 4)
         trade_recommendation = "strong"
 
     elif trend_score >= 30:
@@ -1044,7 +1169,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         entry_raw = min(entry_raw, close)
         entry_price = round(entry_raw, 2)
         stop_loss   = round(entry_price - atr_use * 2.0, 2)
-        target_price = round(entry_price + atr_use * 4.0, 2)
+        target_price, target_basis, _ = pick_target(close, atr_use, _res_levels, 3)
         trade_recommendation = "neutral"
 
     else:
@@ -1056,23 +1181,21 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
 
     # ── 진입 신뢰도 (close와의 거리 기반) ──
     entry_confidence = None
+    diff_pct = None                     # (현재가 - 진입 추천가) / 현재가 × 100 — 카드 '현재가 대비' · 풀백 배너가 이 값을 그대로 쓴다
     if entry_price is not None and close > 0:
-        diff_pct = (close - entry_price) / close * 100
-        if diff_pct < 0.5:
-            entry_confidence = "immediate"     # 🟢 즉시 진입 가능
-        elif diff_pct < 2.0:
-            entry_confidence = "wait"          # 🟡 풀백 대기 (limit)
-        else:
-            entry_confidence = "patient"       # 🟠 깊은 풀백 대기
+        diff_pct = round((close - entry_price) / close * 100, 2)
+        entry_confidence = entry_confidence_of(diff_pct)   # 🟢 immediate · 🟡 wait(limit) · 🟠 patient
 
     # 안전장치: R:R 비율 + 변동성 경고
     risk_reward_ratio  = None
     stop_distance_pct  = None
+    rr_avoid = False
     if entry_price and stop_loss and target_price and entry_price > stop_loss:
-        rr = (target_price - entry_price) / (entry_price - stop_loss)
-        risk_reward_ratio = round(rr, 2)
-        if rr < 1.5:
-            trade_recommendation = "avoid"   # 손익비 부족
+        rr = rr_ratio(entry_price, stop_loss, target_price)
+        risk_reward_ratio = rr
+        if rr is not None and rr < RR_MIN:
+            trade_recommendation = "avoid"   # 손익비 부족 (가장 가까운 저항선까지 여유가 손절폭의 1.5배 미만)
+            rr_avoid = True
         stop_distance_pct = round((entry_price - stop_loss) / entry_price * 100, 1)
         if stop_distance_pct > 15:
             # 변동성 너무 큰 종목 - 그래도 표시는 함 (사용자 판단)
@@ -1224,7 +1347,15 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         "stop_loss": stop_loss,
         "trade_recommendation": trade_recommendation,  # strong / neutral / avoid
         "trend_score":         trend_score,             # 0~100
-        "risk_reward_ratio":   risk_reward_ratio,       # 1.5 미만이면 avoid
+        "risk_reward_ratio":   risk_reward_ratio,       # 1.5 미만이면 avoid (= price_plan.rr_entry)
+        "rr_avoid":            rr_avoid,                # 손익비 부족으로 avoid 가 됐는지
+        "analysis_price":      round(close, 2),         # 분석에 쓴 종가 (실시간가는 app 에서 apply_live_price → ref_price)
+        "ref_price":           round(close, 4),         # diff_pct 기준 현재가
+        "diff_pct":            diff_pct,                # (현재가 - 진입 추천가) / 현재가 × 100
+        "target_basis":        target_basis,            # 목표가 근거 (20·60일 고점 · 52주 고점 · BB 상단 · 애널리스트 목표가 · ATR 폴백)
+        "plan_ref":            "entry" if entry_price else "current",   # 목표·손절 % 의 기준
+        "target_pct":          (round((target_price / (entry_price or close) - 1) * 100, 1) if target_price else None),
+        "stop_pct":            (round((stop_loss / (entry_price or close) - 1) * 100, 1) if stop_loss else None),
         "stop_distance_pct":   stop_distance_pct,       # 손절 거리 % (변동성 판단용)
         "entry_confidence":    entry_confidence,        # immediate/wait/patient
         "month_high": round(month_high, 2),

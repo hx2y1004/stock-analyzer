@@ -76,6 +76,23 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 종목 상세 '종합 분석 판단' 카드 · 점수 일관성 5건 (2026-12-01)
+- **카드 기준 통일**: 진입 추천가가 있으면 목표 % · 손절 % · 손절 거리 · R:R 모두 진입 추천가 기준(메타 줄 '진입 추천가 기준').
+  진입 추천가 아래 `#entryDist` '현재가 대비 -X.X%'(360px 은 두 줄). 진입가가 없으면(관망) 손절 % 는 현재가 기준.
+- **풀백 배너 (0.0%) 버그**: main.js 가 없는 `stock.price` 를 읽어 diff 가 늘 0 이었다. 서버 `diff_pct = (현재가 − 진입) / 현재가 × 100` 을 그대로 쓴다.
+  app 의 `/api/analyze` 가 `apply_live_price(ai_result, current_price)` 로 화면 상단 실시간가 기준으로 `diff_pct` · `entry_confidence` · `ref_price` 를 다시 계산
+  (진입 · 목표 · 손절 · R:R 은 분석 종가 기준 그대로).
+- **목표가 = 실제 저항선**: `resistance_levels`(20·60일 고점 · 52주 고점 · BB 상단 · `targetMeanPrice`) 중 현재가 + 0.5 ATR 이상에서 가장 가까운 것
+  (`pick_target`). 모두 그 아래(신고가 구간)면 현재가 + ATR×4(강세) / ×3(중립). 응답 `target_basis`.
+  손익비는 `rr_ratio` 한 식 — `risk_reward_ratio` = `price_plan.rr_entry`. **R:R < 1.5 → avoid(`rr_avoid`) 가 이제 실제로 걸린다**
+  (예전 목표는 손절폭×3 · 4ATR 고정이라 R:R 이 늘 3 · 2 였음). 2026-12-01 로컬 확인: GOOGL 1.01 · AVGO 0.77 · 000660 1.04 → avoid, AAPL 1.52 → strong.
+- **점수 대칭**: RSI ≥ 70 · BB 상단 돌파(강한 상승 아님) −5 → −10 (과매도 +10 과 대칭). 강한 상승 중 BB 상단 돌파는 BB 축 50(예전 위치 점수 75).
+  MACD 교차 감쇠 `macd_cross_age`: 당일 ±15 → 1일 ±11 → 2일 ±8 → 이후 ±5.
+- **모멘텀 이중 반영 제거**: `combine_scores` 의 펀더멘털 = Quality·Value·Growth 평균(`fund_qvg_score`). 4팩터 화면 · overall 은 그대로.
+  FCF Yield 점수 `_yield_band`: 0 이하 15(다른 배수 적자와 동일) · 0~1% 20 · … 단조 증가(예전엔 0~1% 가 10 으로 적자보다 낮았다).
+- 봇 · 스크리너는 `analyze_signals` · `combine_scores` 를 쓰지 않아 영향 없음. 테스트 `tests/test_scoring_consistency.py`.
+  캐시: main.js v122, style.css v147, SW sa-v117.
+
 ### AI 봇 Phase 4: AI ROI 실증 · 주간 손절 오답노트 + 미국 장중 뉴스 원문 (2026-12-01)
 - 새 모듈 `bot_report.py` (AI 호출 0 · 새 스레드 없음 · 외부 호출 0). 집계 범위 훅 `D["scope"]` 는 테스트 전용(운영 미설정 = 전체).
 - **AI ROI 실증 (ai_cache `bot_roi_snapshot`)**: `bot_engine.run_market` 끝(실행 기록 저장 직후) `D["roi_batch"]` → `bot_report.on_batch(market, data)`.
