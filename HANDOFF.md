@@ -87,7 +87,11 @@
   → 최대 보유 6 · 하루 신규 3(배치와 같은 한도) → `plan_levels`(장중엔 ATR 없음 → % 손절 -4%, 목표 +8~12%) → 갭 가드(전일 종가 · 국내 KRX 캐시
   기준 6% 또는 기대수익 35% → `SKIPPED_GAP` 신호 기록, AI 호출 없음) → AI → 신뢰도 0.6×AI + 0.4×셋업 점수 ≥ 75(Risk-Off 85) · 단기 호재 필수.
 - AI: 최근 3일(오늘 포함) `ai_stock_assessments` 가 있으면 재사용(호출 0). 없을 때만 신규 — 장중 카운터 ai_cache `bot_ai_intraday:{KST 날짜}`
-  하루 `BOT_INTRADAY_AI_CAP`(기본 10) + 전체 `AI_DAILY_BUDGET`(60) 둘 다 남아야 함. 신규 평가에도 Phase 2 최근 14일 공시·내부자 주입. 뉴스는 넣지 않음(추가 호출 방지).
+  하루 `BOT_INTRADAY_AI_CAP`(기본 10) + 전체 `AI_DAILY_BUDGET`(60) 둘 다 남아야 함. 신규 평가에도 Phase 2 최근 14일 공시·내부자 주입. 뉴스 헤드라인은 아래 Phase 3 보강 참고.
+- **Phase 3 보강 (뉴스)**: 신규 AI 호출 직전에만 `bot_intraday.fetch_news` 가 기존 `bot_engine._news_for`(한국 네이버 · 미국 yfinance)를
+  최대 `BOT_INTRADAY_NEWS_TIMEOUT`(기본 2.5초) 기다려 헤드라인 최대 5건을 배치와 같은 [최근 뉴스] 형식으로 넣음. 시간 초과 · 오류 · 빈 결과면 []
+  → 공시·내부자 요약만으로 평가. 1회용 작업 스레드(앱 컨텍스트 안)에서 부르고 늦어도 기다리지 않음(`shutdown(wait=False)`, 상주 스레드 아님).
+  3일 안 평가 재사용 · 장중 캡 도달 · 전체 예산 소진이면 뉴스도 조회하지 않음. 테스트 `tests/test_bot_phase3_news.py` 11건.
 - 진입: 신호 `ACTIVE` · 현재가 체결 · `reason '⚡ 장중 돌파 · …'` · `evidence_json {entry_source, size_mult 0.5, pivot, prev_close, gap, ai_reused}`
   → `_sync_accounts` → `bot_trader` 가 `max_weight × 0.5` 로 매수 + Phase 1 섹터 30% · 현금 버퍼.
 - 청산: 진입일 봉은 진입 전 고가·저가를 모르므로 장중 체크 · 일봉 추적 모두 현재가/종가로만 판정(진입 전 저가로 가짜 손절 방지). 다음 날부터는 기존과 같음.

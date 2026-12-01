@@ -93,7 +93,7 @@ with A.app.app_context():
 
     # ── 공통 스텁 ──
     ai_calls, notified, synced = [], [], []
-    saved = {k_: getattr(BE, k_) for k_ in ("_budget_used", "_budget_add", "_ai_pace")}
+    saved = {k_: getattr(BE, k_) for k_ in ("_budget_used", "_budget_add", "_ai_pace", "_news_for")}
     saved_d = {k_: BE.D.get(k_) for k_ in ("ai_json", "notify", "sync", "snapshot", "macro_cached", "snapshot_earnings", "earnings_peek",
                                            "recent_disclosures", "krx_prev")}
     cap_key = BI._cap_key(KST_DAY)
@@ -108,6 +108,7 @@ with A.app.app_context():
         BE._budget_used = lambda day: 0
         BE._budget_add = lambda day, n=1: None
         BE._ai_pace = lambda: None
+        BE._news_for = lambda t: []                    # 뉴스 헤드라인 주입은 test_bot_phase3_news.py 에서 따로 확인
         BE.D.update(ai_json=lambda sysm, user, **kw: (ai_calls.append((kw.get("ticker"), user)), dict(AI_OUT))[1],
                     notify=lambda new, closed: notified.append([s.ticker for s in new]) or 0,
                     sync=lambda px: synced.append(dict(px)) or {"bought": 0}, snapshot=lambda px: None,
@@ -136,7 +137,7 @@ with A.app.app_context():
         check(len(ai_calls) == 1 and "[최근 14일 공시·내부자" in ai_calls[0][1] and r["ai_new"] == 1, "AI 신규 1회 · 최근 14일 공시 주입")
         check(BI.intraday_ai_used(KST_DAY) == 1, "장중 AI 카운터 +1")
         check(synced and synced[-1].get("ZZTA.KS") == 101.0 and notified == [["ZZTA.KS"]], "계좌 동기화 · 새 신호 알림 호출")
-        check(with_net == [], "장중 진입(후보 · 공시 · 캐시 조회): 외부 네트워크 호출 0건 (AI 는 가짜)")
+        check(with_net == [], "장중 진입(후보 · 공시 · 캐시 조회): 외부 네트워크 호출 0건 (뉴스 · AI 는 가짜)")
         api_sig = A._signal_dict(sig)
         check(api_sig["entry_source"] == "intraday_breakout", "API 신호 dict 에 entry_source")
 
