@@ -193,9 +193,26 @@ def cleanup(now=None):
     return n
 
 
-def query(market="ALL", category="ALL", ticker=None, days=14, limit=50):
+SEARCH_MAX_LEN = 50
+
+
+def _like_escape(s):
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def query(market="ALL", category="ALL", ticker=None, days=14, limit=50, q=None, tickers=None):
+    """공시 목록 (최신순). 조건은 모두 AND.
+    q: 검색어 — DB 에 저장된 공시 전체(보관 30일)에서 티커 · 종목명 · 제목 · 요약을 대소문자 무시 부분 일치 (PostgreSQL ILIKE ·
+       SQLite lower() LIKE). % _ 는 글자 그대로. 검색할 때는 days 를 보관 기간 전체로 넓힌다.
+    tickers: 이 티커 목록만 ('내 종목만'). 빈 목록이면 결과도 빈 목록."""
     E = D["DisclosureEvent"]
-    q = E.query.filter(E.disclosed_at >= _utcnow() - timedelta(days=max(1, min(int(days or 14), RETENTION_DAYS))))
+    q_text = (q or "").strip()[:SEARCH_MAX_LEN]
+    if tickers is not None:
+        tickers = sorted({str(t).upper() for t in tickers if t})
+        if not tickers:
+            return []
+    span = RETENTION_DAYS if q_text else max(1, min(int(days or 14), RETENTION_DAYS))
+    q = E.query.filter(E.disclosed_at >= _utcnow() - timedelta(days=span))
     if market in ("KR", "US"):
         q = q.filter(E.market == market)
     if category == "contract":
@@ -207,6 +224,11 @@ def query(market="ALL", category="ALL", ticker=None, days=14, limit=50):
         q = q.filter(E.category == category)
     if ticker:
         q = q.filter(E.ticker == ticker.upper())
+    if tickers is not None:
+        q = q.filter(E.ticker.in_(tickers))
+    if q_text:
+        pat = f"%{_like_escape(q_text)}%"
+        q = q.filter(D["db"].or_(*[c.ilike(pat, escape="\\") for c in (E.ticker, E.name, E.title, E.summary)]))
     rows = q.order_by(E.disclosed_at.desc(), E.id.desc()).limit(max(1, min(int(limit or 50), 200))).all()
     return [to_dict(r) for r in rows]
 

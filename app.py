@@ -7664,23 +7664,36 @@ def signal_subscription_put():
 # ── 공시·수주 레이더 ─────────────────────────────────────────────────────────────
 @app.route("/api/disclosures")
 def disclosures_list():
-    """?market=ALL|KR|US &category=ALL|contract|buyback|insider_buy|insider_sell|offering|material_8k &ticker= &days=14 &limit=50"""
+    """?market=ALL|KR|US &category(=cat)=ALL|contract|buyback|insider_buy|insider_sell|offering|material_8k &ticker= &days=14 &limit=50
+    &q=검색어 (DB 에 저장된 공시 전체에서 티커·종목명·제목·요약, 대소문자 무시) &mine=1 (로그인 사용자의 보유(실제·모의)+관심종목만, 비로그인은 무시)
+    외부 호출 없음 — DB 조회만."""
     a = request.args
     market = (a.get("market") or "ALL").upper()
-    category = (a.get("category") or "ALL").lower()
+    category = (a.get("category") or a.get("cat") or "ALL").lower()
+    q = (a.get("q") or "").strip()[:disclosures.SEARCH_MAX_LEN]
+    logged_in = bool(getattr(current_user, "is_authenticated", False))
+    mine = logged_in and a.get("mine") in ("1", "true")
+    tickers = None
+    if mine:
+        try:
+            tickers = notifier._user_tickers(current_user.id, "portfolio") | notifier._user_tickers(current_user.id, "watchlist")
+        except Exception:
+            db.session.rollback()
+            tickers = set()
     try:
         days = max(1, min(30, int(a.get("days", 14))))
         limit = max(1, min(200, int(a.get("limit", 50))))
     except ValueError:
         days, limit = 14, 50
     items = disclosures.query(market, category if category in disclosures.CATEGORIES else "ALL",
-                              (a.get("ticker") or "").strip() or None, days, limit)
+                              (a.get("ticker") or "").strip() or None, days, limit, q=q or None, tickers=tickers)
     try:
         can_refresh = bool(current_user.is_authenticated and _is_toss_owner())
     except Exception:
         can_refresh = False
-    return jsonify({"items": items, "status": disclosures.STATUS, "days": days, "can_refresh": can_refresh,
-                    "sources": {"KR": "OpenDART", "US": "SEC EDGAR"}})
+    return jsonify({"items": items, "status": disclosures.STATUS, "days": disclosures.RETENTION_DAYS if q else days,
+                    "can_refresh": can_refresh, "sources": {"KR": "OpenDART", "US": "SEC EDGAR"},
+                    "q": q, "mine": mine, "can_mine": logged_in, "mine_count": len(tickers) if tickers is not None else None})
 
 
 @app.route("/api/disclosures/refresh", methods=["POST"])
