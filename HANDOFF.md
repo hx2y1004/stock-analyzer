@@ -76,6 +76,25 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### AI 봇 Phase 4: AI ROI 실증 · 주간 손절 오답노트 + 미국 장중 뉴스 원문 (2026-12-01)
+- 새 모듈 `bot_report.py` (AI 호출 0 · 새 스레드 없음 · 외부 호출 0). 집계 범위 훅 `D["scope"]` 는 테스트 전용(운영 미설정 = 전체).
+- **AI ROI 실증 (ai_cache `bot_roi_snapshot`)**: `bot_engine.run_market` 끝(실행 기록 저장 직후) `D["roi_batch"]` → `bot_report.on_batch(market, data)`.
+  ① 최근 60일 `ai_stock_assessments` 중 승인(pass · 치명적 악재 없음)/기각(reject 또는 치명적 악재)의 평가 당시 종가(payload facts 종가) 대비
+  5 · 20거래일 뒤 종가 → 표본 `bot_roi_samples`(120일) — 평균 · 5일 승률 · 격차 %p, 각 5건 미만이면 '표본 수집 중 (N건)'.
+  ② 최근 120일 청산 신호 국면(배치 실행 기록 macro.regime · 장중은 evidence macro)별 AI 봇 3종 평균 − 기준선 정량 평균, 국면별 양쪽 3건 이상.
+  ③ `SKIPPED_GAP` 의 보류 가격(새로 `_try_fill`/장중이 evidence `gap_open` 저장, 옛 행은 사유 문구 '→ 시가 N') 대비 5거래일 뒤 종가, 아직이면
+  스크리너 스냅샷 최근 가격(표시 '최근 종가'), 손실 회피 = 이후 수익률 < 0, 3건 이상.
+  `/api/ai-bots/overview` 의 `roi` 는 저장된 스냅샷 그대로(비면 1회 계산 · 저장). 시장 배치마다 갱신(하루 최대 2번: 한국 · 미국).
+- **주간 손절 오답노트 (`bot_weekly_postmortem`)**: 스케줄러 루프 `D["weekly_tick"]` — 토요일 09:00 KST 이후 ISO 주차(예 `2026-W49`) 처음 1번.
+  `bot_pm_done:{주차}` 를 먼저 저장(재시작해도 중복 없음) + 프로세스 메모. 최근 30일 청산을 (봇 × 진입 태그[추세 돌파·과매도 반등·모멘텀 돌파·
+  가치 반등·⚡ 장중 돌파] × 손익비 구간[2 미만 · 2~3 · 3 이상]) 으로 묶어 손실 있는 패턴 중 승률 하위 3(표본 2건 이상 먼저).
+  소유자 `_owner_user_ids`(TOSS_OWNER_USER_IDS · TOSS_OWNER_EMAIL)에게 `notifier.notify_user(kind='bot_weekly')` 1회 — 청산 0건이면 생략.
+  `run_weekly(force=True)` 는 재생성만(알림 다시 안 보냄). overview `weekly_postmortem`.
+- 화면: `AI 검증 효과` 아래 `#abRoi`(카드 3장, 1024px 이상 3열 · 이하 1열) · `#abPm`(주차 · 30일 요약 · 취약 패턴 Top 3 · 없을 때 안내).
+- **미국 장중 뉴스 원문**: `bot_intraday.fetch_news` 기본 4초(`BOT_INTRADAY_NEWS_TIMEOUT`), 미국은 `us_headlines_raw` — `app.fetch_news`(yfinance) 의
+  `title_orig` 영문 원문만(번역 경로 없음, `D["fetch_news_raw"]` 로 바꿀 수 있음). 참고: 지금 `fetch_news` 자체도 번역하지 않음.
+- 테스트 `tests/test_bot_phase4.py` 37건. 캐시: ai_bots.js v25, style.css v146, SW sa-v116.
+
 ### AI 봇 Phase 3: 공격형 모멘텀 × ⚡ 장중 돌파 50% 분할 진입 (2026-12-01)
 - 새 모듈 `bot_intraday.py`. 스케줄러 장중 5분 체크(`intraday_check` → 모의 자동 청산 → 종목 알림) **맨 끝**에서 `bot_intraday.run(market)`,
   예외는 모듈 안에서 모두 삼키고 요약만 돌려줌(바깥에도 try/except 한 번 더). 새 스레드 · 새 외부 시세 호출 없음.

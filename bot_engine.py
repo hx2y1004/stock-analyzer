@@ -630,6 +630,12 @@ def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
         if info.get("skipped_guard"):
             log(f"[intraday] 갭 가드 건너뜀 (기준가 없음) 신호 #{sig.id} {sig.ticker}")
         elif not ok:
+            try:
+                ev = json.loads(sig.evidence_json) if getattr(sig, "evidence_json", None) else {}
+                ev["gap_open"] = op                       # Phase 4 ROI ③: 보류된 순간 가격
+                sig.evidence_json = json.dumps(ev, ensure_ascii=False, default=str)
+            except (ValueError, TypeError, AttributeError):
+                pass
             sig.status = "SKIPPED_GAP"
             sig.status_reason = f"{why} (기준 {ref_src or '신호 종가'} {ref:,.2f} → 시가 {op:,.2f})"[:200]
             log(f"[intraday] 매수 기각 신호 #{sig.id} {sig.strategy_key} {sig.ticker}: {sig.status_reason}")
@@ -1005,6 +1011,12 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             summary["account"] = _sync_accounts(data)
             D["ai_cache"].put(f"bot_run:{market}:{as_of}", None, "bot_run", json.loads(json.dumps(summary, default=str)),
                               None, 30 * 86400)
+            if D.get("roi_batch"):                      # Phase 4: AI ROI 실증 표본 · 스냅샷 (배치 일봉 재사용, AI · 외부 호출 0)
+                try:
+                    D["roi_batch"](market, data)
+                except Exception as e:
+                    db.session.rollback()
+                    log(f"ROI 스냅샷 실패: {e}")
         return summary
     finally:
         _RUN_LOCK.release()
@@ -1508,6 +1520,15 @@ def _scheduler_loop():
                     except Exception as e:
                         D["db"].session.rollback()
                         log(f"scheduler: 공시 수집 실패: {e}")
+                    finally:
+                        D["db"].session.remove()
+                # Phase 4 주간 손절 오답노트: 토요일 09:00 KST 이후 주차당 1번 (평소엔 시각 비교만)
+                if D.get("weekly_tick"):
+                    try:
+                        D["weekly_tick"]()
+                    except Exception as e:
+                        D["db"].session.rollback()
+                        log(f"scheduler: 주간 오답노트 실패: {e}")
                     finally:
                         D["db"].session.remove()
                 # 내 종목 알림: 공시·내부자 매수·실적 D-1 (30분 주기, 시장 시간과 무관 · 주기가 안 됐으면 바로 끝)

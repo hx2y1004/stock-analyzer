@@ -112,7 +112,7 @@ with A.app.app_context():
         check(a is not None and el < 1.5 and st["ai_new"] == 1, f"뉴스 3초 지연 · 제한 0.4초 → {el:.2f}초 만에 평가 진행 (기다리지 않음)")
         check('[최근 뉴스]\n[]' in pr and "[최근 14일 공시·내부자" in pr, "시간 초과 → 뉴스 없이 공시·내부자 요약만")
         del os.environ["BOT_INTRADAY_NEWS_TIMEOUT"]
-        check(BI.news_timeout() == 2.5, "기본 제한 시간 2.5초")
+        check(BI.news_timeout() == 4.0, "기본 제한 시간 4초 (Phase 4 에서 2.5 → 4)")
 
         # 5) 뉴스 오류 · 이상한 값 → 안전 폴백
         def boom(t):
