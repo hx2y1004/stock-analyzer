@@ -662,6 +662,12 @@ def _bar_exit(sig, ex, o, h, l, first_bar):
     return None, None
 
 
+def _intraday_entry(sig):
+    """Phase 3 장중 돌파 진입 신호인지 (evidence_json entry_source)."""
+    raw = getattr(sig, "evidence_json", None)
+    return bool(raw) and "intraday_breakout" in raw
+
+
 def _close(sig, status, px, day, fee):
     sig.status, sig.exit_price, sig.exit_date = status, px, day
     sig.pnl_pct = round(_fee_adj_pnl(sig.fill_price, px, fee), 2)
@@ -676,6 +682,8 @@ def _advance_active(sig, bars, st, fee):
         if d != sig.filled_date:
             sig.holding_days = (sig.holding_days or 0) + 1
         o, h, l, c = float(b["Open"]), float(b["High"]), float(b["Low"]), float(b["Close"])
+        if d == sig.filled_date and _intraday_entry(sig):
+            o = h = l = c                 # 장중 돌파 진입일 봉: 진입 이후 구간만 알 수 없으니 종가로만 판정
         status, exit_px = _bar_exit(sig, ex, o, h, l, d == sig.filled_date)
         if not status and (sig.holding_days or 0) >= ex["time_stop_days"]:
             status, exit_px = "TIME_STOP", c
@@ -1458,6 +1466,8 @@ def intraday_check(market, quotes=None):
             continue
         o, h, l, c, day = q
         ex, fee = st["params"]["exit"], st["params"].get("fee_pct", 0.15)
+        if sig.status == "ACTIVE" and day == sig.filled_date and _intraday_entry(sig):
+            o = h = l = c                 # 장중 돌파 진입일: 진입 전 고가·저가는 모름 → 현재가로만 판정
         if sig.status == "PENDING":
             krx_prev = D["krx_prev"](sig.ticker) if (market == "KR" and D.get("krx_prev") and day == today) else None
             ref, ref_src = bot_risk.pick_ref(sig.price_at_signal, krx_prev)
@@ -1534,6 +1544,13 @@ def _scheduler_loop():
                                         except Exception as e:
                                             D["db"].session.rollback()
                                             log(f"scheduler: {market} 종목 알림 실패: {e}")
+                                    # Phase 3: 공격형 모멘텀 ⚡ 장중 돌파 50% 분할 진입 (맨 끝, 예외는 bot_intraday 안에서 격리)
+                                    try:
+                                        import bot_intraday
+                                        bot_intraday.run(market)
+                                    except Exception as e:
+                                        D["db"].session.rollback()
+                                        log(f"scheduler: {market} 장중 돌파 진입 실패: {e}")
                                 finally:
                                     _RUN_LOCK.release()
                         except Exception as e:

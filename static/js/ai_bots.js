@@ -67,6 +67,7 @@
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(보유 손절·익절은 그대로)</li>
+            <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파 종목을 50% 비중으로 분할 진입 · 일일 AI 최대 10회(3일 안 평가 재사용) · 위 방어 규칙 동일</li>
           </ul></section>
       </div>
       <h3 class="ab-h3">봇별 규칙</h3>
@@ -76,7 +77,8 @@
           <div><span>한도</span>${esc(b.summary.limits)}</div>
           ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
           ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
-          ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}</div>`).join('')}</div>`;
+          ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
+          ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}</div>`).join('')}</div>`;
   }
   // 최근 실행 줄 끝: 국면 · 보류 집계 (8단계)
   function runMacro(x) {
@@ -245,13 +247,16 @@
         <div class="ab-mi-name"><a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span>${sub}</span></div>
         <div class="ab-mi-right">${right}</div></div>
       <div class="ab-mi-r2"><div class="ab-mi-meta">${meta}</div>${act ? `<div class="ab-mi-act">${act}</div>` : ''}</div></div>`;
-  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일`,
+  // Phase 3: 공격형 ⚡ 장중 돌파 진입 표시
+  const ibBadge = (x) => (x && x.entry_source === 'intraday_breakout'
+    ? ' <span class="ab-ib" title="장중 돌파로 50% 비중 분할 진입">⚡ 장중 돌파</span>' : '');
+  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일${ibBadge(p)}`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
     `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · 목표 ${pct(p.to_target_pct)} · 손절 ${pct(p.to_stop_pct)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
   const sigItems = (list, b) => list.map((x) => {
     const cur = x.market === 'KR' ? 'KRW' : 'USD';
-    return mItem(x.ticker, x.name, `${esc(x.ticker)} · ${esc(mmdd(x.signal_date))}${x.account && x.account.status === 'SKIPPED' ? ' · 계좌 미체결' : ''}`,
+    return mItem(x.ticker, x.name, `${esc(x.ticker)} · ${esc(mmdd(x.signal_date))}${x.account && x.account.status === 'SKIPPED' ? ' · 계좌 미체결' : ''}${ibBadge(x)}`,
       x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
       `${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'} · <span class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</span>`,
       whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''));
@@ -296,7 +301,7 @@
 
   function posRows(list, b) {
     return list.map((p) => `<tr>
-      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주`)}</td>
+      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`)}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
       <td class="num ${dirCls(p.return_pct)}"><b>${pct(p.return_pct)}</b><div class="ab-muted">${krw(p.value_krw)}</div></td>
       <td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>
@@ -319,7 +324,7 @@
       const cur = x.market === 'KR' ? 'KRW' : 'USD';
       return `<tr>
       <td class="ab-nowrap"><span title="${esc(x.signal_date)}">${esc(mmdd(x.signal_date))}</span></td>
-      <td>${logoId(x.ticker, x.name, x.account && x.account.status === 'SKIPPED' ? ` · <span title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : '')}</td>
+      <td>${logoId(x.ticker, x.name, (x.account && x.account.status === 'SKIPPED' ? ` · <span title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : '') + ibBadge(x))}</td>
       <td class="ab-nowrap">${x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct)}</td>
       <td class="num">${px(x.fill_price || x.entry_price, cur)}<div class="ab-muted">→ ${x.exit_price ? px(x.exit_price, cur) : '—'}</div></td>
       <td class="num ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</td>
@@ -362,6 +367,7 @@
         ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
         ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
         ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
+        ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}
         <div><span>성적</span>평균 수익 ${pct(s.avg_win_pct)} / 손실 ${pct(s.avg_loss_pct)} · 청산 ${s.trades || 0}회${s.skipped ? ` · 계좌 사정으로 건너뜀 ${s.skipped}` : ''}</div></div>
       <div class="ab-tabbar">
         <div class="ab-tabs" role="tablist" aria-label="봇 상세">
