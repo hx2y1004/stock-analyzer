@@ -7144,6 +7144,9 @@ bot_trader.init({
     "BotStrategy": BotStrategy, "AiSignal": AiSignal, "BotPosition": BotPosition,
     "paper_buy": paper_buy, "paper_sell": paper_sell, "fx": _get_usd_krw_rate, "price": _fetch_current_price,
     "save_snapshot": _save_today_snapshot,
+    # 포트폴리오 리스크 가드(Phase 1) 국면: 시장 폭 추세(DB) · 홈 시황 매크로 국면 캐시 — 네트워크 호출 없음
+    "breadth": lambda m: market_breadth.trend(m),
+    "macro_cached": lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime"),
 })
 with app.app_context():
     try:
@@ -7164,6 +7167,7 @@ splits.init({
 })
 bot_engine.D["split_market"] = splits.check_market
 bot_engine.D["split_guard"] = splits.guard_drop
+bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 기준가 (캐시만, 네트워크 없음)
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
 # 공시·수주 레이더 (DART · SEC EDGAR). 새 스레드 없이 봇 스케줄러 루프에서 주기적으로 (DART 15분 · SEC 30분)
@@ -7836,7 +7840,8 @@ def ai_bots_overview():
             "nickname": u.nickname if u else None, "summary": _bot_summary(st, p),
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
-                        "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0)},
+                        "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0),
+                        "skipped_gap": sig_counts.get("SKIPPED_GAP", 0)},
         })
     by = {b["key"]: b for b in bots}
     cmp_ = None

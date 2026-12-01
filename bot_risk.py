@@ -1,0 +1,180 @@
+"""AI 봇 매매 Phase 1 — 실행 방어 · 리스크 제어 (네트워크 · 새 스레드 없음, 순수 계산 + 이미 있는 캐시만).
+
+1) 시가 갭 가드 (bot_engine._try_fill): 다음 장 시가 체결 직전, 기준가 대비 갭상승이
+     · 봇 성향별 절대 상한(entry_guard.max_gap_pct) 초과, 또는
+     · 신호 기대수익((목표가 − 기준가) ÷ 기준가)의 35%(entry_guard.gap_upside_ratio) 이상을 갭으로 이미 소진
+   이면 매수 기각 → ai_signals.status = SKIPPED_GAP. 기준가 = 신호 종가(price_at_signal), 국내는 krx_ref 캐시의
+   KRX 공식 전일 종가가 있으면 그것(장중 체결 시, 네트워크 호출 없이 캐시만).
+2) 최소 거래대금 (bot_engine.run_market 정량 1차 전): 최근 20거래일 평균 거래대금(종가 × 거래량)이
+   국내 30억 원 · 미국 $5M 미만이면 후보 제외 (환경변수 BOT_MIN_TURNOVER_KR / BOT_MIN_TURNOVER_US).
+3) 포트폴리오 리스크 (bot_trader._sync 매수 직전, 순서대로): ① 최대 보유 종목 수(risk.max_positions 기존값 존중)
+   ② 같은 섹터(sector_universe.json) 평가액 + 신규 매수액 > 총자산 30%(risk.max_sector_weight) 이면 차단
+   ③ 국면(market_breadth 추세 + 홈 시황 매크로 국면 캐시)이 방어/위험이면 매수 후 현금 비중 최소 버퍼 미만 차단.
+   위반하면 bot_positions 에 SKIPPED + skip_reason '[리스크] …' (기존 스킵 관례 그대로).
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ── 1) 시가 갭 가드 ──────────────────────────────────────────────────────────────
+GAP_DEFAULTS = {"aggressive_momentum": 0.06, "balanced_swing": 0.04, "conservative_value": 0.03, "baseline_quant": 0.04}
+GAP_UPSIDE_RATIO = 0.35
+KRX_REF_SANITY = 0.30            # KRX 전일 종가가 신호 종가와 ±30% 넘게 다르면(분할 등) 신호 종가를 쓴다
+
+
+def entry_guard(strategy_key, params):
+    """→ {"max_gap_pct", "gap_upside_ratio"} (DB 파라미터 우선, 없으면 성향별 기본값)."""
+    g = (params or {}).get("entry_guard") or {}
+    return {"max_gap_pct": float(g.get("max_gap_pct", GAP_DEFAULTS.get(strategy_key, 0.04))),
+            "gap_upside_ratio": float(g.get("gap_upside_ratio", GAP_UPSIDE_RATIO))}
+
+
+def pick_ref(signal_close, krx_prev=None):
+    """갭 기준가: 국내 KRX 공식 전일 종가(있고 신호 종가와 ±30% 안) → 없으면 신호 종가. 둘 다 없으면 None."""
+    sc = signal_close if (signal_close and signal_close > 0) else None
+    if krx_prev and krx_prev > 0 and (sc is None or abs(krx_prev / sc - 1) <= KRX_REF_SANITY):
+        return float(krx_prev), "KRX 전일 종가"
+    return (float(sc), "신호 종가") if sc else (None, None)
+
+
+def gap_check(exec_price, ref_price, target_price, guard):
+    """→ (ok, reason | None, info). ref 가 없거나 0 이하면 판단하지 않고 통과(ok=True, info['skipped_guard']=True)."""
+    if not ref_price or ref_price <= 0 or not exec_price or exec_price <= 0:
+        return True, None, {"skipped_guard": True}
+    gap = (exec_price - ref_price) / ref_price
+    upside = ((target_price - ref_price) / ref_price) if target_price else None
+    info = {"gap_pct": round(gap * 100, 2), "max_gap_pct": round(guard["max_gap_pct"] * 100, 2),
+            "upside_pct": round(upside * 100, 2) if upside is not None else None}
+    if gap > guard["max_gap_pct"] + 1e-12:
+        return False, f"갭 가드: 시가 갭 {gap * 100:+.2f}% > 상한 {guard['max_gap_pct'] * 100:.1f}%", info
+    if upside is not None and upside > 0 and gap > upside * guard["gap_upside_ratio"] + 1e-12:
+        return False, (f"갭 가드: 시가 갭 {gap * 100:+.2f}%가 기대수익 {upside * 100:.1f}%의 "
+                       f"{guard['gap_upside_ratio'] * 100:.0f}% 이상 소진"), info
+    return True, None, info
+
+
+# ── 2) 최소 거래대금 ─────────────────────────────────────────────────────────────
+TURNOVER_DAYS = 20
+MIN_TURNOVER_DEFAULT = {"KR": 3_000_000_000, "US": 5_000_000}
+
+
+def min_turnover(market):
+    env = os.environ.get(f"BOT_MIN_TURNOVER_{market}", "").strip()
+    try:
+        return float(env) if env else float(MIN_TURNOVER_DEFAULT[market])
+    except (ValueError, KeyError):
+        return float(MIN_TURNOVER_DEFAULT.get(market, 0))
+
+
+def avg_turnover(df, n=TURNOVER_DAYS):
+    """최근 n거래일 평균 거래대금(종가 × 거래량). n일 미만이면 있는 구간 평균. 결측·0 은 빼고, 남는 게 없으면 None."""
+    try:
+        tail = df.tail(n)
+        vals = (tail["Close"].astype(float) * tail["Volume"].astype(float)).tolist()
+    except Exception:
+        return None
+    vals = [v for v in vals if v is not None and math.isfinite(v) and v > 0]
+    return sum(vals) / len(vals) if vals else None
+
+
+def liquidity_ok(df, market):
+    """→ (ok, 평균 거래대금 | None, 기준)."""
+    t, floor = avg_turnover(df), min_turnover(market)
+    return (t is not None and t >= floor), t, floor
+
+
+# ── 3) 포트폴리오 리스크 ─────────────────────────────────────────────────────────
+POS_DEFAULTS = {"aggressive_momentum": 8, "balanced_swing": 10, "conservative_value": 12, "baseline_quant": 10}
+SECTOR_MAX = 0.30
+CASH_BUFFER_DEFAULTS = {"aggressive_momentum": {"defensive": 0.20, "danger": 0.50},
+                        "balanced_swing": {"defensive": 0.30, "danger": 0.50},
+                        "conservative_value": {"defensive": 0.40, "danger": 0.50}}
+CONTROL_KEYS = ("baseline_quant",)     # 기준선 정량(대조군)은 매크로 연동 없음 — 현금 버퍼도 적용하지 않음
+UNMAPPED_SECTORS = ("etc",)           # '지주·기타' 는 업종이 섞여 있어 섹터 비중 계산에서 뺀다
+# market_breadth.analyze() state → 국면 단계
+BREADTH_LEVEL = {"weak": "danger",                                   # 약세 동조 (지수↓ · A/D↓)
+                 "weakening": "defensive", "bearish_divergence": "defensive"}   # 시장 폭 약화 · 고점 다이버전스
+MACRO_DANGER_SCORE = -5                                              # analysis/macro 국면 점수 ≤ -5 = 극단적 경계
+_LEVEL_RANK = {"normal": 0, "defensive": 1, "danger": 2}
+
+_SECTORS = {"map": None}
+_SLOCK = threading.Lock()
+
+
+def max_positions(strategy_key, risk):
+    v = (risk or {}).get("max_positions")
+    return int(v) if v else POS_DEFAULTS.get(strategy_key, 10)
+
+
+def sector_of(ticker):
+    """sector_universe.json(1회 캐시) → '시장:섹터' | None (없거나 '기타')."""
+    if _SECTORS["map"] is None:
+        with _SLOCK:
+            if _SECTORS["map"] is None:
+                m = {}
+                try:
+                    with open(os.path.join(HERE, "sector_universe.json"), encoding="utf-8") as f:
+                        u = json.load(f)
+                    for mk in ("KR", "US"):
+                        for t, v in (u.get(mk) or {}).items():
+                            s = (v or {}).get("sector")
+                            if s and s not in UNMAPPED_SECTORS:
+                                m[t.upper()] = f"{mk}:{s}"
+                except Exception:
+                    m = {}
+                _SECTORS["map"] = m
+    return _SECTORS["map"].get((ticker or "").upper())
+
+
+def regime_level(breadth_state=None, macro_regime=None):
+    """→ ("normal" | "defensive" | "danger", 근거 문자열). 자료 없으면 normal (안전 통과)."""
+    lv, why = "normal", []
+    b = BREADTH_LEVEL.get(breadth_state or "")
+    if b:
+        lv = b
+        why.append(f"시장 폭 {breadth_state}")
+    m = macro_regime or {}
+    if m.get("regime") == "risk_off":
+        ml = "danger" if (m.get("score") is not None and m["score"] <= MACRO_DANGER_SCORE) else "defensive"
+        if _LEVEL_RANK[ml] > _LEVEL_RANK[lv]:
+            lv = ml
+        why.append(f"매크로 {m.get('label') or 'Risk-Off'}({m.get('score')})")
+    return lv, " · ".join(why)
+
+
+def cash_buffer(strategy_key, params, level):
+    """국면 단계 → 최소 현금 비중 | None. 대조군 · normal 은 None."""
+    if level == "normal" or strategy_key in CONTROL_KEYS:
+        return None
+    cb = ((params or {}).get("macro") or {}).get("cash_buffer") or CASH_BUFFER_DEFAULTS.get(strategy_key)
+    if not cb:
+        return None
+    v = cb.get(level)
+    return float(v) if v is not None else None
+
+
+def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount, ticker, holdings, level="normal", fee=0.0):
+    """매수 직전 3단계 가드. holdings: [(ticker, 평가액 원화)]. → (ok, reason | None, info)."""
+    risk = (params or {}).get("risk") or {}
+    mp = max_positions(strategy_key, risk)
+    if open_count >= mp:
+        return False, f"[리스크] 최대 보유 {mp}종목 도달", {"max_positions": mp}
+    if total and total > 0:
+        sec = sector_of(ticker)
+        if sec:
+            lim = float(risk.get("max_sector_weight", SECTOR_MAX))
+            same = sum(v for t, v in holdings if sector_of(t) == sec)
+            w = (same + new_amount) / total
+            if w > lim + 1e-9:
+                return False, f"[리스크] 섹터 {sec.split(':', 1)[1]} 비중 {w * 100:.0f}% > {lim * 100:.0f}%", {"sector": sec, "weight": round(w, 4)}
+        buf = cash_buffer(strategy_key, params, level)
+        if buf is not None:
+            left = (cash - new_amount * (1 + fee)) / total
+            if left < buf - 1e-9:
+                return False, f"[리스크] {level} 국면 현금 버퍼: 매수 후 현금 {left * 100:.0f}% < {buf * 100:.0f}%", {"cash_after": round(left, 4), "buffer": buf}
+    return True, None, {}

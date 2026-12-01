@@ -22,7 +22,7 @@ D = {}
 STATUS_KO = {
     "TARGET_HIT": "목표가 도달", "STOP_LOSS": "손절", "TRAILING_STOP": "트레일링 스탑",
     "TIME_STOP": "보유 기간 만료", "TREND_EXIT": "추세 이탈", "AI_RISK_EXIT": "AI 악재 감지",
-    "CANCELLED": "체결 전 취소",
+    "CANCELLED": "체결 전 취소", "SKIPPED_GAP": "시가 갭 과열로 매수 보류",
 }
 SCOPES = ("all", "portfolio", "watchlist")
 RETENTION_DAYS = 60
@@ -188,7 +188,7 @@ def _dispatch(new_signals, closed_signals):
         for uid in subscribers_for(sig):
             deliver(uid, "signal_new", title, body, f"/stock/{sig.ticker}", sig)
     for sig in closed_signals:
-        kind = "signal_cancel" if sig.status == "CANCELLED" else "signal_exit"
+        kind = "signal_cancel" if sig.status in ("CANCELLED", "SKIPPED_GAP") else "signal_exit"
         bot = names.get(sig.strategy_key, sig.strategy_key)
         label = STATUS_KO.get(sig.status, sig.status)
         if kind == "signal_exit":
