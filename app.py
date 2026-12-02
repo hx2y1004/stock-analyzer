@@ -7934,8 +7934,13 @@ def _bot_summary(st, p):
             macro_txt = f"매크로 Risk-Off면 신뢰도 {mc.get('risk_off_conf_min', p['ai_conf_min'])}↑ · 펀더멘탈 {mc.get('risk_off_fund_min', p['fund_min'])}점↑로 강화"
         elif not st.use_ai:
             macro_txt = "매크로 국면·한국 실적일 연동 미적용 (효과 비교용 대조군)"
-        exit_ = (f"손절 {ex['stop_pct_min']:g}~{ex['stop_pct_max']:g}% · 목표 {ex.get('target_rr', ex['rr_min']):g}R(저항선 우선) · "
-                 f"+{ex['trail_trigger_pct']:g}% 이후 -{ex['trail_pct']:g}% 트레일링 · 추세 이탈 · 최대 {ex['time_stop_days']}거래일")
+        if bot_engine.ma20_mode(ex) and st.key not in bot_engine.CONTROL_KEYS:
+            # 균형형 20일선 추세 청산 (기준선 정량은 아래 기존 문구 그대로)
+            exit_ = (f"손절 -{ex.get('ma20_stop_pct', 5):g}% · 익절 상한 없음 · 종가 20일선 이탈 시 청산 "
+                     f"(최대 {ex.get('ma20_max_days', 60)}거래일)")
+        else:
+            exit_ = (f"손절 {ex['stop_pct_min']:g}~{ex['stop_pct_max']:g}% · 목표 {ex.get('target_rr', ex['rr_min']):g}R(저항선 우선) · "
+                     f"+{ex['trail_trigger_pct']:g}% 이후 -{ex['trail_pct']:g}% 트레일링 · 추세 이탈 · 최대 {ex['time_stop_days']}거래일")
     else:
         rule = (f"펀더멘탈 {p['fund_min']}점↑ + 적정가·목표가 대비 {p['upside_min_pct']:g}%↑ 저평가 + 하단 반등 확인 + "
                 f"AI 구조적 악재 없음(신뢰도 {p['ai_conf_min']}↑) · VIX {p['vix_max']} 이상이면 신규 보류")

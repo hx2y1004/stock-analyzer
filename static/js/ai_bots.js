@@ -18,12 +18,12 @@
   const STATUS = {
     PENDING: ['체결 대기', 'wait'], ACTIVE: ['진행 중', 'live'], TARGET_HIT: ['익절', 'win'],
     STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링', 'trail'], TIME_STOP: ['기간만료', 'time'],
-    TREND_EXIT: ['추세 이탈', 'time'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
+    TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
     SKIPPED_GAP: ['갭 과열 보류', 'off'],
   };
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];
-    const c = st === 'TRAILING_STOP' ? (pnl >= 0 ? 'win' : 'loss') : cls;
+    const c = (st === 'TRAILING_STOP' || st === 'MA20_EXIT') ? (pnl >= 0 ? 'win' : 'loss') : cls;   // 수익 여부로 색
     return `<span class="ab-badge ab-b-${c}">${label}</span>`;
   };
 
@@ -69,6 +69,7 @@
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(보유 손절·익절은 그대로)</li>
+            <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
             <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파 종목을 50% 비중으로 분할 진입 · 일일 AI 최대 10회(3일 안 평가 재사용) · 위 방어 규칙 동일</li>
           </ul></section>
@@ -375,7 +376,7 @@
   // 사유가 있는 결과(주로 '취소')는 배지 1줄 + ⓘ: 마우스를 올리면 사유 전체(title), 누르면 근거 모달(맨 위에 사유)
   const reasonBadge = (x) => {
     const [label, cls] = STATUS[x.status] || [x.status, 'off'];
-    const c = x.status === 'TRAILING_STOP' ? ((x.pnl_pct || 0) >= 0 ? 'win' : 'loss') : cls;
+    const c = (x.status === 'TRAILING_STOP' || x.status === 'MA20_EXIT') ? ((x.pnl_pct || 0) >= 0 ? 'win' : 'loss') : cls;
     return `<button type="button" class="ab-badge ab-b-${c} ab-badge-info" data-id="${x.id}" title="${esc(x.status_reason)}"
       aria-label="${esc(label)} 사유: ${esc(x.status_reason)}">${esc(label)} <span aria-hidden="true">ⓘ</span></button>`;
   };
@@ -562,7 +563,7 @@
   // ── 매매 이력 ─────────────────────────────────────────────────────────
   const EXIT = {
     TARGET_HIT: ['목표가 익절', 'win'], STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링 스탑', 'trail'],
-    TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
+    TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
   };
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
 
@@ -623,7 +624,7 @@
           const sell = t.side === 'sell';
           const ex = EXIT[t.exit_status];
           const reason = sell
-            ? (ex ? `<span class="ab-badge ab-b-${t.exit_status === 'TRAILING_STOP' ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '<span class="ab-muted">—</span>')
+            ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '<span class="ab-muted">—</span>')
               + (t.holding_days != null ? ` <span class="ab-muted">보유 ${t.holding_days}일</span>` : '')
             : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">${t.has_ai ? 'AI 근거' : '진입 근거'}</button>` : '<span class="ab-muted">—</span>');
           return `<tr>
@@ -641,7 +642,7 @@
         const sell = t.side === 'sell';
         const ex = EXIT[t.exit_status];
         const act = sell
-          ? (ex ? `<span class="ab-badge ab-b-${t.exit_status === 'TRAILING_STOP' ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
+          ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
           : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">근거</button>` : '');
         const right = `<span class="ab-mi-row">${sell ? `<b class="${dirCls(t.pnl_pct)}">${pct(t.pnl_pct)}</b>` : ''}`
           + `<span class="ab-side ${sell ? 'ab-side-sell' : 'ab-side-buy'}">${sell ? '매도' : '매수'}</span></span>`;

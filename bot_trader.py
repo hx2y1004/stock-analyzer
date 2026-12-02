@@ -22,7 +22,7 @@ import bot_risk
 D = {}
 _SYNC_LOCK = threading.Lock()
 INITIAL = 100_000_000
-FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT")
+FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT")
 
 
 def init(deps):

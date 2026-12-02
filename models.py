@@ -223,7 +223,7 @@ class AiSignal(db.Model):
     """봇별 신호 불변 스냅샷 + 사후 결과.
 
     status: PENDING(다음 장 체결 대기) → ACTIVE → TARGET_HIT | STOP_LOSS | TRAILING_STOP | TIME_STOP
-            | TREND_EXIT | AI_RISK_EXIT,  또는 CANCELLED(다음 장 시가가 계획을 깨뜨림)
+            | TREND_EXIT | AI_RISK_EXIT | MA20_EXIT(균형형 20일선 종가 이탈),  또는 CANCELLED(다음 장 시가가 계획을 깨뜨림)
             | SKIPPED_GAP(시가 갭 가드 기각 — 갭이 성향별 상한 초과 또는 기대수익 35% 이상 소진, 매수 없음)
     """
     __tablename__ = "ai_signals"

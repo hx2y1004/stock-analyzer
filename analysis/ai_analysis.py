@@ -541,6 +541,32 @@ def entry_confidence_of(diff_pct):
     return "immediate" if diff_pct < 0.5 else "wait" if diff_pct < 2.0 else "patient"
 
 
+def fmt_price(v, currency):
+    """국내 원화: 정수 · 콤마 + '원' / 그 외: '$X.XX' (종목 상세 카드와 같은 표기)."""
+    if currency == "KRW":
+        return f"{int(round(v)):,}원"
+    return f"${v:,.2f}"
+
+
+def ma20_guide(price, ma20, currency):
+    """종목 상세 '20일선 추세 보유 기준' 1줄 (균형형 AI 봇 20일선 청산과 같은 기준, indicators.py MA20 재사용 · 외부 호출 0).
+    price > MA20 → '추세 보유 기준: 20일선 X (현재가 대비 -Y%) 종가 이탈 시 청산'
+    price ≤ MA20 → '20일선 X (+Y%) 하회 중 · 추세 회복 확인 필요'"""
+    p, m = _f(price), _f(ma20)
+    if not p or not m or p <= 0 or m <= 0:
+        return None
+    above = p > m
+    ms = fmt_price(m, currency)
+    if above:
+        gap = (p - m) / p * 100
+        text = f"추세 보유 기준: 20일선 {ms} (현재가 대비 -{gap:.1f}%) 종가 이탈 시 청산"
+    else:
+        gap = (m / p - 1) * 100
+        text = f"20일선 {ms} (+{gap:.1f}%) 하회 중 · 추세 회복 확인 필요"
+    return {"ma20": round(m, 4), "price": round(p, 4), "above": above, "gap_pct": round(gap, 2),
+            "currency": currency, "text": text}
+
+
 def apply_live_price(result, price):
     """화면 상단에 보이는 현재가(실시간가)로 diff_pct · entry_confidence 를 다시 계산 → 카드 '현재가 대비' 와 상단 가격이 같은 기준.
 
@@ -552,6 +578,9 @@ def apply_live_price(result, price):
     if not result or price <= 0:
         return result
     result["ref_price"] = round(price, 4)
+    g = result.get("ma20_guide")
+    if g:                                    # 20일선 추세 보유 기준도 화면 상단 현재가로
+        result["ma20_guide"] = ma20_guide(price, g.get("ma20"), g.get("currency"))
     e = result.get("entry_price")
     if e:
         d = round((price - float(e)) / price * 100, 2)
@@ -1403,6 +1432,9 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         "macd":        round(macd, 4)          if not np.isnan(macd) else None,
         "bb_position": round(bb_position, 1)   if bb_position is not None else None,
         "ma_analysis": ma_analysis,
+        # 20일선 추세 보유 기준 1줄 (indicators.py MA20 · 균형형 봇 20일선 청산과 같은 기준)
+        "ma20_guide": ma20_guide(close, latest.get("MA20"),
+                                 (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),
         # 추가 (PR #71): 추세 강도 · 수급 · 과열 경고 · 정식 ATR
         "adx":           round(adx_v, 1) if adx_v is not None else None,
         "plus_di":       round(pdi_v, 1) if pdi_v is not None else None,
