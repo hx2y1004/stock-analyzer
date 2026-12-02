@@ -7463,6 +7463,9 @@ bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추�
 trend_setups.init({
     "app": app, "db": db, "Model": TrendSetup, "Snap": ScreenerSnapshot, "universe": bot_engine.universe,
     "Signal": ScreenerSignal, "Disclosure": DisclosureEvent,          # 선행지표 4종 · 주의 공시 (DB 조인만)
+    # 점수 식 버전 표시 (trends_scanner.SCORE_VERSION) — 바뀐 뒤 첫 시작 때 시장별 1회 전체 재확정
+    "flag_get": lambda k: ai_cache.get(k, use_mem=False),
+    "flag_put": lambda k: ai_cache.put(k, None, "warm_flag", {"done": 1}, ttl_seconds=180 * 86400),
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
 })

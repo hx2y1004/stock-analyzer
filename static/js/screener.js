@@ -663,7 +663,7 @@
     const uni = markets.reduce((a, m) => a + ((d.meta[m] || {}).universe || 0), 0);
     const hits = markets.reduce((a, m) => a + ((d.meta[m] || {}).hits || 0), 0);
     $('#trCount').textContent = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개`;
-    $('#trCount').title = `총점 ${d.min_score}점↑ · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
+    $('#trCount').title = `선행지표 가산 후 총점 ${d.min_score}점↑ · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
     const items = inMarket.filter(PATTERNS[S.tPattern]);
     const list = $('#trList');
     const analyzed = markets.reduce((a, m) => a + ((d.meta[m] || {}).analyzed || 0), 0);
