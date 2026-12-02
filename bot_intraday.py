@@ -239,6 +239,9 @@ def assess(c, today, macro_line, kst_day, stats):
     stats["news"] = stats.get("news", 0) + len(news)
     _intraday_ai_add(kst_day)                       # 호출 전에 센다 (실패해도 캡은 지킴)
     stats["ai_new"] += 1
+    tl = be.theme_line(c["ticker"])               # 소속 테마 뉴스 급증 1줄 (DB 캐시만)
+    if tl:
+        macro_line = f"{macro_line} · {tl}" if macro_line else tl
     return be.get_or_create_assessment(c["ticker"], c["name"], today, x, fund, news, macro_line, disc)
 
 

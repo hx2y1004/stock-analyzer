@@ -23,8 +23,9 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
   const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
-    tMarket: 'ALL', tPattern: 'all', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false };
-  const TABS = ['screen', 'trends', 'disclosures', 'compare'];
+    tMarket: 'ALL', tPattern: 'all', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
+    nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set() };
+  const TABS = ['screen', 'trends', 'disclosures', 'theme-news', 'compare'];
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
   // ── URL ────────────────────────────────────────────────────────────────
@@ -33,7 +34,8 @@
     const bt = document.body.dataset.tab;           // 서버가 ?tab= 으로 미리 정한 첫 탭 (새로고침 깜빡임 방지)
     S.tab = TABS.includes(bt) ? bt : TABS.includes(q.get('tab')) ? q.get('tab') : 'screen';
     const qm = (q.get('market') || '').toUpperCase();
-    if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else S.market = qm; }
+    if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else if (S.tab === 'theme-news') S.nMarket = qm; else S.market = qm; }
+    if (S.tab === 'theme-news' && ['ratio', 'count', 'sector'].includes(q.get('sort'))) S.nSort = q.get('sort');
     if (S.tab === 'disclosures' && D_CATS.includes(q.get('cat'))) S.dCat = q.get('cat');
     if (S.tab === 'disclosures') { S.dQ = (q.get('q') || '').trim().slice(0, 50); S.dMine = q.get('mine') === '1'; }
     if (S.tab === 'trends' && ['all', 'perfect', 'breakout', 'stage2', 'high52'].includes(q.get('pattern'))) S.tPattern = q.get('pattern');
@@ -46,6 +48,7 @@
     if (S.tab === 'compare') { q.set('tab', 'compare'); if (S.cmp.length) q.set('tickers', S.cmp.join(',')); }
     else if (S.tab === 'disclosures') { q.set('tab', 'disclosures'); if (S.dMarket !== 'ALL') q.set('market', S.dMarket); if (S.dCat !== 'ALL') q.set('cat', S.dCat);
       if (S.dQ) q.set('q', S.dQ); if (S.dMine) q.set('mine', '1'); }
+    else if (S.tab === 'theme-news') { q.set('tab', 'theme-news'); if (S.nMarket !== 'KR') q.set('market', S.nMarket); if (S.nSort !== 'ratio') q.set('sort', S.nSort); }
     else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); }
     else { if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
     const u = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
@@ -66,6 +69,7 @@
     if (t === 'compare') loadCompare();
     if (t === 'trends' && !S.trends) loadTrends();
     if (t === 'disclosures' && Date.now() - (S.dAt || 0) > 60000) loadDisclosures();   // 탭을 다시 열면 1분 지난 경우만 새로
+    if (t === 'theme-news' && Date.now() - (S.nAt || 0) > 60000) loadThemeNews();
   }
   $$('.sc-tab').forEach((b, i, all) => {
     b.addEventListener('click', () => selectTab(b.dataset.tab));
@@ -869,10 +873,107 @@
     });
   })();
 
+  // ── 테마 뉴스 급증 레이더 ───────────────────────────────────────────────────
+  function tnSpark(vals) {
+    const W = 84, H = 26, P = 2;
+    const pts = (vals || []).map((v, i) => [i, v]).filter((p) => p[1] != null);
+    if (pts.length < 2) return `<svg class="tn-spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><line x1="0" y1="${H - P}" x2="${W}" y2="${H - P}" stroke="currentColor" stroke-opacity=".25"/></svg>`;
+    const max = Math.max(...pts.map((p) => p[1]), 1), n = (vals.length - 1) || 1;
+    const xy = pts.map((p) => [P + (W - 2 * P) * p[0] / n, H - P - (H - 2 * P) * p[1] / max]);
+    const d = xy.map((q, k) => `${k ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(' ');
+    const last = xy[xy.length - 1];
+    return `<svg class="tn-spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">
+      <path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.2" fill="currentColor"/></svg>`;
+  }
+  const TN_MOOD = { '재료 급등': 'up', '악재 주의': 'down', '관심 집중': 'hot' };
+  const tnMk = (t) => (S.nMarket === 'ALL' ? (t.market === 'KR' ? '한국 · ' : '미국 · ') : '');
+  function tnRow(t) {
+    const open = S.nOpen.has(t.id);
+    const cnt = t.count_24h == null ? '—' : `${t.capped ? '100+' : t.count_24h}건`;
+    const ratio = t.waiting ? '<span class="tn-b tn-b-wait">첫 수집 대기</span>'
+      : t.collecting ? `<span class="tn-b tn-b-wait">수집 중 ${t.history_days}/7일</span>`
+      : `<span class="tn-b tn-b-ratio${t.buzz_ratio >= 2 ? ' hot' : ''}">평소 ${Number(t.buzz_ratio).toFixed(1)}배</span>`;
+    const dod = t.dod_pct != null ? `<span class="tn-b tn-b-dod ${dir(t.dod_pct)}">전날 ${pct(t.dod_pct, 0)}</span>` : '';
+    const md = t.mood_badge ? `<span class="tn-b tn-m-${TN_MOOD[t.mood_badge] || 'hot'}">${esc(t.mood_badge)}</span>` : '';
+    const ch = t.avg_chg != null ? `<span class="tn-chg ${dir(t.avg_chg)}" title="대표주 평균 등락률">대표주 ${pct(t.avg_chg, 1)}</span>` : '';
+    const stocks = (t.stocks || []).map((x) => `<a class="tn-chip" href="/stock/${encodeURIComponent(x.ticker)}">
+        <span class="tn-chip-n">${esc(x.name || x.ticker)}</span><span class="tn-chip-p">${px(x.price, x.ticker)}</span>
+        <b class="${dir(x.change_pct)}">${pct(x.change_pct, 1)}</b></a>`).join('');
+    const heads = (t.headlines || []).length
+      ? `<ul class="tn-heads">${t.headlines.map((h) => `<li><a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${esc(h.title)}</a>${h.pub ? `<span class="tn-pub">${esc(String(h.pub).slice(5, 16).replace('T', ' '))}</span>` : ''}</li>`).join('')}</ul>`
+      : '<p class="ab-muted tn-none">최근 24시간 헤드라인이 아직 없어요.</p>';
+    return `
+      <article class="tn-row${open ? ' open' : ''}" data-id="${esc(t.id)}">
+        <button type="button" class="tn-head" aria-expanded="${open}" aria-controls="tnBody-${esc(t.id)}">
+          <span class="tn-l">
+            <span class="tn-name">${esc(t.name)}<span class="tn-sec">${tnMk(t)}${esc(t.sector)}</span></span>
+            <span class="tn-badges">${ratio}${dod}${md}${ch}</span>
+          </span>
+          <span class="tn-r"><b class="tn-cnt">${cnt}</b>${tnSpark(t.sparkline)}</span>
+          <svg class="tn-caret" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="tn-body" id="tnBody-${esc(t.id)}"${open ? '' : ' hidden'}>
+          <div class="tn-sub">대표 관련주</div>
+          <div class="tn-chips">${stocks}</div>
+          <div class="tn-sub">최근 24시간 핵심 헤드라인</div>
+          ${heads}
+        </div>
+      </article>`;
+  }
+  function renderThemeNews(j) {
+    const list = $('#tnList'), ts = j.themes || [];
+    if (!ts.length) { list.innerHTML = '<div class="card ab-empty">테마 자료가 아직 없어요. 수집이 시작되면 2시간 안에 채워져요.</div>'; return; }
+    const hot = ts.filter((t) => t.buzz_ratio != null && t.buzz_ratio >= 2).length;
+    $('#tnCount').textContent = `${ts.length}개 테마${hot ? ` · 급증 ${hot}` : ''}`;
+    $('#tnAsof').textContent = `최근 24시간 기사 수 · 평소(직전 평일 7일 평균) 대비 · ${j.source === 'naver' ? '한국 네이버 뉴스 · 미국 Google 뉴스' : 'Google 뉴스'} · 테마마다 ${j.refresh_hours}시간에 한 번 갱신`
+      + (j.google_backoff ? ' · Google 뉴스 일시 차단으로 1시간 쉬는 중(이전 값 표시)' : '');
+    let html = '';
+    if (S.nSort === 'sector') {
+      let cur = null;
+      ts.forEach((t) => {
+        const key = `${t.market}·${t.sector}`;
+        if (key !== cur) { cur = key; html += `<h3 class="tn-group">${tnMk(t)}${esc(t.sector)}</h3>`; }
+        html += tnRow(t);
+      });
+    } else html = ts.map(tnRow).join('');
+    list.innerHTML = `<div class="card tn-card">${html}</div>`;
+  }
+  async function loadThemeNews() {
+    const seq = ++S.nSeq;
+    S.nAt = Date.now();
+    try {
+      const r = await fetch(`/api/screener/theme-news?market=${S.nMarket}&sort=${S.nSort}`);
+      const j = await r.json();
+      if (seq !== S.nSeq) return;
+      renderThemeNews(j);
+    } catch (e) {
+      if (seq === S.nSeq) $('#tnList').innerHTML = '<div class="card ab-empty">불러오지 못했습니다. 새로고침해 주세요.</div>';
+    }
+  }
+  (function bindThemeNews() {
+    const seg = (id, key, attr) => $$(`#${id} button`).forEach((b) => {
+      const on = b.dataset[attr] === S[key];
+      b.classList.toggle('active', on); b.setAttribute('aria-pressed', on);
+      b.onclick = () => { S[key] = b.dataset[attr]; S.nOpen = new Set(); seg(id, key, attr); writeUrl(); loadThemeNews(); };
+    });
+    S._tnPaint = () => { seg('tnMarket', 'nMarket', 'm'); seg('tnSort', 'nSort', 's'); };
+    $('#tnList').addEventListener('click', (e) => {
+      const h = e.target.closest('.tn-head');
+      if (!h) return;
+      const row = h.closest('.tn-row'), id = row.dataset.id, open = !S.nOpen.has(id);
+      if (open) S.nOpen.add(id); else S.nOpen = new Set([...S.nOpen].filter((x) => x !== id));
+      row.classList.toggle('open', open);
+      h.setAttribute('aria-expanded', open);
+      $('.tn-body', row).hidden = !open;
+    });
+  })();
+
   // ── 시작 ───────────────────────────────────────────────────────────────
   (async function init() {
     readUrl();
-    if (S.tab === 'trends' || S.tab === 'disclosures') { selectTab(S.tab); }   // 추세 셋업·공시는 메타를 기다리지 않고 바로 표시
+    if (S._tnPaint) S._tnPaint();
+    if (S.tab === 'trends' || S.tab === 'disclosures' || S.tab === 'theme-news') { selectTab(S.tab); }   // 메타를 기다리지 않고 바로 표시
     $$('#scMarket button').forEach((x) => { const on = x.dataset.m === S.market; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on); });
     if (window.SAWatch && document.getElementById('notifyBell')) {
       try { await SAWatch.load(); S.loggedIn = true; } catch (e) { S.loggedIn = false; }

@@ -1,0 +1,238 @@
+"""테마 뉴스 급증 레이더 (analysis/theme_news.py · /api/screener/theme-news) 단위 테스트 (네트워크 없음).
+
+  1) 네이버 API JSON · Google RSS XML 파싱 (최근 24시간만 · 태그 · 언론사 꼬리 제거)
+  2) 제목 정규화 중복 제거 (복붙 보도자료)
+  3) 평일 7일 평균 · 분모 하한 3.0 · 수집 중 · 전날 대비 · 재료 성격(재료 급등 / 악재 주의 / 관심 집중)
+  4) 429 → Google RSS 1시간 백오프 · 이전 DB 값 유지 · 네이버 키 우선
+  5) /api/screener/theme-news 시장 필터 · 정렬, AI 프롬프트 1줄(평소 2.5배↑)
+  6) tick: 25초 간격 · 1회 1테마
+로컬 DB 의 theme_news_daily 는 이 테스트가 넣은 행만 지운다 (있던 행은 되돌림).
+실행:  python tests/test_theme_news.py      (저장소 루트에서 · pytest 도 가능)
+"""
+import json
+import os
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER"):
+    os.environ.setdefault(k, "0")
+os.environ.setdefault("DISCLOSURES_ENABLED", "0")
+os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
+for k in ("NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET"):
+    os.environ.pop(k, None)
+
+passed = failed = 0
+
+
+def check(cond, msg):
+    global passed, failed
+    if cond:
+        passed += 1
+        print("✓", msg)
+    else:
+        failed += 1
+        print("✗", msg)
+
+
+import app as A
+from analysis import theme_news as T
+
+NOW = datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc)        # 15:00 KST (수)
+rfc = lambda dt: dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+# ── 1) 파싱 ────────────────────────────────────────────────────────────────────
+nav = {"items": [
+    {"title": "<b>전고체</b> 배터리 양산 &quot;앞당긴다&quot;", "originallink": "https://a.example/1", "link": "https://n.example/1",
+     "pubDate": (NOW - timedelta(hours=2)).astimezone(T.KST).strftime("%a, %d %b %Y %H:%M:%S +0900")},
+    {"title": "어제 기사", "originallink": "https://a.example/2", "pubDate": rfc(NOW - timedelta(hours=30))},
+]}
+pn = T.parse_naver(nav, NOW)
+check(len(pn) == 1 and pn[0]["title"] == '전고체 배터리 양산 "앞당긴다"' and pn[0]["link"] == "https://a.example/1",
+      f"네이버 API: 24시간 안만 · 태그 · 엔티티 제거 · 원문 링크 → {pn}")
+rss = f"""<?xml version="1.0"?><rss><channel>
+<item><title>HBM4 공급 확대 - 전자신문</title><link>https://g.example/a</link><pubDate>{rfc(NOW - timedelta(hours=1))}</pubDate></item>
+<item><title>Old story - Reuters</title><link>https://g.example/b</link><pubDate>{rfc(NOW - timedelta(days=2))}</pubDate></item>
+<item><title>깨진 날짜</title><link>x</link><pubDate>nope</pubDate></item>
+</channel></rss>"""
+pr = T.parse_rss(rss, NOW)
+check(len(pr) == 1 and pr[0]["title"] == "HBM4 공급 확대 - 전자신문" and pr[0]["link"] == "https://g.example/a", "Google RSS: 24시간 안 · 날짜 깨진 항목 제외")
+check(T.parse_rss("<not xml", NOW) == [], "깨진 XML → 빈 목록")
+check("when%3A1d" in T.google_url("전고체 배터리", "KR") and "hl=ko&gl=KR&ceid=KR:ko" in T.google_url("x", "KR")
+      and "hl=en-US&gl=US&ceid=US:en" in T.google_url("x", "US"), "Google RSS 주소: when:1d · 한국/미국 언어 파라미터")
+
+# ── 2) 중복 제거 ───────────────────────────────────────────────────────────────
+dup = [{"title": "[단독] 삼성SDI, 전고체 배터리 2027년 양산 돌입 - 한국경제", "pub": "3"},
+       {"title": "삼성SDI, 전고체 배터리 2027년 양산 돌입 - 매일경제", "pub": "2"},
+       {"title": "(종합) 삼성SDI 전고체배터리 2027년 양산돌입 - 서울경제", "pub": "1"},
+       {"title": "LG에너지솔루션 북미 공장 증설 - 연합뉴스", "pub": "0"}]
+dd = T.dedupe(dup)
+check(len(dd) == 2 and dd[0]["pub"] == "3" and dd[1]["pub"] == "0", f"복붙 보도자료 3건 → 1건 (언론사 · 머리말 · 띄어쓰기 달라도) → {[x['title'][:18] for x in dd]}")
+check(T.norm_title("[속보] HBM4, 엔비디아 공급! - 전자신문") == "hbm4엔비디아공급", "제목 정규화: 머리말 · 특수문자 · 언론사 제거")
+en = T.dedupe([{"title": "Nvidia unveils new AI chip for data centers - Reuters"}, {"title": "Nvidia unveils new AI chip for data centers - CNBC"},
+               {"title": "Quantum stocks rally on IBM roadmap - Bloomberg"}])
+check(len(en) == 2, "영문 기사도 언론사만 다르면 1건")
+
+# ── 3) 지표 ────────────────────────────────────────────────────────────────────
+today = date(2026, 12, 2)                                         # 수요일
+
+
+def mk(counts):
+    """{days_ago: count} → rows 오래된 → 최신."""
+    return [(str(today - timedelta(days=k)), c, [], "google_rss", datetime(2026, 12, 2)) for k, c in sorted(counts.items(), reverse=True)]
+
+
+rows = mk({0: 30, 1: 10, 2: 8, 3: 50, 4: 60, 5: 12, 6: 6, 7: 9, 8: 10, 9: 11})   # 11/29(토)=50 · 11/30(일)=60 은 평일 평균에서 빠짐
+m = T.compute(rows, today)
+wk = [10, 8, 12, 6, 9, 10, 11]                                     # 12/1, 11/30x, 11/29x, 11/28, 11/27, 11/26, 11/25, 11/24, 11/23x
+check(m["weekday_7d_avg"] == round(sum(wk) / 7, 2) and m["history_days"] == 7, f"평일 7일 평균(주말 제외 · 오늘 제외) = {m['weekday_7d_avg']}")
+check(m["buzz_ratio"] == round(30 / (sum(wk) / 7), 2) and m["dod_pct"] == 200.0 and m["collecting"] is False,
+      f"buzz_ratio {m['buzz_ratio']} · 전날 대비 {m['dod_pct']}%")
+check(len(m["sparkline"]) == 14 and m["sparkline"][-1] == 30 and m["sparkline"][-2] == 10 and m["sparkline"][0] is None, "스파크라인 최근 14일 (없는 날 None)")
+low = T.compute(mk({0: 4, 1: 1, 2: 0, 5: 1, 6: 0}), today)
+check(low["buzz_ratio"] == round(4 / 3.0, 2), f"평균이 작으면 분모 하한 3.0 → {low['buzz_ratio']}배 (과장 방지)")
+col = T.compute(mk({0: 20, 1: 5, 2: 5}), today)
+check(col["collecting"] and col["buzz_ratio"] is None and col["history_days"] == 2 and col["dod_pct"] == 300.0, "평일 2일뿐 → 수집 중 · 배수 없음 · 전날 대비만")
+check(T.mood(2.5, 2.0) == "재료 급등" and T.mood(2.0, -1.5) == "악재 주의" and T.mood(3.0, 0.3) == "관심 집중"
+      and T.mood(1.9, 5.0) is None and T.mood(None, 3) is None and T.mood(2.2, None) == "관심 집중", "재료 성격: 급등 · 악재 · 관심 집중 · 기준 미달 없음")
+check(T.compute(mk({1: 9}), today)["stale"] is True, "오늘 줄이 없으면 최근 줄 + stale 표시")
+
+# ── 4) 429 백오프 · 네이버 우선 ──────────────────────────────────────────────────────
+class Resp:
+    def __init__(self, code, text="", js=None, url="https://news.google.com/rss"):
+        self.status_code, self.text, self._js, self.url = code, text, js, url
+
+    def json(self):
+        return self._js
+
+
+class FakeReq:
+    def __init__(self, plan):
+        self.plan, self.calls = list(plan), []
+
+    def get(self, url, **kw):
+        self.calls.append(url)
+        return self.plan.pop(0)
+
+
+theme = next(t for t in T.themes() if t["id"] == "kr_hbm")
+saved_req, saved_state = T.D.get("requests"), dict(T._state)
+try:
+    T._state["google_backoff_until"] = 0
+    fr = FakeReq([Resp(429, "Too Many Requests")])
+    T.D["requests"] = fr
+    check(T.fetch_theme(theme, NOW) is None and T._state["google_backoff_until"] > time.time() + 3500 and "백오프" in T._state["last_error"],
+          "Google RSS 429 → None(이전 DB 값 유지) · 1시간 백오프 · 오류 기록")
+    check(T.fetch_theme(theme, NOW) is None and len(fr.calls) == 1, "백오프 중에는 Google RSS 를 다시 부르지 않음")
+    st = T.status()
+    check(st["google_backoff"] is True and st["google_backoff_until"] and st["naver_keys"] is False, "/api/debug/ai theme_news 상태: 백오프 · 소스")
+    os.environ["NAVER_CLIENT_ID"], os.environ["NAVER_CLIENT_SECRET"] = "id-test", "secret-test"
+    fr = FakeReq([Resp(200, js={"items": nav["items"] + [{"title": "<b>HBM</b> 신규 수주", "originallink": "https://a.example/3",
+                                                           "pubDate": rfc(NOW - timedelta(hours=3))}]})])
+    T.D["requests"] = fr
+    res = T.fetch_theme(theme, NOW)
+    check(res and res[2] == "naver" and res[0] == 2 and "openapi.naver.com" in fr.calls[0], f"네이버 키가 있으면 백오프와 무관하게 네이버 API → {res and res[:1]}")
+    T._state["google_backoff_until"] = 0
+    fr = FakeReq([Resp(500, ""), Resp(200, rss)])
+    T.D["requests"] = fr
+    res = T.fetch_theme(theme, NOW)
+    check(res and res[2] == "google_rss" and len(fr.calls) == 2, "네이버 실패 → Google RSS 폴백")
+    us = next(t for t in T.themes() if t["market"] == "US")
+    fr = FakeReq([Resp(200, rss)])
+    T.D["requests"] = fr
+    res = T.fetch_theme(us, NOW)
+    check(res and res[2] == "google_rss" and "hl=en-US" in fr.calls[0], "미국 테마는 키가 있어도 Google RSS(영문)")
+finally:
+    os.environ.pop("NAVER_CLIENT_ID", None)
+    os.environ.pop("NAVER_CLIENT_SECRET", None)
+    T.D["requests"] = saved_req
+    T._state.update(saved_state)
+    T._state["google_backoff_until"] = 0
+
+# ── 5) DB · API · 프롬프트 · tick ───────────────────────────────────────────────────
+from sqlalchemy import text
+TODAY = T.kst_today()
+IDS = ["kr_hbm", "kr_ssb", "kr_ship", "us_ai_chip"]
+with A.app.app_context():
+    T.ensure_table()
+    db = A.db
+    old = db.session.execute(text("SELECT theme_id, market, stat_date, count_24h, headlines_json, source, updated_at FROM theme_news_daily "
+                                  "WHERE theme_id IN ('kr_hbm','kr_ssb','kr_ship','us_ai_chip')")).fetchall()
+    saved_req = T.D.get("requests")
+    try:
+        db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id IN ('kr_hbm','kr_ssb','kr_ship','us_ai_chip')"))
+        db.session.commit()
+        plan = {"kr_hbm": (40, [8, 10, 9, 11, 7, 10, 9]), "kr_ssb": (12, [10, 12, 11, 9, 10, 13, 10]),
+                "kr_ship": (90, [30, 28, 35, 31, 29, 33, 30]), "us_ai_chip": (25, [5, 4, 6, 5, 5, 4, 6])}
+        heads = [{"title": "HBM4 공급 확대", "link": "https://g.example/a", "pub": "2026-12-02T14:00+09:00"}]
+        for tid, (cnt, hist) in plan.items():
+            mk_ = next(t for t in T.themes() if t["id"] == tid)["market"]
+            d, k = TODAY, 0
+            while k < len(hist):                                  # 직전 평일 7일
+                d -= timedelta(days=1)
+                if d.weekday() < 5:
+                    T.upsert(tid, mk_, d, hist[k], [], "google_rss")
+                    k += 1
+            T.upsert(tid, mk_, TODAY, cnt, heads if tid == "kr_hbm" else [], "google_rss")
+        T.upsert("kr_hbm", "KR", TODAY, 40, heads, "google_rss")          # 같은 날 다시 → UPSERT (1줄)
+        n = db.session.execute(text("SELECT COUNT(*) FROM theme_news_daily WHERE theme_id='kr_hbm' AND stat_date=:d"), {"d": str(TODAY)}).scalar()
+        check(n == 1, "(theme_id, stat_date) UPSERT — 같은 날 하루 1줄")
+        with A.app.test_client() as c:
+            j = c.get("/api/screener/theme-news?market=KR&sort=ratio").get_json()
+            ks = [x["id"] for x in j["themes"] if x["id"] in IDS]
+            hb = next(x for x in j["themes"] if x["id"] == "kr_hbm")
+            check(j["market"] == "KR" and all(x["market"] == "KR" for x in j["themes"]) and len(j["themes"]) == 20, "market=KR → 한국 20개 테마만")
+            check(ks[0] == "kr_hbm" and ks.index("kr_ship") < ks.index("kr_ssb"), f"sort=ratio: 평소 대비 큰 순 ({ks})")
+            check(hb["buzz_ratio"] == round(40 / (64 / 7), 2) and hb["count_24h"] == 40 and len(hb["sparkline"]) == 14 and hb["headlines"][0]["title"] == "HBM4 공급 확대"
+                  and 3 <= len(hb["stocks"]) <= 5 and all("ticker" in s for s in hb["stocks"]) and hb["collecting"] is False,
+                  f"응답 필드: 배수 {hb['buzz_ratio']} · 건수 · 스파크라인 · 헤드라인 · 대표주 {len(hb['stocks'])}")
+            ex = hb["avg_chg"]
+            check(hb["mood_badge"] == T.mood(hb["buzz_ratio"], ex), f"재료 성격 배지 = 대표주 평균 등락률 {ex}% 결합 → {hb['mood_badge']}")
+            j2 = c.get("/api/screener/theme-news?market=KR&sort=count").get_json()
+            ks2 = [x["id"] for x in j2["themes"] if x["id"] in IDS]
+            check(ks2[0] == "kr_ship", f"sort=count: 기사 수 큰 순 ({ks2})")
+            j3 = c.get("/api/screener/theme-news?market=US").get_json()
+            check(all(x["market"] == "US" for x in j3["themes"]) and len(j3["themes"]) == 11 and j3["themes"][0]["id"] == "us_ai_chip", "market=US → 미국 11개, 기록 있는 테마가 위")
+            j4 = c.get("/api/screener/theme-news?market=ALL&sort=sector").get_json()
+            keys = [(x["market"], x["sector"]) for x in j4["themes"]]
+            check(len(j4["themes"]) == 31 and keys == sorted(keys), "market=ALL · sort=sector → 시장 · 섹터 순으로 묶음")
+            j5 = c.get("/api/screener/theme-news?market=XX&sort=zzz").get_json()
+            check(j5["market"] == "KR" and j5["sort"] == "ratio", "잘못된 파라미터 → 기본값(KR · ratio)")
+        T._CACHE["metrics_ts"] = 0
+        pl = T.prompt_line("000660.KS")
+        check(pl == f"소속 테마(HBM) 최근 24시간 뉴스 평소 {40 / (64 / 7):.1f}배 급증", f"AI 프롬프트 1줄 (평소 2.5배↑): {pl}")
+        check(T.prompt_line("006400.KS") is None and T.prompt_line("ZZZZ") is None, "2.5배 미만 테마 · 테마 없는 종목 → 없음")
+        check(A.bot_engine.theme_line("000660.KS") == pl, "AI 봇 검증 프롬프트에도 같은 줄 (bot_engine.theme_line)")
+
+        # tick: 25초 간격 · 1회 1테마
+        fr = FakeReq([Resp(200, rss)] * 3)
+        T.D["requests"] = fr
+        T._state["last_call"] = 0
+        r1 = T.tick()
+        r2 = T.tick()
+        check(r1 and r1["ok"] and r1["theme"] not in IDS and r2 is None and len(fr.calls) == 1, f"tick: 1번에 1테마({r1 and r1['theme']}) · 25초 안 재호출 없음")
+        if r1:
+            db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id=:t"), {"t": r1["theme"]})
+            db.session.commit()
+    finally:
+        T.D["requests"] = saved_req
+        T._state["last_call"] = 0
+        db.session.rollback()
+        db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id IN ('kr_hbm','kr_ssb','kr_ship','us_ai_chip')"))
+        for r in old:
+            db.session.execute(text("INSERT INTO theme_news_daily (theme_id, market, stat_date, count_24h, headlines_json, source, updated_at) "
+                                    "VALUES (:a,:b,:c,:d,:e,:f,:g)"), dict(zip("abcdefg", r)))
+        db.session.commit()
+
+print(f"\n{passed} passed, {failed} failed")
+print("ALL PASS" if not failed else "SOME FAILED")
+
+
+def test_all_checks_passed():
+    """pytest 용: 위 검사는 import 때 실행된다. 하나라도 실패하면 여기서 실패."""
+    assert failed == 0, f"{failed} checks failed (위 ✗ 출력 참고)"
+
+
+if __name__ == "__main__":
+    sys.exit(1 if failed else 0)
