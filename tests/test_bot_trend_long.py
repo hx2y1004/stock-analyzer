@@ -300,6 +300,16 @@ AA.apply_live_price(res3, 126.0)
 check(res3["trend_long_plan"]["vol_prev_day"] is True and res3["trend_long_plan"]["vol_ratio"] == tp2["vol_ratio"],
       "실시간가 재계산에도 폴백 표시 유지")
 
+# ── 6) 공통 volume_bar: 종목 상세 '거래량 (평균 대비)'도 같은 폴백 ───────────────────────────
+vb = AA.volume_bar(volp)
+check(vb and vb["prev_day"] is True and vb["volume"] == 260e6 and abs(vb["avg"] - 200e6) < 1 and abs(vb["ratio"] - 1.3) < 1e-9,
+      f"volume_bar: 장전 913K 봉 → 직전 거래일 거래량 260M / 평균 200M (주요 지표 {vb['volume'] / vb['avg'] * 100:.0f}%)")
+vb2 = AA.volume_bar(vol2)
+check(vb2 and vb2["prev_day"] is False and vb2["volume"] == 2e6, "정상 봉이면 마지막 봉 그대로")
+check(AA.volume_bar(vol3) is None, "직전 거래일도 비면 None (화면 '—')")
+import app as _A2
+check(_A2._ANALYZE_VER == "v14", "분석 캐시 버전 v14 (옛 0.0배 응답 재사용 안 함)")
+
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
 
