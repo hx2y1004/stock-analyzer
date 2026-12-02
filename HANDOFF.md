@@ -80,6 +80,7 @@
 - 새 파일 `theme_universe.json`(테마 31개) · `analysis/theme_news.py` · `tests/test_theme_news.py`. 모델 `ThemeNewsDaily` + 시작 때 `theme_news.ensure_table()`.
 - 수집은 스크리너 순환 스레드 안(`screener._theme_tick`, `_idle` 로 10분 쉬는 동안에도 6초마다 확인) — 25초 간격 · 테마당 2시간. 봇 작업 중엔 쉼.
   수집원은 한국 · 미국 모두 Google 뉴스 RSS 단독(2026-12-02 후속 PR 에서 네이버 검색 API 코드 제거 — 신규 신청 종료). 끄려면 `THEME_NEWS_ENABLED=0`.
+  화면(후속 PR): 발굴 상단 5개 탭은 모바일(≤767px) 1줄 5등분 + 짧은 라벨(스크리너·추세·공시·테마·비교, `.sc-tab-l`/`.sc-tab-s`), 테마 뉴스는 PC(≥1024px) 필터 왼쪽 묶음 + 2열 카드 그리드(CSS 만, 모바일 1열 유지).
 - **이 클라우드 컨테이너에서는 news.google.com 이 프록시로 막혀 실제 수집을 확인하지 못했다** — 파서 · 백오프 · 네이버 경로는 가짜 응답으로만 검증.
   배포 후 `/api/debug/ai` 의 `theme_news.last_ok` · `last_error` 와 `/screener?tab=theme-news` 를 확인할 것. 평일 3일이 쌓이기 전까지는 '수집 중'.
 - 종목 상세 AI 인사이트 `[테마 뉴스 — 보조 근거]`, AI 봇(배치 `_ctx_line` · 장중 `bot_intraday.assess`) 프롬프트 1줄 — 평소 2.5배 이상 · 오늘 자료일 때만.
