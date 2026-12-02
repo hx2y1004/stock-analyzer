@@ -4544,6 +4544,13 @@ def analyze():
         except Exception:
             data_timestamp = None
 
+        # 카드 '현재가 대비' · 풀백 배너 · 진입 신뢰도를 화면 상단 현재가(실시간가)와 같은 기준으로
+        try:
+            from analysis.ai_analysis import apply_live_price
+            apply_live_price(ai_result, current_price)
+        except Exception:
+            pass
+
         # 52주 고가/저가
         year_high = safe_float(df["High"].tail(252).max())
         year_low = safe_float(df["Low"].tail(252).min())

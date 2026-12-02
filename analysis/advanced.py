@@ -558,6 +558,16 @@ def _avg_present(values, expected=None):
     return avg
 
 
+def _yield_band(v, bands, negative_score=15):
+    """높을수록 좋은 수익률(FCF Yield). 0 이하(FCF 적자)는 _value_band 와 같은 낮은 점수,
+    양수는 _score_band(..., higher_better=True). bands 는 0 부터 시작해 '조금이라도 양수' 가 적자보다 낮게 나오지 않게 한다."""
+    if v is None:
+        return None
+    if v <= 0:
+        return negative_score
+    return _score_band(v, bands, higher_better=True)
+
+
 def _value_band(v, bands, negative_score=15):
     """낮을수록 좋은 배수(PER·EV/EBITDA). 0 이하(적자·음수 EBITDA)는 만점이 아니라 낮은 점수."""
     if v is None:
@@ -616,7 +626,7 @@ def _calculate_factor_scores(metrics, info, df):
             _score_band(peg, [(0.5, 100), (1.0, 90), (1.5, 75), (2.0, 60), (3.0, 40), (5.0, 20)], higher_better=False)
                 if (peg is not None and peg > 0) else None,
             _value_band(m.get("ev_ebitda"), [(8, 100), (12, 90), (16, 75), (20, 60), (30, 40), (50, 20)]),
-            _score_band(m.get("fcf_yield"),  [(1, 20), (3, 50), (5, 75), (7, 90), (10, 100)]),
+            _yield_band(m.get("fcf_yield"),  [(0, 20), (1, 35), (3, 50), (5, 75), (7, 90), (10, 100)]),
         ]
 
     # ── Growth (성장률) ───────────────────────────────────

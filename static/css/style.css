@@ -6587,6 +6587,17 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .verdict-card .target-label { grid-column: 1; grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .verdict-card .target-dist { grid-column: 2; grid-row: 1; margin: 0; font-size: 11.5px; }
 .verdict-card .target-value { grid-column: 1 / -1; grid-row: 2; }
+/* 진입 추천가 아래 '현재가 대비 -X.X%' (목표·손절 % 는 진입 추천가 기준) */
+.verdict-card .entry-dist { grid-column: 1 / -1; grid-row: 3; margin-top: 2px; font-size: 11px; color: var(--text2);
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.verdict-card .entry-dist:empty { display: none; }
+.verdict-card .entry-dist b { font-weight: 700; color: var(--text); }
+.verdict-card .trade-meta-row .meta-ref { color: var(--text2); font-size: 11.5px; white-space: nowrap; }
+@media (max-width: 480px) {
+  /* 좁은 칸: '현재가 대비' / '-5.9%' 두 줄로 (말줄임 없이) */
+  .verdict-card .entry-dist { white-space: normal; overflow: visible; line-height: 1.35; }
+  .verdict-card .entry-dist .ed-k { display: block; }
+}
 
 /* ── F-Score 배지 · 도트 · 체크 칩 (PR #78) ─────────────────────── */
 .fs-badge { font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; font-variant-numeric: tabular-nums; }
