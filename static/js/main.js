@@ -3423,6 +3423,7 @@ function _renderTrendStrategy(el, analysis, stock) {
 
 // 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 (6축 점수와 별개 · 표시만)
 function _taDonchianBar(analysis) {
+  // 기술적 분석 탭 — 돈치안 채널(55일/20일): 위 6개 지표 카드와 같은 3단 카드 (6축 점수와 별개 · 표시만)
   const tl = analysis && analysis.trend_long_plan;
   if (!tl || !tl.high55 || !tl.low20 || !tl.price) return '';
   const krw = tl.currency === 'KRW', f = (v) => _stFmt(v, krw);
@@ -3430,15 +3431,25 @@ function _taDonchianBar(analysis) {
   const span = tl.high55 - tl.low20;
   const pos = span > 0 ? (tl.price - tl.low20) / span * 100 : null;
   const posBar = pos == null ? 50 : Math.max(0, Math.min(100, pos));
-  const state = tl.signal_state === 'breakout' ? '55일 고점 돌파' : tl.signal_state === 'below' ? '20일 저점 아래' : '채널 안';
+  const tone = tl.signal_state === 'breakout' ? 'bull' : tl.signal_state === 'below' ? 'bear' : 'neu';
+  const state = tl.signal_state === 'breakout' ? '55일 고점 돌파 — 중장기 추세 진입 구간'
+    : tl.signal_state === 'below' ? '20일 저점 아래 — 중장기 추세 이탈(관망)'
+    : tl.signal_state === 'near' ? '55일 고점 3% 이내 — 돌파 대기' : '채널 안 — 20일 저점 위 추세 유지';
   return `
-    <div class="dc-bar dc-${tl.signal_state}" role="note" aria-label="돈치안 채널 55일 20일: ${state}, 채널 내 위치 ${pos == null ? '—' : pos.toFixed(0) + '%'}">
-      <span class="dc-k">돈치안 채널 <small>55일/20일</small></span>
-      <span class="dc-i">55일 고점 ${f(tl.high55)} <b class="${fromHi >= 0 ? 'up' : 'down'}">${_stPct(fromHi)}</b></span>
-      <span class="dc-i">20일 저점 ${f(tl.low20)} <b class="${fromLo >= 0 ? 'up' : 'down'}">${_stPct(fromLo)}</b></span>
-      <span class="dc-i dc-pos">위치 <b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b>
-        <span class="dc-track" aria-hidden="true"><i style="left:${posBar.toFixed(1)}%"></i></span></span>
-    </div>`;
+    <article class="tc-card tc-dc" id="taCardDc" data-tone="${tone}">
+      <div class="tc-row1">
+        <h4 class="tc-name">돈치안 채널 (55/20)</h4>
+        <span class="tc-stat tc-${tone}"><i></i>${_TA_WORD[tone]}</span>
+        <button type="button" class="tc-info" aria-expanded="false" aria-controls="taHelpDc" aria-label="돈치안 채널 설명 보기" onclick="_taToggleHelp(this)">${_INFO_SVG}</button>
+      </div>
+      <div class="tc-main tc-dc-main"><b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b><span>채널 내 위치</span>
+        <span class="dc-track" aria-hidden="true"><i style="left:${posBar.toFixed(1)}%"></i></span></div>
+      <div class="tc-sub">55일 고점 ${f(tl.high55)} (${_stPct(fromHi)}) · 20일 저점 ${f(tl.low20)} (${_stPct(fromLo)})</div>
+      <div class="tc-help" id="taHelpDc" hidden>
+        <p class="tc-state">${state}</p>
+        <p class="tc-tip">직전 55일 고가(돌파선)와 직전 20일 저가(청산선) 사이에서 지금 가격이 어디쯤인지예요. 0%는 20일 저점, 100%는 55일 고점이고 100%를 넘으면 신고가 돌파예요. 📈 중장기 추세 봇과 같은 기준이에요.</p>
+      </div>
+    </article>`;
 }
 
 // ── 수익률 트래커 ─────────────────────────────────────────
