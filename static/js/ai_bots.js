@@ -290,6 +290,7 @@
     + `<a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span></div></div>`;
   const sortSel = (id, opts) => `<label class="ab-sort"><span class="sr-only">정렬</span><select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
   let CUR = null;                                   // 지금 열린 봇 key (빠른 전환 시 늦게 온 응답 무시)
+  let SHOW_GAP = false;                             // '신호 사후 검증' 보류 포함 토글 (기본 OFF, 봇을 바꿔도 유지)
 
   function markSelected(key) {
     document.querySelectorAll('.ab-card').forEach((c) => { const on = c.dataset.key === key; c.classList.toggle('selected', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
@@ -404,6 +405,10 @@
     const ov = (OV && OV.bots.find((x) => x.key === key)) || {};
     const a = ov.account || b.account || {}, s = ov.stats || b.stats || {};   // 계좌 수치는 상단 카드와 같은 OV
     el.style.setProperty('--bot', b.color);
+    // 갭 과열 보류(SKIPPED_GAP)는 기본 목록·탭 숫자에서 뺀다 — '보류 포함 (N)' 토글로 함께 보기
+    const gapN = b.signals_gap_total ?? b.signals.filter((x) => x.status === 'SKIPPED_GAP').length;
+    const sigAll = b.signals_total ?? b.signals.length;
+    const sigReal = Math.max(0, sigAll - gapN);
     el.innerHTML = `
       <div class="ab-det-head">
         <div class="ab-botchips" role="group" aria-label="봇 선택">${(OV ? OV.bots : []).map((x) =>
@@ -428,11 +433,12 @@
         <div class="ab-tabs" role="tablist" aria-label="봇 상세">
           <button type="button" role="tab" class="ab-tab" id="abTab-pos" data-tab="pos" aria-controls="abPanel-pos">보유 포지션 <span class="ab-count">${b.positions.length}</span></button>
           <button type="button" role="tab" class="ab-tab" id="abTab-trades" data-tab="trades" aria-controls="abPanel-trades">매매 이력 <span class="ab-count" id="abTradeCount">${b.trades_total ?? 0}</span></button>
-          <button type="button" role="tab" class="ab-tab" id="abTab-sig" data-tab="sig" aria-controls="abPanel-sig">신호 사후 검증 <span class="ab-count">${b.signals_total ?? b.signals.length}</span></button>
+          <button type="button" role="tab" class="ab-tab" id="abTab-sig" data-tab="sig" aria-controls="abPanel-sig">신호 사후 검증 <span class="ab-count" id="abSigCount">${sigReal}</span></button>
         </div>
         <div class="ab-sortslot" data-for="pos">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
         <div class="ab-sortslot" data-for="trades">${sortSel('abSortTr', [['new', '최신순'], ['ret', '수익률순']])}</div>
-        <div class="ab-sortslot" data-for="sig">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}</div>
+        <div class="ab-sortslot ab-sortslot-sig" data-for="sig">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}${gapN > 0
+          ? `<button type="button" class="ab-gap-toggle" id="abGapToggle" aria-pressed="${SHOW_GAP}" title="시가 갭 과열로 매수를 보류한 신호(SKIPPED_GAP)도 함께 보기"><i aria-hidden="true"></i>보류 포함 <span class="ab-gap-n">(${gapN})</span></button>` : ''}</div>
       </div>
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
@@ -455,10 +461,11 @@
         <div class="ab-panel-foot" id="abTradeFoot"></div>
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-sig" aria-labelledby="abTab-sig">
-      ${b.signals.length ? `<div class="ab-scroll"><table class="ab-table ab-compact ab-log ab-sig">
+      ${b.signals.length ? `<div class="ab-sig-wrap" id="abSigWrap"><div class="ab-scroll"><table class="ab-table ab-compact ab-log ab-sig">
         <thead><tr><th>신호일</th><th>종목</th><th>결과</th><th class="num">진입 → 청산</th><th class="num">수익률</th><th>근거 · 신뢰도</th></tr></thead>
-        <tbody id="abSigBody"></tbody></table></div><div class="ab-mlist ab-sig-m" id="abSigList"></div>
-        ${(b.signals_total || 0) > b.signals.length ? `<div class="ab-panel-foot"><p class="ab-muted ab-sig-note">최근 ${b.signals.length}건만 표시합니다 (전체 ${b.signals_total}건).</p></div>` : ''}`
+        <tbody id="abSigBody"></tbody></table></div><div class="ab-mlist ab-sig-m" id="abSigList"></div></div>
+        <p class="ab-empty" id="abSigEmpty" hidden>실제 진입 신호가 아직 없습니다. 갭 과열 보류 ${gapN}건은 '보류 포함'을 켜면 볼 수 있습니다.</p>
+        <div class="ab-panel-foot" id="abSigFoot" hidden><p class="ab-muted ab-sig-note" id="abSigNote"></p></div>`
         : `<p class="ab-empty">아직 이 봇의 신호가 없습니다. 다음 장 마감 배치에서 조건에 맞는 종목이 있으면 신호가 생깁니다.</p>`}
       </div>
       </div>`;
@@ -483,14 +490,26 @@
     const paintSig = () => {
       const tb = $('#abSigBody', el);
       if (!tb) return;
-      const list = sorted(b.signals, $('#abSortSig', el).value, 'signal_date');
+      const src = SHOW_GAP ? b.signals : b.signals.filter((x) => x.status !== 'SKIPPED_GAP');
+      const list = sorted(src, $('#abSortSig', el).value, 'signal_date');
       tb.innerHTML = sigRows(list, b);
       $('#abSigList', el).innerHTML = sigItems(list, b);
       mMore($('#abSigList', el), list.length);
+      $('#abSigWrap', el).hidden = !list.length;
+      $('#abSigEmpty', el).hidden = list.length > 0;
+      const total = SHOW_GAP ? sigAll : sigReal;               // 지금 보이는 기준의 전체 건수
+      $('#abSigFoot', el).hidden = !(total > list.length && list.length);
+      $('#abSigNote', el).textContent = `최근 ${list.length}건만 표시합니다 (${SHOW_GAP ? '보류 포함 ' : ''}전체 ${total}건).`;
+      $('#abSigCount', el).textContent = String(SHOW_GAP ? sigAll : sigReal);
+      $('#abSigCount', el).title = SHOW_GAP ? `갭 과열 보류 ${gapN}건 포함` : (gapN ? `갭 과열 보류 ${gapN}건 제외` : '');
+      const gt = $('#abGapToggle', el);
+      if (gt) gt.setAttribute('aria-pressed', SHOW_GAP ? 'true' : 'false');
       el.querySelectorAll('#abPanel-sig .ab-why, #abPanel-sig .ab-badge-info').forEach((btn) => btn.addEventListener('click', () => openWhy(btn.dataset.id)));
     };
     $('#abSortPos', el).addEventListener('change', paintPos);
     $('#abSortSig', el).addEventListener('change', paintSig);
+    const gapBtn = $('#abGapToggle', el);
+    if (gapBtn) gapBtn.addEventListener('click', () => { SHOW_GAP = !SHOW_GAP; paintSig(); });
     paintPos(); paintSig();
     // 탭: 기본은 보유 포지션, 보유가 0건이면 매매 이력
     const tabs = [...el.querySelectorAll('.ab-tab')];

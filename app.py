@@ -8007,7 +8007,15 @@ def ai_bots_detail(key):
                 "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
             })
     acct = {p_.signal_id: p_ for p_ in BotPosition.query.filter_by(strategy_key=key).all()}
-    log_rows = AiSignal.query.filter_by(strategy_key=key).order_by(AiSignal.signal_date.desc(), AiSignal.id.desc()).limit(100).all()
+    # 신호 사후 검증 목록: 갭 과열 보류(SKIPPED_GAP)가 많아도 실제 신호 최근 100건이 밀려나지 않게 따로 뽑아 합친다
+    # (화면 기본은 보류 제외, '보류 포함' 토글로 함께 표시. 매수 기준 · Phase 4 갭 회피 통계와는 무관한 표시용)
+    from sqlalchemy import or_ as _or
+    _sq = AiSignal.query.filter_by(strategy_key=key)
+    _gap = AiSignal.status == "SKIPPED_GAP"
+    _order = (AiSignal.signal_date.desc(), AiSignal.id.desc())
+    real_rows = _sq.filter(_or(AiSignal.status.is_(None), AiSignal.status != "SKIPPED_GAP")).order_by(*_order).limit(100).all()
+    gap_rows = _sq.filter(_gap).order_by(*_order).limit(100).all()
+    log_rows = sorted(real_rows + gap_rows, key=lambda s_: (s_.signal_date.isoformat() if s_.signal_date else "", s_.id), reverse=True)
     log = []
     for s_ in log_rows:
         d = _signal_dict(s_)
@@ -8017,7 +8025,8 @@ def ai_bots_detail(key):
         d["has_ai"] = bool(s_.assessment_id)
         log.append(d)
     return jsonify({"key": st.key, "name": st.name, "emoji": st.emoji, "kind": st.kind, "use_ai": st.use_ai,
-                    "signals_total": AiSignal.query.filter_by(strategy_key=key).count(),
+                    "signals_total": AiSignal.query.filter_by(strategy_key=key).count(),          # 보류 포함 전체 (하위 호환)
+                    "signals_gap_total": _sq.filter(_gap).count(),                              # 갭 과열 보류 건수
                     "trades_total": Transaction.query.filter_by(user_id=u.id).count() if u else 0,
                     "color": BOT_COLORS.get(st.key), "summary": _bot_summary(st, p),
                     "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(key),
