@@ -507,6 +507,23 @@ RR_MIN = 1.5                  # 손익비가 이보다 낮으면 진입 비추�
 RES_MIN_GAP_ATR = 0.5         # 현재가 위 0.5 ATR 안의 저항은 '이미 맞닿은 고점' 으로 보고 목표에서 건너뛴다
 
 
+BUY_VERDICTS = ("강한 매수", "매수")
+
+
+def avoid_kind(trade_recommendation, rr_avoid, trend_score, verdict):
+    """진입 비추천(avoid)의 성격 → 카드 타이밍 배너 톤.
+
+    - "pullback": 종합 판정이 매수·강한 매수이고 추세는 살아 있는데(trend_score ≥ 30) 손익비(R:R < 1.5)만 부족
+      → 노란 '눌림목 대기 (손익비 부족)' (상단 '매수' 와 모순돼 보이지 않게)
+    - "avoid": 그 밖의 avoid (추세 약함 · 종합 판정 중립/매도) → 빨간 '진입 비추천'
+    - None: avoid 가 아님"""
+    if trade_recommendation != "avoid":
+        return None
+    if rr_avoid and trend_score is not None and trend_score >= 30 and verdict in BUY_VERDICTS:
+        return "pullback"
+    return "avoid"
+
+
 def entry_confidence_of(diff_pct):
     """(현재가 - 진입 추천가) / 현재가 × 100 → immediate(<0.5%) / wait(<2%) / patient."""
     if diff_pct is None:
@@ -1332,6 +1349,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
     return {
         "score": combined_score,
         "verdict": verdict,
+        "avoid_kind": avoid_kind(trade_recommendation, rr_avoid, trend_score, verdict),   # pullback / avoid / None
         "verdict_color": verdict_color,
         "signals": signals,
         "details": details,

@@ -76,6 +76,13 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 종합 판정 '매수' + 손익비 부족 avoid → 노란 '눌림목 대기' 배너 (2026-12-02)
+- `ai_analysis.avoid_kind(rec, rr_avoid, trend_score, verdict)` → 응답 `avoid_kind`: 종합 판정 매수·강한 매수 + 추세 ≥ 30 + R:R < 1.5 avoid 면
+  `pullback`(노란 '눌림목 대기 (손익비 부족)', 보조 '… 여유 부족, 눌림목 대기 권장'), 그 밖의 avoid 는 `avoid`(빨간 '진입 비추천' 그대로).
+  예전 캐시 응답은 main.js 가 같은 조건으로 계산. 모의 매수 버튼 · 진입가 회색 처리는 avoid 그대로.
+  2026-12-02 로컬: 005930.KS 매수 · R:R 1.25(BB 상단) · 추세 40 → 눌림목 대기, NVDA 중립/관망 · 추세 0 → 진입 비추천.
+  캐시: main.js v123, style.css v148(배너 문구 `word-break: keep-all`), SW sa-v119. 같은 날 PR #129: `/ai-bots` 진입 근거 모달 AI 미평가 문구 구분(ai_bots.js v26).
+
 ### 종목 상세 '종합 분석 판단' 카드 · 점수 일관성 5건 (2026-12-01)
 - **카드 기준 통일**: 진입 추천가가 있으면 목표 % · 손절 % · 손절 거리 · R:R 모두 진입 추천가 기준(메타 줄 '진입 추천가 기준').
   진입 추천가 아래 `#entryDist` '현재가 대비 -X.X%'(360px 은 두 줄). 진입가가 없으면(관망) 손절 % 는 현재가 기준.
