@@ -1906,6 +1906,14 @@ function renderVerdict(analysis, stock) {
                    ? `손익비 1:${rr.toFixed(2)} (1.5 미만) — ${analysis.target_basis ? _esc(analysis.target_basis) + '까지 ' : ''}여유 부족, 관망 권장`
                    : '추세가 약하거나 손익비 부족 — 관망 권장' },
     };
+    // 상단이 매수인데 손익비만 부족한 avoid → 빨간 '진입 비추천' 대신 노란 '눌림목 대기' (서버 avoid_kind, 예전 캐시는 같은 조건으로 계산)
+    const _buyVerdict = analysis.verdict === '매수' || analysis.verdict === '강한 매수';
+    const _kind = analysis.avoid_kind !== undefined ? analysis.avoid_kind
+      : (rec === 'avoid' ? ((analysis.rr_avoid && ts != null && ts >= 30 && _buyVerdict) ? 'pullback' : 'avoid') : null);
+    if (rec === 'avoid' && _kind === 'pullback') {
+      recMap.avoid = { cls: 'neutral pullback', icon: _ic.wait, label: '눌림목 대기 (손익비 부족)',
+        desc: `손익비 1:${rr != null ? rr.toFixed(2) : '—'} (1.5 미만) — ${analysis.target_basis ? _esc(analysis.target_basis) + '까지 ' : ''}여유 부족, 눌림목 대기 권장` };
+    }
     const r = recMap[rec] || recMap.neutral;
     banner.className = `trade-rec-banner ${r.cls}`;
     banner.innerHTML = `

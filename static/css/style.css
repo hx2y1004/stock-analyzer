@@ -6564,7 +6564,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .verdict-card .trade-rec-banner .rec-label { font-size: 13.5px; margin-bottom: 1px; }
 .verdict-card .trade-rec-banner.strong .rec-label { color: #34d399; }
 .verdict-card .trade-rec-banner.avoid .rec-label { color: #f87171; }
-.verdict-card .trade-rec-banner .rec-desc { font-size: 12px; }
+.verdict-card .trade-rec-banner .rec-desc { font-size: 12px; word-break: keep-all; overflow-wrap: anywhere; }   /* '눌림목' 같은 낱말이 줄 끝에서 쪼개지지 않게 */
 /* 진입 / 목표 / 손절: 값 + % 1줄 */
 .verdict-card .price-targets { gap: 8px; }
 .verdict-card .target-item { padding: 9px 10px; border-radius: 10px; min-width: 0; }

@@ -198,6 +198,19 @@ fy = [_yield_band(v, [(0, 20), (1, 35), (3, 50), (5, 75), (7, 90), (10, 100)]) f
 check(fy == sorted(fy) and fy[0] == 15 and fy[2] == 20 and fy[-1] == 100 and _yield_band(None, [(0, 20)]) is None,
       f"FCF Yield 점수 단조 증가 · 적자 15 < 0~1% 20 ({fy})")
 
+# ── 5) 종합 판정 · 타이밍 배너 톤 (avoid_kind) ───────────────────────────
+K = AA.avoid_kind
+check(K("avoid", True, 40, "매수") == "pullback" and K("avoid", True, 30, "강한 매수") == "pullback",
+      "매수 · 강한 매수 + 추세 ≥ 30 + R:R < 1.5 → 'pullback' (노란 '눌림목 대기')")
+check(K("avoid", True, 29, "매수") == "avoid", "추세 < 30 이면 매수여도 빨간 '진입 비추천'")
+check(all(K("avoid", True, 60, v) == "avoid" for v in ("중립 / 관망", "매도", "강한 매도")),
+      "종합 판정 중립 · 매도 · 강한 매도 → 빨간 '진입 비추천'")
+check(K("avoid", False, 60, "매수") == "avoid", "손익비가 아닌 이유의 avoid → 빨간 '진입 비추천'")
+check(K("strong", False, 80, "매수") is None and K("neutral", False, 40, "매수") is None, "avoid 가 아니면 None")
+for name, res in (("상승", r), ("애널리스트", r2), ("눌림", rp)):
+    check(res["avoid_kind"] == K(res["trade_recommendation"], res["rr_avoid"], res["trend_score"], res["verdict"]),
+          f"[{name}] analyze_signals 응답 avoid_kind = {res['avoid_kind']}")
+
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
 
