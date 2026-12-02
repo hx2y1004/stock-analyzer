@@ -280,6 +280,12 @@ check(abs(r0 - 1.5) < 1e-9 and prev0 is True, f"마지막 봉 거래량 0 → �
 vol2 = pd.DataFrame({"Volume": np.r_[np.full(29, 1e6), 2e6]}, index=vidx)
 r1, prev1 = AA.tl_vol_ratio(vol2)
 check(abs(r1 - 2.0) < 1e-9 and prev1 is False, "마지막 봉 거래량 정상 → 그대로 2.0배")
+volp = pd.DataFrame({"Volume": np.r_[np.full(28, 200e6), 260e6, 913e3]}, index=vidx)
+rp_, pp_ = AA.tl_vol_ratio(volp)
+check(abs(rp_ - 1.3) < 1e-9 and pp_ is True, f"장전 소량 봉(913K vs 평균 200M, 5% 미만) → 직전 거래일 {rp_:.2f}배 (0.0배 아님)")
+volq = pd.DataFrame({"Volume": np.r_[np.full(29, 1e6), 6e4]}, index=vidx)
+check(AA.tl_vol_ratio(volq) == (0.06, False) or abs(AA.tl_vol_ratio(volq)[0] - 0.06) < 1e-9 and AA.tl_vol_ratio(volq)[1] is False,
+      "평균의 5% 이상(0.06배)은 마지막 봉 그대로")
 vol3 = pd.DataFrame({"Volume": np.r_[np.full(28, 1e6), np.nan, 0.0]}, index=vidx)
 check(AA.tl_vol_ratio(vol3) == (None, False), "직전 거래일도 비어 있으면 None (0.0배로 표시하지 않음)")
 c2 = np.r_[np.linspace(100, 120, 99), 125.0]

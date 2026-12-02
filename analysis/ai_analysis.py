@@ -570,10 +570,11 @@ def ma20_guide(price, ma20, currency):
 TL_STOP_PCT = 7.0          # 📈 중장기 추세 봇과 같은 값: 장중 고정 손절
 TL_VOL_MIN = 1.2           # 돌파일 거래량 > 20일 평균 × 1.2
 TL_NEAR_PCT = 3.0          # 55일 고점 3% 이내 = 근접
+TL_VOL_PARTIAL = 0.05      # 마지막 봉 거래량이 20일 평균의 5% 미만 = 장전 미완성 봉으로 보고 직전 거래일 기준
 
 
 def tl_vol_ratio(df):
-    """중장기 추세 거래량 배수 = 마지막 봉 거래량 / 직전 20봉 평균. 마지막 봉 거래량이 0 · 비어 있으면
+    """중장기 추세 거래량 배수 = 마지막 봉 거래량 / 직전 20봉 평균. 마지막 봉 거래량이 0 · 비어 있거나 평균의 5% 미만이면
     (미국장 개장 전 빈 당일 봉 등) 직전 완료 거래일 거래량 / 그 앞 20봉 평균으로 폴백 → (배수 | None, 폴백 여부)."""
     try:
         v = df["Volume"].astype(float)
@@ -585,9 +586,9 @@ def tl_vol_ratio(df):
         cur, avg = v.iloc[i], v.iloc[i - 20:i].mean()
         return float(cur / avg) if (cur == cur and cur > 0 and avg == avg and avg > 0) else None
     r = ratio(-1)
-    if r is not None:
+    if r is not None and r >= TL_VOL_PARTIAL:
         return r, False
-    r = ratio(-2)
+    r = ratio(-2)                      # 0 · 평균의 5% 미만(장전 프리마켓 소량 · 미완성 봉) → 직전 완료 거래일
     return (r, True) if r is not None else (None, False)
 
 

@@ -6607,21 +6607,12 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .st-map.st-tl .st-lab-sup .st-lab-n { color: #f59e0b; }
 .st-map.st-tl .st-lab-up .st-lab-n { color: #22d3ee; }
 #strategyPanel .st-k { word-break: keep-all; }   /* '추세 청산선 (20일 저점)' 같은 라벨이 낱말 중간에서 끊기지 않게 */
-/* 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 */
-.dc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; padding: 9px 12px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--bg2, #161b22); font-size: 12.5px; color: var(--text2);
-  font-variant-numeric: tabular-nums; }
-.dc-bar .dc-k { font-weight: 700; color: var(--text); white-space: nowrap; }
-.dc-bar .dc-k small { font-weight: 600; color: var(--text2); margin-left: 2px; }
-.dc-bar .dc-i { white-space: nowrap; }
-.dc-bar b { font-weight: 700; color: var(--text); }
-.dc-bar b.up { color: var(--sem-up, #34d399); }
-.dc-bar b.down { color: var(--sem-down, #f87171); }
-.dc-bar .dc-pos { display: inline-flex; align-items: center; gap: 6px; }
-.dc-bar .dc-track { position: relative; width: 64px; height: 6px; border-radius: 3px;
-  background: linear-gradient(90deg, rgba(245,158,11,.55), rgba(34,211,238,.55)); }
-.dc-bar .dc-track i { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
-@media (max-width: 480px) { .dc-bar { gap: 4px 10px; font-size: 12px; } }
+/* 기술적 분석 탭 — 돈치안 채널(55/20): 6개 지표 카드와 같은 3단 카드 (tc-card), 그리드 아래 한 장 */
+.tc-dc { margin-top: 12px; }
+.tc-dc .tc-dc-main { align-items: center; }
+.tc-dc .dc-track { position: relative; flex: 1 1 auto; max-width: 160px; min-width: 56px; height: 6px; margin-left: auto; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(245,158,11,.6), rgba(34,211,238,.6)); overflow: visible; }
+.tc-dc .dc-track i { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
 /* 20일선 추세 보유 기준 1줄 (R:R 요약 바 아래) */
 .verdict-card .trend-guide { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 8px;
   font-size: 12px; line-height: 1.45; color: var(--text2); background: var(--bg3); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
@@ -7685,3 +7676,24 @@ body.al-lock { overflow: hidden; }
 .ab-pm-num { color: var(--text2); font-variant-numeric: tabular-nums; }
 .ab-pm-wr { color: var(--red); }
 @media (max-width: 1023px) { .ab-roi-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ══ /ai-bots 모바일(≤767px) 통일감 (5봇) ═══════════════════════════════════════════════
+   ① 요약 카드 5개 → 5줄 리스트: 왼쪽 이름 + '보유 N · MDD', 오른쪽 큰 수익률 + 자산 (선택 테두리 유지)
+   ② 상세 봇 선택 탭 → 1줄 5등분 (색 점 대신 위쪽 얇은 컬러 바) */
+@media (max-width: 767px) {
+  .ab-main .ab-cards, .ab-main .ab-cards.n5 { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ab-main .ab-cards.n5 > .ab-card:last-child:nth-child(odd) { grid-column: auto; }
+  .ab-main .ab-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "top mid" "mini mid";
+    align-items: center; column-gap: 12px; row-gap: 2px; padding: 10px 12px; }
+  .ab-main .ab-card .ab-card-top { grid-area: top; min-width: 0; }
+  .ab-main .ab-card .ab-card-mini { grid-area: mini; }
+  .ab-main .ab-card .ab-card-mid { grid-area: mid; flex-direction: column; align-items: flex-end; gap: 1px; }
+  .ab-main .ab-card .ab-card-ret { font-size: 20px; line-height: 1.15; }
+  .ab-main .ab-card .ab-card-eq { font-size: 12px; }
+  .ab-main .ab-card .ab-card-name { font-size: 14px; }
+
+  .ab-botchips, .ab-det-head .ab-botchips { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: 100%; gap: 2px; }
+  .ab-chipbtn { position: relative; justify-content: center; min-width: 0; padding: 8px 2px 6px; font-size: 12.5px; white-space: nowrap; }
+  .ab-chipbtn i { display: block; position: absolute; top: 3px; left: 28%; right: 28%; width: auto; height: 3px; border-radius: 2px; }
+}
+@media (max-width: 360px) { .ab-chipbtn { font-size: 12px; letter-spacing: -0.02em; } .ab-chipbtn i { display: block; } }
