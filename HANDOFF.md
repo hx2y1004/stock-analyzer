@@ -111,6 +111,11 @@
 - `trend_long_plan.vol_ratio`: `ai_analysis.tl_vol_ratio` — 마지막 봉 거래량이 0 · 비어 있으면 직전 완료 거래일 / 그 앞 20봉 평균, `vol_prev_day` 표시(카드 '(직전 거래일)').
 - 캐시: main.js v127 · style.css v154 · SW sa-v124.
 
+### 중장기 추세 펀더멘털 45점 안전망 · 스크리너 '📈 55일 돌파' 프리셋 (2026-12-02, 후속 PR)
+- 봇: `entry.fund_min=45`(기존 DB 행은 `_fill_missing` 이 새 키만 채움). 점수는 상위 40 후보면 배치 펀더멘탈, 아니면 스냅샷 `fundamental_score`(DB 만) — 45 미만 제외 · 없으면 통과(거래대금 필터로 방어) · 같은 날 펀더멘털 높은 순. 기존 4개 봇 로직 · 근거 데이터는 그대로.
+- 스크리너: 스냅샷 새 컬럼 `dc55_high` · `dc20_low` · `dc_close`(시작 때 inspect → ALTER). 봇 장 마감 배치(`upsert_technicals`)가 채우므로 **배포 후 첫 배치 전에는 55일 돌파 결과가 비어 있다**(기술 지표 워밍업 경로도 같은 `tech_fields` 라 함께 채워짐). 기준은 마지막 장 마감 종가(봇과 같음) — 장중 실시간가는 반영하지 않음.
+- 종목 상세: `trend_long_plan.fund_score`·`fund_ok`, `_ANALYZE_VER` v15. 모바일 프리셋 9개는 2열 + 9번째 풀폭 가운데.
+
 ### 5번째 봇 📈 중장기 추세(trend_long, 돈치안 55/20) · 종목 상세 '단기 스윙 | 중장기 추세' (2026-12-02)
 - `bot_engine.DEFAULT_STRATEGIES` 에 `trend_long` 추가 → 시작 때 `seed_strategies` 가 DB 전략 행을, `bot_trader.ensure_accounts` 가 1억 원 봇 계좌를 만든다.
   기존 4개 봇 파라미터 · 경로 · 근거 데이터 불변(테스트로 고정). 새 상태 `LOW20_EXIT` 를 FINAL 목록 · 알림 · 화면 배지에 추가.

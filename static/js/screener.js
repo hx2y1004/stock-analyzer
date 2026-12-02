@@ -174,6 +174,13 @@
       b.push(B(`기관 ${eok(g.flow_inst_5d)}`, g.flow_inst_5d > 0 ? 'up' : 'down'));
       if (g.flow_foreign_streak >= 3) b.push(B(`외인 ${g.flow_foreign_streak}일 연속`, 'good'));
       if (g.flow_inst_streak >= 3) b.push(B(`기관 ${g.flow_inst_streak}일 연속`, 'good'));
+    } else if (kind === 'trend') {                     // 📈 55일 돌파 (마지막 장 마감 종가 기준 · 중장기 추세 봇과 같은 식)
+      const c = r.dc || {};
+      if (c.state === 'breakout') b.push(B('55일 돌파', 'good'));
+      else if (c.state === 'near') b.push(B(`돌파 임박 (${pct(c.dist_high55_pct, 1)})`, 'hot'));
+      if (c.dist_low20_pct != null) b.push(B(`20일 저점 ${pct(c.dist_low20_pct, 1)}`));
+      if (r.volume_ratio != null) b.push(B(`거래량 ${r.volume_ratio.toFixed(1)}배`, r.volume_ratio >= 1.2 ? 'good' : ''));
+      if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
     } else if (kind === 'short') {
       if (isKR(r.ticker)) {
         if (g.short_bal_pct != null) b.push(B(`잔고 ${g.short_bal_pct.toFixed(2)}%`, g.short_bal_pct >= 2 ? 'hot' : ''));
@@ -203,6 +210,7 @@
   function renderResults(d) {
     const c = d.meta || {};
     const sigKind = d.preset && d.preset.signal;
+    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 55일 돌파
     if (d.market && d.market !== S.market) { setMarket(d.market); writeUrl(); }    // 서버가 한국 전용 프리셋으로 시장을 맞춘 경우
     const cov = sigKind ? sigCoverage(d) : null;
     $('#scAsof').textContent = coverageNote(c) + (cov && cov.need && cov.have < cov.need ? ` · 선행지표 수집 중 ${cov.have}/${cov.need}` : '');
@@ -224,7 +232,7 @@
     }
     list.innerHTML = `<div class="ab-scroll"><table class="ab-table sc-table">
       <thead><tr><th>종목</th><th class="num">현재가</th><th class="num">등락률</th><th class="num">펀더멘탈</th><th class="num">RSI</th>
-        <th class="num">PER (TTM)</th><th class="num">상승여력</th>${sigKind ? '<th class="sc-sig-h">근거</th>' : ''}<th class="sc-act-h"><span class="sr-only">관심 · 비교</span></th></tr></thead>
+        <th class="num">PER (TTM)</th><th class="num">상승여력</th>${bKind ? '<th class="sc-sig-h">근거</th>' : ''}<th class="sc-act-h"><span class="sr-only">관심 · 비교</span></th></tr></thead>
       <tbody>${d.items.map((r) => `<tr>
         <td data-label="종목"><div class="lg-id">${(window.renderStockLogo ? renderStockLogo(r.ticker, r.name, 'md') : '')}<div class="lg-id-text"><a href="/stock/${encodeURIComponent(r.ticker)}" class="sc-name">${esc(r.name)}</a>
           <span class="ab-muted">${esc(r.ticker)}${r.sector_name ? ' · ' + esc(r.sector_name) : ''}</span>
@@ -235,7 +243,7 @@
         <td class="num" data-label="RSI">${num(r.rsi14, 0)}</td>
         <td class="num" data-label="PER (TTM)">${r.per == null ? '—' : num(r.per, 1, 'x')}</td>
         <td class="num ${dir(r.upside_pct)}" data-label="상승여력">${pct(r.upside_pct, 1)}</td>
-        ${sigKind ? `<td class="sc-sig-td" data-label="근거"><div class="sc-sigs">${sigBadges(r, sigKind)}</div></td>` : ''}
+        ${bKind ? `<td class="sc-sig-td" data-label="근거"><div class="sc-sigs">${sigBadges(r, bKind)}</div></td>` : ''}
         <td class="sc-act" data-label="">
           <button type="button" class="sc-star" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}" aria-pressed="false" aria-label="${esc(r.name)} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}"></button>

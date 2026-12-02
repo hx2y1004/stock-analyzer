@@ -369,6 +369,9 @@ class ScreenerSnapshot(db.Model):
     momentum_score    = db.Column(db.Float)
     ret5              = db.Column(db.Float)       # 최근 5거래일 수익률 % (AI 봇 배치 일봉) — 주도 섹터 판별 (market_regime)
     ret20             = db.Column(db.Float)       # 최근 20거래일 수익률 %
+    dc55_high         = db.Column(db.Float)       # 직전 55거래일 고가 (봇 배치 마지막 봉 제외) — 📈 55일 돌파 프리셋
+    dc20_low          = db.Column(db.Float)       # 직전 20거래일 저가 (마지막 봉 제외)
+    dc_close          = db.Column(db.Float)       # 그 마지막 봉 종가 (봇과 같은 '종가' 기준)
     upside_pct        = db.Column(db.Float)       # 목표가 대비 상승여력 %
     target_price      = db.Column(db.Float)
     eps               = db.Column(db.Float)

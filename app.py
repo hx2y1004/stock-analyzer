@@ -63,7 +63,7 @@ from flask import Flask, jsonify, render_template, request, redirect
 from flask_cors import CORS
 from flask_login import LoginManager, login_required, current_user
 
-from analysis.ai_analysis import analyze_signals
+from analysis.ai_analysis import analyze_signals, tl_entry_ready
 from analysis.indicators import add_all_indicators
 from analysis.valuation import compute_dcf, ttm_from_quarters
 from analysis import macro as macro_mod
@@ -298,7 +298,7 @@ with app.app_context():
     try:
         from sqlalchemy import inspect as _sa_inspect5, text as _text_r
         _cols5 = {c["name"] for c in _sa_inspect5(db.engine).get_columns("screener_snapshots")}
-        for _cn in ("ret5", "ret20"):
+        for _cn in ("ret5", "ret20", "dc55_high", "dc20_low", "dc_close"):     # dc*: 📈 55일 돌파 프리셋 (2026-12)
             if _cn not in _cols5:
                 with db.engine.begin() as _ce:
                     _ce.execute(_text_r(f"ALTER TABLE screener_snapshots ADD COLUMN {_cn} DOUBLE PRECISION"
@@ -3833,7 +3833,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx)
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v14"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v15"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -4486,7 +4486,7 @@ def analyze():
                 _it = _index_trend("KR" if is_korean else "US")
                 _tp = ai_result["trend_long_plan"]
                 _tp["index_above_ma20"] = (bool(_it["close"] > _it["ma20"]) if (_it and _it.get("ma20")) else None)
-                _tp["entry_ready"] = bool(_tp["signal_state"] == "breakout" and _tp.get("vol_ok") and _tp["index_above_ma20"] is True)
+                _tp["entry_ready"] = tl_entry_ready(_tp["signal_state"], _tp.get("vol_ok"), _tp["index_above_ma20"], _tp.get("fund_ok"))
             except Exception:
                 pass
 
@@ -7442,6 +7442,7 @@ screener.init({
     "earnings": earnings_mod.get_earnings,                       # 펀더멘탈 7일 순환 때 다음 실적일도 저장 (Phase 2)
 })
 bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙아웃 1순위: 스냅샷 DB 조회만
+bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추세 펀더멘털 안전망 예비 값: 스냅샷 DB 조회만
 trend_setups.init({
     "app": app, "db": db, "Model": TrendSetup, "Snap": ScreenerSnapshot, "universe": bot_engine.universe,
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
@@ -7980,13 +7981,16 @@ def _bot_summary(st, p):
         # 📈 중장기 추세 (돈치안 55/20, 순수 정량 — AI 호출 0 · 매크로 · 주도 섹터 보정 없음)
         en, g = p.get("entry", {}), bot_risk.entry_guard(st.key, p)
         return {"rule": (f"대표 지수(KOSPI · S&P 500) 종가 > 20일선 + 종가가 직전 {en.get('breakout_days', 55)}거래일 고가 돌파 + "
-                         f"거래량 20일 평균 × {en.get('vol_ratio_min', 1.2):g}배 초과 (AI 미사용 · 정량 추세추종)"),
+                         f"거래량 20일 평균 × {en.get('vol_ratio_min', 1.2):g}배 초과 · "
+                         f"펀더멘털 {en.get('fund_min', bot_engine.TREND_FUND_MIN):g}점↑ 안전망 (부실주 제외 · 우량주 우선) "
+                         f"(AI 미사용 · 정량 추세추종)"),
                 "exit": (f"장중 손절 -{ex.get('stop_pct', 7):g}% · 익절 상한 · 최대 보유 기간 없음 · "
                          f"종가가 직전 {ex.get('exit_low_days', 20)}거래일 저가 아래면 청산"),
                 "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
                 "macro": "대표 지수가 20일선 아래면 신규 진입 차단 (매크로 Risk-Off 강화 · 강세장 완화 미적용)",
                 "guard": (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 시 갭 과열 보류 · 실적 D-3~D+1 신규 보류 · "
-                          f"동일 섹터 {r.get('max_sector_weight', bot_risk.SECTOR_MAX) * 100:g}% 상한(지주·기타 제외) · 최소 거래대금 · 현금 버퍼 미적용"),
+                          f"동일 섹터 {r.get('max_sector_weight', bot_risk.SECTOR_MAX) * 100:g}% 상한(지주·기타 제외) · 최소 거래대금 · 현금 버퍼 미적용 · "
+                          f"펀더멘털 {en.get('fund_min', bot_engine.TREND_FUND_MIN):g}점 미만 제외(점수 없으면 거래대금 필터로 방어) · 같은 날은 펀더멘털 높은 순"),
                 "data": "AI 호출 0회 — 이미 받은 일봉 OHLCV 만 사용",
                 "intraday": None, "lead": "주도 섹터 보정 미적용 (순수 정량 추세추종)"}
     if st.key == "aggressive_momentum":

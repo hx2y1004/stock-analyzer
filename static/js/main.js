@@ -1892,6 +1892,15 @@ function _bindPlanMode() {
   });
 }
 
+// 펀더멘털 안전망 (📈 중장기 추세 봇 · 스크리너 '55일 돌파'와 같은 45점 기준) 표시 값
+function _tlFund(tl) {
+  const min = tl.fund_min || 45;
+  if (tl.fund_score == null) return { txt: '자료 없음', ok: null, min, line: '펀더멘털 자료 없음 (거래대금 필터로만 방어)' };
+  const v = `${+Number(tl.fund_score).toFixed(1)}점`;
+  return { txt: v, ok: tl.fund_ok, min,
+           line: `펀더멘털 ${v} (${tl.fund_ok ? '안전망 통과' : `${min}점 미만 주의`})` };
+}
+
 // 중장기 추세 모드 (📈 중장기 추세 봇과 같은 돈치안 55/20 기준, 서버 trend_long_plan)
 function _renderTrendPlan(analysis, stock) {
   const tl = analysis && analysis.trend_long_plan, pane = document.getElementById('trendPlan');
@@ -1908,8 +1917,13 @@ function _renderTrendPlan(analysis, stock) {
     wait: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     warn: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="13.9" r="0.95" fill="currentColor"/></svg>',
   };
+  const fu = _tlFund(tl);
   let cls, icon, label, desc;
-  if (tl.signal_state === 'breakout' && tl.entry_ready) {
+  if (tl.signal_state === 'breakout' && fu.ok === false) {
+    // 55일 신고가를 넘었어도 펀더멘털 45점 미만이면 봇은 부실주로 보고 진입하지 않는다 → 초록 대신 주의 톤
+    cls = 'neutral'; icon = ic.warn; label = `55일 돌파 · 재무 주의 (펀더멘털 ${fu.txt})`;
+    desc = `펀더멘털 ${fu.min}점 미만 — 중장기 추세 봇은 신규 진입 제외 · 거래량 ${vr} · ${idx}`;
+  } else if (tl.signal_state === 'breakout' && tl.entry_ready) {
     cls = 'strong'; icon = ic.up; label = '55일 신고가 돌파 · 추세 진입 조건 충족';
     desc = `거래량 ${vr} · ${idx}`;
   } else if (tl.signal_state === 'breakout') {
@@ -1936,7 +1950,9 @@ function _renderTrendPlan(analysis, stock) {
   document.getElementById('tlLowDist').title = '현재가 대비';
   document.getElementById('tlStop').textContent = fmt(tl.stop_7pct, cur);
   document.getElementById('tlStopDist').textContent = `-${Number(tl.stop_pct || 7).toFixed(1)}%`;
-  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>${tl.vol_prev_day ? ' <small>(직전 거래일)</small>' : ''}`;
+  const fTag = fu.ok === false ? 'tl-fund-warn' : fu.ok ? 'tl-fund-ok' : 'tl-fund-na';
+  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>${tl.vol_prev_day ? ' <small>(직전 거래일)</small>' : ''}`
+    + ` · <span class="${fTag}">펀더멘털 <strong>${_esc(fu.txt)}</strong>${fu.ok == null ? '' : ` (${fu.ok ? '안전망 통과' : `${fu.min}점 미만 주의`})`}</span>`;
 }
 
 function renderVerdict(analysis, stock) {
@@ -3355,7 +3371,8 @@ function _renderTrendStrategy(el, analysis, stock) {
   const stopPct = -Number(tl.stop_pct || 7);
   const exitLine = Math.max(Number(tl.stop_7pct), Number(tl.low20));        // 둘 중 먼저 닿는 쪽
   const STATE = { breakout: '55일 신고가 돌파', near: '55일 고점 근접', holding: '20일 저점 위 · 추세 유지', below: '20일 저점 하회' };
-  const tags = [STATE[tl.signal_state] || '—', `거래량 ${vr}`, `${idxName} 20일선 ${idxTxt}`, '익절 상한 없음'];
+  const fu = _tlFund(tl);
+  const tags = [STATE[tl.signal_state] || '—', `거래량 ${vr}`, `${idxName} 20일선 ${idxTxt}`, `펀더멘털 ${fu.txt}`, '익절 상한 없음'];
   // 가격 구간 맵: 손절(-7%) · 추세 청산선(20일 저점) · 현재가 · 돌파 기준가(55일 고점)
   const plan = {
     mode: 'target', current: tl.price,
@@ -3368,12 +3385,16 @@ function _renderTrendStrategy(el, analysis, stock) {
   let nTitle, nTone, nLines = [];
   if (tl.entry_ready) {
     nTitle = '추세 진입 조건 충족'; nTone = 'bull';
-    nLines.push(`55일 고점 ${f(tl.high55)} 종가 돌파 · 거래량 ${vr} · ${idxName} 20일선 위 — 다음 장 시가 진입 (시가 갭 +6% 초과면 보류)`);
+    nLines.push(`55일 고점 ${f(tl.high55)} 종가 돌파 · 거래량 ${vr} · ${idxName} 20일선 위 · ${fu.line} — 다음 장 시가 진입 (시가 갭 +6% 초과면 보류)`);
   } else {
-    nTitle = tl.signal_state === 'below' ? '관망 · 추세 이탈 구간' : '돌파 대기'; nTone = tl.signal_state === 'below' ? 'bear' : 'neu';
+    const brkWarn = tl.signal_state === 'breakout' && fu.ok === false;
+    nTitle = tl.signal_state === 'below' ? '관망 · 추세 이탈 구간' : brkWarn ? '55일 돌파 · 재무 주의' : '돌파 대기';
+    nTone = tl.signal_state === 'below' ? 'bear' : 'neu';
+    const fTxt = fu.ok == null ? '점수 없음 · 거래대금 필터로만 방어' : `현재 ${fu.txt}${fu.ok ? ' ✓' : ' · 주의'}`;
     nLines.push(`조건 1 · 종가가 55일 고점 ${f(tl.high55)} (${_stPct(tl.dist_high55_pct)}) 위로 돌파${tl.signal_state === 'breakout' ? ' ✓' : ''}`);
     nLines.push(`조건 2 · 돌파일 거래량이 20일 평균의 1.2배 초과 (현재 ${vr})${tl.vol_ok ? ' ✓' : ''}`);
-    nLines.push(`조건 3 · ${idxName} 종가가 20일선 위 (현재 ${idxTxt})${tl.index_above_ma20 === true ? ' ✓' : ''}`);
+    nLines.push(`조건 3 · 펀더멘털 ${fu.min}점 이상 (${fTxt})`);
+    nLines.push(`조건 4 · ${idxName} 종가가 20일선 위 (현재 ${idxTxt})${tl.index_above_ma20 === true ? ' ✓' : ''}`);
   }
   nLines.push(`진입 후 손절은 진입가 -7%, 청산은 20일 저점 종가 이탈 — 목표가 · 익절 상한은 두지 않아요.`);
   // 기존 보유자
