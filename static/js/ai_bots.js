@@ -670,6 +670,17 @@ const missingLabel = (k) => MISSING_LABELS[k] || String(k);
 const VERDICT_LABELS = { pass: '통과', caution: '주의', reject: '제외' };
 const verdictLabel = (v) => VERDICT_LABELS[String(v || '').toLowerCase()] || (v || '—');
 
+// AI 평가가 없는 신호의 안내 문구: 이유가 다르다.
+// 공격형 등 AI 봇이 1차 시가 갭 가드에서 먼저 보류한 SKIPPED_GAP 은 AI 를 부르기 전이고,
+// 기준선 정량(AI 미적용 대조군)만 원래 AI 를 쓰지 않는다.
+const NO_AI_STRATEGIES = new Set(['baseline_quant']);
+function noAiNote(d) {
+  // 기준선 정량은 갭 가드로 보류돼도 원래 AI 를 쓰지 않는 봇이라 기존 문구 그대로
+  if (NO_AI_STRATEGIES.has(d.strategy)) return '이 신호는 AI 검증 없이 정량 규칙으로만 만들어졌습니다.';
+  if (d.status === 'SKIPPED_GAP') return 'AI 검증 전 시가 갭 가드에서 먼저 보류되어 AI 호출을 생략했습니다.';
+  return '이 신호에 연결된 AI 평가 기록이 없습니다.';
+}
+
 async function openWhy(id) {
     const body = $('#abModalBody');
     body.innerHTML = '<div class="ab-muted">불러오는 중...</div>';
@@ -699,7 +710,7 @@ async function openWhy(id) {
           <div><strong>위험</strong><ul>${(ai.risks || []).map((t) => `<li>${esc(t)}</li>`).join('') || '<li>—</li>'}</ul></div>
         </div>
         <p class="ab-muted">판정 ${esc(verdictLabel(ai.verdict))} · AI 확신도 ${ai.confidence ?? '—'} · 단기 호재 ${ai.catalyst ? '있음' : '없음'} · 치명적 악재 ${ai.fatal_risk ? '있음' : '없음'}</p>`
-        : '<p class="ab-muted">이 신호는 AI 검증 없이 정량 규칙으로만 만들어졌습니다.</p>'}
+        : `<p class="ab-muted">${esc(noAiNote(d))}</p>`}
       ${(fd.missing || []).length ? `<p class="ab-muted">당시 비어 있던 데이터: ${esc(fd.missing.map(missingLabel).join(', '))}</p>` : ''}`;
   }
 
