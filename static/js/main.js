@@ -2972,12 +2972,88 @@ const _FS_SHORT = {
 
 // ── 미국 종목 공매도 (Short Interest): 주요 지표 셀 · 투자 판단 1줄 요약. 한국 종목·자료 없음이면 숨김 ──
 const _SI_BADGE = { high: 'si-high', elevated: 'si-elev', normal: 'si-norm', caution: 'si-elev', low: 'si-low' };
-const _SI_TIP_US = '유동주식 대비 공매도 잔고 비율 · 청산일수(평균 거래량으로 공매도 물량을 다 갚는 데 걸리는 거래일). FINRA 반월 공시 기준이라 2주가량 늦습니다.';
-const _SI_TIP_KR = '상장주식수 대비 공매도 순보유잔고 비율(KRX). 잔고는 보고 의무 발생일 기준이라 거래일보다 2영업일(T+2) 늦습니다. 0.5% 미만 낮음 · 0.5~2% 보통 · 2~5% 주의 · 5% 이상 높음. 거래 비중 = 그날 거래대금 중 공매도 비중(KRX+NXT).';
-function _siLabel(text, tip) {
+// ⓘ 클릭 · 터치 설명 팝오버 (기술적 분석 카드 ⓘ 와 같은 토글: 다시 누르거나 바깥을 누르거나 Esc 면 닫힘). title 호버에 의존하지 않음
+const _SI_HELP = {
+  us: {
+    title: '미국 공매도 지표',
+    lines: [
+      '<b>공매도 비율</b> 시장에서 거래되는 주식(유동주식) 중 공매도된 주식의 비율이에요. 높을수록 주가 하락에 베팅한 물량이 많다는 뜻이에요.',
+      '<b>청산 소요일 (Days to Cover)</b> 하루 평균 거래량으로 공매도 물량을 모두 되사서 갚는 데 걸리는 거래일 수예요. 길수록 공매도가 한꺼번에 몰려 되사기 어려워요.',
+      '<b>주의 기준</b> 비율 <b>10% 이상</b>이거나 청산 <b>5일 이상</b>이면 숏 스퀴즈(공매도 세력이 급히 되사며 주가가 급등하는 현상)도, 추가 하락 압력도 클 수 있어요. 이 화면 배지는 8%·3일 이상 \'공매도 높음\', 15%·5일 이상 \'숏 스퀴즈 주의\'예요.',
+      '<span class="si-pop-note">FINRA 월 2회 공시 기준이라 2주가량 늦게 반영돼요.</span>',
+    ],
+  },
+  kr: {
+    title: '한국 공매도 지표',
+    lines: [
+      '<b>공매도 잔고 비중</b> 상장주식수 대비 아직 갚지 않은 공매도 물량(KRX 공매도 순보유잔고)의 비율이에요. 보고 의무 때문에 거래일보다 <b>2영업일(T+2) 늦게</b> 공개돼요.',
+      '<b>거래 비중</b> 그날 전체 거래대금 중 공매도로 거래된 금액의 비율이에요(KRX+NXT). 갑자기 높아지면 단기 하락 베팅이 늘었다는 신호예요.',
+      '<b>기준</b> 잔고 비중 <b>2% 이상 주의</b> · <b>5% 이상 높음</b> (0.5% 미만 낮음 · 0.5~2% 보통). 잔고가 줄어드는 중이면 공매도 상환(숏 커버링) 매수가 들어오고 있다는 뜻일 수 있어요.',
+    ],
+  },
+  lend: {
+    title: '대차잔고 (참고)',
+    lines: [
+      '<b>대차잔고 비중</b> 기관 등이 빌려 간 주식(대차거래)의 잔고를 상장주식수로 나눈 값이에요. 빌린 주식은 공매도에 쓰일 수 있어 공매도 압력의 <b>참고 지표</b>로 봐요.',
+      '<b>공매도 잔고와 차이</b> 빌린 주식이 모두 공매도되는 건 아니라서 KRX 공매도 순보유잔고보다 보통 크게 나와요. 같은 기준(2%·5%)으로 비교하지 마세요.',
+      '<span class="si-pop-note">KRX 공매도 잔고를 받지 못해 에프앤가이드 주간 값을 대신 보여 줘요.</span>',
+    ],
+  },
+};
+function _siPopClose() {
+  const pop = document.getElementById('siPop');
+  if (pop) pop.hidden = true;
+  document.querySelectorAll('.si-info[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+function _siPopOpen(btn) {
+  const h = _SI_HELP[btn.dataset.si] || _SI_HELP.us;
+  let pop = document.getElementById('siPop');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'siPop'; pop.className = 'si-pop'; pop.setAttribute('role', 'dialog'); pop.hidden = true;
+    document.body.appendChild(pop);
+  }
+  _siPopClose();
+  pop.setAttribute('aria-label', h.title);
+  pop.innerHTML = `<div class="si-pop-h"><strong>${h.title}</strong><button type="button" class="si-pop-x" aria-label="설명 닫기">×</button></div>`
+    + h.lines.map((l) => `<p>${l}</p>`).join('');
+  pop.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  // 화면 밖으로 넘치지 않게: 버튼 아래(공간이 없으면 위)에 띄우고 좌우는 뷰포트 안쪽 12px 로 맞춘다
+  const r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight, m = 12;
+  const w = Math.min(340, vw - m * 2);
+  pop.style.width = `${w}px`;
+  const left = Math.max(m, Math.min(r.left + r.width / 2 - w / 2, vw - w - m));
+  const ph = pop.offsetHeight;
+  const below = r.bottom + 8, above = r.top - 8 - ph;
+  const top = (below + ph <= vh - m || above < m) ? below : above;
+  pop.style.left = `${Math.round(left + window.scrollX)}px`;
+  pop.style.top = `${Math.round(top + window.scrollY)}px`;
+  pop.querySelector('.si-pop-x').focus({ preventScroll: true });
+  pop._btn = btn;
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.si-info');
+  const pop = document.getElementById('siPop');
+  if (btn) {
+    e.preventDefault();
+    if (pop && !pop.hidden && pop._btn === btn) { _siPopClose(); btn.focus({ preventScroll: true }); } else _siPopOpen(btn);
+    return;
+  }
+  if (!pop || pop.hidden) return;
+  if (e.target.closest('.si-pop-x')) { const b = pop._btn; _siPopClose(); if (b) b.focus({ preventScroll: true }); return; }
+  if (!e.target.closest('#siPop')) _siPopClose();          // 바깥 클릭 · 터치 → 닫기
+});
+document.addEventListener('keydown', (e) => {
+  const pop = document.getElementById('siPop');
+  if (e.key === 'Escape' && pop && !pop.hidden) { const b = pop._btn; _siPopClose(); if (b) b.focus({ preventScroll: true }); }
+});
+window.addEventListener('resize', () => _siPopClose());
+
+function _siLabel(text, kind) {
   const l = document.getElementById('shortLabel'), i = document.getElementById('shortInfo');
   if (l) l.textContent = text;
-  if (i) { i.title = tip; i.setAttribute('aria-label', tip); }
+  if (i) { i.dataset.si = kind; i.setAttribute('aria-label', `${text} 설명 보기`); }
 }
 function _siMom(v) { return v == null ? '' : `전월 대비 ${v > 0 ? '+' : ''}${v.toFixed(1)}%`; }
 function _renderShortCell(si) {
@@ -2985,7 +3061,7 @@ function _renderShortCell(si) {
   if (!cell) return;
   if (!si) { cell.classList.add('hidden'); return; }
   cell.classList.remove('hidden');
-  _siLabel('공매도 비율', _SI_TIP_US);
+  _siLabel('공매도 비율', 'us');
   document.getElementById('shortPct').textContent = si.short_pct != null ? `${si.short_pct.toFixed(1)}%` : '—';
   const sub = [si.short_ratio != null ? `청산 ${si.short_ratio.toFixed(1)}일` : '', _siMom(si.mom_change_pct)].filter(Boolean).join(' · ');
   document.getElementById('shortSub').textContent = sub;
@@ -3029,13 +3105,12 @@ async function loadKrShort(ticker) {
 }
 const _pp = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%p`;
 // 에프앤가이드 대차잔고(KRX 공매도 잔고를 못 받았을 때의 참고 지표) — 공매도 잔고와 다른 값이라 이름·배지를 따로
-const _SI_TIP_LEND = '대차잔고 비중 = 빌려 간 주식(대차거래) 잔고 ÷ 상장주식수. 공매도에 쓰일 수 있는 물량이라 참고용이며, KRX 공매도 순보유잔고와는 다른 지표예요. KRX 자료를 받지 못해 에프앤가이드 주간 값을 대신 보여 줍니다.';
 function _renderKrShortCell(d) {
   const cell = document.getElementById('shortCell');
   if (!cell) return;
   cell.classList.remove('hidden');
   if (d.kind === 'lending') {
-    _siLabel('대차잔고 (참고)', _SI_TIP_LEND);
+    _siLabel('대차잔고 (참고)', 'lend');
     document.getElementById('shortPct').textContent = `${d.lending_pct.toFixed(2)}%`;
     document.getElementById('shortSub').textContent = `에프앤가이드 · 기준 ${d.as_of_label} (주간)`;
     const b0 = document.getElementById('shortBadge');
@@ -3043,7 +3118,7 @@ function _renderKrShortCell(d) {
     _fitShortCell();
     return;
   }
-  _siLabel('공매도 잔고', _SI_TIP_KR);
+  _siLabel('공매도 잔고', 'kr');
   document.getElementById('shortPct').textContent = `${d.balance_pct.toFixed(2)}%`;
   document.getElementById('shortSub').textContent =
     [d.trade_pct != null ? `거래 비중 ${d.trade_pct.toFixed(1)}%` : '', `기준 ${d.as_of_label}`].filter(Boolean).join(' · ');
@@ -3056,7 +3131,7 @@ function _fjKrShortHTML(d) {
   if (d.kind === 'lending') {
     return `
       <div class="fj-short">
-        <span class="fj-short-h">대차잔고 (참고) <span class="si-info" tabindex="0" title="${_SI_TIP_LEND}" aria-label="${_SI_TIP_LEND}">ⓘ</span></span>
+        <span class="fj-short-h">대차잔고 (참고) <button type="button" class="si-info" data-si="lend" aria-expanded="false" aria-controls="siPop" aria-label="대차잔고 설명 보기">ⓘ</button></span>
         <span class="fj-short-v"><span class="fj-si">상장주식 대비 대차잔고 <b>${d.lending_pct.toFixed(2)}%</b></span><span class="fj-si">기준 ${d.as_of_label} (주간 · 에프앤가이드)</span><span class="fj-si">KRX 공매도 잔고를 받지 못해 대신 표시</span></span>
         <span class="si-badge si-norm">참고</span>
       </div>`;
@@ -3070,7 +3145,7 @@ function _fjKrShortHTML(d) {
   ].filter(Boolean);
   return `
       <div class="fj-short">
-        <span class="fj-short-h">공매도 현황 <span class="si-info" tabindex="0" title="${_SI_TIP_KR}" aria-label="${_SI_TIP_KR}">ⓘ</span></span>
+        <span class="fj-short-h">공매도 현황 <button type="button" class="si-info" data-si="kr" aria-expanded="false" aria-controls="siPop" aria-label="공매도 현황 설명 보기">ⓘ</button></span>
         <span class="fj-short-v">${parts.join('')}</span>
         <span class="si-badge ${_SI_BADGE[d.level] || 'si-norm'}">${d.label}</span>
       </div>`;
@@ -3087,10 +3162,9 @@ function _fjShortRow(stock) {
     si.short_ratio != null ? `<span class="fj-si">청산 <b>${si.short_ratio.toFixed(1)}일</b></span>` : '',
     si.mom_change_pct != null ? `<span class="fj-si ${si.mom_change_pct > 0 ? 'si-up' : si.mom_change_pct < 0 ? 'si-dn' : ''}">${_siMom(si.mom_change_pct)}</span>` : '',
   ].filter(Boolean);
-  const tip = '공매도 잔고가 유동주식의 15% 이상이거나 청산에 5거래일 이상 걸리면 숏 스퀴즈(공매도 상환 매수로 인한 급등) 가능성과 하락 베팅이 함께 큰 상태입니다. 8%·3일 이상은 높음. FINRA 반월 공시 기준이라 2주가량 늦습니다.';
   return `
       <div class="fj-short">
-        <span class="fj-short-h">공매도 현황 <span class="si-info" tabindex="0" title="${tip}" aria-label="${tip}">ⓘ</span></span>
+        <span class="fj-short-h">공매도 현황 <button type="button" class="si-info" data-si="us" aria-expanded="false" aria-controls="siPop" aria-label="공매도 현황 설명 보기">ⓘ</button></span>
         <span class="fj-short-v">${parts.join('')}</span>
         <span class="si-badge ${_SI_BADGE[si.level] || 'si-norm'}">${si.label}</span>
       </div>`;
