@@ -926,7 +926,7 @@
     if (!ts.length) { list.innerHTML = '<div class="card ab-empty">테마 자료가 아직 없어요. 수집이 시작되면 2시간 안에 채워져요.</div>'; return; }
     const hot = ts.filter((t) => t.buzz_ratio != null && t.buzz_ratio >= 2).length;
     $('#tnCount').textContent = `${ts.length}개 테마${hot ? ` · 급증 ${hot}` : ''}`;
-    $('#tnAsof').textContent = `최근 24시간 기사 수 · 평소(직전 평일 7일 평균) 대비 · ${j.source === 'naver' ? '한국 네이버 뉴스 · 미국 Google 뉴스' : 'Google 뉴스'} · 테마마다 ${j.refresh_hours}시간에 한 번 갱신`
+    $('#tnAsof').textContent = `최근 24시간 기사 수 · 평소(직전 평일 7일 평균) 대비 · Google 뉴스 · 테마마다 ${j.refresh_hours}시간에 한 번 갱신`
       + (j.google_backoff ? ' · Google 뉴스 일시 차단으로 1시간 쉬는 중(이전 값 표시)' : '');
     let html = '';
     if (S.nSort === 'sector') {

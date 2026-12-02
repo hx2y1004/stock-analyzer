@@ -1,9 +1,9 @@
 """테마 뉴스 급증 레이더 (analysis/theme_news.py · /api/screener/theme-news) 단위 테스트 (네트워크 없음).
 
-  1) 네이버 API JSON · Google RSS XML 파싱 (최근 24시간만 · 태그 · 언론사 꼬리 제거)
+  1) Google RSS XML 파싱 (최근 24시간만 · 태그 · 엔티티) — 수집원은 한국 · 미국 모두 Google News RSS 단독
   2) 제목 정규화 중복 제거 (복붙 보도자료)
   3) 평일 7일 평균 · 분모 하한 3.0 · 수집 중 · 전날 대비 · 재료 성격(재료 급등 / 악재 주의 / 관심 집중)
-  4) 429 → Google RSS 1시간 백오프 · 이전 DB 값 유지 · 네이버 키 우선
+  4) 429 · 차단 → 1시간 백오프(그동안 tick 도 쉼) · 이전 DB 값 유지 · 키 환경변수 없이 동작
   5) /api/screener/theme-news 시장 필터 · 정렬, AI 프롬프트 1줄(평소 2.5배↑)
   6) tick: 25초 간격 · 1회 1테마
 로컬 DB 의 theme_news_daily 는 이 테스트가 넣은 행만 지운다 (있던 행은 되돌림).
@@ -20,8 +20,6 @@ for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_
     os.environ.setdefault(k, "0")
 os.environ.setdefault("DISCLOSURES_ENABLED", "0")
 os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
-for k in ("NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET"):
-    os.environ.pop(k, None)
 
 passed = failed = 0
 
@@ -43,14 +41,14 @@ NOW = datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc)        # 15:00 KST (수)
 rfc = lambda dt: dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
 
 # ── 1) 파싱 ────────────────────────────────────────────────────────────────────
-nav = {"items": [
-    {"title": "<b>전고체</b> 배터리 양산 &quot;앞당긴다&quot;", "originallink": "https://a.example/1", "link": "https://n.example/1",
-     "pubDate": (NOW - timedelta(hours=2)).astimezone(T.KST).strftime("%a, %d %b %Y %H:%M:%S +0900")},
-    {"title": "어제 기사", "originallink": "https://a.example/2", "pubDate": rfc(NOW - timedelta(hours=30))},
-]}
-pn = T.parse_naver(nav, NOW)
-check(len(pn) == 1 and pn[0]["title"] == '전고체 배터리 양산 "앞당긴다"' and pn[0]["link"] == "https://a.example/1",
-      f"네이버 API: 24시간 안만 · 태그 · 엔티티 제거 · 원문 링크 → {pn}")
+kst_pub = (NOW - timedelta(hours=2)).astimezone(T.KST).strftime("%a, %d %b %Y %H:%M:%S +0900")
+rss_kr = f"""<?xml version="1.0"?><rss><channel>
+<item><title>&lt;b&gt;전고체&lt;/b&gt; 배터리 양산 &amp;quot;앞당긴다&amp;quot; - 한국경제</title><link>https://g.example/k1</link><pubDate>{kst_pub}</pubDate></item>
+<item><title>어제 기사 - 연합뉴스</title><link>https://g.example/k2</link><pubDate>{rfc(NOW - timedelta(hours=30))}</pubDate></item>
+</channel></rss>"""
+pk = T.parse_rss(rss_kr, NOW)
+check(len(pk) == 1 and pk[0]["title"] == '전고체 배터리 양산 "앞당긴다" - 한국경제' and pk[0]["link"] == "https://g.example/k1"
+      and pk[0]["pub"].endswith("+09:00"), f"한국 RSS: +0900 시각 · 24시간 안만 · 태그 · 엔티티 제거 → {pk}")
 rss = f"""<?xml version="1.0"?><rss><channel>
 <item><title>HBM4 공급 확대 - 전자신문</title><link>https://g.example/a</link><pubDate>{rfc(NOW - timedelta(hours=1))}</pubDate></item>
 <item><title>Old story - Reuters</title><link>https://g.example/b</link><pubDate>{rfc(NOW - timedelta(days=2))}</pubDate></item>
@@ -126,23 +124,29 @@ try:
           "Google RSS 429 → None(이전 DB 값 유지) · 1시간 백오프 · 오류 기록")
     check(T.fetch_theme(theme, NOW) is None and len(fr.calls) == 1, "백오프 중에는 Google RSS 를 다시 부르지 않음")
     st = T.status()
-    check(st["google_backoff"] is True and st["google_backoff_until"] and st["naver_keys"] is False, "/api/debug/ai theme_news 상태: 백오프 · 소스")
-    os.environ["NAVER_CLIENT_ID"], os.environ["NAVER_CLIENT_SECRET"] = "id-test", "secret-test"
-    fr = FakeReq([Resp(200, js={"items": nav["items"] + [{"title": "<b>HBM</b> 신규 수주", "originallink": "https://a.example/3",
-                                                           "pubDate": rfc(NOW - timedelta(hours=3))}]})])
-    T.D["requests"] = fr
-    res = T.fetch_theme(theme, NOW)
-    check(res and res[2] == "naver" and res[0] == 2 and "openapi.naver.com" in fr.calls[0], f"네이버 키가 있으면 백오프와 무관하게 네이버 API → {res and res[:1]}")
+    check(st["google_backoff"] is True and st["google_backoff_until"] and st["source"] == "google_rss" and "naver_keys" not in st,
+          "/api/debug/ai theme_news 상태: 백오프 · 소스 google_rss")
+    with A.app.app_context():
+        check(T._due(NOW) is None and T.tick(force=True) is None, "백오프 중에는 tick 이 어떤 테마도 고르지 않음 (수집 전체 쉼)")
+    os.environ["NAVER_CLIENT_ID"], os.environ["NAVER_CLIENT_SECRET"] = "id-test", "secret-test"     # 남아 있어도 무시
     T._state["google_backoff_until"] = 0
-    fr = FakeReq([Resp(500, ""), Resp(200, rss)])
+    fr = FakeReq([Resp(200, rss_kr)])
     T.D["requests"] = fr
     res = T.fetch_theme(theme, NOW)
-    check(res and res[2] == "google_rss" and len(fr.calls) == 2, "네이버 실패 → Google RSS 폴백")
+    check(res and res[2] == "google_rss" and len(fr.calls) == 1 and "news.google.com" in fr.calls[0] and "hl=ko" in fr.calls[0],
+          "한국 테마도 Google RSS 1회 (예전 NAVER_* 환경변수가 남아 있어도 네이버 호출 없음)")
+    fr = FakeReq([Resp(503, "")])
+    T.D["requests"] = fr
+    check(T.fetch_theme(theme, NOW) is None and T._state["google_backoff_until"] > time.time() + 3500, "503 도 차단으로 보고 1시간 백오프")
+    T._state["google_backoff_until"] = 0
+    fr = FakeReq([Resp(500, "")])
+    T.D["requests"] = fr
+    check(T.fetch_theme(theme, NOW) is None and T._state["google_backoff_until"] == 0, "일반 오류(500)는 백오프 없이 이번만 건너뜀")
     us = next(t for t in T.themes() if t["market"] == "US")
     fr = FakeReq([Resp(200, rss)])
     T.D["requests"] = fr
     res = T.fetch_theme(us, NOW)
-    check(res and res[2] == "google_rss" and "hl=en-US" in fr.calls[0], "미국 테마는 키가 있어도 Google RSS(영문)")
+    check(res and res[2] == "google_rss" and "hl=en-US" in fr.calls[0], "미국 테마는 Google RSS(영문)")
 finally:
     os.environ.pop("NAVER_CLIENT_ID", None)
     os.environ.pop("NAVER_CLIENT_SECRET", None)

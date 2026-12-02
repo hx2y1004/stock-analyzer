@@ -8570,7 +8570,7 @@ def screener_theme_news():
         items = []
     st = theme_news.status()
     return jsonify({"market": market, "sort": sort, "themes": items, "updated_at": max((x.get("updated_at") or "" for x in items), default=None) or None,
-                    "source": "naver" if st["naver_keys"] else "google_rss", "google_backoff": st["google_backoff"],
+                    "source": "google_rss", "google_backoff": st["google_backoff"],
                     "refresh_hours": round(theme_news.THEME_REFRESH / 3600, 1)})
 
 

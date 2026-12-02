@@ -1,10 +1,9 @@
 """테마 뉴스 급증 레이더 (발굴 > 테마 뉴스). 새 스레드 없음 — 스크리너 순환 스레드가 tick() 을 부른다.
 
-수집: 테마당 25초 간격으로 1건씩, 같은 테마는 2시간마다 1번 (약 2시간에 1바퀴, 버스트 호출 없음).
-  한국: NAVER_CLIENT_ID · NAVER_CLIENT_SECRET 둘 다 있으면 네이버 뉴스 검색 API(display=100, sort=date),
-        없거나 실패하면 Google News RSS(hl=ko) 저속 폴백.  미국: Google News RSS(hl=en-US).
+수집: Google News RSS 단독 (한국 hl=ko · 미국 hl=en-US, 검색어 + when:1d). 키 · 유료 API 없음.
+  호출 사이 25초(테마당 20~30초 간격)로 1건씩, 같은 테마는 2시간마다 1번 (약 2시간에 1바퀴, 버스트 호출 없음).
   최근 24시간 기사만 · 제목 정규화(언론사 · 특수문자 제거 후 앞 16자 또는 핵심 토큰 겹침)로 복붙 보도자료 중복 제거.
-  Google RSS 가 429 · 차단 응답이면 1시간 백오프 · 직전 DB 값 유지.
+  429 · 차단 응답이면 1시간 백오프(그동안 수집 전체 쉼) · 직전 DB 값 유지.
 저장: theme_news_daily (theme_id, stat_date KST) UPSERT — count_24h · 헤드라인 3건 · 소스.
 지표(DB 만, 외부 호출 0): 평일 7일 평균(오늘 제외 · 월~금 · 최대 7일) · buzz_ratio = count / max(평균, 3.0) ·
   전날 대비 · 대표주 평균 등락률(screener_snapshots) → 재료 성격(재료 급등 / 악재 주의 / 관심 집중).
@@ -24,7 +23,7 @@ D = {}                                   # app, db, Snapshot, requests(테스트
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KST = timezone(timedelta(hours=9))
 
-THEME_INTERVAL = 25.0                    # 수집 호출 사이 최소 간격(초) — 테마당 20~30초
+THEME_INTERVAL = 25.0                    # Google RSS 호출 사이 최소 간격(초) — 테마당 20~30초
 THEME_REFRESH = 2 * 3600                 # 같은 테마는 2시간마다 1번
 BACKOFF_SEC = 3600                       # Google RSS 429 · 차단 → 1시간 쉼
 DENOM_FLOOR = 3.0                        # buzz_ratio 분모 하한 (기사 몇 건으로 배수가 과장되지 않게)
@@ -123,18 +122,6 @@ def _parse_dt(s):
         return None
 
 
-def parse_naver(payload, now):
-    """네이버 뉴스 검색 API JSON → 최근 24시간 [{title, link, pub}]."""
-    out = []
-    for it in (payload or {}).get("items") or []:
-        dt = _parse_dt(it.get("pubDate") or "")
-        if not dt or not (now - timedelta(hours=24) <= dt <= now + timedelta(minutes=10)):
-            continue
-        out.append({"title": clean_title(it.get("title")), "link": it.get("originallink") or it.get("link"),
-                    "pub": dt.astimezone(KST).isoformat(timespec="minutes")})
-    return out
-
-
 def parse_rss(xml_text, now):
     """Google News RSS XML → 최근 24시간 [{title, link, pub}]."""
     out = []
@@ -152,11 +139,6 @@ def parse_rss(xml_text, now):
 
 
 # ── 수집 ───────────────────────────────────────────────────────────────────────
-def _naver_keys():
-    cid, sec = os.environ.get("NAVER_CLIENT_ID", "").strip(), os.environ.get("NAVER_CLIENT_SECRET", "").strip()
-    return (cid, sec) if (cid and sec) else None
-
-
 def google_url(query, market):
     q = quote(f"{query} when:1d")
     if market == "KR":
@@ -170,47 +152,32 @@ def _err(msg):
 
 
 def fetch_theme(theme, now=None):
-    """→ (count, headlines[≤3], source) | None (실패 · 백오프 중 — 이전 DB 값 유지)."""
+    """Google News RSS 1회 → (count, headlines[≤3], "google_rss") | None (실패 · 백오프 중 — 이전 DB 값 유지)."""
     req = D.get("requests")
     if req is None:
         import requests as req
     now = now or datetime.now(timezone.utc)
-    items, source = None, None
-    keys = _naver_keys() if theme["market"] == "KR" else None
-    if keys:
-        try:
-            r = req.get("https://openapi.naver.com/v1/search/news.json",
-                        params={"query": theme["query"], "display": 100, "sort": "date"},
-                        headers={"X-Naver-Client-Id": keys[0], "X-Naver-Client-Secret": keys[1]}, timeout=HTTP_TIMEOUT)
-            _state["calls"] += 1
-            if r.status_code == 200:
-                items, source = parse_naver(r.json(), now), "naver"
-            else:
-                _err(f"naver HTTP {r.status_code} ({theme['id']})")
-        except Exception as e:
-            _err(f"naver {type(e).__name__}: {e}")
-    if items is None:
-        if time.time() < _state["google_backoff_until"]:
+    if time.time() < _state["google_backoff_until"]:
+        return None
+    try:
+        r = req.get(google_url(theme["query"], theme["market"]), headers={"User-Agent": "Mozilla/5.0"}, timeout=HTTP_TIMEOUT)
+        _state["calls"] += 1
+        body = r.text or ""
+        blocked = r.status_code == 429 or r.status_code == 503 or "/sorry/" in (getattr(r, "url", "") or "") \
+            or ("unusual traffic" in body.lower())
+        if blocked:
+            _state["google_backoff_until"] = time.time() + BACKOFF_SEC
+            _err(f"google_rss 차단(HTTP {r.status_code}) → 1시간 백오프 ({theme['id']})")
             return None
-        try:
-            r = req.get(google_url(theme["query"], theme["market"]), headers={"User-Agent": "Mozilla/5.0"}, timeout=HTTP_TIMEOUT)
-            _state["calls"] += 1
-            body = r.text or ""
-            blocked = r.status_code == 429 or r.status_code == 503 or "/sorry/" in (getattr(r, "url", "") or "") \
-                or ("unusual traffic" in body.lower())
-            if blocked:
-                _state["google_backoff_until"] = time.time() + BACKOFF_SEC
-                _err(f"google_rss 차단(HTTP {r.status_code}) → 1시간 백오프 ({theme['id']})")
-                return None
-            if r.status_code != 200:
-                _err(f"google_rss HTTP {r.status_code} ({theme['id']})")
-                return None
-            items, source = parse_rss(body, now), "google_rss"
-        except Exception as e:
-            _err(f"google_rss {type(e).__name__}: {e}")
+        if r.status_code != 200:
+            _err(f"google_rss HTTP {r.status_code} ({theme['id']})")
             return None
+        items = parse_rss(body, now)
+    except Exception as e:
+        _err(f"google_rss {type(e).__name__}: {e}")
+        return None
     items = dedupe(sorted(items, key=lambda x: x["pub"], reverse=True))
-    return len(items), items[:3], source
+    return len(items), items[:3], "google_rss"
 
 
 # ── 저장 ───────────────────────────────────────────────────────────────────────
@@ -365,13 +332,12 @@ def prompt_line(ticker, ttl=600):
 # ── 순환 (스크리너 스레드가 부름) ───────────────────────────────────────────────────
 def _due(now_dt):
     """오늘 줄이 없거나 2시간 넘게 지난 테마 중 가장 오래된 것 1개."""
+    if time.time() < _state["google_backoff_until"]:
+        return None                                          # 429 · 차단 백오프 중: 1시간 동안 수집 전체 쉼
     ts = themes()
     rows = rows_for([t["id"] for t in ts], days=0, today=kst_today(now_dt))
     best, best_age = None, -1
     for t in ts:
-        if t["market"] != "KR" or not _naver_keys():
-            if time.time() < _state["google_backoff_until"]:
-                continue                                     # 백오프 중: Google RSS 를 쓰는 테마는 건너뜀
         r = rows.get(t["id"])
         upd = r[-1][4] if r else None
         if isinstance(upd, str):
@@ -422,7 +388,7 @@ def tick(force=False):
 def status():
     """/api/debug/ai 'theme_news'."""
     bo = _state["google_backoff_until"]
-    return {"themes": len(themes()), "naver_keys": bool(_naver_keys()), "interval_sec": THEME_INTERVAL,
+    return {"themes": len(themes()), "source": "google_rss", "interval_sec": THEME_INTERVAL,
             "refresh_sec": THEME_REFRESH, "calls": _state["calls"], "errors": _state["errors"],
             "last_theme": _state["last_theme"], "last_source": _state["last_source"], "last_ok": _state["last_ok"],
             "last_error": _state["last_error"], "last_error_at": _state["last_error_at"],
