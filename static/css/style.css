@@ -7774,10 +7774,7 @@ body.al-lock { overflow: hidden; }
   .tn-group:first-child { margin-top: 0; }
 }
 
-/* ── 📈 55일 돌파 프리셋 (9개): 모바일 2열 그리드에서 남는 9번째는 풀폭 가운데 ── */
-@media (max-width: 767px) {
-  .sc-presets > .sc-preset:last-child:nth-child(odd) { grid-column: 1 / -1; text-align: center; }
-}
+/* 발굴 프리셋 10개: 모바일은 위 2열 그리드 그대로 2열 × 5행 균등 (예전 9번째 풀폭 규칙 제거) */
 /* 종목 상세 중장기 추세: 펀더멘털 안전망 표시 */
 .tl-fund-ok strong { color: var(--sem-up, #34d399); }
 .tl-fund-warn, .tl-fund-warn strong { color: rgb(255,185,30); }
@@ -7795,4 +7792,19 @@ body.al-lock { overflow: hidden; }
   .sc-controls:not(.m-open) .sc-pchip:not([hidden]) { order: 2; margin-left: 0; max-width: 100%; height: 28px; line-height: 26px; font-size: 12.5px; }
   .sc-controls:not(.m-open) .sc-pchip:not([hidden])::before { content: '적용 중 · '; color: var(--text2); font-weight: 500; }
   .sc-controls:not(.m-open) .sc-pchip:not([hidden]) + .sc-mfilter { margin-left: auto; }
+}
+
+/* ── 추세 셋업 고도화: 경고 · 선행지표 배지, 과열 돌파, 방어선, 실적 임박·과열 제외 토글 ── */
+.tr-tag.alert { color: #fff; background: rgba(248,81,73,.85); font-weight: 700; }
+.tr-tag.hot { color: #f0883e; background: rgba(240,136,62,.14); border: 1px solid rgba(240,136,62,.4); font-weight: 700; }
+.tr-tag.lead { color: #60a5fa; background: rgba(96,165,250,.13); font-weight: 600; }
+.tr-badges.tr-tags .tr-badge { font-size: 11.5px; padding: 2px 7px; white-space: nowrap; }
+.tr-break.hot { color: #f0883e; }
+.tr-def { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text2); font-variant-numeric: tabular-nums; }
+.tr-def span { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; background: var(--bg3); color: var(--text2); font-size: 11px; font-weight: 600; }
+.tr-ex { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; user-select: none; }
+.tr-ex input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tr-ex-n { color: var(--text2); font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .tr-ex { font-size: 12.5px; margin-left: auto; }
 }

@@ -298,7 +298,7 @@ with app.app_context():
     try:
         from sqlalchemy import inspect as _sa_inspect5, text as _text_r
         _cols5 = {c["name"] for c in _sa_inspect5(db.engine).get_columns("screener_snapshots")}
-        for _cn in ("ret5", "ret20", "dc55_high", "dc20_low", "dc_close"):     # dc*: 📈 55일 돌파 프리셋 (2026-12)
+        for _cn in ("ret5", "ret20", "dc55_high", "dc20_low", "dc_close", "ma20", "ma60"):     # dc*: 📈 55일 돌파 · ma*: 🧭 주도 섹터 (2026-12)
             if _cn not in _cols5:
                 with db.engine.begin() as _ce:
                     _ce.execute(_text_r(f"ALTER TABLE screener_snapshots ADD COLUMN {_cn} DOUBLE PRECISION"
@@ -306,6 +306,19 @@ with app.app_context():
                 print(f"[migration] screener_snapshots.{_cn} 추가")
     except Exception as e:
         print(f"[migration] ret5/ret20 컬럼: {e}")
+
+    # 추세 셋업 방어선 · 컷오프 값 (2026-12, 추세 셋업 고도화). 없을 때만 추가 — 다음 장 마감 확정 때 채워진다
+    try:
+        from sqlalchemy import inspect as _sa_inspect6, text as _text_t
+        _cols6 = {c["name"] for c in _sa_inspect6(db.engine).get_columns("trend_setups")}
+        for _cn in ("ma20", "ma60", "low20", "turnover20"):
+            if _cn not in _cols6:
+                with db.engine.begin() as _ce:
+                    _ce.execute(_text_t(f"ALTER TABLE trend_setups ADD COLUMN {_cn} DOUBLE PRECISION"
+                                        if db.engine.dialect.name == "postgresql" else f"ALTER TABLE trend_setups ADD COLUMN {_cn} FLOAT"))
+                print(f"[migration] trend_setups.{_cn} 추가")
+    except Exception as e:
+        print(f"[migration] trend_setups 방어선 컬럼: {e}")
 
     # 공시 백필 표시 컬럼 (2026-12, 내부자 매도 PR). 백필로 저장한 행은 어떤 알림도 보내지 않는다. 운영 PostgreSQL · 로컬 SQLite 모두 무중단
     try:
@@ -7445,6 +7458,7 @@ bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙�
 bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추세 펀더멘털 안전망 예비 값: 스냅샷 DB 조회만
 trend_setups.init({
     "app": app, "db": db, "Model": TrendSetup, "Snap": ScreenerSnapshot, "universe": bot_engine.universe,
+    "Signal": ScreenerSignal, "Disclosure": DisclosureEvent,          # 선행지표 4종 · 주의 공시 (DB 조인만)
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
 })
