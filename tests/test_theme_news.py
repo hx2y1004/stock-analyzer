@@ -6,6 +6,7 @@
   4) 429 · 차단 → 1시간 백오프(그동안 tick 도 쉼) · 이전 DB 값 유지 · 키 환경변수 없이 동작
   5) /api/screener/theme-news 시장 필터 · 정렬, AI 프롬프트 1줄(평소 2.5배↑)
   6) tick: 25초 간격 · 1회 1테마
+  7) 과거 평일 7일 1회성 백필: after/before 쿼리 · 평일 누락 판별 · 기저장 날짜 스킵 · 건수만 저장 · 429 백오프
 로컬 DB 의 theme_news_daily 는 이 테스트가 넣은 행만 지운다 (있던 행은 되돌림).
 실행:  python tests/test_theme_news.py      (저장소 루트에서 · pytest 도 가능)
 """
@@ -154,6 +155,34 @@ finally:
     T._state.update(saved_state)
     T._state["google_backoff_until"] = 0
 
+# ── 7a) 백필 순수 함수 ───────────────────────────────────────────────────────────────
+from urllib.parse import unquote
+u = unquote(T.google_day_url("전고체 배터리", "KR", date(2026, 12, 1)))
+check("전고체 배터리 after:2026-11-30 before:2026-12-02" in u and "when:1d" not in u and "hl=ko&gl=KR" in u,
+      f"과거 하루 쿼리: after:D-1 before:D+1 (경계 제외 연산자) · when 없음 → {u.split('q=')[1][:60]}")
+check("hl=en-US" in T.google_day_url("x", "US", date(2026, 12, 1)), "미국 과거 쿼리도 영문 RSS")
+u2 = unquote(T.google_day_url("x", "KR", date(2026, 12, 1) - timedelta(days=1)))
+check("after:2026-11-29 before:2026-12-01" in u2, "월말 경계도 날짜 계산으로 처리")
+wd = T.weekdays_before(date(2026, 12, 2))                            # 수요일
+check([str(d) for d in wd] == ["2026-12-01", "2026-11-30", "2026-11-27", "2026-11-26", "2026-11-25", "2026-11-24", "2026-11-23"],
+      f"직전 평일 7일 (오늘 제외 · 주말 건너뜀 · 최신 → 과거) → {[str(d) for d in wd]}")
+check(all(d.weekday() < 5 for d in T.weekdays_before(date(2026, 12, 7))) and T.weekdays_before(date(2026, 12, 7))[0] == date(2026, 12, 4),
+      "월요일 기준 직전 평일은 금요일부터")
+have = {("a", "2026-12-01"), ("b", "2026-12-01"), ("a", "2026-11-30"), ("a", "2026-11-29")}   # 11-29 는 일요일(무관)
+ms = T.missing_backfill(["a", "b"], have, date(2026, 12, 2))
+check(ms[0] == ("b", date(2026, 11, 30)) and ("a", date(2026, 12, 1)) not in ms and ("b", date(2026, 12, 1)) not in ms
+      and len(ms) == 14 - 3 and all(d.weekday() < 5 for _, d in ms),
+      f"누락 판별: 기저장 (테마, 날짜) 제외 · 최신 날짜부터 · 평일만 ({len(ms)}건)")
+full = {(t, str(d)) for t in ("a", "b") for d in T.weekdays_before(date(2026, 12, 2))}
+check(T.missing_backfill(["a", "b"], full, date(2026, 12, 2)) == [], "7일 모두 있으면 누락 0 → 추가 호출 없음")
+day = date(2026, 12, 1)
+rss_day = f"""<?xml version="1.0"?><rss><channel>
+<item><title>전고체 양산 라인 착공 - 한국경제</title><link>https://g.example/d1</link><pubDate>Tue, 01 Dec 2026 01:00:00 GMT</pubDate></item>
+<item><title>전고체 양산 라인 착공 - 매일경제</title><link>https://g.example/d2</link><pubDate>Tue, 01 Dec 2026 02:00:00 GMT</pubDate></item>
+<item><title>전고체 소재 국산화 속도</title><link>https://g.example/d3</link><pubDate>Mon, 30 Nov 2026 20:00:00 GMT</pubDate></item>
+<item><title>한참 전 기사</title><link>https://g.example/d4</link><pubDate>Mon, 23 Nov 2026 02:00:00 GMT</pubDate></item>
+</channel></rss>"""
+
 # ── 5) DB · API · 프롬프트 · tick ───────────────────────────────────────────────────
 from sqlalchemy import text
 TODAY = T.kst_today()
@@ -218,6 +247,80 @@ with A.app.app_context():
         check(r1 and r1["ok"] and r1["theme"] not in IDS and r2 is None and len(fr.calls) == 1, f"tick: 1번에 1테마({r1 and r1['theme']}) · 25초 안 재호출 없음")
         if r1:
             db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id=:t"), {"t": r1["theme"]})
+            db.session.commit()
+
+        # 7b) 백필: 오늘 수집할 테마가 없을 때만 · 1회 1건 · 건수만 · 기저장 스킵 · 429 백오프
+        kr = next(t for t in T.themes() if t["id"] == "kr_hbm")
+        fr = FakeReq([Resp(200, rss_day)])
+        T.D["requests"] = fr
+        check(T.fetch_day(kr, day, NOW) == 2 and "after%3A2026-11-30" in fr.calls[0],
+              "fetch_day: D 앞뒤 하루 밖 기사 제외 · 복붙 중복 제거 후 건수")
+        bt = [t for t in T.themes() if t["id"] in ("kr_hbm", "kr_ssb")]
+        saved_themes, saved_due = T._CACHE["themes"], T._due
+        bf_old = db.session.execute(text("SELECT theme_id, market, stat_date, count_24h, headlines_json, source, updated_at FROM theme_news_daily "
+                                         "WHERE theme_id IN ('kr_hbm','kr_ssb')")).fetchall()
+        try:
+            T._CACHE["themes"] = bt
+            T._due = lambda now_dt: None                              # 오늘 수집은 끝난 상태로 고정
+            T._state["backfill_done_for"] = None
+            db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id='kr_ssb' AND stat_date IN (:a, :b)"),
+                               {"a": str(T.weekdays_before(TODAY)[0]), "b": str(T.weekdays_before(TODAY)[3])})
+            db.session.commit()
+            fr = FakeReq([Resp(200, rss_day)] * 5)
+            T.D["requests"] = fr
+            T._state["last_call"] = 0
+            b1 = T.tick()
+            b1b = T.tick()
+            row = db.session.execute(text("SELECT count_24h, headlines_json, source FROM theme_news_daily WHERE theme_id='kr_ssb' AND stat_date=:d"),
+                                     {"d": str(T.weekdays_before(TODAY)[0])}).fetchone()
+            check(b1 and b1["backfill"] and b1["theme"] == "kr_ssb" and b1["date"] == str(T.weekdays_before(TODAY)[0]) and b1b is None
+                  and len(fr.calls) == 1, f"tick: 누락 (테마, 날짜) 중 최신 1건만 백필 · 25초 안 재호출 없음 → {b1}")
+            check(row and row[1] == "[]" and row[2] == T.BACKFILL_SOURCE, f"과거 날짜는 건수만 저장 · headlines_json [] → {row and tuple(row)}")
+            T._state["last_call"] = 0
+            fr = FakeReq([Resp(429, "Too Many Requests")])
+            T.D["requests"] = fr
+            b2 = T.tick()
+            check(b2 and b2["ok"] is False and T._state["google_backoff_until"] > time.time() + 3500
+                  and T._BF_TRIES.get(("kr_ssb", b2["date"]), 0) == 0, "백필 중 429 → 1시간 백오프 (시도 횟수엔 안 셈)")
+            T._state["last_call"] = 0
+            check(T.tick() is None and len(fr.calls) == 1, "백오프 중엔 백필도 호출 없음")
+            T._state["google_backoff_until"] = 0
+            fr = FakeReq([Resp(200, rss_day)] * 5)
+            T.D["requests"] = fr
+            T._state["last_call"] = 0
+            b3 = T.tick()
+            T._state["last_call"] = 0
+            b4 = T.tick()
+            check(b3 and b3["ok"] and b3["date"] == str(T.weekdays_before(TODAY)[3]) and b4 is None and len(fr.calls) == 1
+                  and T._state["backfill_done_for"] == str(TODAY) and T._state["backfill_left"] == 0,
+                  "남은 1건 채운 뒤 → 누락 0 · 추가 호출 0건 (기저장 날짜는 다시 조회 안 함)")
+            T._state["last_call"] = 0
+            check(T.tick() is None and len(fr.calls) == 1, "완료 표시 후 같은 날은 DB 조회도 생략")
+            m = T.compute(T.rows_for(["kr_ssb"], today=TODAY)["kr_ssb"], today=TODAY)
+            check(m["history_days"] == 7 and m["collecting"] is False and m["buzz_ratio"] is not None,
+                  f"백필 결과로 평일 7일 채움 → '수집 중' 해제 · 배수 {m['buzz_ratio']}")
+            st = T.status()
+            check(st["backfill_left"] == 0 and st["backfill_calls"] >= 3, "/api/debug/ai theme_news: backfill_left · backfill_calls")
+            T._state["backfill_done_for"] = None
+            db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id='kr_ssb' AND stat_date=:a"), {"a": str(T.weekdays_before(TODAY)[1])})
+            db.session.commit()
+            T._BF_TRIES.clear()
+            fr = FakeReq([Resp(500, "")] * 5)
+            T.D["requests"] = fr
+            for _ in range(5):
+                T._state["last_call"] = 0
+                T.tick()
+            check(len(fr.calls) == T.BACKFILL_MAX_TRY, f"같은 (테마, 날짜) 일반 오류는 {T.BACKFILL_MAX_TRY}번까지만 (무한 재시도 없음)")
+        finally:
+            T._CACHE["themes"], T._due = saved_themes, saved_due
+            T._state["backfill_done_for"] = None
+            T._state["google_backoff_until"] = 0
+            T._BF_TRIES.clear()
+            db.session.rollback()
+            db.session.execute(text("DELETE FROM theme_news_daily WHERE theme_id IN ('kr_hbm','kr_ssb')"))
+            for r in bf_old:
+                db.session.execute(text("INSERT INTO theme_news_daily (theme_id, market, stat_date, count_24h, headlines_json, source, updated_at) "
+                                        "VALUES (:a,:b,:c,:d,:e,:f,:g)"), dict(zip("abcdefg", r)))
             db.session.commit()
     finally:
         T.D["requests"] = saved_req

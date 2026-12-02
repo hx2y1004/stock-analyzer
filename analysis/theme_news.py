@@ -4,6 +4,10 @@
   호출 사이 25초(테마당 20~30초 간격)로 1건씩, 같은 테마는 2시간마다 1번 (약 2시간에 1바퀴, 버스트 호출 없음).
   최근 24시간 기사만 · 제목 정규화(언론사 · 특수문자 제거 후 앞 16자 또는 핵심 토큰 겹침)로 복붙 보도자료 중복 제거.
   429 · 차단 응답이면 1시간 백오프(그동안 수집 전체 쉼) · 직전 DB 값 유지.
+과거 백필(1회성, 같은 순환 안 · 새 스레드 없음): 오늘 수집할 테마가 없는 회차에만, 직전 평일(월~금) 7일 중
+  DB 에 줄이 없는 (테마, 날짜) 1건을 `after:{D-1} before:{D+1}` 로 조회 → 건수만 저장(헤드라인 []).
+  Google 의 after/before 는 경계 날짜를 빼므로(exclusive) 하루 D 를 받으려면 앞뒤 하루씩 넓혀 쓴다.
+  이미 줄이 있으면 다시 안 부른다 — 다 채우면 추가 호출 0건 (31테마 × 7일 ≈ 217건, 25초 간격 약 1.5시간).
 저장: theme_news_daily (theme_id, stat_date KST) UPSERT — count_24h · 헤드라인 3건 · 소스.
 지표(DB 만, 외부 호출 0): 평일 7일 평균(오늘 제외 · 월~금 · 최대 7일) · buzz_ratio = count / max(평균, 3.0) ·
   전날 대비 · 대표주 평균 등락률(screener_snapshots) → 재료 성격(재료 급등 / 악재 주의 / 관심 집중).
@@ -32,9 +36,14 @@ BUZZ_HOT = 2.0                           # 재료 성격 판정 기준 배수
 MOOD_CHG = 1.5                           # 대표주 평균 등락률 ±1.5%
 PROMPT_BUZZ = 2.5                        # AI 프롬프트 1줄 기준 배수
 HTTP_TIMEOUT = 8
+BACKFILL_DAYS = 7                        # 직전 평일 7일 (compute 의 평일 7일 평균과 같은 창)
+BACKFILL_MAX_TRY = 3                     # 같은 (테마, 날짜) 일반 오류 3번이면 이번 프로세스에선 포기
+BACKFILL_SOURCE = "google_rss_backfill"
 
 _state = {"last_call": 0.0, "google_backoff_until": 0.0, "last_error": None, "last_error_at": None,
-          "last_ok": None, "last_theme": None, "last_source": None, "calls": 0, "errors": 0}
+          "last_ok": None, "last_theme": None, "last_source": None, "calls": 0, "errors": 0,
+          "backfill_left": None, "backfill_done_for": None, "backfill_calls": 0}
+_BF_TRIES = {}                           # {(theme_id, 'YYYY-MM-DD'): 실패 횟수}
 _LOCK = threading.Lock()
 _CACHE = {"themes": None, "metrics": {}, "metrics_ts": 0.0}
 
@@ -122,8 +131,10 @@ def _parse_dt(s):
         return None
 
 
-def parse_rss(xml_text, now):
-    """Google News RSS XML → 최근 24시간 [{title, link, pub}]."""
+def parse_rss(xml_text, now, start=None, end=None):
+    """Google News RSS XML → [{title, link, pub}]. 기본은 최근 24시간, start · end(aware datetime)를 주면 그 구간."""
+    start = start or (now - timedelta(hours=24))
+    end = end or (now + timedelta(minutes=10))
     out = []
     try:
         root = ET.fromstring(xml_text)
@@ -131,7 +142,7 @@ def parse_rss(xml_text, now):
         return out
     for it in root.iter("item"):
         dt = _parse_dt((it.findtext("pubDate") or "").strip())
-        if not dt or not (now - timedelta(hours=24) <= dt <= now + timedelta(minutes=10)):
+        if not dt or not (start <= dt <= end):
             continue
         out.append({"title": clean_title(it.findtext("title")), "link": (it.findtext("link") or "").strip(),
                     "pub": dt.astimezone(KST).isoformat(timespec="minutes")})
@@ -146,38 +157,81 @@ def google_url(query, market):
     return f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
 
 
+def google_day_url(query, market, day):
+    """과거 하루 D: after/before 는 경계 날짜 제외라 after:{D-1} before:{D+1}."""
+    q = quote(f"{query} after:{day - timedelta(days=1)} before:{day + timedelta(days=1)}")
+    if market == "KR":
+        return f"https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko"
+    return f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
+
+
+def weekdays_before(today, n=BACKFILL_DAYS):
+    """today(제외) 직전 평일 n일, 최신 → 과거."""
+    out, d = [], today
+    while len(out) < n:
+        d -= timedelta(days=1)
+        if d.weekday() < 5:
+            out.append(d)
+    return out
+
+
+def missing_backfill(theme_ids, have, today, n=BACKFILL_DAYS):
+    """have: {(theme_id, 'YYYY-MM-DD')} DB 에 이미 있는 줄. → 누락 [(theme_id, date)] 최신 날짜부터(모든 테마의 어제 → 그제 …).
+    최신부터 채워야 평일 3일(MIN_HISTORY)이 빨리 모여 '수집 중'이 먼저 풀린다."""
+    return [(tid, d) for d in weekdays_before(today, n) for tid in theme_ids if (tid, str(d)) not in have]
+
+
 def _err(msg):
     _state["last_error"], _state["last_error_at"] = str(msg)[:300], datetime.utcnow().isoformat() + "Z"
     _state["errors"] += 1
 
 
-def fetch_theme(theme, now=None):
-    """Google News RSS 1회 → (count, headlines[≤3], "google_rss") | None (실패 · 백오프 중 — 이전 DB 값 유지)."""
+def _get_rss(url, label):
+    """RSS 본문 | None. 429 · 503 · /sorry/ · 'unusual traffic' 이면 1시간 백오프(오늘 수집 · 백필 공통)."""
     req = D.get("requests")
     if req is None:
         import requests as req
-    now = now or datetime.now(timezone.utc)
     if time.time() < _state["google_backoff_until"]:
         return None
     try:
-        r = req.get(google_url(theme["query"], theme["market"]), headers={"User-Agent": "Mozilla/5.0"}, timeout=HTTP_TIMEOUT)
+        r = req.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=HTTP_TIMEOUT)
         _state["calls"] += 1
         body = r.text or ""
         blocked = r.status_code == 429 or r.status_code == 503 or "/sorry/" in (getattr(r, "url", "") or "") \
             or ("unusual traffic" in body.lower())
         if blocked:
             _state["google_backoff_until"] = time.time() + BACKOFF_SEC
-            _err(f"google_rss 차단(HTTP {r.status_code}) → 1시간 백오프 ({theme['id']})")
+            _err(f"google_rss 차단(HTTP {r.status_code}) → 1시간 백오프 ({label})")
             return None
         if r.status_code != 200:
-            _err(f"google_rss HTTP {r.status_code} ({theme['id']})")
+            _err(f"google_rss HTTP {r.status_code} ({label})")
             return None
-        items = parse_rss(body, now)
+        return body
     except Exception as e:
         _err(f"google_rss {type(e).__name__}: {e}")
         return None
-    items = dedupe(sorted(items, key=lambda x: x["pub"], reverse=True))
+
+
+def fetch_theme(theme, now=None):
+    """Google News RSS 1회 → (count, headlines[≤3], "google_rss") | None (실패 · 백오프 중 — 이전 DB 값 유지)."""
+    now = now or datetime.now(timezone.utc)
+    body = _get_rss(google_url(theme["query"], theme["market"]), theme["id"])
+    if body is None:
+        return None
+    items = dedupe(sorted(parse_rss(body, now), key=lambda x: x["pub"], reverse=True))
     return len(items), items[:3], "google_rss"
+
+
+def fetch_day(theme, day, now=None):
+    """과거 하루 건수 1회 → count | None. 발행 시각이 D 앞뒤 하루(KST) 밖인 항목은 버린다
+    (검색 연산자가 무시돼 최신 기사가 오는 경우 대비 — 시간대 해석 차이는 하루 여유로 흡수)."""
+    now = now or datetime.now(timezone.utc)
+    body = _get_rss(google_day_url(theme["query"], theme["market"], day), f"{theme['id']} {day}")
+    if body is None:
+        return None
+    start = datetime(day.year, day.month, day.day, tzinfo=KST) - timedelta(days=1)
+    items = parse_rss(body, now, start=start, end=start + timedelta(days=3))
+    return len(dedupe(sorted(items, key=lambda x: x["pub"], reverse=True)))
 
 
 # ── 저장 ───────────────────────────────────────────────────────────────────────
@@ -351,8 +405,32 @@ def _due(now_dt):
     return best
 
 
+def _backfill_due(now_dt):
+    """직전 평일 7일 중 DB 에 줄이 없는 (테마, 날짜) 1건 | None. 다 채운 날은 DB 조회도 생략."""
+    if time.time() < _state["google_backoff_until"]:
+        return None
+    today = kst_today(now_dt)
+    if _state["backfill_done_for"] == str(today):
+        return None
+    ts = themes()
+    days = weekdays_before(today)
+    rows = rows_for([t["id"] for t in ts], days=(today - days[-1]).days, today=today)
+    have = {(tid, r[0]) for tid, rs in rows.items() for r in rs}
+    miss = missing_backfill([t["id"] for t in ts], have, today)
+    _state["backfill_left"] = len(miss)
+    if not miss:
+        _state["backfill_done_for"] = str(today)
+        return None
+    by = {t["id"]: t for t in ts}
+    for tid, d in miss:
+        if _BF_TRIES.get((tid, str(d)), 0) < BACKFILL_MAX_TRY:
+            return by[tid], d
+    return None
+
+
 def tick(force=False):
-    """한 번 부를 때 최대 1개 테마만 수집. 직전 호출 25초 안이면 아무것도 안 함. 예외는 안에서 삼킨다."""
+    """한 번 부를 때 외부 호출 최대 1건. 오늘 수집할 테마가 있으면 그것, 없으면 과거 평일 백필 1건.
+    직전 호출 25초 안이면 아무것도 안 함. 예외는 안에서 삼킨다."""
     if os.environ.get("THEME_NEWS_ENABLED", "1") == "0":
         return None
     if not _LOCK.acquire(blocking=False):
@@ -364,7 +442,7 @@ def tick(force=False):
         with D["app"].app_context():
             t = _due(now_dt)
             if not t:
-                return None
+                return _backfill_step(now_dt)
             _state["last_call"] = time.time()
             res = fetch_theme(t, now_dt)
             _state["last_theme"] = t["id"]
@@ -385,6 +463,26 @@ def tick(force=False):
         _LOCK.release()
 
 
+def _backfill_step(now_dt):
+    bf = _backfill_due(now_dt)
+    if not bf:
+        return None
+    t, d = bf
+    _state["last_call"] = time.time()
+    _state["backfill_calls"] += 1
+    cnt = fetch_day(t, d, now_dt)
+    _state["last_theme"] = f"{t['id']} {d}"
+    if cnt is None:
+        if time.time() >= _state["google_backoff_until"]:              # 차단 백오프는 시도 횟수에 안 셈
+            _BF_TRIES[(t["id"], str(d))] = _BF_TRIES.get((t["id"], str(d)), 0) + 1
+        return {"theme": t["id"], "date": str(d), "backfill": True, "ok": False}
+    upsert(t["id"], t["market"], d, cnt, [], BACKFILL_SOURCE, now_dt)     # 과거 날짜: 건수만 (헤드라인 [])
+    if _state["backfill_left"]:
+        _state["backfill_left"] -= 1
+    _state["last_ok"], _state["last_source"] = datetime.utcnow().isoformat() + "Z", BACKFILL_SOURCE
+    return {"theme": t["id"], "date": str(d), "backfill": True, "ok": True, "count": cnt}
+
+
 def status():
     """/api/debug/ai 'theme_news'."""
     bo = _state["google_backoff_until"]
@@ -392,5 +490,7 @@ def status():
             "refresh_sec": THEME_REFRESH, "calls": _state["calls"], "errors": _state["errors"],
             "last_theme": _state["last_theme"], "last_source": _state["last_source"], "last_ok": _state["last_ok"],
             "last_error": _state["last_error"], "last_error_at": _state["last_error_at"],
+            "backfill_left": _state["backfill_left"], "backfill_calls": _state["backfill_calls"],
+            "backfill_done_for": _state["backfill_done_for"],
             "google_backoff": bo > time.time(),
             "google_backoff_until": datetime.fromtimestamp(bo, timezone.utc).isoformat() if bo > time.time() else None}
