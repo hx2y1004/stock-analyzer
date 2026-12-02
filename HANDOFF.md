@@ -76,6 +76,15 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 중장기 추세 → 매매 전략 · 기술적 분석 탭 연결 + 소소한 2건 (2026-12-02)
+- 종합 분석 판단 카드 모드(`_planMode`)가 '중장기 추세'면 `renderStrategy` 가 `_renderTrendStrategy` 로: 가격 구간 맵(최대 손절 -7% · 추세 청산선 20일 저점 ·
+  현재가 · 돌파 기준가 55일 고점, `_stMap(plan, krw, names)` 재사용 — 값 순서로 정렬) · 4행 표 · 신규 진입자(55일 돌파 · 거래량 1.2배 · 지수 20일선 조건) ·
+  기존 보유자(익절 상한 없이 20일 저점 종가 이탈 전 보유 · 장중 -7%). 모드를 바꾸면 `_applyPlanMode` 가 탭을 다시 그린다. 단기 스윙은 기존 그대로.
+- 기술적 분석 탭: 6개 카드 아래 `_taDonchianBar` 1줄(55일 고점 대비 % · 20일 저점 대비 % · 채널 내 위치 %) — 6축 점수 · 레이더는 그대로.
+- `/ai-bots` 부제목 · 메타 설명 '봇 5개'.
+- `trend_long_plan.vol_ratio`: `ai_analysis.tl_vol_ratio` — 마지막 봉 거래량이 0 · 비어 있으면 직전 완료 거래일 / 그 앞 20봉 평균, `vol_prev_day` 표시(카드 '(직전 거래일)').
+- 캐시: main.js v127 · style.css v154 · SW sa-v124.
+
 ### 5번째 봇 📈 중장기 추세(trend_long, 돈치안 55/20) · 종목 상세 '단기 스윙 | 중장기 추세' (2026-12-02)
 - `bot_engine.DEFAULT_STRATEGIES` 에 `trend_long` 추가 → 시작 때 `seed_strategies` 가 DB 전략 행을, `bot_trader.ensure_accounts` 가 1억 원 봇 계좌를 만든다.
   기존 4개 봇 파라미터 · 경로 · 근거 데이터 불변(테스트로 고정). 새 상태 `LOW20_EXIT` 를 FINAL 목록 · 알림 · 화면 배지에 추가.
