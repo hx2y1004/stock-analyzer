@@ -3832,7 +3832,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx)
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v13"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v14"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -4933,6 +4933,11 @@ def analyze():
             except Exception as e:
                 app.logger.error(f"oi_quarters fetch: {e}")
 
+        try:
+            from analysis.ai_analysis import volume_bar as _volume_bar
+            _vb = _volume_bar(df)
+        except Exception:
+            _vb = None
         stock_data = {
             "ticker": ticker,
             "name": _display_name(ticker, info),
@@ -4949,8 +4954,10 @@ def analyze():
             "is_extended_hours_price": is_extended_hours_price,   # 현재가에 시간외(프리·애프터마켓) 체결 반영
             "chart_source": price_source,        # "toss" | "yfinance" (디버그용)
             "market_cap": info.get("marketCap"),
-            "volume": safe_float(df["Volume"].iloc[-1]),
-            "avg_volume": safe_float(df["Volume"].tail(20).mean()),
+            # 거래량 (평균 대비): 마지막 봉이 0 · 평균의 5% 미만(장전 미완성 봉)이면 직전 완료 거래일 기준 (ai_analysis.volume_bar 공통)
+            "volume": (_vb["volume"] if _vb else safe_float(df["Volume"].iloc[-1])),
+            "avg_volume": (_vb["avg"] if _vb else safe_float(df["Volume"].tail(20).mean())),
+            "volume_prev_day": bool(_vb and _vb["prev_day"]),
             "year_high": year_high,
             "year_low": year_low,
             "pe_ratio": (round(current_price / info["trailingEps"], 2)

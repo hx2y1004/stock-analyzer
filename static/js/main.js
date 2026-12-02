@@ -2348,6 +2348,7 @@ function renderMetrics(stock, analysis) {
     const ratio = (stock.volume / stock.avg_volume * 100).toFixed(0);
     const el = document.getElementById('volumeRatio');
     el.textContent = ratio + '%';
+    el.title = stock.volume_prev_day ? '장전 · 미완성 봉이라 직전 거래일 거래량 기준' : '최근 20거래일 평균 대비';
     el.style.color = ratio >= 150 ? 'var(--green)' : ratio <= 50 ? 'var(--red)' : 'var(--text)';
   } else {
     document.getElementById('volumeRatio').textContent = '—';
@@ -3432,22 +3433,22 @@ function _taDonchianBar(analysis) {
   const pos = span > 0 ? (tl.price - tl.low20) / span * 100 : null;
   const posBar = pos == null ? 50 : Math.max(0, Math.min(100, pos));
   const tone = tl.signal_state === 'breakout' ? 'bull' : tl.signal_state === 'below' ? 'bear' : 'neu';
-  const state = tl.signal_state === 'breakout' ? '55일 고점 돌파 — 중장기 추세 진입 구간'
-    : tl.signal_state === 'below' ? '20일 저점 아래 — 중장기 추세 이탈(관망)'
-    : tl.signal_state === 'near' ? '55일 고점 3% 이내 — 돌파 대기' : '채널 안 — 20일 저점 위 추세 유지';
+  const state = tl.signal_state === 'breakout' ? '55일 최고가 돌파 (상승 신호)'
+    : tl.signal_state === 'below' ? '20일 최저가 이탈 (추세 약화)'
+    : tl.signal_state === 'near' ? '55일 최고가 근접 (돌파 임박)' : '20일 저점 위 유지 중 (고점 돌파 대기)';
   return `
     <article class="tc-card tc-dc" id="taCardDc" data-tone="${tone}">
       <div class="tc-row1">
-        <h4 class="tc-name">돈치안 채널 (55/20)</h4>
+        <h4 class="tc-name">최근 55일 가격 위치</h4>
         <span class="tc-stat tc-${tone}"><i></i>${_TA_WORD[tone]}</span>
-        <button type="button" class="tc-info" aria-expanded="false" aria-controls="taHelpDc" aria-label="돈치안 채널 설명 보기" onclick="_taToggleHelp(this)">${_INFO_SVG}</button>
+        <button type="button" class="tc-info" aria-expanded="false" aria-controls="taHelpDc" aria-label="최근 55일 가격 위치 설명 보기" onclick="_taToggleHelp(this)">${_INFO_SVG}</button>
       </div>
-      <div class="tc-main tc-dc-main"><b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b><span>채널 내 위치</span>
+      <div class="tc-main tc-dc-main"><b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b><span>저점~고점 사이</span>
         <span class="dc-track" aria-hidden="true"><i style="left:${posBar.toFixed(1)}%"></i></span></div>
       <div class="tc-sub">55일 고점 ${f(tl.high55)} (${_stPct(fromHi)}) · 20일 저점 ${f(tl.low20)} (${_stPct(fromLo)})</div>
       <div class="tc-help" id="taHelpDc" hidden>
         <p class="tc-state">${state}</p>
-        <p class="tc-tip">직전 55일 고가(돌파선)와 직전 20일 저가(청산선) 사이에서 지금 가격이 어디쯤인지예요. 0%는 20일 저점, 100%는 55일 고점이고 100%를 넘으면 신고가 돌파예요. 📈 중장기 추세 봇과 같은 기준이에요.</p>
+        <p class="tc-tip">최근 20일 최저가(0%)부터 55일 최고가(100%) 사이에서 현재 주가가 어디쯤 있는지 보여줘요. 100%를 넘으면 상승 돌파 신호, 0% 아래로 내려가면 추세 이탈로 봐요.</p>
       </div>
     </article>`;
 }
