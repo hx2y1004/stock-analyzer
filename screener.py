@@ -248,17 +248,49 @@ def upsert_technicals(market, feats, data):
         return 0
 
 
-def warm_technicals():
-    """기술 지표가 비어 있는 시장만 40종목씩 받아 채운다 (최초 배포용, 한 번에 한 묶음만 메모리에)."""
+DC_WARM_KEY = "snap_dc_warm_v1"        # 새 지표 컬럼(dc55 · dc20 · ma20 · ma60) 1회 채우기 표시 — 키를 바꾸면 한 번 더 채운다
+
+
+def warm_todo(market):
+    """워밍업 대상: 기술 지표가 한 번도 없는 종목 + (시장별 1회) 55일 돌파 · 주도 섹터용 새 컬럼이 비어 있는 종목.
+    새 컬럼은 봇 장 마감 배치가 채우므로, 배포 직후 첫 배치 전에도 프리셋이 바로 동작하게 한 번만 미리 채운다."""
+    M = D["Model"]
+    todo = [r.ticker for r in M.query.filter_by(market=market).filter(M.tech_updated_at.is_(None)).all()]
+    if not _flag_done(f"{DC_WARM_KEY}:{market}"):
+        seen = set(todo)
+        todo += [r.ticker for r in M.query.filter_by(market=market).filter(
+            M.price.isnot(None), (M.dc55_high.is_(None)) | (M.ma60.is_(None))).all() if r.ticker not in seen]
+    return todo
+
+
+def _flag_done(key):
+    try:
+        return bool(D["flag_get"](key)) if D.get("flag_get") else True
+    except Exception:
+        return True
+
+
+def _flag_set(key):
+    try:
+        if D.get("flag_put"):
+            D["flag_put"](key)
+    except Exception as e:
+        log(f"워밍업 표시 저장 실패 {key}: {e}")
+
+
+def warm_technicals(markets=("KR", "US")):
+    """기술 지표가 비어 있는 종목(+ 시장별 1회 새 지표 컬럼이 빈 종목)을 40종목씩 받아 채운다 (한 번에 한 묶음만 메모리에).
+    같은 일봉으로 추세 셋업 방어선(ma20 · low20 · ma60 · turnover20)도 채운다 (D['on_warm'], 추가 다운로드 없음)."""
     if _state["warming_tech"]:
         return
     _state["warming_tech"] = True
     try:
         M = D["Model"]
-        for market in ("KR", "US"):
+        for market in markets:
             with D["app"].app_context():
-                todo = [r.ticker for r in M.query.filter_by(market=market).filter(M.tech_updated_at.is_(None)).all()]
+                todo = warm_todo(market)
             if not todo:
+                _flag_set(f"{DC_WARM_KEY}:{market}")
                 continue
             log(f"{market} 기술 지표 워밍업 {len(todo)}종목")
             for i in range(0, len(todo), 40):
@@ -273,9 +305,15 @@ def warm_technicals():
                     except Exception:
                         pass
                 upsert_technicals(market, feats, data)
+                if D.get("on_warm"):
+                    try:
+                        D["on_warm"](market, data)
+                    except Exception as e:
+                        log(f"추세 셋업 방어선 채우기 실패: {e}")
                 del data, feats
                 gc.collect()
                 time.sleep(2)
+            _flag_set(f"{DC_WARM_KEY}:{market}")
         log("기술 지표 워밍업 끝")
     except Exception as e:
         log(f"기술 지표 워밍업 실패: {e}")
@@ -596,12 +634,16 @@ def query(args):
     rows = q.limit(limit).all()
     sig_meta = D["signals"].coverage(market) if (pdef or {}).get("signal") and D.get("signals") else None
     items = [row_dict(r, ai_map.get(r.ticker), s) for r, s in rows]
+    lead_meta = None
+    if preset == "leading_sector":
+        lead_meta = [{"market": mk, "rank": it["rank"], "name": it["name"], "ret_pct": it["ret_pct"], "basis": it.get("basis")}
+                     for (mk, _s), it in sorted(lead_map.items(), key=lambda z: (z[0][0], z[1]["rank"]))]
     if preset == "leading_sector":
         for d, (r, _s) in zip(items, rows):
             d.update(lead_badge(r, lead_map))
     return {"total": total, "items": items,
             "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
-            "meta": coverage(market), "signal_meta": sig_meta}
+            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
 
 
 def leading_map(market="ALL"):
@@ -687,6 +729,8 @@ def coverage(market="ALL"):
             "with_price": q.filter(M.price.isnot(None)).count(),
             "with_tech": q.filter(M.tech_updated_at.isnot(None)).count(),
             "with_fund": q.filter(M.fund_updated_at.isnot(None)).count(),
+            "with_dc": q.filter(M.price.isnot(None), M.dc55_high.isnot(None)).count(),     # 📈 55일 돌파 지표
+            "with_ma60": q.filter(M.price.isnot(None), M.ma60.isnot(None)).count(),        # 🧭 주도 섹터 지표
             "price_updated_at": latest(M.price_updated_at), "tech_updated_at": latest(M.tech_updated_at),
             "fund_updated_at": latest(M.fund_updated_at),
             "warming": _state["warming_tech"]}

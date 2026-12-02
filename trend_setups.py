@@ -149,6 +149,27 @@ def _save(market, results):
     return len(results)
 
 
+def fill_defense(market, data):
+    """이미 받은 일봉(data)으로 기존 확정 행의 방어선 값만 채운다 (점수 · 플래그 · 장중 값은 그대로, 추가 다운로드 없음).
+    스크리너 기술 지표 워밍업이 같은 일봉으로 부른다 → 배포 직후 첫 장 마감 전에도 카드 방어선 · MA60 컷오프가 바로 동작."""
+    M, db = D["Model"], D["db"]
+    if not data:
+        return 0
+    n = 0
+    with D["app"].app_context():
+        rows = M.query.filter(M.market == market, M.ticker.in_(list(data))).all()
+        for r in rows:
+            df = data.get(r.ticker)
+            if df is None or len(df) < 20:
+                continue
+            for k, v in trends_scanner.defense_fields(df).items():
+                if v is not None:
+                    setattr(r, k, v)
+            n += 1
+        db.session.commit()
+    return n
+
+
 def on_batch(market, data):
     """AI 봇 장 마감 배치 훅: 이미 받은 일봉(data: ticker → df)으로 유니버스 전체를 다시 확정."""
     t0 = time.time()

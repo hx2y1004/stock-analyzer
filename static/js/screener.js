@@ -232,6 +232,17 @@
       list.innerHTML = '<p class="ab-empty">아직 첫 집계 전입니다. 서버가 시세를 모으는 중이에요 (몇 분 걸려요). 잠시 후 새로고침해 주세요.</p>';
       return;
     }
+    const pk = d.preset && d.preset.key;
+    if (!d.items.length && (pk === 'trend_long' || pk === 'leading_sector')) {
+      // 새 지표(55일 고가 · 60일선)는 서버가 일봉을 받아 채운다 — 비어 있으면 '수집 중'으로 안내
+      const have = pk === 'trend_long' ? (c.with_dc || 0) : (c.with_ma60 || 0), need = c.with_price || 0;
+      const label = pk === 'trend_long' ? '55일 지표' : '60일선 지표';
+      let msg = '지금은 조건에 맞는 종목이 없어요. 시장을 바꾸거나 다른 프리셋을 눌러 보세요.';
+      if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
+      else if (pk === 'leading_sector' && !(d.leading || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
+      list.innerHTML = `<p class="ab-empty">${msg}</p>`;
+      return;
+    }
     if (!d.items.length && sigKind) {
       list.innerHTML = `<p class="ab-empty">${signalEmpty(d)}</p>`;
       return;
