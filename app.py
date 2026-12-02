@@ -73,6 +73,7 @@ from analysis import kr_short
 from analysis import earnings as earnings_mod
 from models import AppliedStockSplit, DropHoldState, DisclosureEvent, StockAlertRule, StockAlertLog, MarketBreadthDaily
 import market_breadth
+import market_regime
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
                     BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup)
@@ -291,6 +292,19 @@ with app.app_context():
             print("[migration] screener_snapshots.next_earnings_date 추가")
     except Exception as e:
         print(f"[migration] next_earnings_date 컬럼: {e}")
+
+    # 스크리너 스냅샷 5·20거래일 수익률 (2026-12, 주도 섹터 Top 2 — market_regime). 없을 때만 추가 — PostgreSQL · SQLite 공통
+    try:
+        from sqlalchemy import inspect as _sa_inspect5, text as _text_r
+        _cols5 = {c["name"] for c in _sa_inspect5(db.engine).get_columns("screener_snapshots")}
+        for _cn in ("ret5", "ret20"):
+            if _cn not in _cols5:
+                with db.engine.begin() as _ce:
+                    _ce.execute(_text_r(f"ALTER TABLE screener_snapshots ADD COLUMN {_cn} DOUBLE PRECISION"
+                                        if db.engine.dialect.name == "postgresql" else f"ALTER TABLE screener_snapshots ADD COLUMN {_cn} FLOAT"))
+                print(f"[migration] screener_snapshots.{_cn} 추가")
+    except Exception as e:
+        print(f"[migration] ret5/ret20 컬럼: {e}")
 
     # 공시 백필 표시 컬럼 (2026-12, 내부자 매도 PR). 백필로 저장한 행은 어떤 알림도 보내지 않는다. 운영 PostgreSQL · 로컬 SQLite 모두 무중단
     try:
@@ -744,6 +758,59 @@ def market_overview():
                     "kr_status": kr, "us_status": us, "kr_holiday": kr["holiday"], "us_holiday": us["holiday"]})
 
 
+def _index_trend_from(data, sym, mkt, live=None):
+    """홈 시황 yf.download 결과(2개월 일봉)에서 지수 {close, ma20, ret5}. live(네이버 현재가)가 있으면 오늘 값으로 덮어쓴다
+    (Yahoo 한국 지수 일봉은 하루 늦는 일이 잦다). 21개 미만 · 실패면 None. 추가 네트워크 호출 없음."""
+    try:
+        df = data[sym].dropna(subset=["Close"])
+        closes = [float(v) for v in df["Close"].tolist()]
+        if live:
+            tz = market_hours.TZ.get(mkt) or market_hours.TZ["US"]
+            today = datetime.now(tz).date()
+            last_d = df.index[-1].date() if len(df) else None
+            if last_d == today:
+                closes[-1] = float(live)
+            elif abs(closes[-1] - float(live)) > 1e-6:
+                closes.append(float(live))
+        st = market_regime.index_stats(closes)
+        return {k: round(v, 4) for k, v in st.items()} if st else None
+    except Exception:
+        return None
+
+
+def _index_trend(market):
+    """대표 지수(KR KOSPI · US S&P 500) {close, ma20, ret5, source} — 이미 조회된 값만 (네트워크 호출 0).
+    ① 홈 시황 캐시(24시간 안) → ② 벤치마크 일봉 캐시(/ai-bots 차트 · 랭킹, 나이 무관) → ③ market_breadth_daily 지수 종가(DB)."""
+    sym = market_breadth.INDEX_SYMBOL[market]
+    c = _MARKET_OVERVIEW_CACHE
+    if c.get("data") and time.time() - c.get("ts", 0) < 86400:
+        it = next((x for x in (c["data"].get("indices") or []) if x.get("symbol") == sym), None)
+        if it and it.get("trend"):
+            return dict(it["trend"], source="홈 시황 캐시")
+    b = _BENCHMARK_CACHE.get(sym)
+    if b and b.get("data"):
+        st = market_regime.index_stats([r["close"] for r in b["data"]])
+        if st:
+            return dict(st, source="벤치마크 캐시")
+    try:
+        rows = MarketBreadthDaily.query.filter_by(market=market).order_by(MarketBreadthDaily.trade_date.desc()).limit(40).all()
+        st = market_regime.index_stats([r.index_close for r in reversed(rows)])
+        if st:
+            return dict(st, source="시장 폭 지수 종가")
+    except Exception:
+        db.session.rollback()
+    return None
+
+
+def _cached_vix():
+    """홈 시황 캐시의 VIX (24시간 안) | None — 네트워크 호출 없음."""
+    c = _MARKET_OVERVIEW_CACHE
+    if c.get("data") and time.time() - c.get("ts", 0) < 86400:
+        it = next((x for x in (c["data"].get("indices") or []) if x.get("symbol") == "^VIX"), None)
+        return (it or {}).get("value")
+    return None
+
+
 def _market_overview_payload(force_refresh=False):
     """6개 지수 + 미 10년물·금·달러 인덱스 + 매크로 국면. 홈 시황 캐시(1분)를 공유한다 (한 번의 yf.download).
     force_refresh=True (AI 봇 배치): 캐시를 건너뛰고 새로 받는다. 이때는 VIX·거시 지표를 실제로 받았을 때만 캐시를 덮어쓴다
@@ -759,14 +826,16 @@ def _market_overview_payload(force_refresh=False):
     macro = {}
     try:
         symbols = [s for s, *_ in _OVERVIEW_INDICES] + [s for s, *_ in macro_mod.MACRO_SYMBOLS]
+        # 같은 1회 요청에서 기간만 2개월 → 대표 지수 MA20 · 5거래일 수익률(강세장 Risk-Off 완화, market_regime)을 추가 호출 없이 계산
         data = yf.download(
-            " ".join(symbols), period="5d", interval="1d",
+            " ".join(symbols), period="2mo", interval="1d",
             group_by="ticker", progress=False, threads=True, auto_adjust=False,
         )
         for sym, label, mkt, kind in _OVERVIEW_INDICES:
             nv = _naver_index(sym)
             if nv:
-                out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind, **nv})
+                out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind, **nv,
+                            "trend": _index_trend_from(data, sym, mkt, nv.get("value"))})
                 continue
             try:
                 df = data[sym].dropna(subset=["Close"])
@@ -779,6 +848,7 @@ def _market_overview_payload(force_refresh=False):
                     "symbol": sym, "label": label, "market": mkt, "kind": kind,
                     "value": round(cur, 2),
                     "change_pct": round(chg, 2) if chg is not None else None,
+                    "trend": _index_trend_from(data, sym, mkt, None),
                 })
             except Exception:
                 continue
@@ -4051,6 +4121,12 @@ def get_stock_insight(ticker, name, stock_data, ai_result, news, is_kr, disclosu
             ectx = _earnings_brief(ticker, stock_data)
             if ectx:
                 lines.append("[실적 — 보조 근거] " + ectx)
+            try:                                     # 주도 섹터 Top 2 (AI 봇과 같은 기준, DB·캐시만)
+                _li = market_regime.leading_for(ticker)
+                if _li:
+                    lines.append(f"[시장 흐름 — 보조 근거] 현재 시장 주도 섹터 {_li['rank']}위({_li['name']}) 소속")
+            except Exception:
+                db.session.rollback()
         if ask_val:
             lines.append("[DCF] " + _dcf_brief(dcf))
         if items:
@@ -4386,8 +4462,16 @@ def analyze():
             _macro = get_macro_snapshot(is_korean)
         except Exception:
             _macro = None
-        ai_result = analyze_signals(df, info, df_weekly=df_weekly, stock=stock,
-                                    macro=(_macro or {}).get("regime"))
+        # 강세장 Risk-Off 완화 (AI 봇과 같은 market_regime 기준, 캐시만): 매크로 칸 '경계 · 지수 강세' · 음수 감점 절반
+        try:
+            _bull = market_regime.get_bull("KR" if is_korean else "US")
+        except Exception:
+            _bull = {"on": False}
+        _mreg = (_macro or {}).get("regime")
+        if _mreg:
+            _mreg = dict(_mreg, bull_override=bool(_bull.get("on")), bull_reason=_bull.get("reason"))
+        ai_result = analyze_signals(df, info, df_weekly=df_weekly, stock=stock, macro=_mreg)
+        ai_result["bull_override"] = {k: _bull.get(k) for k in ("on", "label", "reason", "index", "close", "ma20", "ret5", "vix")}
 
         # 차트용 데이터
         chart_df = df.tail(chart_bars).copy()
@@ -4886,6 +4970,11 @@ def analyze():
             "eps_quarters":     eps_quarters,
             "oi_quarters":      oi_quarters,
         }
+        try:                                   # 주도 섹터 Top 2 소속이면 헤더 배지 (AI 봇과 같은 market_regime 기준)
+            stock_data["leading_sector"] = market_regime.leading_for(ticker)
+        except Exception:
+            db.session.rollback()
+            stock_data["leading_sector"] = None
 
         def calc_return(days):
             if len(df) > days:
@@ -7158,6 +7247,9 @@ bot_engine.init({
     "earnings_peek": earnings_mod.peek,                          # 실적 블랙아웃 폴백: 메모리 캐시만 (Phase 2)
     "recent_disclosures": lambda t: disclosures.recent_for_prompt(t, days=14, limit=4),   # AI 프롬프트 공시·내부자 (DB 만)
     "macro_ctx": lambda m, force_refresh=False: bot_macro_context(m, force_refresh=force_refresh),   # 매크로 국면 + 선행지표 (배치당 1회, 8단계 · 배치는 강제 갱신)
+    # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — 스냅샷 DB · 이미 조회된 지수/VIX 캐시만, 외부 호출 0)
+    "leading": lambda m, force=False: market_regime.get_leading(m, force=force),
+    "bull": lambda m, vix=None: market_regime.get_bull(m, vix=vix),
     "notify": notifier.dispatch,
     "sync": bot_trader.sync, "snapshot": bot_trader.snapshot_all, "day_change": bot_trader.day_change_pct,
 })
@@ -7169,6 +7261,7 @@ bot_trader.init({
     # 포트폴리오 리스크 가드(Phase 1) 국면: 시장 폭 추세(DB) · 홈 시황 매크로 국면 캐시 — 네트워크 호출 없음
     "breadth": lambda m: market_breadth.trend(m),
     "macro_cached": lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime"),
+    "bull": lambda m: market_regime.get_bull(m),          # 강세장 완화 → 방어 국면 현금 버퍼 -10%p
 })
 with app.app_context():
     try:
@@ -7333,6 +7426,9 @@ sector_map.init({"app": app, "ai_cache": ai_cache, "bot_lock": bot_engine._RUN_L
                  "on_rows": _on_sector_rows,
                  "on_breadth": lambda m, p: _save_breadth(m, p)})   # 시장 폭 일별 스냅샷 (market_breadth_daily, 추가 호출 없음)
 market_breadth.init({"app": app, "db": db, "MarketBreadthDaily": MarketBreadthDaily})
+# 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (AI 봇 · 종목 상세 공용, 새 스레드 · 외부 호출 0)
+market_regime.init({"app": app, "db": db, "Snapshot": ScreenerSnapshot,
+                    "index_trend": _index_trend, "vix": _cached_vix})
 sector_map.start()
 screener.start()
 
@@ -7862,8 +7958,26 @@ def _bot_summary(st, p):
         import bot_intraday
         intraday = (f"⚡ 장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
                     f"추세 셋업 돌파 종목만 · 3일 안 AI 평가 재사용 · 일일 AI 최대 {bot_intraday.ai_cap()}회 · 위 방어 규칙 동일 적용")
+    # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — AI 봇 3종만, 기준선 정량은 미적용)
+    bo = (mc.get("bull_override") or {}) if mc else {}
+    if st.key in bot_risk.CONTROL_KEYS:
+        lead = "주도 섹터 보정 · 강세장 완화 미적용 (효과 비교용 대조군)"
+    else:
+        lead = "주도 섹터 Top 2 소속이면 정량 점수 +6"
+        if st.key in market_regime.PULLBACK_BOTS:
+            lead += " · 20일선 눌림목(종가 > 60일선 · 20일선 -2~+3% · RSI 40~58)도 심사"
+        if macro_txt:
+            relax = []
+            if bo.get("risk_off_conf_min"):
+                relax.append(f"신뢰도 {bo['risk_off_conf_min']}↑")
+            if bo.get("risk_off_fund_min"):
+                relax.append(f"펀더멘탈 {bo['risk_off_fund_min']}점↑")
+            if bo.get("risk_off_block_score") is not None:
+                relax.append(f"국면 {bo['risk_off_block_score']}(극단)만 보류")
+            relax.append("방어 현금 버퍼 -10%p")
+            macro_txt += f" · 지수 강세(20일선 위 · 5일 상승 · VIX<28)면 {' · '.join(relax)}로 완화"
     return {"rule": rule, "exit": exit_, "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
-            "macro": macro_txt or None, "guard": guard, "data": data_, "intraday": intraday}
+            "macro": macro_txt or None, "guard": guard, "data": data_, "intraday": intraday, "lead": lead}
 
 
 _BOT_ACCT_CACHE = {}                 # user_id -> (시각, 계좌 dict). 개요·상세·차트 마지막 점이 같은 평가를 쓰도록
@@ -7927,7 +8041,10 @@ def ai_bots_overview():
                          "signals": sum(len(v) for v in (d.get("signals") or {}).values()),
                          "ai_calls": d.get("ai_calls_used"), "skipped": d.get("skipped"),
                          "macro": (d.get("macro") or {}).get("regime"), "macro_label": (d.get("macro") or {}).get("label"),
-                         "holds": d.get("holds"), "macro_adjust": d.get("macro_adjust")})
+                         "holds": d.get("holds"), "macro_adjust": d.get("macro_adjust"),
+                         "leading": [{"rank": z.get("rank"), "name": z.get("name"), "ret_pct": z.get("ret_pct"), "basis": z.get("basis")}
+                                     for z in (d.get("leading") or [])],
+                         "bull_override": d.get("bull_override")})
         except Exception:
             pass
     try:

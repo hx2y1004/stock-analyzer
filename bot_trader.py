@@ -114,7 +114,14 @@ def regime_for(market):
             mreg = D["macro_cached"](market)
     except Exception:
         mreg = None
-    return bot_risk.regime_level(state, mreg)
+    lv, why = bot_risk.regime_level(state, mreg)
+    bull = False
+    try:                                          # 강세장 완화 (지수 20일선 위 · 5거래일 상승 · VIX < 28) — 캐시만
+        if D.get("bull") and lv == "defensive":
+            bull = bool((D["bull"](market) or {}).get("on"))
+    except Exception:
+        bull = False
+    return lv, (why + " · 강세장 완화(버퍼 -10%p)") if bull else why, bull
 
 
 def snapshot_all(prices=None):
@@ -188,10 +195,10 @@ def _sync(prices):
                 mk = sig.market or ("KR" if sig.ticker.upper().endswith((".KS", ".KQ")) else "US")
                 if mk not in regimes:
                     regimes[mk] = regime_for(mk)
-                level, why = regimes[mk]
+                level, why, bull = regimes[mk]
                 ok, reason, _info = bot_risk.portfolio_check(
                     sig.strategy_key, params, open_count=open_n, total=tot, cash=cash, new_amount=qty * px_krw,
-                    ticker=sig.ticker, holdings=vals, level=level, fee=fee)
+                    ticker=sig.ticker, holdings=vals, level=level, fee=fee, bull=bull)
                 if not ok and level != "normal" and "현금 버퍼" in (reason or ""):
                     reason = f"{reason} ({why})"[:200]
                 if not ok:

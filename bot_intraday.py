@@ -279,6 +279,8 @@ def _run(market, now, cands, macro):
             m = be.D["macro_cached"](market) or {}
             macro = {"regime": m.get("regime"), "label": m.get("label"), "score": m.get("score"),
                      "line": f"매크로 {m.get('label') or '중립'}(점수 {m.get('score')})" if m.get("regime") else ""}
+            if be.D.get("bull"):                  # 강세장 완화 (market_regime, 캐시만) — 배치와 같은 기준
+                macro["bull_override"] = bool((be.D["bull"](market) or {}).get("on"))
         except Exception:
             macro = {}
     macro = macro or {}

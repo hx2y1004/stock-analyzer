@@ -176,10 +176,23 @@ def trend_score(x, high52=None):
     return s
 
 
+def _ret(df, n):
+    """최근 n 거래일 수익률 % (종가 기준). 봉이 모자라면 None."""
+    try:
+        c = df["Close"].dropna()
+        if len(c) <= n:
+            return None
+        a, b = float(c.iloc[-1]), float(c.iloc[-1 - n])
+        return round((a / b - 1) * 100, 2) if b > 0 else None
+    except Exception:
+        return None
+
+
 def tech_fields(x, df):
     hi = _f(df["High"].iloc[-252:].max()) if len(df) else None
     lo = _f(df["Low"].iloc[-252:].min()) if len(df) else None
     return {
+        "ret5": _ret(df, 5), "ret20": _ret(df, 20),
         "rsi14": _f(x.get("rsi")), "bb_pos": _f(x.get("bb_pos")), "volume_ratio": _f(x.get("vol_ratio")),
         "ma_aligned": bool(x.get("ma5") and x.get("ma20") and x.get("ma60") and x["ma5"] > x["ma20"] > x["ma60"]),
         "trend_score": trend_score(x, hi), "high52": hi, "low52": lo,
