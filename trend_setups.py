@@ -30,10 +30,11 @@ import trends_scanner
 
 D = {}
 MIN_SCORE = 15            # (예전 기준 — 메타 '후보' 수 비교용) 목록에 올리던 최소 총점
-VALID_SCORE = 60          # 유효 셋업: 확정 총점(가산 전) 60점 이상 + 최소 거래대금 + 종가 > MA60
+VALID_SCORE = 60          # 유효 셋업: 선행지표 가산 후 최종 총점 60점 이상 + 최소 거래대금 + 종가 > MA60
 PERFECT_MA20_MAX = 10.0   # 🔥 Perfect Setup 과열 컷: 20일선 이격도 +10% 미만만
 EARLY_MIN, EARLY_MAX = 1.0, 6.0    # ⚡ 돌파 초입: 전일 종가 대비 +1% ~ +6% (초과는 과열 주의)
 BONUS = {"leading": 5, "flow": 5, "beat": 4}                       # 선행지표 가산 (주도 섹터 · 쌍끌이 · 3연속 어닝 Beat)
+MAX_BONUS = sum(BONUS.values())                                    # DB 1차 거르기: 확정 총점 ≥ 60 - 14 만 가산 계산
 EARN_BEFORE, EARN_AFTER = 3, 1     # 실적 임박 경고: D-3 ~ D+1
 CAUTION_DAYS = 14                  # 주의 공시: 최근 14일 유상증자 · 내부자 대량 매도
 CAUTION_CATS = ("offering", "insider_sell")
@@ -177,6 +178,8 @@ def on_batch(market, data):
         with D["app"].app_context():
             names = dict(D["universe"](market))
             n = _save(market, _score_all(market, data, names, market_context(), _fund_map(market)))
+            if n:
+                _mark_score_current(market)          # 장 마감 확정도 지금 점수 식 → 다음 시작 때 재확정 불필요
         log(f"{market} 장 마감 확정 {n}종목 ({time.time() - t0:.1f}s)")
         return n
     except Exception as e:
@@ -462,16 +465,20 @@ def turnover_of(r):
     return float(r.price * r.avg_volume20) if (r.price and r.avg_volume20) else None
 
 
-def valid_setup(r, floor):
-    """유효 셋업 = 확정 총점 60↑ + 최근 20일 평균 거래대금 ≥ 국내 30억 · 미국 $5M + 확정 종가 > MA60.
+def passes_floor(r, floor):
+    """방어선: 최근 20일 평균 거래대금 ≥ 국내 30억 · 미국 $5M + 확정 종가 > MA60.
     MA60 이 아직 없는 행(컬럼 추가 전 확정본)은 그 조건만 다음 확정까지 통과."""
-    if (r.total_score or 0) < VALID_SCORE:
-        return False
     t = turnover_of(r)
     if t is None or t < floor:
         return False
     ma60 = getattr(r, "ma60", None)
     return ma60 is None or (r.price is not None and r.price > ma60)
+
+
+def valid_setup(r, floor, final_score=None):
+    """유효 셋업 = 최종 총점(선행지표 가산 후, 없으면 확정 총점) 60↑ + 방어선(거래대금 · 종가 > MA60)."""
+    score = final_score if final_score is not None else (r.total_score or 0)
+    return score >= VALID_SCORE and passes_floor(r, floor)
 
 
 def earnings_dday(ed, today):
@@ -676,9 +683,10 @@ def payload(market="ALL"):
         analyzed = q.count()
         legacy = q.filter((M.total_score >= MIN_SCORE) | (M.live_price > M.pivot)).count()     # 예전 기준 후보 수 (비교용)
         floor = bot_risk.min_turnover(m)
-        rows = [r for r in q.filter(M.total_score >= VALID_SCORE).all() if valid_setup(r, floor)]
+        # 1차(DB): 가산을 다 받아도 60 에 못 미치는 행은 제외 → 방어선 → 선행지표 가산 → 최종 총점 60↑ 만
+        rows = [r for r in q.filter(M.total_score >= VALID_SCORE - MAX_BONUS).all() if passes_floor(r, floor)]
         ctx = _context(m, [r.ticker for r in rows], market_today(m))
-        ds = [enrich(item_dict(r), ctx) for r in rows]
+        ds = [d for d in (enrich(item_dict(r), ctx) for r in rows) if (d["total_score"] or 0) >= VALID_SCORE]
         ds.sort(key=_rank)
         newest = M.query.filter(M.market == m).order_by(M.computed_at.desc()).first()
         lives = [d["live_at"] for d in ds if d["live_at"]]
@@ -712,13 +720,35 @@ def payload(market="ALL"):
 
 
 # ── 백그라운드 워밍업 ────────────────────────────────────────────────────────────
+def _score_key(market):
+    return f"trend_score_v{trends_scanner.SCORE_VERSION}:{market}"
+
+
+def _score_current(market):
+    """저장된 점수가 지금 점수 식(SCORE_VERSION)으로 계산된 것인지 (ai_cache 표시, 표시 함수가 없으면 True)."""
+    try:
+        return bool(D["flag_get"](_score_key(market))) if D.get("flag_get") else True
+    except Exception:
+        return True
+
+
+def _mark_score_current(market):
+    try:
+        if D.get("flag_put"):
+            D["flag_put"](_score_key(market))
+    except Exception as e:
+        log(f"{market} 점수 버전 표시 저장 실패: {e}")
+
+
 def _needs_build(market):
     M = D["Model"]
     with D["app"].app_context():
         newest = M.query.filter(M.market == market).order_by(M.base_date.desc()).first()
-    if newest is None or newest.base_date is None:
-        return True
-    return (market_today(market) - newest.base_date) > timedelta(days=5)
+        if newest is None or newest.base_date is None:
+            return True
+        if (market_today(market) - newest.base_date) > timedelta(days=5):
+            return True
+        return not _score_current(market)       # 점수 식이 바뀐 뒤 처음 시작 → 1회 전체 재확정
 
 
 def _warm():
@@ -726,8 +756,10 @@ def _warm():
     for m in ("KR", "US"):
         try:
             if _needs_build(m):
-                log(f"{m} 셋업 표가 비었거나 오래됨 → 워밍업")
-                rebuild(m)
+                log(f"{m} 셋업 표가 비었거나 오래됨 · 점수 식 변경(v{trends_scanner.SCORE_VERSION}) → 워밍업")
+                if rebuild(m):
+                    with D["app"].app_context():
+                        _mark_score_current(m)
         except Exception as e:
             log(f"{m} 워밍업 오류: {e}")
 

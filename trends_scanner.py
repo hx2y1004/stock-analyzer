@@ -20,7 +20,7 @@
 
 조정:
   - 변동성 페널티: ATR/Close > 5% → -10%
-  - 약세장 페널티: 시장이 MA200 아래 → -30%
+  - 약세장 페널티: 시장이 MA200 아래 → -15% (BEAR_FACTOR 0.85. 예전 -30% 는 상위 종목도 60점 컷 아래로 일괄 탈락)
   - Perfect Setup 보너스: 핵심 신호 3+ 동시 → +15%
 
 태그: 점수가 들어간 항목은 부분 점수라도 태그를 남겨, 점수는 있는데 태그가 비는 일이 없게 한다
@@ -37,6 +37,8 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 NEAR_HIGH = 0.97        # 52주 고점 -3% 이내 → 장중 돌파 후보
+BEAR_FACTOR = 0.85      # 시장(지수)이 200일선 아래면 기술 · 모멘텀 · 펀더멘탈 점수 × 0.85 (-15%)
+SCORE_VERSION = 2       # 점수 식이 바뀌면 올린다 → trend_setups 가 시작 때 시장별 1회 전체 재확정 (v2: 약세장 -30% → -15%)
 PIVOT_LOOKBACK = 20     # BB 수축 후보의 돌파 기준 = 최근 20거래일 고가
 
 
@@ -290,7 +292,7 @@ def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict =
         except Exception:
             pass
         if mctx.get("above_ma200") is False:
-            tech, momentum, fund_pts = round(tech * 0.7), round(momentum * 0.7), round(fund_pts * 0.7)
+            tech, momentum, fund_pts = round(tech * BEAR_FACTOR), round(momentum * BEAR_FACTOR), round(fund_pts * BEAR_FACTOR)
             warns.append("⚠ 약세장")
         perfect = core >= 3
         if perfect:
