@@ -308,7 +308,7 @@ vb2 = AA.volume_bar(vol2)
 check(vb2 and vb2["prev_day"] is False and vb2["volume"] == 2e6, "정상 봉이면 마지막 봉 그대로")
 check(AA.volume_bar(vol3) is None, "직전 거래일도 비면 None (화면 '—')")
 import app as _A2
-check(_A2._ANALYZE_VER == "v14", "분석 캐시 버전 v14 (옛 0.0배 응답 재사용 안 함)")
+check(int(_A2._ANALYZE_VER[1:]) >= 15, f"분석 캐시 버전 {_A2._ANALYZE_VER} ≥ v15 (옛 0.0배 · 펀더멘털 없는 응답 재사용 안 함)")
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

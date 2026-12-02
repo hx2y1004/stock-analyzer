@@ -188,10 +188,23 @@ def _ret(df, n):
         return None
 
 
+def donchian_fields(df, n_high=55, n_low=20):
+    """배치 일봉 기준 돈치안 값 (bot_engine.trend_feats · indicators DC55_high/DC20_low 와 같은 식, 마지막 봉 제외).
+    dc_close = 그 마지막 봉 종가 — 중장기 추세 봇이 판정하는 '종가'. 봉이 모자라면 None."""
+    try:
+        if len(df) < n_high + 1:
+            return {"dc55_high": None, "dc20_low": None, "dc_close": None}
+        return {"dc55_high": _f(df["High"].iloc[-n_high - 1:-1].max()),
+                "dc20_low": _f(df["Low"].iloc[-n_low - 1:-1].min()),
+                "dc_close": _f(df["Close"].iloc[-1])}
+    except Exception:
+        return {"dc55_high": None, "dc20_low": None, "dc_close": None}
+
+
 def tech_fields(x, df):
     hi = _f(df["High"].iloc[-252:].max()) if len(df) else None
     lo = _f(df["Low"].iloc[-252:].min()) if len(df) else None
-    return {
+    return {**donchian_fields(df),
         "ret5": _ret(df, 5), "ret20": _ret(df, 20),
         "rsi14": _f(x.get("rsi")), "bb_pos": _f(x.get("bb_pos")), "volume_ratio": _f(x.get("vol_ratio")),
         "ma_aligned": bool(x.get("ma5") and x.get("ma20") and x.get("ma60") and x["ma5"] > x["ma20"] > x["ma60"]),
@@ -345,6 +358,18 @@ def refresh_fundamentals(ticker):
         return {k: getattr(r, k) for k in ("fundamental_score", "per", "pbr", "upside_pct")}
 
 
+def fund_scores(tickers):
+    """{ticker: fundamental_score} — DB 조회만 (외부 호출 0). 중장기 추세 봇 펀더멘털 안전망 예비 값."""
+    M = D["Model"]
+    want = sorted({(t or "").upper() for t in tickers if t})
+    out = {}
+    for i in range(0, len(want), 300):
+        for t, v in M.query.with_entities(M.ticker, M.fundamental_score).filter(M.ticker.in_(want[i:i + 300])).all():
+            if v is not None:
+                out[t] = v
+    return out
+
+
 def earnings_dates(tickers):
     """{ticker: next_earnings_date} — DB 조회만 (외부 호출 0). AI 봇 실적 블랙아웃 1순위."""
     M = D["Model"]
@@ -460,7 +485,12 @@ PRESETS = [
     {"key": "short_squeeze", "emoji": "🩳", "name": "공매도 스퀴즈/커버링", "signal": "short",
      "desc": "미국: 공매도 비율 5% 이상 또는 청산 3일 이상 + 상승·거래량 활성 / 한국: 잔고 1% 이상이면서 5일 감소(커버링) 또는 잔고 2% 이상",
      "sort": "squeeze"},
+    # ── 📈 중장기 추세 봇과 같은 돈치안 55/20 기준 (봇 배치 일봉으로 채운 dc55_high · dc20_low · dc_close, 외부 호출 0) ──
+    {"key": "trend_long", "emoji": "📈", "name": "55일 돌파", "badges": "trend",
+     "desc": "중장기 추세 기준: 종가가 직전 55일 고가를 거래량 1.2배와 함께 돌파했거나, 55일 고점 3% 이내에서 20일 저점 위를 지키는 종목 "
+             "· 펀더멘털 45점 미만 부실주 제외(점수 없는 종목은 뒤로) · 마지막 장 마감 일봉 기준", "sort": "trend_long"},
 ]
+TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # bot_engine trend_long · ai_analysis.trend_long_plan 과 같은 값
 EARN_MIN_STREAK, EARN_MIN_BEATS = 3, 3
 SQ_US_PCT, SQ_US_DAYS, SQ_KR_COVER, SQ_KR_HIGH = 5.0, 3.0, 1.0, 2.0
 SORTS = {"fundamental": "fundamental_score", "change_pct": "change_pct", "upside_pct": "upside_pct",
@@ -506,6 +536,12 @@ def query(args):
                      | ((S.earn_beats_4q >= EARN_MIN_BEATS) & (S.earn_avg_surprise > 0)))
     elif preset == "flow_double":
         q = q.filter(S.flow_foreign_5d > 0, S.flow_inst_5d > 0)
+    elif preset == "trend_long":
+        from sqlalchemy import and_, or_
+        brk = and_(M.dc_close >= M.dc55_high, M.volume_ratio >= TL_VOL_MIN)
+        near = and_(M.dc_close < M.dc55_high, M.dc_close >= M.dc55_high * (1 - TL_NEAR_PCT / 100), M.dc_close > M.dc20_low)
+        q = q.filter(M.dc55_high.isnot(None), M.dc55_high > 0, M.dc_close.isnot(None), or_(brk, near),
+                     or_(M.fundamental_score.is_(None), M.fundamental_score >= TL_FUND_MIN))
     elif preset == "short_squeeze":
         from sqlalchemy import and_, or_
         us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
@@ -557,6 +593,11 @@ def _signal_sort(key, M, S):
     if key == "flow":
         tot = func.coalesce(S.flow_foreign_5d, 0) + func.coalesce(S.flow_inst_5d, 0)
         return [tot.desc()]
+    if key == "trend_long":
+        # 돌파 완료 → 돌파 임박, 점수 없는 종목은 뒤, 55일 고점 근접도(1% 구간) → 펀더멘털 높은 순
+        brk = case(((M.dc_close >= M.dc55_high) & (M.volume_ratio >= TL_VOL_MIN), 0), else_=1)
+        gap = func.abs(M.dc_close / M.dc55_high - 1) * 100
+        return [brk, M.fundamental_score.is_(None), func.round(gap), M.fundamental_score.desc()]
     if key == "squeeze":
         # 단위가 다른 미국(유동주식 대비 %)·한국(상장주식 대비 잔고 %)을 각 기준선의 배수로 맞춰 한 줄로 정렬
         mult = case((M.market == "US", func.coalesce(S.short_pct, 0) / SQ_US_PCT), else_=func.coalesce(S.short_bal_pct, 0) / SQ_KR_COVER)
@@ -568,6 +609,12 @@ def row_dict(r, ai=None, sig=None):
     d = {k: getattr(r, k) for k in ("ticker", "name", "market", "sector", "sector_name", "price", "change_pct", "market_cap",
                                      "per", "forward_per", "pbr", "dividend_yield", "rsi14", "bb_pos", "volume_ratio",
                                      "ma_aligned", "trend_score", "fundamental_score", "upside_pct")}
+    dch, dcl, dcc = getattr(r, "dc55_high", None), getattr(r, "dc20_low", None), getattr(r, "dc_close", None)
+    if dch and dcc:                                  # 📈 55일 돌파 근거 배지 (마지막 장 마감 종가 기준)
+        brk = dcc >= dch and (r.volume_ratio or 0) >= TL_VOL_MIN
+        d["dc"] = {"state": "breakout" if brk else ("near" if dcc < dch and dcc >= dch * (1 - TL_NEAR_PCT / 100) else "other"),
+                   "high55": dch, "low20": dcl, "close": dcc, "dist_high55_pct": round((dcc / dch - 1) * 100, 2),
+                   "dist_low20_pct": round((dcl / dcc - 1) * 100, 2) if dcl else None}
     if ai:
         d["ai_strategies"] = sorted(set(ai))
     if sig is not None and D.get("signals"):

@@ -570,6 +570,7 @@ def ma20_guide(price, ma20, currency):
 TL_STOP_PCT = 7.0          # 📈 중장기 추세 봇과 같은 값: 장중 고정 손절
 TL_VOL_MIN = 1.2           # 돌파일 거래량 > 20일 평균 × 1.2
 TL_NEAR_PCT = 3.0          # 55일 고점 3% 이내 = 근접
+TL_FUND_MIN = 45           # 펀더멘털 안전망 (봇 TREND_FUND_MIN · 스크리너 '55일 돌파'와 같은 값)
 TL_VOL_PARTIAL = 0.05      # 마지막 봉 거래량이 20일 평균의 5% 미만 = 장전 미완성 봉으로 보고 직전 거래일 기준
 
 
@@ -603,13 +604,27 @@ def tl_vol_ratio(df):
     return (b["ratio"], b["prev_day"]) if b else (None, False)
 
 
-def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency="USD", vol_prev_day=False):
+def tl_fund_ok(fund_score):
+    """펀더멘털 안전망: True(45점↑ 통과) · False(45점 미만 → 재무 주의) · None(점수 없음)."""
+    f = _f(fund_score)
+    return None if f is None else f >= TL_FUND_MIN
+
+
+def tl_entry_ready(state, vol_ok, index_above, fund_ok):
+    """진입 조건 = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위 + 펀더멘털 45점 미만 아님 (봇과 같은 순서)."""
+    return bool(state == "breakout" and vol_ok and index_above is True and fund_ok is not False)
+
+
+def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency="USD", vol_prev_day=False, fund_score=None):
     """종목 상세 '중장기 추세' 모드 (📈 중장기 추세 봇 돈치안 55/20 과 같은 기준, 이미 계산된 지표만 · 외부 호출 0).
     signal_state: breakout(종가 > 직전 55일 고가) · near(55일 고가 3% 이내) · holding(20일 저점 위) · below(20일 저점 아래).
-    entry_ready = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위."""
+    entry_ready = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위 + 펀더멘털 45점 미만 아님(점수 없으면 통과)."""
     p, h, lo, vr = _f(price), _f(high55), _f(low20), _f(vol_ratio)
     if not p or p <= 0 or not h or not lo:
         return None
+    fs = _f(fund_score)
+    fs = round(fs, 1) if fs is not None else None
+    fok = tl_fund_ok(fs)
     if p > h:
         state = "breakout"
     elif p >= h * (1 - TL_NEAR_PCT / 100):
@@ -624,7 +639,8 @@ def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency=
             "vol_ratio": round(vr, 2) if vr is not None else None, "vol_ok": bool(vr is not None and vr > TL_VOL_MIN),
             "vol_prev_day": bool(vol_prev_day),          # 마지막 봉 거래량 0 → 직전 완료 거래일 기준
             "index_above_ma20": index_above, "signal_state": state, "currency": currency,
-            "entry_ready": bool(state == "breakout" and vr is not None and vr > TL_VOL_MIN and index_above is True)}
+            "fund_score": fs, "fund_ok": fok, "fund_min": TL_FUND_MIN,
+            "entry_ready": tl_entry_ready(state, vr is not None and vr > TL_VOL_MIN, index_above, fok)}
 
 
 def apply_live_price(result, price):
@@ -641,7 +657,8 @@ def apply_live_price(result, price):
     t = result.get("trend_long_plan")
     if t:                                    # 중장기 추세 모드도 화면 상단 현재가로 (지표 값 · 지수 필터는 그대로)
         result["trend_long_plan"] = trend_long_plan(price, t.get("high55"), t.get("low20"), t.get("vol_ratio"),
-                                                    t.get("index_above_ma20"), t.get("currency"), t.get("vol_prev_day")) or t
+                                                    t.get("index_above_ma20"), t.get("currency"), t.get("vol_prev_day"),
+                                                    fund_score=t.get("fund_score")) or t
     g = result.get("ma20_guide")
     if g:                                    # 20일선 추세 보유 기준도 화면 상단 현재가로
         result["ma20_guide"] = ma20_guide(price, g.get("ma20"), g.get("currency"))
@@ -1500,7 +1517,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         # 📈 중장기 추세 모드 (indicators.py DC55_high · DC20_low, 지수 20일선 필터는 /api/analyze 가 채움)
         "trend_long_plan": trend_long_plan(close, latest.get("DC55_high"), latest.get("DC20_low"), _tlv[0],
                                            None, (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD"),
-                                           vol_prev_day=_tlv[1]),
+                                           vol_prev_day=_tlv[1], fund_score=fund_qvg_score(scorecard)[0]),
         # 20일선 추세 보유 기준 1줄 (indicators.py MA20 · 균형형 봇 20일선 청산과 같은 기준)
         "ma20_guide": ma20_guide(close, latest.get("MA20"),
                                  (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),

@@ -7773,3 +7773,12 @@ body.al-lock { overflow: hidden; }
   .tn-group { grid-column: 1 / -1; margin: 6px 2px -2px; }
   .tn-group:first-child { margin-top: 0; }
 }
+
+/* ── 📈 55일 돌파 프리셋 (9개): 모바일 2열 그리드에서 남는 9번째는 풀폭 가운데 ── */
+@media (max-width: 767px) {
+  .sc-presets > .sc-preset:last-child:nth-child(odd) { grid-column: 1 / -1; text-align: center; }
+}
+/* 종목 상세 중장기 추세: 펀더멘털 안전망 표시 */
+.tl-fund-ok strong { color: var(--sem-up, #34d399); }
+.tl-fund-warn, .tl-fund-warn strong { color: rgb(255,185,30); }
+.tl-fund-na strong { color: var(--text2); }

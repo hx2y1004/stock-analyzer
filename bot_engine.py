@@ -97,7 +97,8 @@ DEFAULT_STRATEGIES = [
         "params": {
             "horizon_days": 60,
             # 진입: 대표 지수(KOSPI · S&P 500) 종가 > MA20 + 종가 > 직전 55거래일 고가 + 거래량 > 20일 평균 × 1.2
-            "entry": {"breakout_days": 55, "vol_ratio_min": 1.2, "index_ma20": True},
+            # + 펀더멘털 안전망: 점수가 있고 fund_min(45) 미만이면 제외 (점수 없으면 최소 거래대금 필터로만 방어), 같은 날은 점수 높은 순
+            "entry": {"breakout_days": 55, "vol_ratio_min": 1.2, "index_ma20": True, "fund_min": 45},
             "entry_guard": {"max_gap_pct": 0.06, "gap_upside_ratio": 0.35},     # 목표가가 없어 갭 6% 상한만 실제로 쓰인다
             # 청산: 장중 -7% 고정 손절 · 장 마감 종가 < 직전 20거래일 저가 → LOW20_EXIT · 익절 상한 · 최대 보유 기간 없음
             "exit": {"mode": "donchian", "stop_pct": 7.0, "exit_low_days": 20, "rr_min": 0},
@@ -149,6 +150,33 @@ def trend_feats(df, n_high=55, n_low=20):
                 "low20_prev": float(df["Low"].iloc[-n_low - 1:-1].min())}
     except Exception:
         return {"high55_prev": None, "low20_prev": None}
+
+
+TREND_FUND_MIN = 45          # 중장기 추세 펀더멘털 안전망 (스크리너 '55일 돌파' 프리셋 · 종목 상세 중장기 모드와 같은 값)
+
+
+def trend_fund_score(fund_score, snapshot_score):
+    """중장기 추세 펀더멘털 점수 → (점수 | None, 출처). 이미 받은 펀더멘탈(상위 40 후보) 우선, 없으면 스크리너 스냅샷
+    fundamental_score (같은 Quality·Value·Growth 평균, DB 만 — 외부 호출 0)."""
+    for v, src in ((fund_score, "batch"), (snapshot_score, "snapshot")):
+        try:
+            if v is not None:
+                return round(float(v), 1), src
+        except (TypeError, ValueError):
+            continue
+    return None, None
+
+
+def trend_fund_gate(score, need=TREND_FUND_MIN):
+    """안전망 판정: True(통과) · False(부실주 제외) · None(점수 없음 → 거래대금 필터로만 방어, 통과)."""
+    if score is None:
+        return None
+    return float(score) >= need
+
+
+def trend_priority(score, conf):
+    """같은 날 돌파 후보 정렬 키: 펀더멘털 높은 순 → 점수 없는 종목은 뒤 → 정량 신뢰도."""
+    return (score is None, -(score or 0.0), -(conf or 0))
 
 
 def index_above_ma20(market):
@@ -1071,6 +1099,19 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             log(f"run {market}: 실적 블랙아웃 후보 {len(blackout)}종목 ({', '.join(f'{k} {v}' for k, v in sorted(cnt.items()))})")
         summary["earnings_blackout"] = blackout
 
+        # 5.6) 중장기 추세 펀더멘털 안전망: 이미 받은 펀더멘탈 → 없으면 스크리너 스냅샷 점수 (DB 만, 외부 호출 0).
+        #      다른 봇의 fund · 근거 데이터는 건드리지 않게 따로 둔다
+        trend_ts = [t for t in ranked + trend_only if any(c[0]["kind"] == "trend" for c in cand[t])]
+        snap_fs, tfund = {}, {}
+        if trend_ts and D.get("snapshot_fund"):
+            try:
+                snap_fs = D["snapshot_fund"](trend_ts) or {}
+            except Exception as e:
+                db.session.rollback()
+                log(f"스냅샷 펀더멘털 조회 실패: {e}")
+        for t in trend_ts:
+            tfund[t] = trend_fund_score((fund.get(t) or {}).get("fund_score"), snap_fs.get(t))
+
         # 6) AI 평가: 보유(ACTIVE) 종목 먼저, 그다음 AI 봇 후보 (종목당 1회 공유). 실적 블랙아웃 종목은 AI 예산을 쓰지 않음
         ai_keys = {s["key"] for s in strategies if s["use_ai"]}
         active = S.query.filter(S.market == market, S.status == "ACTIVE").all()
@@ -1118,7 +1159,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 if t in trend_only and st0["kind"] != "trend":
                     continue                                # 상위 40 밖 종목의 기존 봇 후보는 예전처럼 심사하지 않음
                 if st0["kind"] == "trend":
-                    x = dict(feats[t], **trend_feats(data[t]), index_above_ma20=index_above)
+                    tf, tsrc = tfund.get(t, (None, None))
+                    x = dict(feats[t], **trend_feats(data[t]), index_above_ma20=index_above, trend_fund=tf, trend_fund_src=tsrc)
                 else:
                     x = feats[t]
                 st, note, block = eff[st0["key"]]
@@ -1170,7 +1212,10 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     summary["rejected"].setdefault(st["key"], []).append(
                         {"ticker": "*", "why": f"오늘 손실 {dl}% ≤ -{r['daily_loss_limit_pct']}% → 신규 매수 중단"})
                 slots = 0
-            picks = sorted(proposals[st["key"]], key=lambda z: (-z["conf"], -z["rr"]))[:slots]
+            if st["kind"] == "trend":                        # 중장기 추세: 펀더멘털 높은 순 (우량주 우선)
+                picks = sorted(proposals[st["key"]], key=lambda z: trend_priority(z["x"].get("trend_fund"), z["conf"]))[:slots]
+            else:
+                picks = sorted(proposals[st["key"]], key=lambda z: (-z["conf"], -z["rr"]))[:slots]
             for z in picks:
                 sig = S(strategy_key=st["key"], ticker=z["t"], name=names.get(z["t"], z["t"]), market=market,
                         side="BUY", signal_date=as_of, price_at_signal=z["x"]["close"], entry_price=z["e"],
@@ -1333,6 +1378,11 @@ def _final_check(st, path, x, fd, a, vix, as_of):
         if b:
             return f"실적 블랙아웃 {b}"
     fs = fd.get("fund_score")
+    if st["kind"] == "trend":                        # 펀더멘털 안전망: 점수가 있고 45 미만이면 부실주로 제외
+        need = (p.get("entry") or {}).get("fund_min", TREND_FUND_MIN)
+        tf = x.get("trend_fund")
+        if trend_fund_gate(tf, need) is False:
+            return f"펀더멘탈 {tf:g} < {need} (부실주 안전망)"
     if st["kind"] == "swing":
         need = p["rebound"]["fund_min"] if path == "rebound" else p["fund_min"]
         if fs is None or fs < need:
@@ -1393,7 +1443,9 @@ def _one_line(st, z):
     path = {"momentum": "모멘텀", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
             "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파"}.get(z["path"], z["path"])
     if z.get("target") is None:                     # 중장기 추세: 목표가 · 손익비 없음
-        return f"{path} · 거래량 {z['x'].get('vol_ratio') or 0:.1f}배 · 손절 -7% · 20일 저점 이탈 시 청산"[:300]
+        tf = z["x"].get("trend_fund")
+        ft = f"펀더멘털 {tf:g}점" if tf is not None else "펀더멘털 자료 없음"
+        return f"{path} · 거래량 {z['x'].get('vol_ratio') or 0:.1f}배 · {ft} · 손절 -7% · 20일 저점 이탈 시 청산"[:300]
     tail = f" · {a.summary}" if (a and a.summary) else ""
     return f"{path} · 손익비 {z['rr']:.1f} · RSI {z['x']['rsi']:.0f}{tail}"[:300]
 
