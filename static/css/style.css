@@ -6760,6 +6760,19 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .ab-tabbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
 .ab-tabbar .ab-tabs { border-bottom: 0; margin: 0; }
 .ab-sortslot[hidden] { display: none; }
+/* 신호 사후 검증: 정렬 옆 '보류 포함 (N)' 토글 (기본 OFF = 갭 과열 보류 제외) */
+.ab-sortslot-sig { display: flex; align-items: center; gap: 6px; }
+.ab-sortslot-sig[hidden] { display: none; }
+.ab-gap-toggle { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg3); color: var(--text2); font-size: 12.5px; font-family: inherit; white-space: nowrap; cursor: pointer; }
+.ab-gap-toggle i { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid currentColor; flex: none; position: relative; }
+.ab-gap-toggle[aria-pressed="true"] { color: var(--text); border-color: var(--accent, #60a5fa); background: rgba(96,165,250,.12); }
+.ab-gap-toggle[aria-pressed="true"] i { background: var(--accent, #60a5fa); border-color: var(--accent, #60a5fa); }
+.ab-gap-toggle[aria-pressed="true"] i::after { content: ''; position: absolute; left: 3px; top: 0; width: 3px; height: 6px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ab-gap-toggle:hover { color: var(--text); }
+.ab-gap-toggle:focus-visible { outline: 2px solid var(--accent, #60a5fa); outline-offset: 2px; }
+.ab-gap-toggle .ab-gap-n { font-variant-numeric: tabular-nums; color: var(--text2); }
+.ab-sig-wrap[hidden], #abSigFoot[hidden], #abSigEmpty[hidden] { display: none; }
 .ab-sort select { height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); font-size: 12.5px; font-family: inherit; }
 .ab-filter { margin-bottom: 8px; }
 .ab-table.ab-compact th, .ab-table.ab-compact td { padding: 8px 8px; font-size: 13px; vertical-align: middle; }

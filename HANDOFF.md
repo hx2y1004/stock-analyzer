@@ -76,6 +76,13 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### /ai-bots '신호 사후 검증' 갭 과열 보류 토글 (2026-12-02)
+- 정렬(`최신순`) 옆 `보류 포함 (N)` 토글(`#abGapToggle`, N = 그 봇의 `SKIPPED_GAP` 전체 건수, 0건이면 없음). 기본 OFF = 보류 제외,
+  탭 숫자도 보이는 기준(OFF 실제 건수 · ON 전체, 툴팁에 보류 N건 제외/포함). 토글 상태는 봇을 바꿔도 유지(페이지 안 변수, 저장 안 함).
+- API `/api/ai-bots/<key>`: 목록을 실제 신호 최근 100건 + 보류 최근 100건으로 따로 뽑아 합침(예전엔 합쳐서 100건이라 보류가 많으면 실제 신호가 밀려남),
+  `signals_gap_total` 추가, `signals_total` 은 보류 포함 전체 그대로. 매수 기준 · Phase 4 갭 회피 통계는 손대지 않음.
+- 테스트 `tests/test_ai_bots_gap_filter.py`(로컬 DB 'ZZT' 행 넣고 지움). 캐시: ai_bots.js v27, style.css v149, SW sa-v120.
+
 ### 종합 판정 '매수' + 손익비 부족 avoid → 노란 '눌림목 대기' 배너 (2026-12-02)
 - `ai_analysis.avoid_kind(rec, rr_avoid, trend_score, verdict)` → 응답 `avoid_kind`: 종합 판정 매수·강한 매수 + 추세 ≥ 30 + R:R < 1.5 avoid 면
   `pullback`(노란 '눌림목 대기 (손익비 부족)', 보조 '… 여유 부족, 눌림목 대기 권장'), 그 밖의 avoid 는 `avoid`(빨간 '진입 비추천' 그대로).
