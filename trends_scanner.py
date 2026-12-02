@@ -85,6 +85,24 @@ def fetch_market_context(download=None) -> dict:
 
 
 # ── 단일 종목 점수 ───────────────────────────────────────
+def defense_fields(df_d) -> dict:
+    """추세 셋업 유효성 · 방어선 값 (이미 받은 일봉만): 20·60일 이동평균(마지막 봉 포함, indicators 와 같은 rolling 식),
+    직전 20거래일 저가(마지막 봉 제외 — 중장기 추세 청산선과 같은 식), 최근 20거래일 평균 거래대금(종가×거래량, bot_risk 와 같은 식)."""
+    out = {"ma20": None, "ma60": None, "low20": None, "turnover20": None}
+    try:
+        c, lo, v = df_d["Close"], df_d["Low"], df_d["Volume"]
+        if len(c) >= 20:
+            out["ma20"] = _f(c.rolling(20).mean().iloc[-1])
+            out["turnover20"] = _f((c * v).iloc[-20:].mean())
+        if len(c) >= 60:
+            out["ma60"] = _f(c.rolling(60).mean().iloc[-1])
+        if len(lo) >= 21:
+            out["low20"] = _f(lo.iloc[-21:-1].min())
+    except Exception:
+        pass
+    return out
+
+
 def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict = None) -> Optional[dict]:
     """1년 일봉 → 점수·태그·셋업 플래그·돌파 기준가. 데이터가 모자라면 None."""
     try:
@@ -318,6 +336,7 @@ def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict =
             "new_high": new_high, "near_high": near_high, "bb_squeeze": bb_squeeze,
             "pivot": round(pivot, 4) if pivot else None, "pivot_kind": kind, "high52": high52,
             "avg_volume20": _f(vol.iloc[-20:].mean()), "base_date": df_d.index[-1].date(),
+            **defense_fields(df_d),
         }
     except Exception as e:
         log.debug(f"score_df({symbol}) failed: {e}")

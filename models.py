@@ -369,6 +369,8 @@ class ScreenerSnapshot(db.Model):
     momentum_score    = db.Column(db.Float)
     ret5              = db.Column(db.Float)       # 최근 5거래일 수익률 % (AI 봇 배치 일봉) — 주도 섹터 판별 (market_regime)
     ret20             = db.Column(db.Float)       # 최근 20거래일 수익률 %
+    ma20              = db.Column(db.Float)       # 20일 이동평균 (봇 배치 일봉) — 🧭 주도 섹터 눌림목
+    ma60              = db.Column(db.Float)       # 60일 이동평균 — 🧭 주도 섹터 (현재가 > MA60)
     dc55_high         = db.Column(db.Float)       # 직전 55거래일 고가 (봇 배치 마지막 봉 제외) — 📈 55일 돌파 프리셋
     dc20_low          = db.Column(db.Float)       # 직전 20거래일 저가 (마지막 봉 제외)
     dc_close          = db.Column(db.Float)       # 그 마지막 봉 종가 (봇과 같은 '종가' 기준)
@@ -432,6 +434,10 @@ class TrendSetup(db.Model):
     live_volume     = db.Column(db.Float)
     live_at         = db.Column(db.DateTime)
     breakout_at     = db.Column(db.DateTime)       # 이번 세션에 처음 기준가를 넘은 시각
+    ma20            = db.Column(db.Float)          # 20일 이동평균 (확정 일봉) — 방어선 · Perfect 과열 판정
+    ma60            = db.Column(db.Float)          # 60일 이동평균 — 유효 셋업 컷오프(종가 > MA60)
+    low20           = db.Column(db.Float)          # 직전 20거래일 저가 (마지막 봉 제외) — 방어선
+    turnover20      = db.Column(db.Float)          # 최근 20거래일 평균 거래대금 (종가×거래량) — 컷오프
 
 
 class AppliedStockSplit(db.Model):

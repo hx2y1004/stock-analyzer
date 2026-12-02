@@ -204,7 +204,7 @@ def donchian_fields(df, n_high=55, n_low=20):
 def tech_fields(x, df):
     hi = _f(df["High"].iloc[-252:].max()) if len(df) else None
     lo = _f(df["Low"].iloc[-252:].min()) if len(df) else None
-    return {**donchian_fields(df),
+    return {**donchian_fields(df), "ma20": _f(x.get("ma20")), "ma60": _f(x.get("ma60")),
         "ret5": _ret(df, 5), "ret20": _ret(df, 20),
         "rsi14": _f(x.get("rsi")), "bb_pos": _f(x.get("bb_pos")), "volume_ratio": _f(x.get("vol_ratio")),
         "ma_aligned": bool(x.get("ma5") and x.get("ma20") and x.get("ma60") and x["ma5"] > x["ma20"] > x["ma60"]),
@@ -478,7 +478,7 @@ PRESETS = [
     {"key": "ai_signals", "emoji": "🤖", "name": "AI 봇 최근 신호",
      "desc": "최근 7일 안에 AI 봇 매수 신호가 나온 종목", "sort": "fundamental"},
     # ── 선행지표 프리셋 (7단계, screener_signals 표만 조인 — 요청 중 외부 호출 없음) ──
-    {"key": "earnings_beat", "emoji": "📈", "name": "연속 어닝 Beat", "signal": "earn",
+    {"key": "earnings_beat", "emoji": "🎯", "name": "연속 어닝 Beat", "signal": "earn",
      "desc": "최근 3분기 이상 연속으로 예상 EPS 를 넘었거나, 최근 4분기 중 3번 이상 Beat · 평균 서프라이즈 플러스인 종목", "sort": "beat"},
     {"key": "flow_double", "emoji": "🤝", "name": "외인·기관 쌍끌이", "signal": "flow", "market": "KR",
      "desc": "최근 5일 외국인과 기관이 함께 순매수한 한국 종목 (5일 합산 순매수 금액 순)", "sort": "flow"},
@@ -489,7 +489,13 @@ PRESETS = [
     {"key": "trend_long", "emoji": "📈", "name": "55일 돌파", "badges": "trend",
      "desc": "중장기 추세 기준: 종가가 직전 55일 고가를 거래량 1.2배와 함께 돌파했거나, 55일 고점 3% 이내에서 20일 저점 위를 지키는 종목 "
              "· 펀더멘털 45점 미만 부실주 제외(점수 없는 종목은 뒤로) · 마지막 장 마감 일봉 기준", "sort": "trend_long"},
+    # ── 🧭 AI 봇과 같은 주도 섹터 Top 2 (market_regime 30분 캐시 · 스냅샷 DB 만, 외부 호출 0) ──
+    {"key": "leading_sector", "emoji": "🧭", "name": "주도 섹터", "badges": "lead",
+     "desc": "시장별 20일 수익률 시총가중 상위 2개 섹터(지주·기타 제외) 소속 · 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) "
+             "· 주도 1위 섹터 먼저, 20일선 -2% ~ +3% 눌림목 우선", "sort": "leading"},
 ]
+LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
+LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
 TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # bot_engine trend_long · ai_analysis.trend_long_plan 과 같은 값
 EARN_MIN_STREAK, EARN_MIN_BEATS = 3, 3
 SQ_US_PCT, SQ_US_DAYS, SQ_KR_COVER, SQ_KR_HIGH = 5.0, 3.0, 1.0, 2.0
@@ -542,6 +548,13 @@ def query(args):
         near = and_(M.dc_close < M.dc55_high, M.dc_close >= M.dc55_high * (1 - TL_NEAR_PCT / 100), M.dc_close > M.dc20_low)
         q = q.filter(M.dc55_high.isnot(None), M.dc55_high > 0, M.dc_close.isnot(None), or_(brk, near),
                      or_(M.fundamental_score.is_(None), M.fundamental_score >= TL_FUND_MIN))
+    elif preset == "leading_sector":
+        from sqlalchemy import and_, or_
+        lead_map = leading_map(market)
+        conds = [and_(M.market == mk, M.sector.in_([s for (m2, s) in lead_map if m2 == mk]))
+                 for mk in sorted({m2 for (m2, _) in lead_map})]
+        q = q.filter(or_(*conds) if conds else M.ticker == "__none__", M.ma60.isnot(None), M.price > M.ma60,
+                     or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
     elif preset == "short_squeeze":
         from sqlalchemy import and_, or_
         us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
@@ -568,6 +581,8 @@ def query(args):
     sort_key = args.get("sort_by") or (pdef or {}).get("sort") or "market_cap"
     asc = (args.get("order") or "desc").lower() == "asc"
     special = _signal_sort(sort_key, M, S)
+    if sort_key == "leading":
+        special = leading_order(M, lead_map if preset == "leading_sector" else leading_map(market))
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
         q = q.order_by(*special, M.market_cap.desc())
     else:
@@ -580,9 +595,44 @@ def query(args):
     total = q.count()
     rows = q.limit(limit).all()
     sig_meta = D["signals"].coverage(market) if (pdef or {}).get("signal") and D.get("signals") else None
-    return {"total": total, "items": [row_dict(r, ai_map.get(r.ticker), s) for r, s in rows],
+    items = [row_dict(r, ai_map.get(r.ticker), s) for r, s in rows]
+    if preset == "leading_sector":
+        for d, (r, _s) in zip(items, rows):
+            d.update(lead_badge(r, lead_map))
+    return {"total": total, "items": items,
             "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
             "meta": coverage(market), "signal_meta": sig_meta}
+
+
+def leading_map(market="ALL"):
+    """{(market, sector_key): 주도 섹터 항목} — market_regime.get_leading (30분 메모리 캐시 · 스냅샷 DB, 외부 호출 0)."""
+    import market_regime
+    out = {}
+    for mk in (["KR", "US"] if market not in ("KR", "US") else [market]):
+        try:
+            for it in market_regime.get_leading(mk) or []:
+                out[(mk, it["sector"])] = it
+        except Exception:
+            D["db"].session.rollback()
+    return out
+
+
+def leading_order(M, lead_map):
+    """🧭 주도 섹터 정렬: 주도 1위 섹터 → 2위, 20일선 -2%~+3% 눌림목 먼저, 펀더멘털 점수 없는 종목 뒤, 펀더멘털 높은 순."""
+    from sqlalchemy import and_, case
+    whens = [(and_(M.market == mk, M.sector == sec), it["rank"]) for (mk, sec), it in lead_map.items()]
+    rank = case(*whens, else_=9) if whens else case((M.id.isnot(None), 9), else_=9)
+    gap = (M.price / M.ma20 - 1) * 100
+    pull = case((and_(M.ma20.isnot(None), M.ma20 > 0, gap >= LS_PULL_MIN, gap <= LS_PULL_MAX), 0), else_=1)
+    return [rank, pull, M.fundamental_score.is_(None), M.fundamental_score.desc()]
+
+
+def lead_badge(r, lead_map):
+    """결과 행 근거: 주도 N위 · 섹터명 (+ 기준 수익률), 20일선 이격도 · 눌림목 여부."""
+    it = lead_map.get((r.market, r.sector))
+    gap = round((r.price / r.ma20 - 1) * 100, 2) if (r.price and getattr(r, "ma20", None)) else None
+    return {"lead": ({"rank": it["rank"], "name": it["name"], "ret_pct": it["ret_pct"], "basis": it.get("basis")} if it else None),
+            "ma20_gap": gap, "pullback": gap is not None and LS_PULL_MIN <= gap <= LS_PULL_MAX}
 
 
 def _signal_sort(key, M, S):

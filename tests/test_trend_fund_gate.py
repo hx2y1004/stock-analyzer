@@ -223,7 +223,7 @@ with A.app.app_context():
         with A.app.test_client() as cl:
             meta = cl.get("/api/screener/meta").get_json()
             j = cl.get("/api/screener?preset=trend_long&market=US&limit=200").get_json()
-        check(len(meta["presets"]) == 9 and meta["presets"][-1]["key"] == "trend_long", f"프리셋 9개 · 마지막 55일 돌파 ({len(meta['presets'])})")
+        check(len(meta["presets"]) >= 9 and meta["presets"][8]["key"] == "trend_long", f"9번째 프리셋 55일 돌파 (전체 {len(meta['presets'])}개)")
         check([x["ticker"] for x in j["items"] if x["ticker"].startswith("ZZFS")] == got, "/api/screener 같은 결과")
     finally:
         A.db.session.rollback()

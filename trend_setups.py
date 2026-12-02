@@ -20,15 +20,24 @@ import json
 import os
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
+import bot_risk
 import market_hours
 
 import toss_api
 import trends_scanner
 
 D = {}
-MIN_SCORE = 15            # 목록에 올릴 최소 총점 (장중 돌파 종목은 예외)
+MIN_SCORE = 15            # (예전 기준 — 메타 '후보' 수 비교용) 목록에 올리던 최소 총점
+VALID_SCORE = 60          # 유효 셋업: 확정 총점(가산 전) 60점 이상 + 최소 거래대금 + 종가 > MA60
+PERFECT_MA20_MAX = 10.0   # 🔥 Perfect Setup 과열 컷: 20일선 이격도 +10% 미만만
+EARLY_MIN, EARLY_MAX = 1.0, 6.0    # ⚡ 돌파 초입: 전일 종가 대비 +1% ~ +6% (초과는 과열 주의)
+BONUS = {"leading": 5, "flow": 5, "beat": 4}                       # 선행지표 가산 (주도 섹터 · 쌍끌이 · 3연속 어닝 Beat)
+EARN_BEFORE, EARN_AFTER = 3, 1     # 실적 임박 경고: D-3 ~ D+1
+CAUTION_DAYS = 14                  # 주의 공시: 최근 14일 유상증자 · 내부자 대량 매도
+CAUTION_CATS = ("offering", "insider_sell")
+MAX_BADGES = 4
 LIST_LIMIT = 40           # 시장별 최대 표시 개수
 REFRESH_MAX = 200         # '현시점 갱신' 대상 상한 (토스 1번 호출 = 200종목)
 REFRESH_COOLDOWN = 15     # 초
@@ -131,6 +140,9 @@ def _save(market, results):
         for k in ("stage2", "perfect", "new_high", "near_high", "bb_squeeze", "pivot", "pivot_kind",
                   "high52", "avg_volume20", "base_date"):
             setattr(r, k, x[k])
+        for k in ("ma20", "ma60", "low20", "turnover20"):          # 방어선 · 컷오프 (컬럼 추가 전 행 호환)
+            if hasattr(r, k):
+                setattr(r, k, x.get(k))
         r.computed_at = now
         r.live_price = r.live_change_pct = r.live_volume = r.live_at = r.breakout_at = None
     db.session.commit()
@@ -413,6 +425,86 @@ def _iso(dt):
     return dt.isoformat() + "Z" if dt else None
 
 
+def _gap(a, b):
+    """a 대비 b 의 위치 % (b/a - 1). 값이 없으면 None."""
+    try:
+        return round((float(b) / float(a) - 1) * 100, 2) if a and b and float(a) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def turnover_of(r):
+    """최근 20거래일 평균 거래대금. 새 컬럼이 비었으면(이전 확정본) 확정 종가 × 20일 평균 거래량으로 근사."""
+    t = getattr(r, "turnover20", None)
+    if t:
+        return float(t)
+    return float(r.price * r.avg_volume20) if (r.price and r.avg_volume20) else None
+
+
+def valid_setup(r, floor):
+    """유효 셋업 = 확정 총점 60↑ + 최근 20일 평균 거래대금 ≥ 국내 30억 · 미국 $5M + 확정 종가 > MA60.
+    MA60 이 아직 없는 행(컬럼 추가 전 확정본)은 그 조건만 다음 확정까지 통과."""
+    if (r.total_score or 0) < VALID_SCORE:
+        return False
+    t = turnover_of(r)
+    if t is None or t < floor:
+        return False
+    ma60 = getattr(r, "ma60", None)
+    return ma60 is None or (r.price is not None and r.price > ma60)
+
+
+def earnings_dday(ed, today):
+    """실적일까지 남은 일수 (발표 다음 날 = -1). D-3 ~ D+1 범위면 정수, 아니면 None."""
+    try:
+        d = ed if isinstance(ed, date) else date.fromisoformat(str(ed)[:10])
+    except (TypeError, ValueError):
+        return None
+    n = (d - today).days
+    return n if -EARN_AFTER <= n <= EARN_BEFORE else None
+
+
+def intraday_phase(breakout, change_pct):
+    """⚡ 장중 돌파 구분: 'early'(전일 대비 +1% ~ +6% · 우선 정렬) · 'hot'(+6% 초과 · 과열 주의) · 'plain'(+1% 미만) · None."""
+    if not breakout or change_pct is None:
+        return None
+    if change_pct > EARLY_MAX:
+        return "hot"
+    return "early" if change_pct >= EARLY_MIN else "plain"
+
+
+def compose_badges(d):
+    """카드 조건 배지 최대 4개: 경고(장중 급락 · 실적 임박 · 주의 공시 · 과열 주의) → 돌파 → Perfect → 선행지표 → 패턴 태그."""
+    out = []
+    if d.get("intraday_drop"):
+        out.append({"t": "⚠️ 장중 급락 · 추세 훼손 주의", "k": "drop"})
+    e = d.get("earnings_dday")
+    if e is not None:
+        out.append({"t": f"실적 임박 D-{e}" if e > 0 else ("실적 발표 D-DAY" if e == 0 else f"실적 발표 D+{-e}"), "k": "warn"})
+    if d.get("caution"):
+        out.append({"t": "주의 공시", "k": "warn", "title": d["caution"]})
+    ph = d.get("phase")
+    if ph == "hot":
+        out.append({"t": f"과열 주의 {d['change_pct']:+.1f}%", "k": "hot"})
+    elif ph == "early":
+        out.append({"t": "⚡ 돌파 초입", "k": "brk"})
+    elif d.get("breakout"):
+        out.append({"t": "⚡ 장중 돌파", "k": "brk"})
+    if d.get("perfect"):
+        out.append({"t": "🔥 Perfect Setup" + (" (어제 종가 기준)" if d.get("intraday_drop") else ""), "k": "pf"})
+    lead = d.get("leading")
+    if lead:
+        out.append({"t": f"주도 섹터 {lead['rank']}위", "k": "lead", "title": f"{lead['name']} {lead['ret_pct']:+.1f}%"})
+    if d.get("flow_double"):
+        out.append({"t": "쌍끌이", "k": "lead", "title": "최근 5일 외국인 · 기관 동반 순매수"})
+    if d.get("beat"):
+        out.append({"t": "어닝 Beat", "k": "lead", "title": "3분기 이상 연속 예상 EPS 상회"})
+    for s in d.get("signals") or []:
+        if s == "🔥 Perfect Setup":
+            continue
+        out.append({"t": s, "k": "warn" if s.startswith("⚠") else "tag"})
+    return out[:MAX_BADGES]
+
+
 def item_dict(r):
     live = bool(r.live_at and r.computed_at and r.live_at >= r.computed_at and r.live_price)
     breakout = bool(live and r.pivot and r.live_price > r.pivot)
@@ -430,7 +522,14 @@ def item_dict(r):
         spark = json.loads(r.sparkline or "[]")
     except ValueError:
         spark = []
+    ma20, low20 = getattr(r, "ma20", None), getattr(r, "low20", None)
+    ma20_gap = _gap(ma20, r.price)                 # 확정 종가의 20일선 이격도 (Perfect 과열 판정)
+    cur = r.live_price if live else r.price
+    chg = r.live_change_pct if live and r.live_change_pct is not None else r.change_pct
     return {
+        "ma20": ma20, "low20": low20, "ma60": getattr(r, "ma60", None), "ma20_gap": ma20_gap,
+        "def_ma20_pct": _gap(cur, ma20), "def_low20_pct": _gap(cur, low20),      # 방어선: 현재가 대비 20일선 · 20일 저점
+        "turnover20": turnover_of(r), "phase": intraday_phase(breakout, chg),
         "ticker": r.ticker, "name": r.name, "market": r.market,
         "currency": "KRW" if r.market == "KR" else "USD",
         "price": r.live_price if live else r.price,
@@ -439,7 +538,9 @@ def item_dict(r):
         "live_label": ("장중" if session_progress(r.market) is not None else "마감 시세") if live else None,
         "tech_score": r.tech_score, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
         "total_score": r.total_score, "signals": signals, "sparkline": spark,
-        "stage2": bool(r.stage2), "perfect": bool(r.perfect), "new_high": bool(r.new_high) or bool(
+        # Perfect Setup = 핵심 신호 3개↑(확정 점수) + 과열 아님(20일선 이격도 < +10%). 20일선 값이 없으면(이전 확정본) 기존 판정
+        "stage2": bool(r.stage2), "perfect": bool(r.perfect) and (ma20_gap is None or ma20_gap < PERFECT_MA20_MAX),
+        "new_high": bool(r.new_high) or bool(
             breakout and r.pivot_kind == "52주 고점"),
         "near_high": bool(r.near_high), "bb_squeeze": bool(r.bb_squeeze),
         "pivot": r.pivot, "pivot_kind": r.pivot_kind, "breakout": breakout,
@@ -450,15 +551,98 @@ def item_dict(r):
 
 
 def _rank(d):
-    """정렬 그룹: 0) 총점 BREAKOUT_PIN_MIN 이상 ⚡ 장중 돌파 → 1) 일반 셋업 → 2) ⚠️ 장중 급락(INTRADAY_DROP_PCT 이하).
-    같은 그룹 안에서는 총점·기술 점수 순. 저점수 돌파는 일반 그룹의 점수 자리, 급락 종목은 돌파여도 맨 뒤."""
+    """정렬 그룹: 0) ⚡ 돌파 초입(+1~+6%, 총점 BREAKOUT_PIN_MIN 이상) → 1) 일반 셋업 · 과열 주의 돌파 → 2) ⚠️ 장중 급락.
+    같은 그룹 안에서는 가산 후 총점 · 기술 점수 순."""
     if d.get("intraday_drop"):
         group = 2
-    elif d["breakout"] and (d["total_score"] or 0) >= BREAKOUT_PIN_MIN:
+    elif d.get("phase") == "early" and (d["total_score"] or 0) >= BREAKOUT_PIN_MIN:
         group = 0
     else:
         group = 1
     return (group, -(d["total_score"] or 0), -(d["tech_score"] or 0))
+
+
+def _context(market, tickers, today):
+    """선행지표 4종 · 경고 (DB 조인 · 메모리 캐시만, 외부 호출 0): 주도 섹터 Top 2 · 외인·기관 5일 쌍끌이(한국) ·
+    3연속 어닝 Beat · 실적일(스냅샷 next_earnings_date) · 최근 14일 유상증자 · 내부자 대량 매도."""
+    ctx = {"leading": [], "flow": set(), "beat": set(), "earn": {}, "caution": {}}
+    if not tickers:
+        return ctx
+    db = D["db"]
+    try:
+        import market_regime
+        ctx["leading"] = market_regime.get_leading(market) or []
+    except Exception:
+        db.session.rollback()
+    want = list(tickers)
+    try:
+        G = D.get("Signal")
+        if G is not None:
+            for i in range(0, len(want), 300):
+                for t, ff, fi, bs in (G.query.with_entities(G.ticker, G.flow_foreign_5d, G.flow_inst_5d, G.earn_beat_streak)
+                                      .filter(G.ticker.in_(want[i:i + 300])).all()):
+                    if market == "KR" and ff is not None and fi is not None and ff > 0 and fi > 0:
+                        ctx["flow"].add(t)
+                    if bs is not None and bs >= 3:
+                        ctx["beat"].add(t)
+    except Exception:
+        db.session.rollback()
+    try:
+        S = D["Snap"]
+        for i in range(0, len(want), 300):
+            for t, ed in S.query.with_entities(S.ticker, S.next_earnings_date).filter(S.ticker.in_(want[i:i + 300])).all():
+                n = earnings_dday(ed, today) if ed else None
+                if n is not None:
+                    ctx["earn"][t] = n
+    except Exception:
+        db.session.rollback()
+    try:
+        E = D.get("Disclosure")
+        if E is not None:
+            since = datetime.utcnow() - timedelta(days=CAUTION_DAYS)
+            ko = {"offering": "유상증자", "insider_sell": "내부자 대량 매도"}
+            for i in range(0, len(want), 300):
+                for t, cat in (E.query.with_entities(E.ticker, E.category)
+                               .filter(E.ticker.in_(want[i:i + 300]), E.category.in_(CAUTION_CATS), E.disclosed_at >= since).all()):
+                    ctx["caution"].setdefault(t, set()).add(ko.get(cat, cat))
+    except Exception:
+        db.session.rollback()
+    return ctx
+
+
+def enrich(d, ctx, sector_of=None):
+    """선행지표 가산 · 경고 · 배지 (순수 계산). base_score = 확정 총점, total_score = 가산 후(상한 100)."""
+    t = d["ticker"]
+    lead = None
+    if ctx.get("leading"):
+        so = (sector_of or _sector_of)(t)
+        if so:
+            lead = next((x for x in ctx["leading"] if x["sector"] == so[1]), None)
+    bonus = 0
+    if lead:
+        bonus += BONUS["leading"]
+    flow, beat = t in ctx.get("flow", ()), t in ctx.get("beat", ())
+    bonus += BONUS["flow"] if flow else 0
+    bonus += BONUS["beat"] if beat else 0
+    d["base_score"] = d["total_score"]
+    d["bonus"] = bonus
+    d["total_score"] = min(100, (d["total_score"] or 0) + bonus)
+    d["leading"] = {k: lead[k] for k in ("rank", "name", "ret_pct")} if lead else None
+    d["flow_double"], d["beat"] = flow, beat
+    d["earnings_dday"] = ctx.get("earn", {}).get(t)
+    cs = ctx.get("caution", {}).get(t)
+    d["caution"] = " · ".join(sorted(cs)) if cs else None
+    d["overheated"] = d.get("phase") == "hot"
+    d["badges"] = compose_badges(d)
+    return d
+
+
+def _sector_of(t):
+    try:
+        import market_regime
+        return market_regime.sector_of(t)
+    except Exception:
+        return None
 
 
 def payload(market="ALL"):
@@ -469,14 +653,18 @@ def payload(market="ALL"):
     for m in markets:
         q = M.query.filter(M.market == m)
         analyzed = q.count()
-        rows = q.filter((M.total_score >= MIN_SCORE) | (M.live_price > M.pivot)).all()
-        ds = [item_dict(r) for r in rows]
-        ds = [d for d in ds if d["total_score"] >= MIN_SCORE or d["breakout"]]
+        legacy = q.filter((M.total_score >= MIN_SCORE) | (M.live_price > M.pivot)).count()     # 예전 기준 후보 수 (비교용)
+        floor = bot_risk.min_turnover(m)
+        rows = [r for r in q.filter(M.total_score >= VALID_SCORE).all() if valid_setup(r, floor)]
+        ctx = _context(m, [r.ticker for r in rows], market_today(m))
+        ds = [enrich(item_dict(r), ctx) for r in rows]
         ds.sort(key=_rank)
         newest = M.query.filter(M.market == m).order_by(M.computed_at.desc()).first()
         lives = [d["live_at"] for d in ds if d["live_at"]]
         meta[m] = {
-            "universe": universe_count(m), "analyzed": analyzed, "hits": len(ds),
+            "universe": universe_count(m), "analyzed": analyzed, "hits": len(ds), "legacy_hits": legacy,
+            "earnings_soon": sum(1 for d in ds if d.get("earnings_dday") is not None),
+            "overheated": sum(1 for d in ds if d.get("overheated")),
             "breakouts": sum(1 for d in ds if d["breakout"]),
             "intraday_drops": sum(1 for d in ds if d.get("intraday_drop")),
             "base_date": newest.base_date.isoformat() if newest and newest.base_date else None,
@@ -496,7 +684,9 @@ def payload(market="ALL"):
         "analyzed": sum(meta[m]["analyzed"] for m in markets),
         "hits": sum(meta[m]["hits"] for m in markets),
         "building": st["state"] == "running", "build": st if st["state"] != "idle" else None,
-        "min_score": MIN_SCORE, "breakout_pin_min": BREAKOUT_PIN_MIN, "intraday_drop_pct": INTRADAY_DROP_PCT, "refresh_cooldown": REFRESH_COOLDOWN,
+        "min_score": VALID_SCORE, "breakout_pin_min": BREAKOUT_PIN_MIN, "bonus": BONUS,
+        "cutoff": {"score": VALID_SCORE, "turnover": {"KR": bot_risk.min_turnover("KR"), "US": bot_risk.min_turnover("US")},
+                   "above_ma60": True, "perfect_ma20_max": PERFECT_MA20_MAX, "early": [EARLY_MIN, EARLY_MAX]}, "intraday_drop_pct": INTRADAY_DROP_PCT, "refresh_cooldown": REFRESH_COOLDOWN,
     }
 
 
