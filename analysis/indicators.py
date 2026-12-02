@@ -121,6 +121,15 @@ def compute_trend_strength(df):
     return df
 
 
+def donchian(df, n_high=55, n_low=20):
+    """돈치안 채널 (📈 중장기 추세 봇 · 종목 상세 '중장기 추세' 모드 · 차트 돈치안 선):
+    DC55_high = 직전 55일 고가(오늘 봉 제외) — 종가가 이 위면 돌파, DC20_low = 직전 20일 저가 — 종가가 이 아래면 청산."""
+    df = df.copy()
+    df["DC55_high"] = df["High"].shift(1).rolling(n_high).max()
+    df["DC20_low"] = df["Low"].shift(1).rolling(n_low).min()
+    return df
+
+
 def add_all_indicators(df):
     df = moving_averages(df)
     df = bollinger_bands(df)
@@ -128,4 +137,5 @@ def add_all_indicators(df):
     df = compute_rsi(df)
     df = compute_macd(df)
     df = compute_trend_strength(df)
+    df = donchian(df)
     return df

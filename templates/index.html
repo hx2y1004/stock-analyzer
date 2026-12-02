@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=151" />
+  <link rel="stylesheet" href="/static/css/style.css?v=152" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -275,6 +275,7 @@
                 <button type="button" class="ind-chip" data-ind="ma" aria-pressed="true">MA</button>
                 <button type="button" class="ind-chip" data-ind="bb" aria-pressed="false">BB</button>
                 <button type="button" class="ind-chip" data-ind="ichimoku" aria-pressed="false">일목</button>
+                <button type="button" class="ind-chip" data-ind="donchian" aria-pressed="false" title="돈치안: 55일 고가(돌파선) · 20일 저가(청산선)">돈치안</button>
               </div>
               <span class="ct-sep" aria-hidden="true"></span>
               <div class="ct-group" role="group" aria-label="보조 지표">
@@ -309,6 +310,11 @@
             </div>
           </div>
           <div id="scoreBreakdown" class="score-breakdown hidden"></div>
+          <div id="planModeTabs" class="plan-mode" role="tablist" aria-label="매매 계획 보기">
+            <button type="button" role="tab" class="pm-btn active" id="pmSwing" data-mode="swing" aria-selected="true" aria-controls="swingPlan">단기 스윙</button>
+            <button type="button" role="tab" class="pm-btn" id="pmTrend" data-mode="trend" aria-selected="false" aria-controls="trendPlan">중장기 추세</button>
+          </div>
+          <div id="swingPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmSwing">
           <div id="tradeRecBanner" class="trade-rec-banner hidden"></div>
           <div class="price-targets">
             <div class="target-item"><div class="target-label">진입 추천가</div><div id="entryPrice" class="target-value entry"></div><div id="entryDist" class="entry-dist"></div></div>
@@ -317,6 +323,16 @@
           </div>
           <div id="tradeMetaRow" class="trade-meta-row hidden"></div>
           <div id="trendGuide" class="trend-guide hidden" role="note"></div>
+          </div>
+          <div id="trendPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmTrend" hidden>
+            <div id="tlBanner" class="trade-rec-banner"></div>
+            <div class="price-targets tl-targets">
+              <div class="target-item"><div class="target-label">돌파 기준가 (55일)</div><div id="tlHigh" class="target-value tl-break"></div><div id="tlHighDist" class="target-dist up"></div></div>
+              <div class="target-item"><div class="target-label">추세 청산선 (20일 저점)</div><div id="tlLow" class="target-value tl-exit"></div><div id="tlLowDist" class="target-dist down"></div></div>
+              <div class="target-item"><div class="target-label">최대 손절 (-7%)</div><div id="tlStop" class="target-value stop"></div><div id="tlStopDist" class="target-dist down"></div></div>
+            </div>
+            <div id="tlMeta" class="trade-meta-row"></div>
+          </div>
           <a id="verdictPaperBuy" class="verdict-buy-btn hidden" href="/trading">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 17l6-6 4 4 8-8M15 7h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span>모의 매수</span><span class="vb-sub" id="verdictPaperBuySub"></span></a>
@@ -559,12 +575,12 @@
   </div>
 
   {% include "_footer.html" %}
-  <script src="/static/js/chart.js?v=5"></script>
+  <script src="/static/js/chart.js?v=6"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
   <script src="/static/js/alerts.js?v=2"></script>
   <script src="/static/js/hsort.js?v=1"></script>
-  <script src="/static/js/main.js?v=125"></script>
+  <script src="/static/js/main.js?v=126"></script>
 </body>
 </html>

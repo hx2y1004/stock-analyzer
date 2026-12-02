@@ -22,7 +22,8 @@ import threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ── 1) 시가 갭 가드 ──────────────────────────────────────────────────────────────
-GAP_DEFAULTS = {"aggressive_momentum": 0.06, "balanced_swing": 0.04, "conservative_value": 0.03, "baseline_quant": 0.04}
+GAP_DEFAULTS = {"aggressive_momentum": 0.06, "balanced_swing": 0.04, "conservative_value": 0.03, "baseline_quant": 0.04,
+                "trend_long": 0.06}
 GAP_UPSIDE_RATIO = 0.35
 KRX_REF_SANITY = 0.30            # KRX 전일 종가가 신호 종가와 ±30% 넘게 다르면(분할 등) 신호 종가를 쓴다
 
@@ -113,7 +114,8 @@ def liquidity_ok(df, market):
 
 
 # ── 3) 포트폴리오 리스크 ─────────────────────────────────────────────────────────
-POS_DEFAULTS = {"aggressive_momentum": 8, "balanced_swing": 10, "conservative_value": 12, "baseline_quant": 10}
+POS_DEFAULTS = {"aggressive_momentum": 8, "balanced_swing": 10, "conservative_value": 12, "baseline_quant": 10,
+                "trend_long": 6}
 SECTOR_MAX = 0.30
 CASH_BUFFER_DEFAULTS = {"aggressive_momentum": {"defensive": 0.20, "danger": 0.50},
                         "balanced_swing": {"defensive": 0.30, "danger": 0.50},

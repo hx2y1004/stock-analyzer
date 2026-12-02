@@ -1205,7 +1205,7 @@ async function renderStockBots(stock) {
   const price = Number(stock.current_price) || null;
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DONE = { TARGET_HIT: '익절 청산', STOP_LOSS: '손절 청산', TRAILING_STOP: '추적 손절 청산', TIME_STOP: '기간 만료 청산',
-                 TREND_EXIT: '추세 이탈 청산', MA20_EXIT: '20일선 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
+                 TREND_EXIT: '추세 이탈 청산', MA20_EXIT: '20일선 이탈 청산', LOW20_EXIT: '20일 저점 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
   list.innerHTML = bots.map((b) => {
     const sg = b.signal || {};
     let state, cls;
@@ -1802,6 +1802,22 @@ function _setVerdictPaperBuy(analysis, stock) {
   const krw = stock.currency === 'KRW';
   const r = (v) => krw ? String(Math.round(v)) : Number(v).toFixed(2);
   const cp = Number(stock.current_price || stock.price || 0);
+  const tl = analysis && analysis.trend_long_plan;
+  if (_planMode === 'trend' && tl) {
+    // 중장기 추세: 목표가는 비우고(익절 상한 없음) 손절 -7% 만 채움
+    const sp = Number(tl.stop_7pct);
+    const ok = isFinite(sp) && sp > 0;
+    if (ok) {
+      q.set('stop', r(sp));
+      q.set('memo', '[중장기 추세] 손절 -7% 자동 예약 · 20일 저점 이탈 시 청산');
+    }
+    a.href = '/trading?' + q.toString();
+    a.classList.toggle('muted', tl.signal_state === 'below');
+    document.getElementById('verdictPaperBuySub').textContent = ok ? '손절 -7% 자동 채움' : '';
+    a.title = ok ? '목표가 없이 손절가(-7%)만 채운 모의 매수 창을 엽니다' : '모의 매수 창을 엽니다';
+    a.classList.remove('hidden');
+    return;
+  }
   const t = Number(analysis && analysis.target_price), s = Number(analysis && analysis.stop_loss);
   const avoid = !analysis || analysis.trade_recommendation === 'avoid';
   let withPlan = false;
@@ -1836,7 +1852,94 @@ function _renderScoreBreakdown(analysis) {
   el.classList.remove('hidden');
 }
 
+// ── 종합 분석 판단: '단기 스윙' | '중장기 추세' 모드 (보는 사람 브라우저에만 기억) ──
+let _planMode = 'swing', _planLast = null;
+try { if (localStorage.getItem('planMode') === 'trend') _planMode = 'trend'; } catch (e) { /* 저장소 막힘 → 기본 */ }
+
+function _applyPlanMode() {
+  const trend = _planMode === 'trend';
+  document.querySelectorAll('#planModeTabs .pm-btn').forEach((b) => {
+    const on = b.dataset.mode === _planMode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1;
+  });
+  const sw = document.getElementById('swingPlan'), tr = document.getElementById('trendPlan');
+  if (sw) sw.hidden = trend;
+  if (tr) tr.hidden = !trend;
+  if (_planLast) _setVerdictPaperBuy(_planLast.analysis, _planLast.stock);
+}
+
+function _bindPlanMode() {
+  const tabs = document.getElementById('planModeTabs');
+  if (!tabs || tabs.dataset.bound) return;
+  tabs.dataset.bound = '1';
+  const pick = (m) => {
+    _planMode = m;
+    try { localStorage.setItem('planMode', m); } catch (e) { /* 무시 */ }
+    _applyPlanMode();
+  };
+  tabs.addEventListener('click', (e) => { const b = e.target.closest('.pm-btn'); if (b) pick(b.dataset.mode); });
+  tabs.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    pick(_planMode === 'swing' ? 'trend' : 'swing');
+    const on = tabs.querySelector('.pm-btn.active');
+    if (on) on.focus();
+  });
+}
+
+// 중장기 추세 모드 (📈 중장기 추세 봇과 같은 돈치안 55/20 기준, 서버 trend_long_plan)
+function _renderTrendPlan(analysis, stock) {
+  const tl = analysis && analysis.trend_long_plan, pane = document.getElementById('trendPlan');
+  const tabs = document.getElementById('planModeTabs');
+  if (!pane || !tabs) return;
+  tabs.hidden = !tl;
+  if (!tl) { _planMode = 'swing'; _applyPlanMode(); return; }
+  const cur = stock.currency, idxName = cur === 'KRW' ? 'KOSPI' : 'S&P 500';
+  const p1 = (v) => `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`;
+  const vr = tl.vol_ratio != null ? `${Number(tl.vol_ratio).toFixed(1)}배` : '—';
+  const idx = tl.index_above_ma20 === true ? `${idxName} 20일선 위` : tl.index_above_ma20 === false ? `${idxName} 20일선 아래` : `${idxName} 추세 자료 없음`;
+  const ic = {
+    up: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 14l5-5 3 3 6-6M12 6h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    wait: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    warn: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="13.9" r="0.95" fill="currentColor"/></svg>',
+  };
+  let cls, icon, label, desc;
+  if (tl.signal_state === 'breakout' && tl.entry_ready) {
+    cls = 'strong'; icon = ic.up; label = '55일 신고가 돌파 · 추세 진입 조건 충족';
+    desc = `거래량 ${vr} · ${idx}`;
+  } else if (tl.signal_state === 'breakout') {
+    cls = 'neutral'; icon = ic.wait; label = '55일 신고가 돌파 · 진입 조건 확인 필요';
+    desc = [!tl.vol_ok ? `거래량 ${vr} (1.2배 초과 필요)` : `거래량 ${vr}`, tl.index_above_ma20 === true ? idx : `${idx} → 신규 진입 보류`].join(' · ');
+  } else if (tl.signal_state === 'near') {
+    cls = 'neutral'; icon = ic.wait; label = `55일 고점까지 ${p1(tl.dist_high55_pct)} · 돌파 대기`;
+    desc = `돌파일 거래량 1.2배 초과 필요 · ${idx}`;
+  } else if (tl.signal_state === 'holding') {
+    cls = 'neutral'; icon = ic.wait; label = '20일 저점 위 · 추세 유지';
+    desc = `55일 고점까지 ${p1(tl.dist_high55_pct)} · 신규 진입은 돌파 확인 후 · ${idx}`;
+  } else {
+    cls = 'avoid'; icon = ic.warn; label = '20일 저점 하회 · 관망';
+    desc = `20일 저점 ${p1(tl.dist_low20_pct)} 아래 · 55일 고점 돌파 전까지 신규 진입 없음`;
+  }
+  const bn = document.getElementById('tlBanner');
+  bn.className = `trade-rec-banner ${cls}`;
+  bn.innerHTML = `<div class="rec-icon">${icon}</div><div class="rec-body"><div class="rec-label">${_esc(label)}</div><div class="rec-desc">${_esc(desc)}</div></div>`;
+  document.getElementById('tlHigh').textContent = fmt(tl.high55, cur);
+  document.getElementById('tlHighDist').textContent = p1(tl.dist_high55_pct);
+  document.getElementById('tlHighDist').title = '현재가 대비';
+  document.getElementById('tlLow').textContent = fmt(tl.low20, cur);
+  document.getElementById('tlLowDist').textContent = p1(tl.dist_low20_pct);
+  document.getElementById('tlLowDist').title = '현재가 대비';
+  document.getElementById('tlStop').textContent = fmt(tl.stop_7pct, cur);
+  document.getElementById('tlStopDist').textContent = `-${Number(tl.stop_pct || 7).toFixed(1)}%`;
+  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>`;
+}
+
 function renderVerdict(analysis, stock) {
+  _planLast = { analysis, stock };
+  _bindPlanMode();
+  _renderTrendPlan(analysis, stock);
   const badge = document.getElementById('verdictBadge');
   badge.textContent = analysis.verdict;
   badge.className = `verdict-badge ${analysis.verdict_color}`;
@@ -1873,7 +1976,7 @@ function renderVerdict(analysis, stock) {
     _ed.title = '(진입 추천가 − 현재가) / 현재가';
   }
   _renderScoreBreakdown(analysis);
-  _setVerdictPaperBuy(analysis, stock);
+  _applyPlanMode();                       // 모드 반영 + 모의 매수 링크(중장기 추세면 손절 -7% 만)
 
   // ── Plan D: 추천 등급 + R:R 정보 표시 ──
   const banner = document.getElementById('tradeRecBanner');

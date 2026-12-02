@@ -76,6 +76,17 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 5번째 봇 📈 중장기 추세(trend_long, 돈치안 55/20) · 종목 상세 '단기 스윙 | 중장기 추세' (2026-12-02)
+- `bot_engine.DEFAULT_STRATEGIES` 에 `trend_long` 추가 → 시작 때 `seed_strategies` 가 DB 전략 행을, `bot_trader.ensure_accounts` 가 1억 원 봇 계좌를 만든다.
+  기존 4개 봇 파라미터 · 경로 · 근거 데이터 불변(테스트로 고정). 새 상태 `LOW20_EXIT` 를 FINAL 목록 · 알림 · 화면 배지에 추가.
+- 진입 시장 필터는 `bot_engine.index_above_ma20`(D["index_trend"] = `app._index_trend`, 홈 시황 · 벤치마크 캐시 · 시장 폭 지수 종가). 자료가 없으면 신규 진입 0.
+  실행 기록 `bot_run` 에 `trend_long.index_above_ma20`.
+- 펀더멘탈 상위 40(`max_fund_candidates`)은 기존 봇 후보만으로 뽑아 순서 · 대상이 예전과 같다. 이 봇만 해당하는 종목은 `trend_only` 로 따로 — 펀더멘탈(외부 호출) 없이 실적 블랙아웃만.
+- `/ai-bots`: 카드 5열(`.ab-cards.n5`, ≤1099px 2열 + 마지막 풀폭), 차트 5번째 선(색 `#0891b2`), 보유 표 '20일 저점까지'(`to_low20_pct` · `low20`), 규칙 · 실행 로그.
+- 종목 상세: `analysis/indicators.donchian`, `ai_analysis.trend_long_plan`(+ `apply_live_price` 재계산 · `/api/analyze` 가 지수 필터), 카드 토글 · 3칸 · 배너, 차트 `S.ind.donchian`.
+  화면 가격 표기는 기존 카드와 같은 `fmt`(달러는 숫자만).
+- 테스트 `tests/test_bot_trend_long.py`. 캐시: main.js v126 · chart.js v6 · ai_bots.js v30 · style.css v152 · SW sa-v123.
+
 ### 균형형 스윙 20일선 추세 청산 · 종목 상세 '20일선 추세 보유 기준' (2026-12-02)
 - `bot_engine` 균형형 `params.exit` 에 `mode: "ma20"`, `ma20_stop_pct: 5`, `ma20_max_days: 60` 추가(seed `_fill_missing` 로 기존 DB 행에도 자동 추가 — 기존 값은 안 바꿈).
   `_bar_exit`: ma20 모드면 손절만(익절 · 트레일링 없음). `_advance_active`: 진입 당일 제외 종가 < MA20 → `MA20_EXIT`(그날 종가, 사유 '20일선 이탈 청산 (종가 … < MA20 …)'),
