@@ -76,6 +76,15 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 발굴 '테마 뉴스' 급증 레이더 (2026-12-02)
+- 새 파일 `theme_universe.json`(테마 31개) · `analysis/theme_news.py` · `tests/test_theme_news.py`. 모델 `ThemeNewsDaily` + 시작 때 `theme_news.ensure_table()`.
+- 수집은 스크리너 순환 스레드 안(`screener._theme_tick`, `_idle` 로 10분 쉬는 동안에도 6초마다 확인) — 25초 간격 · 테마당 2시간. 봇 작업 중엔 쉼.
+  운영에 `NAVER_CLIENT_ID` · `NAVER_CLIENT_SECRET` 이 없으면 한국도 Google 뉴스 RSS(1시간 백오프 있음). 끄려면 `THEME_NEWS_ENABLED=0`.
+- **이 클라우드 컨테이너에서는 news.google.com 이 프록시로 막혀 실제 수집을 확인하지 못했다** — 파서 · 백오프 · 네이버 경로는 가짜 응답으로만 검증.
+  배포 후 `/api/debug/ai` 의 `theme_news.last_ok` · `last_error` 와 `/screener?tab=theme-news` 를 확인할 것. 평일 3일이 쌓이기 전까지는 '수집 중'.
+- 종목 상세 AI 인사이트 `[테마 뉴스 — 보조 근거]`, AI 봇(배치 `_ctx_line` · 장중 `bot_intraday.assess`) 프롬프트 1줄 — 평소 2.5배 이상 · 오늘 자료일 때만.
+- 캐시: screener.js v16 · style.css v156 · SW sa-v127.
+
 ### 돈치안 카드 쉬운 문구 · 거래량 폴백 공통화 (2026-12-02)
 - 기술적 분석 탭 돈치안 카드: 제목 '최근 55일 가격 위치', 라벨 '저점~고점 사이', (i) 상태 4종(55일 최고가 돌파 (상승 신호) · 근접 (돌파 임박) ·
   20일 저점 위 유지 중 (고점 돌파 대기) · 20일 최저가 이탈 (추세 약화))과 초보자용 설명.

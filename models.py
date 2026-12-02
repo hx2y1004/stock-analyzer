@@ -384,6 +384,19 @@ class ScreenerSnapshot(db.Model):
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class ThemeNewsDaily(db.Model):
+    """테마 뉴스 급증 레이더 일별 1줄 (analysis/theme_news.py). (theme_id, stat_date KST) 기준 UPSERT.
+    앱 시작 때 CREATE TABLE IF NOT EXISTS 로도 만든다 (마이그레이션 도구 없음)."""
+    __tablename__ = "theme_news_daily"
+    theme_id       = db.Column(db.Text, primary_key=True)
+    stat_date      = db.Column(db.Text, primary_key=True)      # 'YYYY-MM-DD' (KST)
+    market         = db.Column(db.Text, nullable=False)
+    count_24h      = db.Column(db.Integer)
+    headlines_json = db.Column(db.Text)                        # [{title, link, pub}] 최대 3건
+    source         = db.Column(db.Text)                        # naver | google_rss
+    updated_at     = db.Column(db.DateTime)
+
+
 class TrendSetup(db.Model):
     """추세 셋업 스냅샷 (종목당 1행). 패턴·점수는 장 마감 배치에서 확정하고,
     장중에는 섹터맵 15분 시세(또는 '현시점 갱신')로 live_* 만 덮어써 돌파 여부를 본다."""

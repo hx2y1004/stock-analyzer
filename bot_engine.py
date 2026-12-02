@@ -1371,7 +1371,21 @@ def _ctx_line(market, ticker, macro, lead_by_sector):
     li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
     if li:
         parts.append(market_regime.leading_line(market, li))
+    tl = theme_line(ticker)
+    if tl:
+        parts.append(tl)
     return " · ".join(parts) or None
+
+
+def theme_line(ticker):
+    """소속 테마 뉴스가 평소 2.5배 이상 급증이면 1줄 (analysis.theme_news.prompt_line — DB 캐시만, AI 호출 0)."""
+    f = D.get("theme_line")
+    if not f:
+        return None
+    try:
+        return f(ticker)
+    except Exception:
+        return None
 
 
 def _one_line(st, z):

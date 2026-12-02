@@ -74,6 +74,7 @@ from analysis import earnings as earnings_mod
 from models import AppliedStockSplit, DropHoldState, DisclosureEvent, StockAlertRule, StockAlertLog, MarketBreadthDaily
 import market_breadth
 import market_regime
+from analysis import theme_news
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
                     BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup)
@@ -4122,6 +4123,12 @@ def get_stock_insight(ticker, name, stock_data, ai_result, news, is_kr, disclosu
             ectx = _earnings_brief(ticker, stock_data)
             if ectx:
                 lines.append("[실적 — 보조 근거] " + ectx)
+            try:                                     # 소속 테마 뉴스 급증 (평소 2.5배 이상일 때만, DB 캐시)
+                _tl = theme_news.prompt_line(ticker)
+                if _tl:
+                    lines.append(f"[테마 뉴스 — 보조 근거] {_tl}")
+            except Exception:
+                db.session.rollback()
             try:                                     # 주도 섹터 Top 2 (AI 봇과 같은 기준, DB·캐시만)
                 _li = market_regime.leading_for(ticker)
                 if _li:
@@ -7198,6 +7205,10 @@ def debug_ai():
         out["test_reply"] = _ai_chat("짧게 답하세요.", "한국어로 '정상'이라고만 답하세요.", max_tokens=20, label="debug")
     # 국내 공매도(KRX) 일괄 자료 상태: 종목 수 · 기준일 · 다음 갱신 · 마지막 오류(HTTP 코드·차단 응답)
     out["kr_short"] = kr_short.status()
+    try:
+        out["theme_news"] = theme_news.status()        # 테마 뉴스 레이더: 소스 · 백오프 · 최근 오류
+    except Exception as e:
+        out["theme_news"] = {"error": str(e)[:200]}
     return jsonify(out)
 
 
@@ -7266,7 +7277,8 @@ bot_engine.init({
     "earnings_peek": earnings_mod.peek,                          # 실적 블랙아웃 폴백: 메모리 캐시만 (Phase 2)
     "recent_disclosures": lambda t: disclosures.recent_for_prompt(t, days=14, limit=4),   # AI 프롬프트 공시·내부자 (DB 만)
     "macro_ctx": lambda m, force_refresh=False: bot_macro_context(m, force_refresh=force_refresh),   # 매크로 국면 + 선행지표 (배치당 1회, 8단계 · 배치는 강제 갱신)
-    "index_trend": lambda m: _index_trend(m),     # 📈 중장기 추세 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 캐시만)
+    "index_trend": lambda m: _index_trend(m),
+    "theme_line": lambda t: theme_news.prompt_line(t),    # 소속 테마 뉴스 평소 2.5배↑ 급증이면 AI 검증 프롬프트 1줄 (DB 캐시만)     # 📈 중장기 추세 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 캐시만)
     # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — 스냅샷 DB · 이미 조회된 지수/VIX 캐시만, 외부 호출 0)
     "leading": lambda m, force=False: market_regime.get_leading(m, force=force),
     "bull": lambda m, vix=None: market_regime.get_bull(m, vix=vix),
@@ -7411,7 +7423,15 @@ import sector_map
 import screener
 import screener_signals
 from models import ScreenerSignal
+# 테마 뉴스 급증 레이더 (발굴 > 테마 뉴스): 새 스레드 없이 스크리너 순환 스레드가 theme_news.tick() 을 부른다
+theme_news.init({"app": app, "db": db, "Snapshot": ScreenerSnapshot})
+with app.app_context():
+    try:
+        theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)
+    except Exception as e:
+        app.logger.warning(f"[THEME] 테이블 생성 실패: {e}")
 screener.init({
+    "theme_tick": theme_news.tick,
     "app": app, "db": db, "Model": ScreenerSnapshot, "AiSignal": AiSignal, "universe": sector_map.universe,
     "Signal": ScreenerSignal, "signals": screener_signals,
     "download_daily": bot_engine.download_daily, "compute_features": bot_engine.compute_features,
@@ -8533,6 +8553,25 @@ def alert_test():
 @app.route("/screener")
 def screener_page():
     return render_template("screener.html")
+
+
+@app.route("/api/screener/theme-news")
+def screener_theme_news():
+    """테마 뉴스 급증 레이더 (DB 만, 요청 중 외부 호출 0). ?market=KR|US|ALL(기본 KR) · ?sort=ratio|count|sector"""
+    market = (request.args.get("market") or "KR").upper()
+    market = market if market in ("KR", "US", "ALL") else "KR"
+    sort = (request.args.get("sort") or "ratio").lower()
+    sort = sort if sort in ("ratio", "count", "sector") else "ratio"
+    try:
+        items = theme_news.board(market, sort)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[THEME] board: {e}")
+        items = []
+    st = theme_news.status()
+    return jsonify({"market": market, "sort": sort, "themes": items, "updated_at": max((x.get("updated_at") or "" for x in items), default=None) or None,
+                    "source": "naver" if st["naver_keys"] else "google_rss", "google_backoff": st["google_backoff"],
+                    "refresh_hours": round(theme_news.THEME_REFRESH / 3600, 1)})
 
 
 @app.route("/api/screener/meta")

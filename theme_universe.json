@@ -1,0 +1,420 @@
+{
+ "generated": "2026-12-02",
+ "note": "테마 뉴스 급증 레이더 — 대표주는 sector_universe.json 에 있는 종목만 (3~5개)",
+ "themes": [
+  {
+   "id": "kr_ssb",
+   "name": "전고체",
+   "market": "KR",
+   "sector": "2차전지·화학",
+   "query": "전고체 배터리",
+   "tickers": [
+    "006400.KS",
+    "373220.KS",
+    "457190.KS",
+    "281740.KQ",
+    "222080.KQ"
+   ]
+  },
+  {
+   "id": "kr_glass_sub",
+   "name": "유리기판",
+   "market": "KR",
+   "sector": "IT·전자부품",
+   "query": "유리기판 반도체",
+   "tickers": [
+    "011790.KS",
+    "011070.KS",
+    "161580.KQ",
+    "009150.KS",
+    "204270.KQ"
+   ]
+  },
+  {
+   "id": "kr_fuelcell",
+   "name": "연료전지·SOFC",
+   "market": "KR",
+   "sector": "전력·에너지",
+   "query": "연료전지 수소발전",
+   "tickers": [
+    "336260.KS",
+    "126340.KQ",
+    "298040.KS",
+    "005380.KS"
+   ]
+  },
+  {
+   "id": "kr_mlcc",
+   "name": "MLCC",
+   "market": "KR",
+   "sector": "IT·전자부품",
+   "query": "MLCC 적층세라믹콘덴서",
+   "tickers": [
+    "009150.KS",
+    "078600.KQ",
+    "005070.KS"
+   ]
+  },
+  {
+   "id": "kr_hbm",
+   "name": "HBM",
+   "market": "KR",
+   "sector": "반도체",
+   "query": "HBM 고대역폭메모리",
+   "tickers": [
+    "000660.KS",
+    "042700.KS",
+    "005930.KS",
+    "039030.KQ",
+    "095340.KQ"
+   ]
+  },
+  {
+   "id": "kr_humanoid",
+   "name": "휴머노이드 로봇",
+   "market": "KR",
+   "sector": "조선·기계",
+   "query": "휴머노이드 로봇",
+   "tickers": [
+    "277810.KQ",
+    "454910.KS",
+    "108490.KQ",
+    "058610.KQ",
+    "066570.KS"
+   ]
+  },
+  {
+   "id": "kr_smr",
+   "name": "SMR·원전",
+   "market": "KR",
+   "sector": "전력·에너지",
+   "query": "SMR 소형모듈원전",
+   "tickers": [
+    "034020.KS",
+    "052690.KS",
+    "083650.KQ",
+    "032820.KQ",
+    "000720.KS"
+   ]
+  },
+  {
+   "id": "kr_defense",
+   "name": "방산",
+   "market": "KR",
+   "sector": "방산·우주",
+   "query": "방산 수출 K방산",
+   "tickers": [
+    "012450.KS",
+    "064350.KS",
+    "047810.KS",
+    "103140.KS"
+   ]
+  },
+  {
+   "id": "kr_ship",
+   "name": "조선",
+   "market": "KR",
+   "sector": "조선·기계",
+   "query": "조선 수주 LNG선",
+   "tickers": [
+    "009540.KS",
+    "010140.KS",
+    "042660.KS",
+    "329180.KS"
+   ]
+  },
+  {
+   "id": "kr_grid",
+   "name": "AI 전력·변압기",
+   "market": "KR",
+   "sector": "전력·에너지",
+   "query": "변압기 전력기기 수주",
+   "tickers": [
+    "267260.KS",
+    "298040.KS",
+    "010120.KS",
+    "062040.KS",
+    "103590.KS"
+   ]
+  },
+  {
+   "id": "kr_obesity",
+   "name": "비만치료제",
+   "market": "KR",
+   "sector": "바이오·헬스케어",
+   "query": "비만치료제 GLP-1",
+   "tickers": [
+    "128940.KS",
+    "087010.KQ",
+    "347850.KQ",
+    "000100.KS",
+    "196170.KQ"
+   ]
+  },
+  {
+   "id": "kr_autonomous",
+   "name": "자율주행",
+   "market": "KR",
+   "sector": "자동차",
+   "query": "자율주행 로보택시",
+   "tickers": [
+    "012330.KS",
+    "204320.KS",
+    "307950.KS",
+    "000270.KS"
+   ]
+  },
+  {
+   "id": "kr_space",
+   "name": "우주항공",
+   "market": "KR",
+   "sector": "방산·우주",
+   "query": "우주항공 위성 발사체",
+   "tickers": [
+    "012450.KS",
+    "047810.KS",
+    "099320.KQ",
+    "189300.KQ"
+   ]
+  },
+  {
+   "id": "kr_battery_mat",
+   "name": "2차전지 소재",
+   "market": "KR",
+   "sector": "2차전지·화학",
+   "query": "양극재 2차전지 소재",
+   "tickers": [
+    "247540.KQ",
+    "003670.KS",
+    "066970.KS",
+    "086520.KQ",
+    "005070.KS"
+   ]
+  },
+  {
+   "id": "kr_semi_equip",
+   "name": "반도체 장비",
+   "market": "KR",
+   "sector": "반도체",
+   "query": "반도체 장비 수주",
+   "tickers": [
+    "240810.KQ",
+    "319660.KQ",
+    "036930.KQ",
+    "042700.KS",
+    "058470.KQ"
+   ]
+  },
+  {
+   "id": "kr_kbeauty",
+   "name": "K-뷰티",
+   "market": "KR",
+   "sector": "소비재·유통",
+   "query": "K뷰티 화장품 수출",
+   "tickers": [
+    "090430.KS",
+    "278470.KS",
+    "192820.KS",
+    "161890.KS",
+    "257720.KQ"
+   ]
+  },
+  {
+   "id": "kr_kfood",
+   "name": "K-푸드·라면",
+   "market": "KR",
+   "sector": "소비재·유통",
+   "query": "K푸드 라면 수출",
+   "tickers": [
+    "003230.KS",
+    "004370.KS",
+    "271560.KS",
+    "097950.KS"
+   ]
+  },
+  {
+   "id": "kr_ent",
+   "name": "엔터·K팝",
+   "market": "KR",
+   "sector": "엔터·미디어",
+   "query": "K팝 엔터 기획사",
+   "tickers": [
+    "352820.KS",
+    "035900.KQ",
+    "041510.KQ",
+    "122870.KQ"
+   ]
+  },
+  {
+   "id": "kr_cdmo",
+   "name": "바이오시밀러·CDMO",
+   "market": "KR",
+   "sector": "바이오·헬스케어",
+   "query": "바이오시밀러 CDMO",
+   "tickers": [
+    "207940.KS",
+    "068270.KS",
+    "196170.KQ",
+    "237690.KQ"
+   ]
+  },
+  {
+   "id": "kr_game",
+   "name": "게임",
+   "market": "KR",
+   "sector": "인터넷·SW·게임",
+   "query": "게임 신작 출시",
+   "tickers": [
+    "259960.KS",
+    "251270.KS",
+    "263750.KQ",
+    "462870.KS"
+   ]
+  },
+  {
+   "id": "us_ai_power",
+   "name": "AI 데이터센터·전력",
+   "market": "US",
+   "sector": "유틸리티",
+   "query": "\"data center\" power demand",
+   "tickers": [
+    "VRT",
+    "ETN",
+    "CEG",
+    "VST",
+    "GEV"
+   ]
+  },
+  {
+   "id": "us_smr",
+   "name": "SMR 원전",
+   "market": "US",
+   "sector": "유틸리티",
+   "query": "\"small modular reactor\" OR \"nuclear power\" deal",
+   "tickers": [
+    "CEG",
+    "GEV",
+    "VST"
+   ]
+  },
+  {
+   "id": "us_humanoid",
+   "name": "휴머노이드·로보틱스",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "\"humanoid robot\"",
+   "tickers": [
+    "TSLA",
+    "NVDA",
+    "ISRG",
+    "TER",
+    "ROK"
+   ]
+  },
+  {
+   "id": "us_quantum",
+   "name": "양자컴퓨팅",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "\"quantum computing\"",
+   "tickers": [
+    "IBM",
+    "GOOGL",
+    "HON"
+   ]
+  },
+  {
+   "id": "us_glp1",
+   "name": "비만치료제(GLP-1)",
+   "market": "US",
+   "sector": "헬스케어",
+   "query": "GLP-1 obesity drug",
+   "tickers": [
+    "LLY",
+    "AMGN",
+    "REGN"
+   ]
+  },
+  {
+   "id": "us_robotaxi",
+   "name": "자율주행·로보택시",
+   "market": "US",
+   "sector": "경기소비재",
+   "query": "robotaxi autonomous driving",
+   "tickers": [
+    "TSLA",
+    "GOOGL",
+    "UBER",
+    "NVDA",
+    "LYFT"
+   ]
+  },
+  {
+   "id": "us_ssb",
+   "name": "전고체 배터리",
+   "market": "US",
+   "sector": "소재",
+   "query": "\"solid-state battery\"",
+   "tickers": [
+    "ALB",
+    "TSLA",
+    "F"
+   ]
+  },
+  {
+   "id": "us_cyber",
+   "name": "사이버보안",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "cybersecurity breach",
+   "tickers": [
+    "CRWD",
+    "PANW",
+    "FTNT",
+    "ZS",
+    "NET"
+   ]
+  },
+  {
+   "id": "us_space",
+   "name": "우주항공",
+   "market": "US",
+   "sector": "산업재",
+   "query": "space launch satellite",
+   "tickers": [
+    "BA",
+    "LMT",
+    "NOC",
+    "LHX"
+   ]
+  },
+  {
+   "id": "us_defense",
+   "name": "방산",
+   "market": "US",
+   "sector": "산업재",
+   "query": "Pentagon defense contract",
+   "tickers": [
+    "LMT",
+    "NOC",
+    "RTX",
+    "GD",
+    "LHX"
+   ]
+  },
+  {
+   "id": "us_ai_chip",
+   "name": "AI 반도체",
+   "market": "US",
+   "sector": "반도체",
+   "query": "\"AI chip\" demand",
+   "tickers": [
+    "NVDA",
+    "AMD",
+    "AVGO",
+    "MU",
+    "MRVL"
+   ]
+  }
+ ]
+}

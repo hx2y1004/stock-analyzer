@@ -370,6 +370,24 @@ def _next_stale():
         return r.ticker if r else None
 
 
+def _theme_tick():
+    f = D.get("theme_tick")
+    if f:
+        try:
+            f()
+        except Exception as e:
+            log(f"테마 뉴스 오류: {e}")
+
+
+def _idle(seconds):
+    """seconds 동안 쉬되 FUND_PACE_SEC 마다 테마 뉴스 차례를 확인 (봇 작업 중엔 건너뜀)."""
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(FUND_PACE_SEC)
+        if not D["bot_lock"]():
+            _theme_tick()
+
+
 def _loop():
     time.sleep(40)
     try:
@@ -390,10 +408,11 @@ def _loop():
             if D["bot_lock"]():
                 time.sleep(15)
                 continue
+            _theme_tick()                              # 테마 뉴스: 25초에 최대 1건 (새 스레드 없음)
             t = _next_stale()
             if not t:
                 backfill_prices()                      # 할 일이 없을 때 빈 가격만 확인 (DB 개수 조회 2번)
-                time.sleep(600)
+                _idle(600)                             # 10분 쉬는 동안에도 6초마다 테마 뉴스 차례만 확인
                 continue
             _state["fund_running"] = True
             refresh_fundamentals(t)
