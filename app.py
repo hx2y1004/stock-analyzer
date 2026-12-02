@@ -7453,6 +7453,10 @@ screener.init({
     "kr_integration": fetch_naver_integration, "kr_per_basis": kr_per_basis,
     "sector_snapshot": lambda m: sector_map.get(m),
     "earnings": earnings_mod.get_earnings,                       # 펀더멘탈 7일 순환 때 다음 실적일도 저장 (Phase 2)
+    # 새 지표 컬럼 1회 채우기 표시 (재시작해도 다시 받지 않게) · 같은 일봉으로 추세 셋업 방어선 채우기
+    "flag_get": lambda k: ai_cache.get(k, use_mem=False),
+    "flag_put": lambda k: ai_cache.put(k, None, "warm_flag", {"done": 1}, ttl_seconds=90 * 86400),
+    "on_warm": lambda m, data: trend_setups.fill_defense(m, data),
 })
 bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙아웃 1순위: 스냅샷 DB 조회만
 bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추세 펀더멘털 안전망 예비 값: 스냅샷 DB 조회만

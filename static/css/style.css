@@ -7808,3 +7808,13 @@ body.al-lock { overflow: hidden; }
 @media (max-width: 767px) {
   .tr-ex { font-size: 12.5px; margin-left: auto; }
 }
+
+/* ── 추세 셋업 PC: [시장 | 실적 임박·과열 제외] 왼쪽 묶음 · 개수만 오른쪽, 카드 3열 (하단 점수 줄 잘림 없음) ── */
+@media (min-width: 768px) {
+  #scPanel-trends .tr-head > .sc-row { justify-content: flex-start; gap: 12px; }
+  #scPanel-trends .tr-head > .sc-row > #trCount { margin-left: auto; }
+}
+@media (min-width: 1024px) {
+  .tr-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tr-parts { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
+}
