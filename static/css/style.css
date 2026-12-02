@@ -7143,7 +7143,10 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .si-badge.si-elev { color: #facc15; background: rgba(250, 204, 21, .12); border-color: rgba(250, 204, 21, .35); }
 .si-badge.si-norm { color: var(--text2); background: rgba(139, 148, 158, .12); }
 .si-badge.si-low { color: #34d399; background: rgba(52, 211, 153, .1); border-color: rgba(52, 211, 153, .3); }
-.si-info { color: var(--text2); cursor: help; font-size: 11px; margin-left: 2px; }
+.si-info { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin: -5px -4px -5px 0; padding: 0 4px;
+  border: 0; border-radius: 6px; background: none; color: var(--text2); cursor: pointer; font: inherit; font-size: 12px; line-height: 1;
+  vertical-align: middle; -webkit-tap-highlight-color: transparent; }
+.si-info:hover, .si-info[aria-expanded="true"] { color: var(--text); background: var(--bg3); }
 .si-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .fj-short { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; background: var(--bg3); border-radius: 10px; padding: 9px 12px; font-size: 13px; }
 .fj-short-h { font-weight: 700; color: var(--text); white-space: nowrap; }
@@ -7818,3 +7821,16 @@ body.al-lock { overflow: hidden; }
   .tr-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tr-parts { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
 }
+
+/* ── 공매도 ⓘ 설명 팝오버 (클릭 · 터치, 뷰포트 안쪽 12px 에 맞춤) ── */
+.si-pop { position: absolute; z-index: 1200; max-width: calc(100vw - 24px); padding: 12px 14px 10px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--bg2); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.35); text-align: left; }
+.si-pop[hidden] { display: none; }
+.si-pop-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13.5px; }
+.si-pop-x { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -6px -8px -6px 0; border: 0; border-radius: 6px;
+  background: none; color: var(--text2); font-size: 18px; line-height: 1; cursor: pointer; }
+.si-pop-x:hover { background: var(--bg3); color: var(--text); }
+.si-pop-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.si-pop p { margin: 0 0 7px; font-size: 12.5px; line-height: 1.6; color: var(--text2); word-break: keep-all; overflow-wrap: anywhere; }
+.si-pop p b { color: var(--text); font-weight: 700; }
+.si-pop-note { font-size: 11.5px; color: var(--text2); opacity: .85; }
