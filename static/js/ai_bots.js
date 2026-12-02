@@ -69,6 +69,7 @@
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(보유 손절·익절은 그대로)</li>
+            <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
             <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파 종목을 50% 비중으로 분할 진입 · 일일 AI 최대 10회(3일 안 평가 재사용) · 위 방어 규칙 동일</li>
           </ul></section>
       </div>
@@ -80,6 +81,7 @@
           ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
           ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
           ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
+          ${b.summary.lead ? `<div><span>주도 섹터</span>${esc(b.summary.lead)}</div>` : ''}
           ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}</div>`).join('')}</div>`;
   }
   // 최근 실행 줄 끝: 국면 · 보류 집계 (8단계)
@@ -87,7 +89,10 @@
     if (x.skipped || !x.macro) return '';
     const h = x.holds || {}, lab = { risk_on: 'Risk-On', neutral: '중립', risk_off: 'Risk-Off' }[x.macro] || x.macro;
     const extra = [h.earnings ? `실적 보류 ${h.earnings}` : '', h.macro ? `국면 보류 ${h.macro}` : ''].filter(Boolean).join(' · ');
-    return ` · <span class="ab-rg rg-${esc(x.macro)}" title="${esc(Object.values(x.macro_adjust || {}).join(' / '))}">국면 ${esc(lab)}</span>${extra ? ` · ${esc(extra)}` : ''}`;
+    const bo = x.bull_override || {};
+    const bull = bo.applied ? ` · <span class="ab-rg rg-bull" title="${esc(bo.reason || '')}">지수 강세 완화</span>` : '';
+    const lead = (x.leading || []).length ? ` · 주도 ${(x.leading || []).map((z) => `${esc(z.name)} ${z.ret_pct >= 0 ? '+' : ''}${Number(z.ret_pct).toFixed(1)}%`).join(' · ')}` : '';
+    return ` · <span class="ab-rg rg-${esc(x.macro)}" title="${esc(Object.values(x.macro_adjust || {}).join(' / '))}">국면 ${esc(lab)}</span>${bull}${extra ? ` · ${esc(extra)}` : ''}${lead}`;
   }
 
   // 전략 성격 키워드 칩 (긴 규칙 문장은 'ⓘ 실행 로그 · 규칙'과 상세 패널에서)
@@ -427,6 +432,7 @@
         ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
         ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
         ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
+        ${b.summary.lead ? `<div><span>주도 섹터</span>${esc(b.summary.lead)}</div>` : ''}
         ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}
         <div><span>성적</span>평균 수익 ${pct(s.avg_win_pct)} / 손실 ${pct(s.avg_loss_pct)} · 청산 ${s.trades || 0}회${s.skipped ? ` · 계좌 사정으로 건너뜀 ${s.skipped}` : ''}</div></div>
       <div class="ab-tabbar">
@@ -708,7 +714,7 @@ async function openWhy(id) {
     const ev = d.evidence || {}, f = ev.features || {}, fd = ev.fundamentals || {}, lv = ev.levels || {};
     const cur = d.market === 'KR' ? 'KRW' : 'USD';
     const ai = d.ai;
-    const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등' }[ev.path] || ev.path || '—';
+    const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등', leading_pullback: '주도 섹터 눌림목' }[ev.path] || ev.path || '—';
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
     const st = (STATUS[d.status] || [d.status])[0];
     body.innerHTML = `

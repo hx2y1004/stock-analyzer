@@ -389,8 +389,14 @@ def combine_scores(tech_gauge, scorecard, macro=None):
         combined = tech_norm
         w = {"tech": 1.0, "fund": 0.0}
     m_adj = 0
+    bull = bool((macro or {}).get("bull_override"))
+    m_raw = None
     if macro and macro.get("available"):
         m_adj = int(max(-6, min(6, macro.get("score") or 0)))      # 개별 종목 점수를 과하게 흔들지 않게 ±6 고정
+        if bull and m_adj < 0:
+            # 강세장 Risk-Off 완화(market_regime — AI 봇과 같은 기준): 음수 감점을 절반으로 (크기 기준 반올림)
+            import market_regime as _mr
+            m_raw, m_adj = m_adj, _mr.halve_negative(m_adj)
     combined = int(round(max(-100.0, min(100.0, combined + m_adj))))
     tone = (tech_gauge or {}).get("tone") or ("bull" if tv >= 55 else "bear" if tv <= 45 else "neu")
     breakdown = {
@@ -400,8 +406,12 @@ def combine_scores(tech_gauge, scorecard, macro=None):
                   "basis": "QVG", "factors": ov.get("factors")}
                  if fv is not None else None),
         "weights": w,
-        "macro": ({"score": m_adj, "regime": macro.get("regime"), "label": macro.get("label"),
-                   "summary": macro.get("summary")} if (macro and macro.get("available")) else None),
+        "macro": ({"score": m_adj, "regime": macro.get("regime"),
+                   "label": ("경계 · 지수 강세" if (bull and macro.get("regime") == "risk_off") else macro.get("label")),
+                   "summary": (macro.get("summary") or "") + (f" · 지수 강세로 감점 {m_raw}→{m_adj} 완화 ({macro.get('bull_reason')})"
+                                                      if (m_raw is not None and macro.get("bull_reason")) else
+                                                      (f" · 지수 강세로 감점 {m_raw}→{m_adj} 완화" if m_raw is not None else "")),
+                   "bull_override": bull, "raw_score": m_raw} if (macro and macro.get("available")) else None),
     }
     return combined, breakdown
 

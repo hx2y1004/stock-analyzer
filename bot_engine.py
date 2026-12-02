@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 import market_hours
+import market_regime
 
 import bot_risk
 
@@ -40,7 +41,9 @@ DEFAULT_STRATEGIES = [
             "ai_conf_min": 75,
             # 매크로 Risk-Off(analysis/macro.py) 때 신규 진입만 강화: 신뢰도 커트라인 상향, 국면 점수 ≤ -5(극단적 경계)면 신규 보류
             # cash_buffer: 방어(defensive)·위험(danger) 국면에서 매수 후 남아야 할 최소 현금 비중 (bot_risk, Phase 1)
-            "macro": {"risk_off_conf_min": 85, "risk_off_block_score": -5, "cash_buffer": {"defensive": 0.20, "danger": 0.50}},
+            "macro": {"risk_off_conf_min": 85, "risk_off_block_score": -5, "cash_buffer": {"defensive": 0.20, "danger": 0.50},
+                      # 강세장 완화(market_regime.bull_override — 지수 > MA20 · 5거래일 > 0 · VIX < 28): 커트라인 78, 극단(-6)만 보류
+                      "bull_override": {"risk_off_conf_min": 78, "risk_off_block_score": -6}},
             # 시가 갭 가드 (bot_risk, Phase 1): 기준가 대비 시가 갭 상한 · 기대수익 소진 비율
             "entry_guard": {"max_gap_pct": 0.06, "gap_upside_ratio": 0.35},
             "exit": {"stop_pct": 4.0, "stop_atr_mult": 1.5, "target_pct_min": 8.0, "target_pct_max": 12.0,
@@ -59,7 +62,8 @@ DEFAULT_STRATEGIES = [
             "rebound": {"fund_min": 70, "rsi_max": 30, "bb_max": 20, "vol_ratio_min": 1.0},
             "ai_conf_min": 75,
             "macro": {"risk_off_conf_min": 82, "risk_off_fund_min": 75,      # Risk-Off 때 신뢰도 75→82 · 펀더멘탈 65→75 (기준선 정량엔 적용 안 함)
-                      "cash_buffer": {"defensive": 0.30, "danger": 0.50}},
+                      "cash_buffer": {"defensive": 0.30, "danger": 0.50},
+                      "bull_override": {"risk_off_conf_min": 78, "risk_off_fund_min": 70}},   # 강세장 완화: 78 / 70
             "entry_guard": {"max_gap_pct": 0.04, "gap_upside_ratio": 0.35},       # 기준선 정량도 같은 값(0.04)을 복사해 씀
             "exit": {"stop_pct_min": 6.0, "stop_pct_max": 7.0, "stop_atr_mult": 2.0, "rr_min": 2.0, "target_rr": 2.5,
                      "trail_trigger_pct": 10.0, "trail_pct": 5.0, "time_stop_days": 25, "trend_exit": True},
@@ -384,9 +388,12 @@ def macro_adjust(st, ctx):
     p = st["params"]
     if st["key"] in CONTROL_KEYS or not st.get("use_ai") or not ctx or ctx.get("regime") != "risk_off":
         return p, None, None
-    cfg = p.get("macro") or {}
+    cfg0 = p.get("macro") or {}
+    # 강세장 완화(bull_override): 대표 지수 20일선 위 · 5거래일 상승 · VIX < 28 이면 봇별 완화값으로 덮어쓴다
+    bull = bool(ctx.get("bull_override"))
+    cfg = {**cfg0, **(cfg0.get("bull_override") or {})} if bull else cfg0
     q = json.loads(json.dumps(p))
-    notes = []
+    notes = ["강세장 완화"] if bull else []
     score = ctx.get("score")
     if cfg.get("risk_off_block_score") is not None and score is not None and score <= cfg["risk_off_block_score"]:
         return q, f"Risk-Off 극단(국면 점수 {score})", f"매크로 Risk-Off 극단(국면 점수 {score} ≤ {cfg['risk_off_block_score']}) → 신규 보류"
@@ -401,6 +408,8 @@ def macro_adjust(st, ctx):
             q["rebound"]["fund_min"] = cfg["risk_off_fund_min"]
     if cfg.get("risk_off_ai_context"):
         notes.append("AI 검증에 Risk-Off 반영")
+    if bull:
+        notes.append("현금 버퍼 -10%p")
     return q, ("Risk-Off: " + " · ".join(notes)) if notes else None, None
 
 
@@ -723,7 +732,8 @@ def apply_extra_exits(sig_rows, feats, strategies, assessments):
 
 
 # ── 배치 본체 ──────────────────────────────────────────────────────────────────
-def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True):
+def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True,
+               leading=None, bull=None):
     """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용).
     fresh_macro=True(기본): 배치 시작 때 매크로 국면·선행지표를 캐시 대신 지금 1회 새로 받아 진입 조건에 쓴다 (실패하면 기존 캐시)."""
     if not _RUN_LOCK.acquire(blocking=False):
@@ -771,10 +781,33 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             except Exception as e:
                 log(f"스크리너 반영 실패: {e}")
         as_of = max((x["date"] for x in feats.values()), default=None)
+        # 주도 섹터 Top 2 (스냅샷을 방금 갱신했으므로 강제 재계산) · 강세장 Risk-Off 완화 — DB · 캐시만, 외부 호출 0
+        if leading is None and D.get("leading"):
+            try:
+                leading = D["leading"](market, force=True) or []
+            except Exception as e:
+                db.session.rollback()
+                log(f"주도 섹터 계산 실패: {e}")
+        leading = leading or []
+        if bull is None and D.get("bull"):
+            try:
+                bull = D["bull"](market, vix=vix) or {}
+            except Exception as e:
+                log(f"강세장 완화 판정 실패: {e}")
+        bull = bull or {}
+        macro = dict(macro, bull_override=bool(bull.get("on")))
+        lead_by_sector = {z["sector"]: z for z in leading}
+        if leading or bull:
+            log(f"{market} 주도 섹터 " + (" · ".join(f"{z['rank']}위 {z['name']} {z['ret_pct']:+.1f}%({z['basis']})" for z in leading) or "없음")
+                + f" · 강세장 완화 {'적용' if bull.get('on') and macro.get('regime') == 'risk_off' else ('조건 충족(Risk-Off 아님)' if bull.get('on') else '미적용')} — {bull.get('reason') or '-'}")
         summary = {"market": market, "as_of": str(as_of), "tickers": len(feats), "vix": vix,
                    "macro": {k: macro.get(k) for k in ("regime", "label", "score", "line", "refresh")} if macro else None,
                    "macro_adjust": {}, "holds": {"earnings": 0, "macro": 0},
-                   "tracked": 0, "candidates": {}, "rejected": {}, "signals": {}, "ai_calls_used": 0}
+                   "tracked": 0, "candidates": {}, "rejected": {}, "signals": {}, "ai_calls_used": 0,
+                   "leading": leading,
+                   "bull_override": {"on": bool(bull.get("on")), "applied": bool(bull.get("on")) and macro.get("regime") == "risk_off",
+                                     "reason": bull.get("reason"), "label": bull.get("label")},
+                   "leading_hits": {}}
 
         # 1.5) 액면분할 반영 (하루 1회, 추적 전): yfinance 일봉은 분할을 반영한 값이라 신호·계좌가 분할 전 그대로면
         #      가짜 손절이 난다 → 신호 가격·봇 포지션·모의 보유를 먼저 맞춘다
@@ -842,11 +875,22 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             if not bot_risk.liquidity_ok(data[t], market)[0]:
                 liq_out += 1
                 continue
+            so = market_regime.sector_of(t)
+            li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
             for st in strategies:
                 if (st["key"], t) in recent:
                     continue
                 ok, path, qs, ev = quant_pass(st, x)
+                ctrl = st["key"] in CONTROL_KEYS            # 대조군(기준선 정량)은 주도 섹터 보정 없음
+                if not ok and not ctrl and li and st["key"] in market_regime.PULLBACK_BOTS:
+                    pb, pev = market_regime.pullback_ok(x, li)
+                    if pb:                                   # 주도 섹터 20일선 눌림목 (과매도까지 안 빠져도 심사 후보)
+                        ok, path, qs, ev = True, "leading_pullback", market_regime.pullback_score(x), pev
                 if ok:
+                    if li and not ctrl:
+                        qs = market_regime.bonus_score(qs, li)
+                        ev = dict(ev, leading=li)
+                        summary["leading_hits"][st["key"]] = summary["leading_hits"].get(st["key"], 0) + 1
                     cand.setdefault(t, []).append((st, path, qs, ev))
         summary["liquidity_excluded"] = liq_out
         log(f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < "
@@ -908,7 +952,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     disc = D["recent_disclosures"](t) or []          # 최근 14일 공시·내부자 (DB 만)
                 except Exception:
                     db.session.rollback()
-            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, macro.get("line"), disc)
+            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, _ctx_line(market, t, macro, lead_by_sector), disc)
             if a is not None:
                 assess[t] = a
         summary["ai_calls_used"] = _budget_used(datetime.now(_tz("KR")).date()) - before
@@ -1172,9 +1216,22 @@ def _final_check(st, path, x, fd, a, vix, as_of):
     return None
 
 
+def _ctx_line(market, ticker, macro, lead_by_sector):
+    """AI 검증 프롬프트 [시장 국면] 줄: 매크로 1줄 + 강세장 완화 + 주도 섹터 소속이면 '현재 KR 시장 주도 섹터 1위(반도체 · +8.2%)'."""
+    parts = [macro.get("line")] if macro.get("line") else []
+    if macro.get("bull_override") and macro.get("regime") == "risk_off":
+        parts.append(f"{market_regime.BULL_LABEL}(대표 지수 20일선 위 · 5거래일 상승 · VIX 28 미만)")
+    so = market_regime.sector_of(ticker)
+    li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
+    if li:
+        parts.append(market_regime.leading_line(market, li))
+    return " · ".join(parts) or None
+
+
 def _one_line(st, z):
     a = z["a"] if st["use_ai"] else None
-    path = {"momentum": "모멘텀", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등"}.get(z["path"], z["path"])
+    path = {"momentum": "모멘텀", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
+            "leading_pullback": "주도 섹터 눌림목"}.get(z["path"], z["path"])
     tail = f" · {a.summary}" if (a and a.summary) else ""
     return f"{path} · 손익비 {z['rr']:.1f} · RSI {z['x']['rsi']:.0f}{tail}"[:300]
 

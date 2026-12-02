@@ -171,18 +171,26 @@ def regime_level(breadth_state=None, macro_regime=None):
     return lv, " · ".join(why)
 
 
-def cash_buffer(strategy_key, params, level):
-    """국면 단계 → 최소 현금 비중 | None. 대조군 · normal 은 None."""
+BULL_CASH_RELIEF = 0.10      # 강세장 완화(market_regime.bull_override): 방어 국면 현금 버퍼 10%p 완화 (공격 20→10 · 균형 30→20 · 안정 40→30)
+
+
+def cash_buffer(strategy_key, params, level, bull=False):
+    """국면 단계 → 최소 현금 비중 | None. 대조군 · normal 은 None. bull=True 면 방어(defensive) 버퍼만 10%p 낮춘다(위험 단계는 그대로)."""
     if level == "normal" or strategy_key in CONTROL_KEYS:
         return None
     cb = ((params or {}).get("macro") or {}).get("cash_buffer") or CASH_BUFFER_DEFAULTS.get(strategy_key)
     if not cb:
         return None
     v = cb.get(level)
-    return float(v) if v is not None else None
+    if v is None:
+        return None
+    v = float(v)
+    if bull and level == "defensive":
+        v = max(0.0, round(v - BULL_CASH_RELIEF, 4))
+    return v
 
 
-def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount, ticker, holdings, level="normal", fee=0.0):
+def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount, ticker, holdings, level="normal", fee=0.0, bull=False):
     """매수 직전 3단계 가드. holdings: [(ticker, 평가액 원화)]. → (ok, reason | None, info)."""
     risk = (params or {}).get("risk") or {}
     mp = max_positions(strategy_key, risk)
@@ -196,7 +204,7 @@ def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount
             w = (same + new_amount) / total
             if w > lim + 1e-9:
                 return False, f"[리스크] 섹터 {sec.split(':', 1)[1]} 비중 {w * 100:.0f}% > {lim * 100:.0f}%", {"sector": sec, "weight": round(w, 4)}
-        buf = cash_buffer(strategy_key, params, level)
+        buf = cash_buffer(strategy_key, params, level, bull=bull)
         if buf is not None:
             left = (cash - new_amount * (1 + fee)) / total
             if left < buf - 1e-9:

@@ -1680,6 +1680,16 @@ function renderStockInfo(stock) {
   if (document.getElementById('notifyBell') && window.SAAlerts) SAAlerts.bindBell(document.getElementById('alertBell'), stock);
   document.getElementById('stockSector').textContent = sectorKo(stock.sector);
   document.getElementById('stockExchange').textContent = stock.exchange ? `· ${exchangeKo(stock.exchange)}` : '';
+  // 주도 섹터 Top 2 배지 (AI 봇과 같은 market_regime 기준: 시장별 20일 수익률 시총가중 상위 2개 섹터)
+  const _lb = document.getElementById('leadBadge'), _ls = stock.leading_sector;
+  if (_lb) {
+    _lb.hidden = !_ls;
+    if (_ls) {
+      _lb.textContent = `주도 섹터 ${_ls.rank}위`;
+      _lb.title = `${_ls.market} 시장 주도 섹터 ${_ls.rank}위 · ${_ls.name} ${_ls.ret_pct >= 0 ? '+' : ''}${Number(_ls.ret_pct).toFixed(1)}% (${_ls.basis} 수익률 시총가중, 지주·기타 제외)`;
+      _lb.setAttribute('aria-label', _lb.title);
+    }
+  }
 
   const cur = stock.currency;
   document.getElementById('currentPrice').textContent = fmt(stock.current_price, cur);
@@ -1821,7 +1831,7 @@ function _renderScoreBreakdown(analysis) {
       <span class="sb-k">기술</span><b>${t.score}점</b><span class="sb-tag">${t.label}</span></div>
     <div class="sb-item sb-${fBand}" title="Quality·Value·Growth 평균 (Momentum 은 기술 점수와 겹쳐 종합에서 제외) · 비중 ${Math.round((w.fund || 0) * 100)}%">
       <span class="sb-k">펀더멘탈</span>${f ? `<b>${f.score}점</b><span class="sb-tag">${f.grade || '—'}</span>` : '<b class="sb-na">자료 없음</b>'}</div>
-    <div class="sb-item sb-macro sb-${m ? (m.score > 0 ? 'bull' : m.score < 0 ? 'bear' : 'neu') : 'neu'}" title="${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함)">
+    <div class="sb-item sb-macro sb-${m ? (m.score > 0 ? 'bull' : m.score < 0 ? 'bear' : 'neu') : 'neu'}${m && m.bull_override && m.regime === 'risk_off' ? ' sb-macro-relief' : ''}" title="${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함${m && m.raw_score != null ? ` · 지수 강세로 감점 ${m.raw_score}→${m.score} 절반 완화` : ''})">
       <span class="sb-k">매크로</span><b>${m ? (m.score > 0 ? '+' : m.score < 0 ? '' : '±') + m.score : '±0'}</b><span class="sb-tag">${m ? _esc(m.label || '중립') : '없음'}</span></div>`;
   el.classList.remove('hidden');
 }

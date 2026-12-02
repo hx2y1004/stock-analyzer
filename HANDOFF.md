@@ -76,6 +76,19 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 주도 섹터 Top 2 · 강세장 Risk-Off 완화 — AI 봇 · 종목 상세 공통 (2026-12-02)
+- 새 모듈 `market_regime.py`(순수 계산 + DB/캐시 래퍼, 새 스레드 · 외부 호출 0). 스크리너 스냅샷 `ret5` · `ret20` 컬럼 추가(시작 때 inspect → 없으면 ALTER,
+  PostgreSQL `DOUBLE PRECISION` · SQLite `FLOAT`), 값은 AI 봇 장 마감 배치 `on_features` 가 이미 받은 일봉으로 채운다 → **배포 직후 첫 배치 전까지는 '당일' 기준**.
+- 홈 시황 `yf.download` 를 같은 1회 요청에서 `period=5d → 2mo` 로 늘려 지수별 `trend`(close · ma20 · ret5, 한국 지수는 네이버 현재가로 오늘 값 보정) 저장.
+  `_index_trend`: 홈 시황 캐시(24시간) → 벤치마크 캐시 → `market_breadth_daily.index_close`. `_cached_vix`: 홈 시황 캐시. 셋 다 없으면 완화 없음(엄격).
+- 봇(`bot_engine.run_market`): 스냅샷 갱신 직후 주도 섹터 재계산 · 배치 VIX 로 bull 판정 → `macro.bull_override`. AI 봇만 +6 · 눌림목(균형 · 안정) · 프롬프트 줄.
+  `macro_adjust` 는 `params.macro.bull_override`(seed `_fill_missing` 로 기존 DB 전략에 자동 추가) 값으로 덮어씀. 현금 버퍼는 `bot_trader.regime_for` → `bot_risk.cash_buffer(bull=True)` 방어 단계만 -10%p.
+  장중 돌파(`bot_intraday`)도 캐시 macro 에 bull 반영. `bot_run` 에 `leading` · `bull_override` · `leading_hits`, `/ai-bots` 최근 실행 줄 '지수 강세 완화' · '주도 …', 규칙 '주도 섹터' 줄.
+- 종목 상세: `stock.leading_sector`(헤더 `#leadBadge`), `analysis.bull_override`, 매크로 칸 '경계 · 지수 강세'(노랑 `sb-macro-relief`) · 음수 감점 절반(`halve_negative`: -3→-2 · -5→-3),
+  daily_insight 프롬프트 '[시장 흐름 — 보조 근거] 현재 시장 주도 섹터 N위(…) 소속'.
+- 2026-12-02 로컬: KOSPI 20일선 위 · 5일 +7.3%, S&P 500 20일선 위 · 5일 +2.3%, VIX 19.3 → 양 시장 완화 ON(매크로 -3 → -2). 로컬 스냅샷은 ret20 이 없어 주도 섹터가 '당일' 기준이었다.
+- 테스트 `tests/test_leading_sector_and_bull_override.py`. 캐시: main.js v124 · ai_bots.js v28 · style.css v150 · SW sa-v121.
+
 ### /ai-bots '신호 사후 검증' 갭 과열 보류 토글 (2026-12-02)
 - 정렬(`최신순`) 옆 `보류 포함 (N)` 토글(`#abGapToggle`, N = 그 봇의 `SKIPPED_GAP` 전체 건수, 0건이면 없음). 기본 OFF = 보류 제외,
   탭 숫자도 보이는 기준(OFF 실제 건수 · ON 전체, 툴팁에 보류 N건 제외/포함). 토글 상태는 봇을 바꿔도 유지(페이지 안 변수, 저장 안 함).
