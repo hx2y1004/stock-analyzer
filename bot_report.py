@@ -29,7 +29,7 @@ D = {}
 KST = ZoneInfo("Asia/Seoul")
 AI_KEYS = ("aggressive_momentum", "balanced_swing", "conservative_value")
 CONTROL_KEY = "baseline_quant"
-FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT")
+FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT")
 MIN_APPROVAL = 5          # ① 승인 · 기각 각각 이 이상이어야 수치 표시
 MIN_REGIME = 3            # ② 국면별 AI · 대조군 각각
 MIN_GAP = 3               # ③
@@ -38,9 +38,9 @@ ASSESS_LOOKBACK = 60      # 사후 수익률을 채울 평가 기간
 SNAP_KEY, SAMPLE_KEY, PM_KEY = "bot_roi_snapshot", "bot_roi_samples", "bot_weekly_postmortem"
 REGIME_LABEL = {"risk_on": "Risk-On", "neutral": "중립", "risk_off": "Risk-Off"}
 TAG_LABEL = {"momentum": "모멘텀 돌파", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
-             "intraday_breakout": "⚡ 장중 돌파"}
+             "intraday_breakout": "⚡ 장중 돌파", "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파"}
 BOT_LABEL = {"aggressive_momentum": "공격형 모멘텀", "balanced_swing": "균형형 스윙", "conservative_value": "안정형 가치",
-             "baseline_quant": "기준선 정량"}
+             "baseline_quant": "기준선 정량", "trend_long": "중장기 추세"}
 
 
 def init(deps):

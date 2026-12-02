@@ -92,6 +92,21 @@ DEFAULT_STRATEGIES = [
         },
     },
     {
+        # 5번째 봇: 순수 정량 추세 추종 (돈치안 55/20 — AI 호출 0). 기존 4개 봇과 규칙 · 데이터를 공유하지 않는다
+        "key": "trend_long", "name": "중장기 추세", "emoji": "📈", "kind": "trend", "use_ai": False,
+        "params": {
+            "horizon_days": 60,
+            # 진입: 대표 지수(KOSPI · S&P 500) 종가 > MA20 + 종가 > 직전 55거래일 고가 + 거래량 > 20일 평균 × 1.2
+            "entry": {"breakout_days": 55, "vol_ratio_min": 1.2, "index_ma20": True},
+            "entry_guard": {"max_gap_pct": 0.06, "gap_upside_ratio": 0.35},     # 목표가가 없어 갭 6% 상한만 실제로 쓰인다
+            # 청산: 장중 -7% 고정 손절 · 장 마감 종가 < 직전 20거래일 저가 → LOW20_EXIT · 익절 상한 · 최대 보유 기간 없음
+            "exit": {"mode": "donchian", "stop_pct": 7.0, "exit_low_days": 20, "rr_min": 0},
+            "risk": {"max_weight": 0.16, "max_positions": 6, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0,
+                     "max_sector_weight": 0.30},
+            "fee_pct": 0.15,
+        },
+    },
+    {
         # 균형형과 100% 같은 정량 규칙, AI 검증만 생략한 대조군 (하루 제한도 균형형과 동일)
         "key": "baseline_quant", "name": "기준선 정량", "emoji": "📊", "kind": "swing", "use_ai": False,
         "params": None,     # → balanced_swing 파라미터를 복사
@@ -103,7 +118,8 @@ COMMON = {"vol_ratio_floor": 0.3, "earnings_block_days": 3, "cooldown_hours": 24
 # 순수 정량 대조군: 매크로 국면 · 한국 실적일(8단계) 연동을 적용하지 않아 효과를 비교할 수 있게 둔다
 CONTROL_KEYS = ("baseline_quant",)
 
-FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT")
+FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT",
+                  "LOW20_EXIT")
 # 균형형 20일선 추세 청산 전용 키 — 기준선 정량(대조군)은 균형형 파라미터를 복사하므로 여기서 빼서 기존 청산을 그대로 둔다
 MA20_EXIT_KEYS = ("mode", "ma20_stop_pct", "ma20_max_days")
 
@@ -117,6 +133,33 @@ def _strip_ma20(params):
 
 def ma20_mode(ex):
     return (ex or {}).get("mode") == "ma20"
+
+
+def donchian_mode(ex):
+    """중장기 추세(trend_long) 돈치안 청산: 장중 고정 손절만 · 장 마감 20일 저점 이탈."""
+    return (ex or {}).get("mode") == "donchian"
+
+
+def trend_feats(df, n_high=55, n_low=20):
+    """돈치안 진입 판단값 (이미 받은 일봉만): 직전 n_high 거래일 고가 · 직전 n_low 거래일 저가 (오늘 봉 제외)."""
+    try:
+        if len(df) < n_high + 1:
+            return {"high55_prev": None, "low20_prev": None}
+        return {"high55_prev": float(df["High"].iloc[-n_high - 1:-1].max()),
+                "low20_prev": float(df["Low"].iloc[-n_low - 1:-1].min())}
+    except Exception:
+        return {"high55_prev": None, "low20_prev": None}
+
+
+def index_above_ma20(market):
+    """대표 지수 종가 > MA20 → True/False, 자료 없음 → None (신규 진입 보류). 이미 조회된 캐시만 (app._index_trend)."""
+    try:
+        it = D["index_trend"](market) if D.get("index_trend") else None
+    except Exception:
+        it = None
+    if not it or it.get("close") is None or it.get("ma20") is None:
+        return None
+    return bool(it["close"] > it["ma20"])
 # 체결 전 종료(매수 없음): 손절가 이하 시가 · 손익비 붕괴(CANCELLED), 시가 갭 가드 기각(SKIPPED_GAP, Phase 1)
 UNFILLED_STATUSES = ("CANCELLED", "SKIPPED_GAP")
 
@@ -329,6 +372,16 @@ def quant_pass(strat, x):
             return True, "rebound", _score([70, min(100, (x["vol_ratio"] or 0) * 60),
                                             100 - (x["bb_pos"] or 50)]), {"rebound": True}
         return False, None, 0, {"conds": brk}
+    if kind == "trend":
+        e = p["entry"]
+        h55, vr, c = x.get("high55_prev"), x.get("vol_ratio"), x.get("close")
+        conds = {
+            "index_above_ma20": (x.get("index_above_ma20") is True) if e.get("index_ma20", True) else True,
+            "breakout55": bool(c and h55 and c > h55),
+            "vol": vr is not None and vr > e["vol_ratio_min"],
+        }
+        score = _score([min(100, (vr or 0) / 2.4 * 100), min(100, 60 + ((c / h55 - 1) * 400 if (c and h55) else 0)), 80])
+        return all(conds.values()), "donchian_breakout", score, {"conds": conds, "high55": h55, "vol_ratio": vr}
     if kind == "value":
         ok = _rebound_confirmed(x, p_bb_max=p["bb_max"], vol_min=1.0)
         return ok, "value_rebound", _score([70, 100 - (x["bb_pos"] or 50)]), {"bb_pos": x["bb_pos"]}
@@ -576,6 +629,8 @@ def plan_levels(strat, path, x, fund):
     e = x["close"]
     atr = x["atr"] or 0
     ex = p["exit"]
+    if kind == "trend":                        # 중장기 추세: 고정 손절 -7%, 목표가 없음(익절 상한 없음)
+        return e, e * (1 - ex["stop_pct"] / 100), None, 0.0, None
     if kind == "momentum":
         stop = max(e * (1 - ex["stop_pct"] / 100), e - ex["stop_atr_mult"] * atr)     # 보수적 = 진입가에 더 가까운 쪽
         risk = e - stop
@@ -642,11 +697,26 @@ def track_signals(market, data, strategies, commit=True):
         # 체결일 봉부터 매번 처음부터 다시 계산한다 (여러 번 돌아도 보유일·고점이 중복 누적되지 않음)
         sig.holding_days, sig.peak_price = 0, sig.fill_price
         ma20 = df["Close"].rolling(20).mean() if ma20_mode(ex) else None     # indicators.moving_averages 와 같은 MA20
-        _advance_active(sig, df[df.index.date >= sig.filled_date], st, fee, ma20=ma20)
+        low20 = None
+        if donchian_mode(ex):                  # 중장기 추세: 직전 20거래일 저가 (오늘 봉 제외) — indicators DC20_low 와 같은 식
+            n = int(ex.get("exit_low_days", 20))
+            low20 = df["Low"].shift(1).rolling(n).min()
+            _store_exit_line(sig, df, n)
+        _advance_active(sig, df[df.index.date >= sig.filled_date], st, fee, ma20=ma20, low20=low20)
         changed += 1
     if commit:
         db.session.commit()
     return changed
+
+
+def _store_exit_line(sig, df, n=20):
+    """중장기 추세 보유 화면용: 다음 장 마감 판정에 쓰일 20일 저점(오늘 포함 최근 n봉 저가) → evidence.exit_line."""
+    try:
+        ev = json.loads(sig.evidence_json) if sig.evidence_json else {}
+        ev["exit_line"] = {"low20": round(float(df["Low"].iloc[-n:].min()), 4), "as_of": str(df.index[-1].date())}
+        sig.evidence_json = json.dumps(ev, ensure_ascii=False, default=str)
+    except Exception:
+        pass
 
 
 def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
@@ -672,6 +742,10 @@ def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
             sig.status_reason = f"{why} (기준 {ref_src or '신호 종가'} {ref:,.2f} → 시가 {op:,.2f})"[:200]
             log(f"[intraday] 매수 기각 신호 #{sig.id} {sig.strategy_key} {sig.ticker}: {sig.status_reason}")
             return False
+    if donchian_mode(ex) or sig.target_price is None:      # 중장기 추세: 목표가 없음 → 손익비 취소 판정 없음
+        sig.status, sig.fill_price, sig.filled_date = "ACTIVE", op, day
+        sig.peak_price, sig.holding_days = op, 0
+        return True
     rr = (sig.target_price - op) / (op - sig.stop_price) if op < sig.target_price else 0
     if rr < ex["rr_min"]:
         sig.status, sig.status_reason = "CANCELLED", f"갭 상승으로 손익비 {rr:.2f} < {ex['rr_min']}"
@@ -684,7 +758,7 @@ def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
 def _bar_exit(sig, ex, o, h, l, first_bar):
     """봉 하나로 손절·트레일링·목표 판정 (고점은 이 봉 이전까지의 값). → (상태, 청산가) | (None, None)"""
     stop = sig.stop_price
-    if ma20_mode(ex):
+    if ma20_mode(ex) or donchian_mode(ex):
         # 균형형 20일선 추세 청산: 장중엔 고정 손절만 (익절 상한 · 단기 트레일링 없음). 20일선 이탈은 장 마감 배치에서
         if not first_bar and o <= stop:
             return "STOP_LOSS", o
@@ -718,11 +792,13 @@ def _close(sig, status, px, day, fee):
     sig.pnl_pct = round(_fee_adj_pnl(sig.fill_price, px, fee), 2)
 
 
-def _advance_active(sig, bars, st, fee, ma20=None):
-    """ma20: 종가 MA20 시리즈 (균형형 20일선 추세 청산일 때만). 진입 당일은 20일선 판정을 하지 않는다."""
+def _advance_active(sig, bars, st, fee, ma20=None, low20=None):
+    """ma20: 종가 MA20 시리즈 (균형형 20일선 추세 청산일 때만). 진입 당일은 20일선 판정을 하지 않는다.
+    low20: 직전 20거래일 저가 시리즈 (중장기 추세 돈치안 청산일 때만) — 진입 당일 제외, 최대 보유 기간 없음."""
     ex = st["params"]["exit"]
     ma_mode = ma20_mode(ex)
-    max_days = ex.get("ma20_max_days", 60) if ma_mode else ex["time_stop_days"]
+    dc_mode = donchian_mode(ex)
+    max_days = None if dc_mode else (ex.get("ma20_max_days", 60) if ma_mode else ex["time_stop_days"])
     for idx, b in bars.iterrows():
         d = idx.date()
         if sig.filled_date and d < sig.filled_date:
@@ -739,7 +815,12 @@ def _advance_active(sig, bars, st, fee, ma20=None):
             if m is not None and m == m and c < float(m):
                 status, exit_px = "MA20_EXIT", c
                 reason = f"20일선 이탈 청산 (종가 {c:,.2f} < MA20 {float(m):,.2f})"
-        if not status and (sig.holding_days or 0) >= max_days:
+        if not status and dc_mode and d != sig.filled_date and low20 is not None:
+            m = low20.get(idx)
+            if m is not None and m == m and c < float(m):
+                status, exit_px = "LOW20_EXIT", c
+                reason = f"20일 저점 이탈 청산 (종가 {c:,.2f} < 20일 저점 {float(m):,.2f})"
+        if not status and max_days is not None and (sig.holding_days or 0) >= max_days:
             status, exit_px = "TIME_STOP", c
         sig.peak_price = max(sig.peak_price or h, h)
         if status:
@@ -774,7 +855,7 @@ def apply_extra_exits(sig_rows, feats, strategies, assessments):
 
 # ── 배치 본체 ──────────────────────────────────────────────────────────────────
 def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True,
-               leading=None, bull=None):
+               leading=None, bull=None, index_above="auto"):
     """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용).
     fresh_macro=True(기본): 배치 시작 때 매크로 국면·선행지표를 캐시 대신 지금 1회 새로 받아 진입 조건에 쓴다 (실패하면 기존 캐시)."""
     if not _RUN_LOCK.acquire(blocking=False):
@@ -838,6 +919,10 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         bull = bull or {}
         macro = dict(macro, bull_override=bool(bull.get("on")))
         lead_by_sector = {z["sector"]: z for z in leading}
+        # 중장기 추세(돈치안) 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 지수 캐시만, 자료 없으면 신규 보류)
+        has_trend = any(s["kind"] == "trend" for s in strategies)
+        if index_above == "auto":
+            index_above = index_above_ma20(market) if has_trend else None
         if leading or bull:
             log(f"{market} 주도 섹터 " + (" · ".join(f"{z['rank']}위 {z['name']} {z['ret_pct']:+.1f}%({z['basis']})" for z in leading) or "없음")
                 + f" · 강세장 완화 {'적용' if bull.get('on') and macro.get('regime') == 'risk_off' else ('조건 충족(Risk-Off 아님)' if bull.get('on') else '미적용')} — {bull.get('reason') or '-'}")
@@ -848,7 +933,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                    "leading": leading,
                    "bull_override": {"on": bool(bull.get("on")), "applied": bool(bull.get("on")) and macro.get("regime") == "risk_off",
                                      "reason": bull.get("reason"), "label": bull.get("label")},
-                   "leading_hits": {}}
+                   "leading_hits": {},
+                   "trend_long": ({"index_above_ma20": index_above} if has_trend else None)}
 
         # 1.5) 액면분할 반영 (하루 1회, 추적 전): yfinance 일봉은 분할을 반영한 값이라 신호·계좌가 분할 전 그대로면
         #      가짜 손절이 난다 → 신호 가격·봇 포지션·모의 보유를 먼저 맞춘다
@@ -918,8 +1004,16 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 continue
             so = market_regime.sector_of(t)
             li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
+            tx = None
             for st in strategies:
                 if (st["key"], t) in recent:
+                    continue
+                if st["kind"] == "trend":                    # 돈치안 값은 이 봇만 따로 (다른 봇 근거 데이터는 그대로)
+                    if tx is None:
+                        tx = dict(x, **trend_feats(data[t]), index_above_ma20=index_above)
+                    ok, path, qs, ev = quant_pass(st, tx)
+                    if ok:
+                        cand.setdefault(t, []).append((st, path, qs, ev))
                     continue
                 ok, path, qs, ev = quant_pass(st, x)
                 ctrl = st["key"] in CONTROL_KEYS            # 대조군(기준선 정량)은 주도 섹터 보정 없음
@@ -941,7 +1035,11 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             summary["candidates"][st["key"]] = sum(1 for v in cand.values() for c in v if c[0]["key"] == st["key"])
 
         # 5) 펀더멘탈: 정량 점수 높은 순으로 상한까지
-        ranked = sorted(cand, key=lambda t: -max(c[2] for c in cand[t]))[:COMMON["max_fund_candidates"]]
+        # 기존 봇 후보만으로 상위 40 (중장기 추세 후보가 끼어들어 기존 봇 후보를 밀어내지 않게).
+        # 중장기 추세만 해당하는 종목은 펀더멘탈 조회(외부 호출) 없이 실적 블랙아웃(DB · 캐시)만 확인
+        _base = [t for t in cand if any(c[0]["kind"] != "trend" for c in cand[t])]
+        ranked = sorted(_base, key=lambda t: -max(c[2] for c in cand[t] if c[0]["kind"] != "trend"))[:COMMON["max_fund_candidates"]]
+        trend_only = [t for t in cand if t not in ranked and any(c[0]["kind"] == "trend" for c in cand[t])]
         fund = {}
         for t in ranked:
             try:
@@ -956,12 +1054,12 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         snap_ed = {}
         if D.get("snapshot_earnings"):
             try:
-                snap_ed = D["snapshot_earnings"](ranked) or {}
+                snap_ed = D["snapshot_earnings"](ranked + trend_only) or {}
             except Exception as e:
                 db.session.rollback()
                 log(f"스냅샷 실적일 조회 실패: {e}")
         blackout = {}
-        for t in ranked:
+        for t in ranked + trend_only:
             fd0 = fund.setdefault(t, {})
             fd0["earnings_dates"] = [snap_ed.get(t), fd0.get("earnings_date")] + _peek_earnings_dates(t)
             b = bot_risk.earnings_blackout(fd0["earnings_dates"], as_of)
@@ -1014,9 +1112,15 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 summary["macro_adjust"][st["key"]] = block or note
                 log(f"run {market}: {st['key']} {block or note}")
         blocked_logged = set()
-        for t in ranked:
+        for t in ranked + trend_only:
             x, fd = feats[t], fund.get(t) or {}
             for st0, path, qs, ev in cand[t]:
+                if t in trend_only and st0["kind"] != "trend":
+                    continue                                # 상위 40 밖 종목의 기존 봇 후보는 예전처럼 심사하지 않음
+                if st0["kind"] == "trend":
+                    x = dict(feats[t], **trend_feats(data[t]), index_above_ma20=index_above)
+                else:
+                    x = feats[t]
                 st, note, block = eff[st0["key"]]
                 p = st["params"]
                 if block:
@@ -1070,7 +1174,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             for z in picks:
                 sig = S(strategy_key=st["key"], ticker=z["t"], name=names.get(z["t"], z["t"]), market=market,
                         side="BUY", signal_date=as_of, price_at_signal=z["x"]["close"], entry_price=z["e"],
-                        target_price=round(z["target"], 4), stop_price=round(z["stop"], 4), rr=round(z["rr"], 2),
+                        target_price=(round(z["target"], 4) if z["target"] is not None else None),
+                        stop_price=round(z["stop"], 4), rr=round(z["rr"], 2),
                         confidence=int(z["conf"]), quant_score=int(z["qs"]),
                         assessment_id=(z["a"].id if (st["use_ai"] and z["a"]) else None),
                         reason=_one_line(st, z), evidence_json=json.dumps(_evidence(st, z), ensure_ascii=False, default=str),
@@ -1272,7 +1377,9 @@ def _ctx_line(market, ticker, macro, lead_by_sector):
 def _one_line(st, z):
     a = z["a"] if st["use_ai"] else None
     path = {"momentum": "모멘텀", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
-            "leading_pullback": "주도 섹터 눌림목"}.get(z["path"], z["path"])
+            "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파"}.get(z["path"], z["path"])
+    if z.get("target") is None:                     # 중장기 추세: 목표가 · 손익비 없음
+        return f"{path} · 거래량 {z['x'].get('vol_ratio') or 0:.1f}배 · 손절 -7% · 20일 저점 이탈 시 청산"[:300]
     tail = f" · {a.summary}" if (a and a.summary) else ""
     return f"{path} · 손익비 {z['rr']:.1f} · RSI {z['x']['rsi']:.0f}{tail}"[:300]
 

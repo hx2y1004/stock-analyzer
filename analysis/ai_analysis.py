@@ -567,6 +567,34 @@ def ma20_guide(price, ma20, currency):
             "currency": currency, "text": text}
 
 
+TL_STOP_PCT = 7.0          # 📈 중장기 추세 봇과 같은 값: 장중 고정 손절
+TL_VOL_MIN = 1.2           # 돌파일 거래량 > 20일 평균 × 1.2
+TL_NEAR_PCT = 3.0          # 55일 고점 3% 이내 = 근접
+
+
+def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency="USD"):
+    """종목 상세 '중장기 추세' 모드 (📈 중장기 추세 봇 돈치안 55/20 과 같은 기준, 이미 계산된 지표만 · 외부 호출 0).
+    signal_state: breakout(종가 > 직전 55일 고가) · near(55일 고가 3% 이내) · holding(20일 저점 위) · below(20일 저점 아래).
+    entry_ready = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위."""
+    p, h, lo, vr = _f(price), _f(high55), _f(low20), _f(vol_ratio)
+    if not p or p <= 0 or not h or not lo:
+        return None
+    if p > h:
+        state = "breakout"
+    elif p >= h * (1 - TL_NEAR_PCT / 100):
+        state = "near"
+    elif p >= lo:
+        state = "holding"
+    else:
+        state = "below"
+    return {"price": round(p, 4), "high55": round(h, 4), "low20": round(lo, 4),
+            "dist_high55_pct": round((h / p - 1) * 100, 2), "dist_low20_pct": round((lo / p - 1) * 100, 2),
+            "stop_7pct": round(p * (1 - TL_STOP_PCT / 100), 4), "stop_pct": TL_STOP_PCT,
+            "vol_ratio": round(vr, 2) if vr is not None else None, "vol_ok": bool(vr is not None and vr > TL_VOL_MIN),
+            "index_above_ma20": index_above, "signal_state": state, "currency": currency,
+            "entry_ready": bool(state == "breakout" and vr is not None and vr > TL_VOL_MIN and index_above is True)}
+
+
 def apply_live_price(result, price):
     """화면 상단에 보이는 현재가(실시간가)로 diff_pct · entry_confidence 를 다시 계산 → 카드 '현재가 대비' 와 상단 가격이 같은 기준.
 
@@ -578,6 +606,10 @@ def apply_live_price(result, price):
     if not result or price <= 0:
         return result
     result["ref_price"] = round(price, 4)
+    t = result.get("trend_long_plan")
+    if t:                                    # 중장기 추세 모드도 화면 상단 현재가로 (지표 값 · 지수 필터는 그대로)
+        result["trend_long_plan"] = trend_long_plan(price, t.get("high55"), t.get("low20"), t.get("vol_ratio"),
+                                                    t.get("index_above_ma20"), t.get("currency")) or t
     g = result.get("ma20_guide")
     if g:                                    # 20일선 추세 보유 기준도 화면 상단 현재가로
         result["ma20_guide"] = ma20_guide(price, g.get("ma20"), g.get("currency"))
@@ -1432,6 +1464,11 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         "macd":        round(macd, 4)          if not np.isnan(macd) else None,
         "bb_position": round(bb_position, 1)   if bb_position is not None else None,
         "ma_analysis": ma_analysis,
+        # 📈 중장기 추세 모드 (indicators.py DC55_high · DC20_low, 지수 20일선 필터는 /api/analyze 가 채움)
+        "trend_long_plan": trend_long_plan(close, latest.get("DC55_high"), latest.get("DC20_low"),
+                                           (float(latest["Volume"]) / float(df["Volume"].iloc[-21:-1].mean()))
+                                           if len(df) > 21 and float(df["Volume"].iloc[-21:-1].mean() or 0) > 0 else None,
+                                           None, (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),
         # 20일선 추세 보유 기준 1줄 (indicators.py MA20 · 균형형 봇 20일선 청산과 같은 기준)
         "ma20_guide": ma20_guide(close, latest.get("MA20"),
                                  (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),

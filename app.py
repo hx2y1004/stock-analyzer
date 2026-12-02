@@ -1926,6 +1926,7 @@ def build_chart_data(ticker, interval):
         "ma60":      series("MA60"),  "ma120": series("MA120"),
         "bb_upper":  series("BB_upper"), "bb_mid": series("BB_mid"),
         "bb_lower":  series("BB_lower"),
+        "dc55_high": series("DC55_high"), "dc20_low": series("DC20_low"),
         "tenkan":    series("tenkan"), "kijun": series("kijun"),
         "senkou_a":  series("senkou_a"), "senkou_b": series("senkou_b"),
         "rsi":       series("RSI"),
@@ -4472,6 +4473,15 @@ def analyze():
             _mreg = dict(_mreg, bull_override=bool(_bull.get("on")), bull_reason=_bull.get("reason"))
         ai_result = analyze_signals(df, info, df_weekly=df_weekly, stock=stock, macro=_mreg)
         ai_result["bull_override"] = {k: _bull.get(k) for k in ("on", "label", "reason", "index", "close", "ma20", "ret5", "vix")}
+        # 📈 중장기 추세 모드: 대표 지수 종가 > MA20 (봇과 같은 시장 필터, 이미 조회된 지수 캐시만)
+        if ai_result.get("trend_long_plan"):
+            try:
+                _it = _index_trend("KR" if is_korean else "US")
+                _tp = ai_result["trend_long_plan"]
+                _tp["index_above_ma20"] = (bool(_it["close"] > _it["ma20"]) if (_it and _it.get("ma20")) else None)
+                _tp["entry_ready"] = bool(_tp["signal_state"] == "breakout" and _tp.get("vol_ok") and _tp["index_above_ma20"] is True)
+            except Exception:
+                pass
 
         # 차트용 데이터
         chart_df = df.tail(chart_bars).copy()
@@ -4494,6 +4504,8 @@ def analyze():
             "bb_upper": series("BB_upper"),
             "bb_mid": series("BB_mid"),
             "bb_lower": series("BB_lower"),
+            "dc55_high": series("DC55_high"),        # 돈치안: 직전 55일 고가(돌파선) · 직전 20일 저가(청산선)
+            "dc20_low": series("DC20_low"),
             "tenkan": series("tenkan"),
             "kijun": series("kijun"),
             "senkou_a": series("senkou_a"),
@@ -7247,6 +7259,7 @@ bot_engine.init({
     "earnings_peek": earnings_mod.peek,                          # 실적 블랙아웃 폴백: 메모리 캐시만 (Phase 2)
     "recent_disclosures": lambda t: disclosures.recent_for_prompt(t, days=14, limit=4),   # AI 프롬프트 공시·내부자 (DB 만)
     "macro_ctx": lambda m, force_refresh=False: bot_macro_context(m, force_refresh=force_refresh),   # 매크로 국면 + 선행지표 (배치당 1회, 8단계 · 배치는 강제 갱신)
+    "index_trend": lambda m: _index_trend(m),     # 📈 중장기 추세 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 캐시만)
     # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — 스냅샷 DB · 이미 조회된 지수/VIX 캐시만, 외부 호출 0)
     "leading": lambda m, force=False: market_regime.get_leading(m, force=force),
     "bull": lambda m, vix=None: market_regime.get_bull(m, vix=vix),
@@ -7909,7 +7922,24 @@ def notifications_read():
 # ── AI 봇 검증 대시보드 (Step 3) ─────────────────────────────────────────────
 BOT_DISCLAIMER = "AI 매매 신호 및 가상 봇 수익률은 알고리즘 검증용 모의 데이터이며 실제 투자 권유가 아닙니다."
 BOT_COLORS = {"aggressive_momentum": "#3987e5", "balanced_swing": "#d95926",
-              "conservative_value": "#199e70", "baseline_quant": "#c98500"}
+              "conservative_value": "#199e70", "baseline_quant": "#c98500", "trend_long": "#0891b2"}
+
+
+def _exit_line(sig):
+    """중장기 추세 신호 evidence.exit_line ({low20, as_of}) — 장 마감 배치가 이미 받은 일봉으로 저장한 값 (조회 0)."""
+    try:
+        return (json.loads(sig.evidence_json or "{}") or {}).get("exit_line") or {}
+    except Exception:
+        return {}
+
+
+def _to_low20_pct(sig, cur):
+    """현재가 대비 20일 저점까지 여유 % (음수 = 그만큼 내려가면 청산선). 자료 없으면 None."""
+    lo = _exit_line(sig).get("low20") if sig else None
+    try:
+        return round((float(lo) / float(cur) - 1) * 100, 2) if (lo and cur) else None
+    except Exception:
+        return None
 BENCH_COLORS = {"KOSPI": "#d55181", "S&P 500": "#9085e9"}
 
 
@@ -7919,6 +7949,19 @@ def _bot_summary(st, p):
            f"하루 신규 {r.get('max_new_per_day')}건 · 하루 손실 -{r.get('daily_loss_limit_pct')}%면 신규 중단")
     mc = p.get("macro") or {}
     macro_txt = ""
+    if st.kind == "trend":
+        # 📈 중장기 추세 (돈치안 55/20, 순수 정량 — AI 호출 0 · 매크로 · 주도 섹터 보정 없음)
+        en, g = p.get("entry", {}), bot_risk.entry_guard(st.key, p)
+        return {"rule": (f"대표 지수(KOSPI · S&P 500) 종가 > 20일선 + 종가가 직전 {en.get('breakout_days', 55)}거래일 고가 돌파 + "
+                         f"거래량 20일 평균 × {en.get('vol_ratio_min', 1.2):g}배 초과 (AI 미사용 · 정량 추세추종)"),
+                "exit": (f"장중 손절 -{ex.get('stop_pct', 7):g}% · 익절 상한 · 최대 보유 기간 없음 · "
+                         f"종가가 직전 {ex.get('exit_low_days', 20)}거래일 저가 아래면 청산"),
+                "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
+                "macro": "대표 지수가 20일선 아래면 신규 진입 차단 (매크로 Risk-Off 강화 · 강세장 완화 미적용)",
+                "guard": (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 시 갭 과열 보류 · 실적 D-3~D+1 신규 보류 · "
+                          f"동일 섹터 {r.get('max_sector_weight', bot_risk.SECTOR_MAX) * 100:g}% 상한(지주·기타 제외) · 최소 거래대금 · 현금 버퍼 미적용"),
+                "data": "AI 호출 0회 — 이미 받은 일봉 OHLCV 만 사용",
+                "intraday": None, "lead": "주도 섹터 보정 미적용 (순수 정량 추세추종)"}
     if st.key == "aggressive_momentum":
         rule = (f"단기 상승 돌파: 5일선>20일선, 구름대 위, 거래량 평균의 {p['entry']['vol_ratio_min']}배 이상, MACD 상승, "
                 f"RSI {p['entry']['rsi_min']}~{p['entry']['rsi_max']} + AI 단기 호재 확인(신뢰도 {p['ai_conf_min']}↑)")
@@ -8121,12 +8164,14 @@ def ai_bots_detail(key):
                 "entry_price": pos.entry_price, "current_price": cur,
                 "return_pct": round((cur / pos.entry_price - 1) * 100, 2) if pos.entry_price else None,
                 "target_price": sig.target_price if sig else None, "stop_price": sig.stop_price if sig else None,
-                "to_target_pct": round((sig.target_price / cur - 1) * 100, 2) if (sig and cur) else None,
+                "to_target_pct": round((sig.target_price / cur - 1) * 100, 2) if (sig and cur and sig.target_price) else None,
                 "to_stop_pct": round((sig.stop_price / cur - 1) * 100, 2) if (sig and cur) else None,
                 "value_krw": round(cur * pos.quantity * (fx if pos.currency == "USD" else 1)),
                 "filled_date": sig.filled_date.isoformat() if (sig and sig.filled_date) else None,
                 "holding_days": sig.holding_days if sig else None, "signal_id": pos.signal_id,
                 "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
+                "to_low20_pct": _to_low20_pct(sig, cur) if key == "trend_long" else None,   # 📈 중장기 추세: 20일 저점까지 여유
+                "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
             })
     acct = {p_.signal_id: p_ for p_ in BotPosition.query.filter_by(strategy_key=key).all()}
     # 신호 사후 검증 목록: 갭 과열 보류(SKIPPED_GAP)가 많아도 실제 신호 최근 100건이 밀려나지 않게 따로 뽑아 합친다

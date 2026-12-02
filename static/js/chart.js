@@ -34,7 +34,7 @@
   // ── 상태 ────────────────────────────────────────────────────────────────
   const S = {
     type: 'candlestick',
-    ind: Object.assign({ ma: true, bb: false, ichimoku: false }, store.get('chartInd', {})),
+    ind: Object.assign({ ma: true, bb: false, ichimoku: false, donchian: false }, store.get('chartInd', {})),
     subs: null,                  // { rsi, macd } — 저장값 없으면 폭에 따라 기본값
     color: store.get('chartColor', 'auto'),   // 'auto' | 'kr' | 'us'
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
@@ -256,6 +256,11 @@
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_upper));
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.4)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_mid));
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_lower));
+    }
+    if (S.ind.donchian && data.dc55_high && data.dc55_high.length) {
+      // 돈치안 (📈 중장기 추세): 직전 55일 고가 = 돌파선, 직전 20일 저가 = 추세 청산선 (계단형)
+      chart.addLineSeries({ ...ind, color: '#22d3ee', lineWidth: 2, lineType: 1, title: '55일 고가' }).setData(withGaps(dates, data.dc55_high));
+      chart.addLineSeries({ ...ind, color: '#f59e0b', lineWidth: 2, lineType: 1, lineStyle: 2, title: '20일 저가' }).setData(withGaps(dates, data.dc20_low));
     }
     if (S.ind.ma) {
       [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
@@ -515,7 +520,7 @@
   function paintToolbar() {
     const press = (el, on) => { if (!el) return; el.classList.toggle('active', on); el.setAttribute('aria-pressed', on ? 'true' : 'false'); };
     document.querySelectorAll('[data-ctype]').forEach((b) => press(b, b.dataset.ctype === S.type));
-    ['ma', 'bb', 'ichimoku'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
+    ['ma', 'bb', 'ichimoku', 'donchian'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
     ['rsi', 'macd'].forEach((k) => press(document.querySelector(`[data-sub="${k}"]`), !!S.subs[k]));
     const cb = $('chartColorBtn');
     if (cb) {

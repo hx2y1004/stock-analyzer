@@ -18,12 +18,12 @@
   const STATUS = {
     PENDING: ['체결 대기', 'wait'], ACTIVE: ['진행 중', 'live'], TARGET_HIT: ['익절', 'win'],
     STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링', 'trail'], TIME_STOP: ['기간만료', 'time'],
-    TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
+    TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
     SKIPPED_GAP: ['갭 과열 보류', 'off'],
   };
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];
-    const c = (st === 'TRAILING_STOP' || st === 'MA20_EXIT') ? (pnl >= 0 ? 'win' : 'loss') : cls;   // 수익 여부로 색
+    const c = (st === 'TRAILING_STOP' || st === 'MA20_EXIT' || st === 'LOW20_EXIT') ? (pnl >= 0 ? 'win' : 'loss') : cls;   // 수익 여부로 색
     return `<span class="ab-badge ab-b-${c}">${label}</span>`;
   };
 
@@ -69,6 +69,7 @@
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(보유 손절·익절은 그대로)</li>
+            <li><b>📈 중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
             <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
             <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파 종목을 50% 비중으로 분할 진입 · 일일 AI 최대 10회(3일 안 평가 재사용) · 위 방어 규칙 동일</li>
@@ -100,19 +101,22 @@
   const CHIPS = {
     aggressive_momentum: ['추세 돌파', '고변동'], balanced_swing: ['중기 스윙', '손익비'],
     conservative_value: ['저평가', '저변동'], baseline_quant: ['순수 정량', 'AI 미적용'],
+    trend_long: ['55/20 돈치안', '장기 보유'],
   };
-  const SHORT = { aggressive_momentum: '공격형', balanced_swing: '균형형', conservative_value: '안정형', baseline_quant: '기준선' };
+  const SHORT = { aggressive_momentum: '공격형', balanced_swing: '균형형', conservative_value: '안정형', baseline_quant: '기준선',
+                  trend_long: '중장기' };
   const sub2 = (k, v, cls = '') => `<div class="ab-sb"><span>${k}</span><b class="${cls}">${v}</b></div>`;
 
   function renderCards() {
     const el = $('#abCards');
+    el.classList.toggle('n5', OV.bots.length === 5);           // 5봇: PC 5열 · 2열 화면은 마지막 카드 풀폭
     el.innerHTML = OV.bots.map((b) => {
       const a = b.account || {}, s = b.stats || {};
       return `
       <button type="button" class="ab-card" data-key="${esc(b.key)}" style="--bot:${esc(b.color)}" aria-pressed="false" aria-label="${esc(b.name)} 상세 보기">
         <div class="ab-card-top">
           <span class="ab-card-name"><span class="ab-swatch" aria-hidden="true"></span>${esc(b.emoji)} ${esc(b.name)}</span>
-          <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : '정량만'}</span>
+          <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span>
         </div>
         <div class="ab-card-mid">
           <span class="ab-card-ret ${dirCls(a.return_pct)}">${pct(a.return_pct)}</span>
@@ -314,7 +318,7 @@
     ? ' <span class="ab-ib" title="장중 돌파로 50% 비중 분할 진입">⚡ 장중 돌파</span>' : '');
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일${ibBadge(p)}`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
-    `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · 목표 ${pct(p.to_target_pct)} · 손절 ${pct(p.to_stop_pct)}`,
+    `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · ${b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`} · 손절 ${pct(p.to_stop_pct)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
   const sigItems = (list, b) => list.map((x) => {
     const cur = x.market === 'KR' ? 'KRW' : 'USD';
@@ -366,7 +370,9 @@
       <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`)}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
       <td class="num ${dirCls(p.return_pct)}"><b>${pct(p.return_pct)}</b><div class="ab-muted">${krw(p.value_krw)}</div></td>
-      <td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>
+      ${b.kind === 'trend'
+        ? `<td class="num">${pct(p.to_low20_pct)}<div class="ab-muted">${px(p.low20, p.currency)}</div></td>`
+        : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
       <td class="num">${pct(p.to_stop_pct)}<div class="ab-muted">${px(p.stop_price, p.currency)}</div></td>
       <td class="num">${p.holding_days ?? 0}일</td>
       <td>${followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name)}</td></tr>`).join('');
@@ -376,7 +382,7 @@
   // 사유가 있는 결과(주로 '취소')는 배지 1줄 + ⓘ: 마우스를 올리면 사유 전체(title), 누르면 근거 모달(맨 위에 사유)
   const reasonBadge = (x) => {
     const [label, cls] = STATUS[x.status] || [x.status, 'off'];
-    const c = (x.status === 'TRAILING_STOP' || x.status === 'MA20_EXIT') ? ((x.pnl_pct || 0) >= 0 ? 'win' : 'loss') : cls;
+    const c = (x.status === 'TRAILING_STOP' || x.status === 'MA20_EXIT' || x.status === 'LOW20_EXIT') ? ((x.pnl_pct || 0) >= 0 ? 'win' : 'loss') : cls;
     return `<button type="button" class="ab-badge ab-b-${c} ab-badge-info" data-id="${x.id}" title="${esc(x.status_reason)}"
       aria-label="${esc(label)} 사유: ${esc(x.status_reason)}">${esc(label)} <span aria-hidden="true">ⓘ</span></button>`;
   };
@@ -420,7 +426,7 @@
         <div class="ab-botchips" role="group" aria-label="봇 선택">${(OV ? OV.bots : []).map((x) =>
           `<button type="button" class="ab-chipbtn" data-key="${esc(x.key)}" style="--bot:${esc(x.color)}"><i aria-hidden="true"></i>${esc(SHORT[x.key] || x.name)}</button>`).join('')}</div>
       </div>
-      <div class="ab-det-title"><h2 class="card-title">${esc(b.emoji)} ${esc(b.name)} <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : '정량만'}</span></h2></div>
+      <div class="ab-det-title"><h2 class="card-title">${esc(b.emoji)} ${esc(b.name)} <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span></h2></div>
       <div class="ab-kline">
         <span class="ab-kv"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
         <span class="ab-kv"><span>손익비</span><b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
@@ -450,7 +456,7 @@
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
-        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">목표까지</th><th class="num">손절까지</th><th class="num">보유</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
+        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">보유</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
         <tbody id="abPosBody"></tbody></table></div><div class="ab-mlist" id="abPosList"></div>`
         : '<p class="ab-empty">지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.</p>'}
       </div>
@@ -563,7 +569,7 @@
   // ── 매매 이력 ─────────────────────────────────────────────────────────
   const EXIT = {
     TARGET_HIT: ['목표가 익절', 'win'], STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링 스탑', 'trail'],
-    TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
+    TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
   };
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
 
@@ -624,7 +630,7 @@
           const sell = t.side === 'sell';
           const ex = EXIT[t.exit_status];
           const reason = sell
-            ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '<span class="ab-muted">—</span>')
+            ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT' || t.exit_status === 'LOW20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '<span class="ab-muted">—</span>')
               + (t.holding_days != null ? ` <span class="ab-muted">보유 ${t.holding_days}일</span>` : '')
             : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">${t.has_ai ? 'AI 근거' : '진입 근거'}</button>` : '<span class="ab-muted">—</span>');
           return `<tr>
@@ -642,7 +648,7 @@
         const sell = t.side === 'sell';
         const ex = EXIT[t.exit_status];
         const act = sell
-          ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
+          ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT' || t.exit_status === 'LOW20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
           : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">근거</button>` : '');
         const right = `<span class="ab-mi-row">${sell ? `<b class="${dirCls(t.pnl_pct)}">${pct(t.pnl_pct)}</b>` : ''}`
           + `<span class="ab-side ${sell ? 'ab-side-sell' : 'ab-side-buy'}">${sell ? '매도' : '매수'}</span></span>`;
@@ -715,7 +721,7 @@ async function openWhy(id) {
     const ev = d.evidence || {}, f = ev.features || {}, fd = ev.fundamentals || {}, lv = ev.levels || {};
     const cur = d.market === 'KR' ? 'KRW' : 'USD';
     const ai = d.ai;
-    const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등', leading_pullback: '주도 섹터 눌림목' }[ev.path] || ev.path || '—';
+    const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등', leading_pullback: '주도 섹터 눌림목', donchian_breakout: '55일 신고가 돌파' }[ev.path] || ev.path || '—';
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
     const st = (STATUS[d.status] || [d.status])[0];
     body.innerHTML = `
