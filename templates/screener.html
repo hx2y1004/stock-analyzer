@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=156" />
+  <link rel="stylesheet" href="/static/css/style.css?v=157" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -47,11 +47,11 @@
 
   <main class="sc-main">
     <div class="sc-tabs" role="tablist" aria-label="발굴">
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'screen' %} active{% endif %}" id="scTab-screen" data-tab="screen" aria-controls="scPanel-screen" aria-selected="{{ 'true' if init_tab == 'screen' else 'false' }}" tabindex="{{ 0 if init_tab == 'screen' else -1 }}">종목 스크리너</button>
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'trends' %} active{% endif %}" id="scTab-trends" data-tab="trends" aria-controls="scPanel-trends" aria-selected="{{ 'true' if init_tab == 'trends' else 'false' }}" tabindex="{{ 0 if init_tab == 'trends' else -1 }}">추세 셋업</button>
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'disclosures' %} active{% endif %}" id="scTab-disclosures" data-tab="disclosures" aria-controls="scPanel-disclosures" aria-selected="{{ 'true' if init_tab == 'disclosures' else 'false' }}" tabindex="{{ 0 if init_tab == 'disclosures' else -1 }}">공시·수주</button>
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'theme-news' %} active{% endif %}" id="scTab-theme-news" data-tab="theme-news" aria-controls="scPanel-theme-news" aria-selected="{{ 'true' if init_tab == 'theme-news' else 'false' }}" tabindex="{{ 0 if init_tab == 'theme-news' else -1 }}">테마 뉴스</button>
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'compare' %} active{% endif %}" id="scTab-compare" data-tab="compare" aria-controls="scPanel-compare" aria-selected="{{ 'true' if init_tab == 'compare' else 'false' }}" tabindex="{{ 0 if init_tab == 'compare' else -1 }}">종목 비교</button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'screen' %} active{% endif %}" id="scTab-screen" data-tab="screen" aria-controls="scPanel-screen" aria-selected="{{ 'true' if init_tab == 'screen' else 'false' }}" tabindex="{{ 0 if init_tab == 'screen' else -1 }}"><span class="sc-tab-l">종목 스크리너</span><span class="sc-tab-s">스크리너</span></button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'trends' %} active{% endif %}" id="scTab-trends" data-tab="trends" aria-controls="scPanel-trends" aria-selected="{{ 'true' if init_tab == 'trends' else 'false' }}" tabindex="{{ 0 if init_tab == 'trends' else -1 }}"><span class="sc-tab-l">추세 셋업</span><span class="sc-tab-s">추세</span></button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'disclosures' %} active{% endif %}" id="scTab-disclosures" data-tab="disclosures" aria-controls="scPanel-disclosures" aria-selected="{{ 'true' if init_tab == 'disclosures' else 'false' }}" tabindex="{{ 0 if init_tab == 'disclosures' else -1 }}"><span class="sc-tab-l">공시·수주</span><span class="sc-tab-s">공시</span></button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'theme-news' %} active{% endif %}" id="scTab-theme-news" data-tab="theme-news" aria-controls="scPanel-theme-news" aria-selected="{{ 'true' if init_tab == 'theme-news' else 'false' }}" tabindex="{{ 0 if init_tab == 'theme-news' else -1 }}"><span class="sc-tab-l">테마 뉴스</span><span class="sc-tab-s">테마</span></button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'compare' %} active{% endif %}" id="scTab-compare" data-tab="compare" aria-controls="scPanel-compare" aria-selected="{{ 'true' if init_tab == 'compare' else 'false' }}" tabindex="{{ 0 if init_tab == 'compare' else -1 }}"><span class="sc-tab-l">종목 비교</span><span class="sc-tab-s">비교</span></button>
     </div>
 
     <!-- 탭 1: 스크리너 -->
