@@ -1867,7 +1867,10 @@ function _applyPlanMode() {
   const sw = document.getElementById('swingPlan'), tr = document.getElementById('trendPlan');
   if (sw) sw.hidden = trend;
   if (tr) tr.hidden = !trend;
-  if (_planLast) _setVerdictPaperBuy(_planLast.analysis, _planLast.stock);
+  if (_planLast) {
+    _setVerdictPaperBuy(_planLast.analysis, _planLast.stock);
+    renderStrategy(_planLast.analysis, _planLast.stock);     // 매매 전략 탭 가격 구간 맵도 같은 모드로
+  }
 }
 
 function _bindPlanMode() {
@@ -1933,7 +1936,7 @@ function _renderTrendPlan(analysis, stock) {
   document.getElementById('tlLowDist').title = '현재가 대비';
   document.getElementById('tlStop').textContent = fmt(tl.stop_7pct, cur);
   document.getElementById('tlStopDist').textContent = `-${Number(tl.stop_pct || 7).toFixed(1)}%`;
-  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>`;
+  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>${tl.vol_prev_day ? ' <small>(직전 거래일)</small>' : ''}`;
 }
 
 function renderVerdict(analysis, stock) {
@@ -2591,7 +2594,8 @@ function renderDetail(details, analysis) {
         ${_taRadar(cards)}
       </section>
     </div>
-    <div class="tc-grid">${cards.map(_taCard).join('')}</div>`;
+    <div class="tc-grid">${cards.map(_taCard).join('')}</div>
+    ${_taDonchianBar(analysis)}`;
 }
 
 // ── 지표 설명 (툴팁) ──────────────────────────────────────
@@ -3205,18 +3209,18 @@ function _stPaperHref(analysis, stock, plan) {
   return { href: '/trading?' + q.toString(), withPlan: ok };
 }
 
-function _stMap(plan, krw) {
+function _stMap(plan, krw, names) {
   const s = plan.stop.price, sl = plan.support.low, sh = plan.support.high, c = plan.current, ul = plan.upper.low, uh = plan.upper.high;
   const lo = Math.min(s, sl), hi = Math.max(uh, c);
   const pad = (hi - lo) * 0.08 || c * 0.02;
   const a = lo - pad, b = hi + pad;
   const x = (v) => ((v - a) / (b - a) * 100);
-  const up = plan.mode === 'target' ? '목표가' : '반등 저항';
+  const up = (names && names.up) || (plan.mode === 'target' ? '목표가' : '반등 저항');
   const marks = [
-    { k: 'stop', v: s, name: '손절가', pct: plan.stop.pct },
-    { k: 'sup', v: sh, name: '주요 지지', pct: plan.support.pct },
+    { k: 'stop', v: s, name: (names && names.stop) || '손절가', pct: plan.stop.pct },
+    { k: 'sup', v: sh, name: (names && names.sup) || '주요 지지', pct: plan.support.pct },
     { k: 'up', v: ul, name: up, pct: plan.upper.pct_low },
-  ];
+  ].sort((m1, m2) => m1.v - m2.v);            // 값 순서대로 (중장기 추세는 20일 저점이 -7% 손절보다 낮을 수 있다)
   // 아래 라벨이 겹치면 두 번째 줄로 내린다
   let lastX = -99, row = 0;
   const lab = marks.map((m) => {
@@ -3229,7 +3233,7 @@ function _stMap(plan, krw) {
   }).join('');
   const two = /st-row1/.test(lab);
   return `
-    <div class="st-map st-m-${plan.mode}${two ? ' st-two' : ''}" role="img" aria-label="손절 ${_stFmt(s, krw)}, 지지 ${_stFmt(sh, krw)}, 현재가 ${_stFmt(c, krw)}, ${up} ${_stFmt(ul, krw)}~${_stFmt(uh, krw)}">
+    <div class="st-map st-m-${plan.mode}${two ? ' st-two' : ''}${names ? ' st-tl' : ''}" role="img" aria-label="${(names && names.stop) || '손절'} ${_stFmt(s, krw)}, ${(names && names.sup) || '지지'} ${_stFmt(sh, krw)}, 현재가 ${_stFmt(c, krw)}, ${up} ${_stFmt(ul, krw)}${uh !== ul ? '~' + _stFmt(uh, krw) : ''}">
       <div class="st-cur-lab" style="left:${x(c).toFixed(2)}%"><span>현재가</span><b>${_stFmt(c, krw)}</b></div>
       <div class="st-track">
         <i class="st-risk" style="left:${x(s).toFixed(2)}%;width:${(x(c) - x(s)).toFixed(2)}%"></i>
@@ -3246,6 +3250,11 @@ function _stMap(plan, krw) {
 function renderStrategy(analysis, stock) {
   const el = document.getElementById('strategyPanel');
   if (!el) return;
+  // 종합 분석 판단 카드에서 '중장기 추세'를 고르면 매매 전략 탭도 돈치안 55/20 기준으로
+  if (typeof _planMode !== 'undefined' && _planMode === 'trend' && analysis && analysis.trend_long_plan) {
+    _renderTrendStrategy(el, analysis, stock);
+    return;
+  }
   const plan = analysis && analysis.price_plan;
   if (!plan) { el.innerHTML = '<p class="no-data">가격 구간을 계산할 데이터가 부족합니다.</p>'; return; }
   const krw = stock.currency === 'KRW';
@@ -3334,6 +3343,102 @@ function renderStrategy(analysis, stock) {
       ${scen(hTitle, '기존 보유자 대응', hTone, hLines)}
     </div>
     <p class="st-note">최근 1개월 가격·이동평균·변동폭(ATR)으로 계산한 참고용 구간이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
+}
+
+// 매매 전략 탭 — 중장기 추세(📈 중장기 추세 봇과 같은 돈치안 55/20 기준, 서버 trend_long_plan · 추가 호출 0)
+function _renderTrendStrategy(el, analysis, stock) {
+  const tl = analysis.trend_long_plan, krw = stock.currency === 'KRW', f = (v) => _stFmt(v, krw);
+  const idxName = krw ? 'KOSPI' : 'S&P 500';
+  const vr = tl.vol_ratio != null ? `${Number(tl.vol_ratio).toFixed(1)}배` : '—';
+  const idxTxt = tl.index_above_ma20 === true ? '위' : tl.index_above_ma20 === false ? '아래' : '자료 없음';
+  const stopPct = -Number(tl.stop_pct || 7);
+  const exitLine = Math.max(Number(tl.stop_7pct), Number(tl.low20));        // 둘 중 먼저 닿는 쪽
+  const STATE = { breakout: '55일 신고가 돌파', near: '55일 고점 근접', holding: '20일 저점 위 · 추세 유지', below: '20일 저점 하회' };
+  const tags = [STATE[tl.signal_state] || '—', `거래량 ${vr}`, `${idxName} 20일선 ${idxTxt}`, '익절 상한 없음'];
+  // 가격 구간 맵: 손절(-7%) · 추세 청산선(20일 저점) · 현재가 · 돌파 기준가(55일 고점)
+  const plan = {
+    mode: 'target', current: tl.price,
+    stop: { price: tl.stop_7pct, pct: stopPct },
+    support: { low: tl.low20, high: tl.low20, pct: tl.dist_low20_pct },
+    upper: { low: tl.high55, high: tl.high55, pct_low: tl.dist_high55_pct },
+  };
+  const map = _stMap(plan, krw, { stop: '최대 손절 (-7%)', sup: '추세 청산선', up: '돌파 기준가' });
+  // 신규 진입자
+  let nTitle, nTone, nLines = [];
+  if (tl.entry_ready) {
+    nTitle = '추세 진입 조건 충족'; nTone = 'bull';
+    nLines.push(`55일 고점 ${f(tl.high55)} 종가 돌파 · 거래량 ${vr} · ${idxName} 20일선 위 — 다음 장 시가 진입 (시가 갭 +6% 초과면 보류)`);
+  } else {
+    nTitle = tl.signal_state === 'below' ? '관망 · 추세 이탈 구간' : '돌파 대기'; nTone = tl.signal_state === 'below' ? 'bear' : 'neu';
+    nLines.push(`조건 1 · 종가가 55일 고점 ${f(tl.high55)} (${_stPct(tl.dist_high55_pct)}) 위로 돌파${tl.signal_state === 'breakout' ? ' ✓' : ''}`);
+    nLines.push(`조건 2 · 돌파일 거래량이 20일 평균의 1.2배 초과 (현재 ${vr})${tl.vol_ok ? ' ✓' : ''}`);
+    nLines.push(`조건 3 · ${idxName} 종가가 20일선 위 (현재 ${idxTxt})${tl.index_above_ma20 === true ? ' ✓' : ''}`);
+  }
+  nLines.push(`진입 후 손절은 진입가 -7%, 청산은 20일 저점 종가 이탈 — 목표가 · 익절 상한은 두지 않아요.`);
+  // 기존 보유자
+  let hTitle, hTone, hLines = [];
+  if (tl.signal_state === 'below') {
+    hTitle = '20일 저점 이탈 · 정리'; hTone = 'bear';
+    hLines.push(`종가가 20일 저점 ${f(tl.low20)} 아래로 내려왔어요. 중장기 추세 원칙상 청산하세요.`);
+    hLines.push('다시 55일 고점을 거래량과 함께 돌파할 때까지 관망.');
+  } else {
+    hTitle = '추세 보유 · 익절 상한 없음'; hTone = 'bull';
+    hLines.push(`20일 저점 ${f(tl.low20)} (${_stPct(tl.dist_low20_pct)}) 종가 이탈 전까지 보유해요.`);
+    hLines.push(`장중에 진입가 대비 -7% 아래로 내려가면 즉시 손절 (오늘 진입 기준 ${f(tl.stop_7pct)}).`);
+    hLines.push('20일 저점은 주가가 오르면 함께 올라와요 — 청산선이 따라 올라오며 수익을 지켜 줘요.');
+  }
+  const rows = [
+    ['최대 손절 (-7%)', f(tl.stop_7pct), _stPct(stopPct), '장중 이탈 시 즉시 손절'],
+    ['추세 청산선 (20일 저점)', f(tl.low20), _stPct(tl.dist_low20_pct), '종가 이탈 시 청산'],
+    ['현재가', f(tl.price), '', STATE[tl.signal_state] || ''],
+    ['돌파 기준가 (55일 고점)', f(tl.high55), _stPct(tl.dist_high55_pct), '종가 돌파 + 거래량 1.2배 시 진입'],
+  ];
+  const q = new URLSearchParams({ buy: stock.ticker });
+  q.set('stop', krw ? String(Math.round(tl.stop_7pct)) : Number(tl.stop_7pct).toFixed(2));
+  q.set('memo', '[중장기 추세] 손절 -7% 자동 예약 · 20일 저점 이탈 시 청산');
+  const scen = (title, sub, tone, lines) => `
+    <section class="st-card">
+      <div class="st-card-h"><span class="st-card-k">${sub}</span><span class="tc-stat tc-${tone}"><i></i>${title}</span></div>
+      <ul class="st-list">${lines.map((l) => `<li>${l}</li>`).join('')}</ul>
+    </section>`;
+  el.innerHTML = `
+    <div class="st-head">
+      <div class="st-head-l">
+        <h3 class="st-title">가격 구간 맵 <span class="st-mode">중장기 추세 · 55/20</span></h3>
+        <div class="st-tags">${tags.map((t) => `<span class="st-tag">${_esc(t)}</span>`).join('')}</div>
+      </div>
+      <a class="st-buy" href="/trading?${q.toString()}" title="목표가 없이 손절가(-7%)만 채운 모의 매수 창을 엽니다">
+        이 기준으로 모의 매수<span>손절 -7% 자동 채움</span></a>
+    </div>
+    ${map}
+    <div class="st-rows">${rows.map(([k, v, p, n], i) => `
+      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${v}</b><span class="st-p ${i < 2 ? 'down' : i === 3 ? 'up' : ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
+    </div>
+    <div class="st-scen">
+      ${scen(nTitle, '신규 진입자 대응', nTone, nLines)}
+      ${scen(hTitle, '기존 보유자 대응', hTone, hLines)}
+    </div>
+    <p class="st-note">돈치안 55일 고점 · 20일 저점(오늘 봉 제외)으로 계산한 참고용 기준이에요. 실제 청산은 -7% 손절과 20일 저점 중 먼저 닿는 쪽(지금 기준 ${f(exitLine)})이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
+}
+
+// 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 (6축 점수와 별개 · 표시만)
+function _taDonchianBar(analysis) {
+  const tl = analysis && analysis.trend_long_plan;
+  if (!tl || !tl.high55 || !tl.low20 || !tl.price) return '';
+  const krw = tl.currency === 'KRW', f = (v) => _stFmt(v, krw);
+  const fromHi = (tl.price / tl.high55 - 1) * 100, fromLo = (tl.price / tl.low20 - 1) * 100;
+  const span = tl.high55 - tl.low20;
+  const pos = span > 0 ? (tl.price - tl.low20) / span * 100 : null;
+  const posBar = pos == null ? 50 : Math.max(0, Math.min(100, pos));
+  const state = tl.signal_state === 'breakout' ? '55일 고점 돌파' : tl.signal_state === 'below' ? '20일 저점 아래' : '채널 안';
+  return `
+    <div class="dc-bar dc-${tl.signal_state}" role="note" aria-label="돈치안 채널 55일 20일: ${state}, 채널 내 위치 ${pos == null ? '—' : pos.toFixed(0) + '%'}">
+      <span class="dc-k">돈치안 채널 <small>55일/20일</small></span>
+      <span class="dc-i">55일 고점 ${f(tl.high55)} <b class="${fromHi >= 0 ? 'up' : 'down'}">${_stPct(fromHi)}</b></span>
+      <span class="dc-i">20일 저점 ${f(tl.low20)} <b class="${fromLo >= 0 ? 'up' : 'down'}">${_stPct(fromLo)}</b></span>
+      <span class="dc-i dc-pos">위치 <b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b>
+        <span class="dc-track" aria-hidden="true"><i style="left:${posBar.toFixed(1)}%"></i></span></span>
+    </div>`;
 }
 
 // ── 수익률 트래커 ─────────────────────────────────────────

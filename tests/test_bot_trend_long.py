@@ -272,6 +272,28 @@ AA.apply_live_price(r2, 118.0)
 check(r2["trend_long_plan"]["signal_state"] in ("near", "holding") and r2["trend_long_plan"]["price"] == 118.0,
       "화면 상단 실시간가로 다시 계산")
 
+# ── 5) 거래량 배수: 마지막 봉 거래량 0(개장 전 빈 당일 봉) → 직전 완료 거래일 기준 ─────────────
+vidx = pd.bdate_range("2026-01-01", periods=30)
+vol = pd.DataFrame({"Volume": np.r_[np.full(28, 1e6), 1.5e6, 0.0]}, index=vidx)
+r0, prev0 = AA.tl_vol_ratio(vol)
+check(abs(r0 - 1.5) < 1e-9 and prev0 is True, f"마지막 봉 거래량 0 → 직전 거래일 1.5배 (폴백 {prev0})")
+vol2 = pd.DataFrame({"Volume": np.r_[np.full(29, 1e6), 2e6]}, index=vidx)
+r1, prev1 = AA.tl_vol_ratio(vol2)
+check(abs(r1 - 2.0) < 1e-9 and prev1 is False, "마지막 봉 거래량 정상 → 그대로 2.0배")
+vol3 = pd.DataFrame({"Volume": np.r_[np.full(28, 1e6), np.nan, 0.0]}, index=vidx)
+check(AA.tl_vol_ratio(vol3) == (None, False), "직전 거래일도 비어 있으면 None (0.0배로 표시하지 않음)")
+c2 = np.r_[np.linspace(100, 120, 99), 125.0]
+d2 = add_all_indicators(pd.DataFrame({"Open": c2, "High": c2 * 1.01, "Low": c2 * 0.99, "Close": c2,
+                                      "Volume": np.r_[np.full(98, 1e6), 1.8e6, 0.0]}, index=pd.bdate_range("2026-01-01", periods=100)))
+tp2 = AA.analyze_signals(d2, {"currency": "USD"}).get("trend_long_plan") or {}
+check(abs((tp2.get("vol_ratio") or 0) - 1.8) < 1e-6 and tp2.get("vol_prev_day") is True,
+      f"analyze_signals: 빈 당일 봉이면 trend_long_plan.vol_ratio = 직전 거래일 {tp2.get('vol_ratio')}배")
+r3 = dict(tp2=None)
+res3 = {"trend_long_plan": tp2}
+AA.apply_live_price(res3, 126.0)
+check(res3["trend_long_plan"]["vol_prev_day"] is True and res3["trend_long_plan"]["vol_ratio"] == tp2["vol_ratio"],
+      "실시간가 재계산에도 폴백 표시 유지")
+
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
 

@@ -6598,6 +6598,30 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .verdict-card .tl-targets .target-dist { grid-column: 1 / -1; grid-row: 3; margin-top: 2px; }
 .verdict-card .tl-targets .tl-break { color: #22d3ee; }      /* 차트 돈치안 55일 고가선과 같은 색 */
 .verdict-card .tl-targets .tl-exit { color: #f59e0b; }       /* 차트 20일 저가선과 같은 색 */
+/* 매매 전략 탭 — 중장기 추세(55/20) 가격 구간 맵: 차트 돈치안 선과 같은 색 */
+.st-mode { margin-left: 6px; font-size: 11.5px; font-weight: 700; color: #22d3ee; background: rgba(34,211,238,.12);
+  padding: 2px 8px; border-radius: 999px; vertical-align: 2px; white-space: nowrap; }
+.st-map.st-tl .st-zone-sup { background: #f59e0b; }
+.st-map.st-tl .st-tick-sup { background: #f59e0b; }
+.st-map.st-tl .st-zone-up.st-target { background: #22d3ee; }
+.st-map.st-tl .st-lab-sup .st-lab-n { color: #f59e0b; }
+.st-map.st-tl .st-lab-up .st-lab-n { color: #22d3ee; }
+#strategyPanel .st-k { word-break: keep-all; }   /* '추세 청산선 (20일 저점)' 같은 라벨이 낱말 중간에서 끊기지 않게 */
+/* 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 */
+.dc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; padding: 9px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg2, #161b22); font-size: 12.5px; color: var(--text2);
+  font-variant-numeric: tabular-nums; }
+.dc-bar .dc-k { font-weight: 700; color: var(--text); white-space: nowrap; }
+.dc-bar .dc-k small { font-weight: 600; color: var(--text2); margin-left: 2px; }
+.dc-bar .dc-i { white-space: nowrap; }
+.dc-bar b { font-weight: 700; color: var(--text); }
+.dc-bar b.up { color: var(--sem-up, #34d399); }
+.dc-bar b.down { color: var(--sem-down, #f87171); }
+.dc-bar .dc-pos { display: inline-flex; align-items: center; gap: 6px; }
+.dc-bar .dc-track { position: relative; width: 64px; height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(245,158,11,.55), rgba(34,211,238,.55)); }
+.dc-bar .dc-track i { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
+@media (max-width: 480px) { .dc-bar { gap: 4px 10px; font-size: 12px; } }
 /* 20일선 추세 보유 기준 1줄 (R:R 요약 바 아래) */
 .verdict-card .trend-guide { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 8px;
   font-size: 12px; line-height: 1.45; color: var(--text2); background: var(--bg3); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
