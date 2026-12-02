@@ -21,7 +21,7 @@ D = {}
 
 STATUS_KO = {
     "TARGET_HIT": "목표가 도달", "STOP_LOSS": "손절", "TRAILING_STOP": "트레일링 스탑",
-    "TIME_STOP": "보유 기간 만료", "TREND_EXIT": "추세 이탈", "AI_RISK_EXIT": "AI 악재 감지",
+    "TIME_STOP": "보유 기간 만료", "TREND_EXIT": "추세 이탈", "MA20_EXIT": "20일선 이탈 청산", "AI_RISK_EXIT": "AI 악재 감지",
     "CANCELLED": "체결 전 취소", "SKIPPED_GAP": "시가 갭 과열로 매수 보류",
 }
 SCOPES = ("all", "portfolio", "watchlist")

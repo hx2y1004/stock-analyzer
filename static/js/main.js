@@ -1205,7 +1205,7 @@ async function renderStockBots(stock) {
   const price = Number(stock.current_price) || null;
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DONE = { TARGET_HIT: '익절 청산', STOP_LOSS: '손절 청산', TRAILING_STOP: '추적 손절 청산', TIME_STOP: '기간 만료 청산',
-                 TREND_EXIT: '추세 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
+                 TREND_EXIT: '추세 이탈 청산', MA20_EXIT: '20일선 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
   list.innerHTML = bots.map((b) => {
     const sg = b.signal || {};
     let state, cls;
@@ -1949,6 +1949,18 @@ function renderVerdict(analysis, stock) {
     meta.classList.remove('hidden');
   } else {
     meta.classList.add('hidden');
+  }
+
+  // 20일선 추세 보유 기준 1줄 (서버 ma20_guide — 균형형 AI 봇 20일선 청산과 같은 기준, 화면 상단 현재가로 계산)
+  const tg = document.getElementById('trendGuide'), g = analysis.ma20_guide;
+  if (tg) {
+    if (g && g.text) {
+      tg.className = `trend-guide ${g.above ? 'tg-hold' : 'tg-below'}`;
+      tg.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 11.5l4-4 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${_esc(g.text)}</span>`;
+    } else {
+      tg.className = 'trend-guide hidden';
+      tg.innerHTML = '';
+    }
   }
 
   // 진입가 없을 때 (avoid) 회색 처리

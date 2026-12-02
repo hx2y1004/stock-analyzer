@@ -66,7 +66,10 @@ DEFAULT_STRATEGIES = [
                       "bull_override": {"risk_off_conf_min": 78, "risk_off_fund_min": 70}},   # 강세장 완화: 78 / 70
             "entry_guard": {"max_gap_pct": 0.04, "gap_upside_ratio": 0.35},       # 기준선 정량도 같은 값(0.04)을 복사해 씀
             "exit": {"stop_pct_min": 6.0, "stop_pct_max": 7.0, "stop_atr_mult": 2.0, "rr_min": 2.0, "target_rr": 2.5,
-                     "trail_trigger_pct": 10.0, "trail_pct": 5.0, "time_stop_days": 25, "trend_exit": True},
+                     "trail_trigger_pct": 10.0, "trail_pct": 5.0, "time_stop_days": 25, "trend_exit": True,
+                     # 20일선 추세 청산 (균형형 전용 — 대조군 기준선 정량에는 복사하지 않음, MA20_EXIT_KEYS):
+                     # 고정 손절 -5%(장중 5분 체크) · 익절 상한 · 단기 트레일링 없음 · 장 마감 종가 < MA20 이면 청산 · 최대 60거래일
+                     "mode": "ma20", "ma20_stop_pct": 5.0, "ma20_max_days": 60},
             "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 3, "daily_loss_limit_pct": 3.0,
                      "max_sector_weight": 0.30},
             "fee_pct": 0.15,
@@ -100,7 +103,20 @@ COMMON = {"vol_ratio_floor": 0.3, "earnings_block_days": 3, "cooldown_hours": 24
 # 순수 정량 대조군: 매크로 국면 · 한국 실적일(8단계) 연동을 적용하지 않아 효과를 비교할 수 있게 둔다
 CONTROL_KEYS = ("baseline_quant",)
 
-FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT")
+FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT")
+# 균형형 20일선 추세 청산 전용 키 — 기준선 정량(대조군)은 균형형 파라미터를 복사하므로 여기서 빼서 기존 청산을 그대로 둔다
+MA20_EXIT_KEYS = ("mode", "ma20_stop_pct", "ma20_max_days")
+
+
+def _strip_ma20(params):
+    q = json.loads(json.dumps(params))
+    for k in MA20_EXIT_KEYS:
+        (q.get("exit") or {}).pop(k, None)
+    return q
+
+
+def ma20_mode(ex):
+    return (ex or {}).get("mode") == "ma20"
 # 체결 전 종료(매수 없음): 손절가 이하 시가 · 손익비 붕괴(CANCELLED), 시가 갭 가드 기각(SKIPPED_GAP, Phase 1)
 UNFILLED_STATUSES = ("CANCELLED", "SKIPPED_GAP")
 
@@ -123,8 +139,8 @@ def seed_strategies():
     by_key = {s["key"]: s for s in DEFAULT_STRATEGIES}
     for s in DEFAULT_STRATEGIES:
         params = s["params"] or by_key["balanced_swing"]["params"]
-        if s["key"] in CONTROL_KEYS:                 # 대조군: 균형형 규칙 그대로, 매크로 연동 키는 빼고
-            params = {k: v for k, v in params.items() if k != "macro"}
+        if s["key"] in CONTROL_KEYS:                 # 대조군: 균형형 규칙 그대로, 매크로 연동 · 20일선 청산 키는 빼고
+            params = _strip_ma20({k: v for k, v in params.items() if k != "macro"})
         row = Model.query.filter_by(key=s["key"]).first()
         if row:
             # 새로 생긴 파라미터 키만 채운다 (이미 있는 값은 튜닝값일 수 있어 그대로 둠)
@@ -152,8 +168,11 @@ def _fill_missing(cur, default):
 def load_strategies():
     out = []
     for row in D["BotStrategy"].query.filter_by(enabled=True).order_by(D["BotStrategy"].id).all():
+        params = json.loads(row.params_json)
+        if row.key in CONTROL_KEYS:                  # 대조군은 어떤 경로로도 20일선 청산이 붙지 않게 (이중 안전장치)
+            params = _strip_ma20(params)
         out.append({"key": row.key, "name": row.name, "emoji": row.emoji, "kind": row.kind,
-                    "use_ai": bool(row.use_ai), "params": json.loads(row.params_json)})
+                    "use_ai": bool(row.use_ai), "params": params})
     return out
 
 
@@ -566,8 +585,11 @@ def plan_levels(strat, path, x, fund):
         if resistance:
             target = min(target, resistance)
     elif kind == "swing":
-        raw = max(x["low20"] * 0.995, e - ex["stop_atr_mult"] * atr)
-        stop = min(max(raw, e * (1 - ex["stop_pct_max"] / 100)), e * (1 - ex["stop_pct_min"] / 100))
+        if ma20_mode(ex):                         # 균형형 20일선 추세 청산: 고정 손절 -5%
+            stop = e * (1 - ex["ma20_stop_pct"] / 100)
+        else:
+            raw = max(x["low20"] * 0.995, e - ex["stop_atr_mult"] * atr)
+            stop = min(max(raw, e * (1 - ex["stop_pct_max"] / 100)), e * (1 - ex["stop_pct_min"] / 100))
         risk = e - stop
         # 목표는 2.5R(저항선이 더 가까우면 저항선). 기각 기준은 rr_min(2.0) — 다음 장 소폭 갭 상승에도 바로 취소되지 않게 여유를 둔다
         target = e + ex.get("target_rr", ex["rr_min"]) * risk
@@ -619,7 +641,8 @@ def track_signals(market, data, strategies, commit=True):
                 continue
         # 체결일 봉부터 매번 처음부터 다시 계산한다 (여러 번 돌아도 보유일·고점이 중복 누적되지 않음)
         sig.holding_days, sig.peak_price = 0, sig.fill_price
-        _advance_active(sig, df[df.index.date >= sig.filled_date], st, fee)
+        ma20 = df["Close"].rolling(20).mean() if ma20_mode(ex) else None     # indicators.moving_averages 와 같은 MA20
+        _advance_active(sig, df[df.index.date >= sig.filled_date], st, fee, ma20=ma20)
         changed += 1
     if commit:
         db.session.commit()
@@ -661,6 +684,13 @@ def _try_fill(sig, op, day, ex, guard=None, ref=None, ref_src=None):
 def _bar_exit(sig, ex, o, h, l, first_bar):
     """봉 하나로 손절·트레일링·목표 판정 (고점은 이 봉 이전까지의 값). → (상태, 청산가) | (None, None)"""
     stop = sig.stop_price
+    if ma20_mode(ex):
+        # 균형형 20일선 추세 청산: 장중엔 고정 손절만 (익절 상한 · 단기 트레일링 없음). 20일선 이탈은 장 마감 배치에서
+        if not first_bar and o <= stop:
+            return "STOP_LOSS", o
+        if l <= stop:
+            return "STOP_LOSS", stop
+        return None, None
     # 트레일링 스탑: 수익이 기준 이상이면 고점 대비 일정 % 아래로 손절선을 올린다
     if ex.get("trail_trigger_pct") and sig.peak_price:
         if sig.peak_price >= sig.fill_price * (1 + ex["trail_trigger_pct"] / 100):
@@ -688,8 +718,11 @@ def _close(sig, status, px, day, fee):
     sig.pnl_pct = round(_fee_adj_pnl(sig.fill_price, px, fee), 2)
 
 
-def _advance_active(sig, bars, st, fee):
+def _advance_active(sig, bars, st, fee, ma20=None):
+    """ma20: 종가 MA20 시리즈 (균형형 20일선 추세 청산일 때만). 진입 당일은 20일선 판정을 하지 않는다."""
     ex = st["params"]["exit"]
+    ma_mode = ma20_mode(ex)
+    max_days = ex.get("ma20_max_days", 60) if ma_mode else ex["time_stop_days"]
     for idx, b in bars.iterrows():
         d = idx.date()
         if sig.filled_date and d < sig.filled_date:
@@ -700,11 +733,19 @@ def _advance_active(sig, bars, st, fee):
         if d == sig.filled_date and _intraday_entry(sig):
             o = h = l = c                 # 장중 돌파 진입일 봉: 진입 이후 구간만 알 수 없으니 종가로만 판정
         status, exit_px = _bar_exit(sig, ex, o, h, l, d == sig.filled_date)
-        if not status and (sig.holding_days or 0) >= ex["time_stop_days"]:
+        reason = None
+        if not status and ma_mode and d != sig.filled_date and ma20 is not None:
+            m = ma20.get(idx)
+            if m is not None and m == m and c < float(m):
+                status, exit_px = "MA20_EXIT", c
+                reason = f"20일선 이탈 청산 (종가 {c:,.2f} < MA20 {float(m):,.2f})"
+        if not status and (sig.holding_days or 0) >= max_days:
             status, exit_px = "TIME_STOP", c
         sig.peak_price = max(sig.peak_price or h, h)
         if status:
             _close(sig, status, exit_px, d, fee)
+            if reason:
+                sig.status_reason = reason
             return
 
 

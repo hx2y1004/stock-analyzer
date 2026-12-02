@@ -76,6 +76,16 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 균형형 스윙 20일선 추세 청산 · 종목 상세 '20일선 추세 보유 기준' (2026-12-02)
+- `bot_engine` 균형형 `params.exit` 에 `mode: "ma20"`, `ma20_stop_pct: 5`, `ma20_max_days: 60` 추가(seed `_fill_missing` 로 기존 DB 행에도 자동 추가 — 기존 값은 안 바꿈).
+  `_bar_exit`: ma20 모드면 손절만(익절 · 트레일링 없음). `_advance_active`: 진입 당일 제외 종가 < MA20 → `MA20_EXIT`(그날 종가, 사유 '20일선 이탈 청산 (종가 … < MA20 …)'),
+  기간 청산 60거래일. `plan_levels` 균형형 신규 손절 = 진입가 -5% (예전 6~7% ATR). 목표가는 진입 손익비 필터(rr_min 2.0)용으로만 계속 계산.
+- **기존 보유 중인 균형형 포지션**: 저장된 손절가(6~7%)를 그대로 두고 익절 · 트레일링만 꺼진다(배포 직후 즉시 손절이 나지 않게). 다음 장 마감 배치부터 20일선 판정.
+- 기준선 정량: `MA20_EXIT_KEYS` 를 seed · `load_strategies` 두 곳에서 제거 → 청산 규칙 그대로. 공격형 · 안정형 파라미터 미변경.
+- `MA20_EXIT` 를 `FINAL_STATUSES` · `bot_trader.FINAL`(봇 계좌 매도) · `bot_report.FINAL` · 알림 · `/ai-bots` 배지('20일선 이탈', 손익으로 색) · 홈 봇 카드에 추가.
+- 종목 상세: `analysis.ma20_guide`(`ai_analysis.ma20_guide`, indicators MA20, `/api/analyze` 가 실시간가로 재계산) → `#trendGuide` 1줄(R:R 요약 바 아래).
+- 테스트 `tests/test_balanced_ma20_exit.py`. 캐시: main.js v125 · ai_bots.js v29 · style.css v151 · SW sa-v122.
+
 ### 주도 섹터 Top 2 · 강세장 Risk-Off 완화 — AI 봇 · 종목 상세 공통 (2026-12-02)
 - 새 모듈 `market_regime.py`(순수 계산 + DB/캐시 래퍼, 새 스레드 · 외부 호출 0). 스크리너 스냅샷 `ret5` · `ret20` 컬럼 추가(시작 때 inspect → 없으면 ALTER,
   PostgreSQL `DOUBLE PRECISION` · SQLite `FLOAT`), 값은 AI 봇 장 마감 배치 `on_features` 가 이미 받은 일봉으로 채운다 → **배포 직후 첫 배치 전까지는 '당일' 기준**.

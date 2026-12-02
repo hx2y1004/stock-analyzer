@@ -6583,6 +6583,13 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .verdict-card .target-dist { margin-top: 2px; font-size: 12px; font-weight: 600; }
 .verdict-card .target-dist:empty { display: none; }
 .verdict-card .trade-meta-row { margin-top: 8px; border-radius: 10px; }
+/* 20일선 추세 보유 기준 1줄 (R:R 요약 바 아래) */
+.verdict-card .trend-guide { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 8px;
+  font-size: 12px; line-height: 1.45; color: var(--text2); background: var(--bg3); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
+.verdict-card .trend-guide.hidden { display: none; }
+.verdict-card .trend-guide svg { flex: none; margin-top: 2px; }
+.verdict-card .trend-guide.tg-hold svg { color: var(--sem-up, #34d399); }
+.verdict-card .trend-guide.tg-below svg { color: #fbbf24; }
 /* 모의 매수: 진입 비추천이면 무채색 보조 버튼 */
 .verdict-buy-btn.muted { background: transparent; border-color: var(--border); color: var(--text2); font-weight: 700; }
 .verdict-buy-btn.muted:hover { background: var(--bg3); color: var(--text); }
