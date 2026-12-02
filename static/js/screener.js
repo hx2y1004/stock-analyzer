@@ -92,6 +92,11 @@
       if (!pd || !pd.market) S.marketBefore = null;
       paintPresets();
       b.blur();                                   // 터치 기기에서 이전 버튼의 포커스·호버 잔상이 남지 않게
+      // 모바일: 프리셋을 고르면 필터 패널을 접어 결과가 바로 보이게 (상단에 선택 프리셋 칩 · 다시 펼치기는 '필터 ▾')
+      if (window.matchMedia('(max-width: 767px)').matches) {
+        const card = b.closest('.card'), mf = card && card.querySelector('.sc-mfilter');
+        if (card && card.classList.contains('m-open')) { card.classList.remove('m-open'); if (mf) mf.setAttribute('aria-expanded', 'false'); }
+      }
       $('#fSort').value = ''; runQuery();
     }));
     $('#fSort').innerHTML = '<option value="">프리셋 기본</option>' + S.meta.sorts.map((s) => `<option value="${s.key}">${esc(s.name)}</option>`).join('');
@@ -128,7 +133,7 @@
     $$('.sc-preset').forEach((b) => { const on = !!S.preset && b.dataset.p === S.preset; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     // 모바일에서 '필터 ▾' 가 접혀 있어도 지금 프리셋이 보이게 (PC 는 CSS 로 숨김)
     const chip = $('#scPresetChip'), pd = S.meta && S.meta.presets.find((x) => x.key === S.preset);
-    if (chip) { chip.hidden = !pd; chip.textContent = pd ? `${pd.emoji} ${pd.name}` : ''; chip.title = pd ? `${pd.name} 프리셋 적용 중` : ''; }
+    if (chip) { chip.hidden = !pd; chip.textContent = pd ? `${pd.emoji} ${pd.name}` : ''; chip.title = pd ? `${pd.name} 프리셋 적용 중` : ''; chip.setAttribute('aria-label', pd ? `적용 중인 프리셋 ${pd.name} (누르면 필터 펼치기)` : '선택한 프리셋'); }
   }
 
   async function runQuery() {
