@@ -393,7 +393,7 @@ class ThemeNewsDaily(db.Model):
     market         = db.Column(db.Text, nullable=False)
     count_24h      = db.Column(db.Integer)
     headlines_json = db.Column(db.Text)                        # [{title, link, pub}] 최대 3건
-    source         = db.Column(db.Text)                        # naver | google_rss
+    source         = db.Column(db.Text)                        # google_rss
     updated_at     = db.Column(db.DateTime)
 
 
