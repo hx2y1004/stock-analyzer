@@ -256,8 +256,9 @@ def _sync(prices):
             vals = holding_values(u, prices, fx)
             tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
-            # Phase 3: 공격형 ⚡ 장중 돌파 진입은 일반 1종목 비중의 50% (evidence_json size_mult)
-            mult = 0.5 if (sig.evidence_json and "intraday_breakout" in sig.evidence_json) else 1.0
+            # Phase 3: 공격형 ⚡ 장중 진입은 일반 1종목 비중의 50% · 눌림 재돌파 / 당일 +8% 초과는 35% (evidence_json size_mult 우선)
+            import bot_intraday
+            mult = bot_intraday.size_mult(sig)
             qty = math.floor(tot * risk.get("max_weight", 0.1) * mult / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:

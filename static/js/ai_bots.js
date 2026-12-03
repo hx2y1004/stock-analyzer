@@ -72,7 +72,7 @@
             <li><b>📈 중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 펀더멘털 45점↑ 안전망 (부실주 제외 · 우량주 우선) · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
             <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
-            <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파 종목을 50% 비중으로 분할 진입 · 돌파선 +3.5% · 당일 +10% 초과는 과열 보류(시가 갭 가드 대신) · 일일 AI 최대 10회(3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
+            <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파(Track A)와 오늘의 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.8배↑ · 20일 수익률 플러스) 종목을 50% 비중으로 분할 진입 · 돌파선 +5% · 당일 +12% 초과는 바로 사지 않고 눌림목 감시 → 고점 뒤 눌림 후 다시 오르면 <b>⚡ 눌림 재돌파</b>로 35% 비중 · 타이트 손절 진입(마감까지 못 들어가면 보류 기록) · 당일 +8% 초과 진입도 35% · 같은 섹터 · 테마는 하루 1종목 · 일일 AI 최대 10회(3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
           </ul></section>
       </div>
       <h3 class="ab-h3">봇별 규칙</h3>
@@ -332,7 +332,9 @@
       <div class="ab-mi-r2"><div class="ab-mi-meta">${meta}</div>${act ? `<div class="ab-mi-act">${act}</div>` : ''}</div></div>`;
   // Phase 3: 공격형 ⚡ 장중 돌파 진입 표시
   const ibBadge = (x) => (x && x.entry_source === 'intraday_breakout'
-    ? ' <span class="ab-ib" title="장중 돌파로 50% 비중 분할 진입">⚡ 장중 돌파</span>' : '');
+    ? (x.entry_mode === 'intraday_pullback'
+      ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입">⚡ 눌림 재돌파</span>'
+      : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)">⚡ 장중 돌파</span>') : '');
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일${ibBadge(p)}`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
     `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · ${b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`} · 손절 ${pct(p.to_stop_pct)}`,
@@ -738,6 +740,13 @@ async function openWhy(id) {
     const ev = d.evidence || {}, f = ev.features || {}, fd = ev.fundamentals || {}, lv = ev.levels || {};
     const cur = d.market === 'KR' ? 'KRW' : 'USD';
     const ai = d.ai;
+    // ⚡ 장중 진입 요약: 눌림 재돌파면 '고점 → 눌림(-X.X%) → 재돌파' 한 줄, Track B 면 주도 모멘텀 표시
+    const pb = ev.entry_mode === 'intraday_pullback' && ev.pullback ? ev.pullback : null;
+    const ibLine = ev.entry_source === 'intraday_breakout'
+      ? statLine(pb ? '⚡ 눌림 재돌파' : '⚡ 장중 진입', pb
+        ? `고점 ${px(pb.peak_price, cur)} → 눌림(${Number(pb.pullback_pct).toFixed(1)}%) → 재돌파 ${px(d.fill_price, cur)} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.35) * 100)}%</span>`
+        : `${ev.track === 'leading_momentum' ? `주도 모멘텀${ev.leading_theme ? ` · ${esc(ev.leading_theme.name)}` : ''}` : '추세 셋업 돌파'} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.5) * 100)}%</span>`)
+      : '';
     const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등', leading_pullback: '주도 섹터 눌림목', donchian_breakout: '55일 신고가 돌파' }[ev.path] || ev.path || '—';
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
     const st = (STATUS[d.status] || [d.status])[0];
@@ -746,6 +755,7 @@ async function openWhy(id) {
       <div class="ab-why-sum">${esc(d.reason || '')}</div>
       <div class="ab-kpis ab-kpis-sm">
         ${statLine('경로', esc(path))}
+        ${ibLine}
         ${statLine('신뢰도', `${d.confidence ?? '—'} <span class="ab-muted">(정량 ${d.quant_score ?? '—'})</span>`)}
         ${statLine('진입 / 목표 / 손절', `${px(lv.entry, cur)} / ${px(d.target_price, cur)} / ${px(d.stop_price, cur)}`)}
         ${statLine('계획 손익비', d.rr != null ? d.rr.toFixed(2) : '—')}

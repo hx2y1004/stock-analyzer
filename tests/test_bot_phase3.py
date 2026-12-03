@@ -171,12 +171,14 @@ with A.app.app_context():
         n_ai = len(ai_calls)
         r = run([cand("ZZTX.KS", price=103.0, prev=99.0)])                # pivot 98.01 → 돌파선 +5.09%
         g = S.query.filter_by(ticker="ZZTX.KS").first()
-        check(g and g.status == "SKIPPED_GAP" and g.fill_price is None and "돌파선 대비 +5.09%" in g.status_reason and len(ai_calls) == n_ai,
-              f"돌파선 +5.1% > 3.5% → SKIPPED_GAP 기록 · AI 호출 없음 ('{g and g.status_reason}')")
+        w = BI._PULLBACK_WATCH.get(("KR", "ZZTX.KS"))
+        check(g is None and r["watching"] == ["ZZTX.KS"] and w and "돌파선 대비 +5.09%" in w["why"] and len(ai_calls) == n_ai,
+              f"돌파선 +5.1% > 5.0% → 바로 SKIPPED_GAP 대신 눌림목 감시 등록 · DB 기록 · AI 호출 없음 ('{w and w['why']}')")
         r = run([cand("ZZTY.KS", price=105.0)])                             # 전일 +5% · 돌파선 +6.06%
-        g = S.query.filter_by(ticker="ZZTY.KS").first()
-        check(g and g.status == "SKIPPED_GAP" and "돌파선 대비" in g.status_reason and "기대수익" not in g.status_reason,
-              "장중 돌파는 기대수익 35% 소진 룰 대신 돌파선 상한으로 판정")
+        w = BI._PULLBACK_WATCH.get(("KR", "ZZTY.KS"))
+        check(S.query.filter_by(ticker="ZZTY.KS").first() is None and w and "돌파선 대비" in w["why"] and "기대수익" not in w["why"],
+              "장중 돌파는 기대수익 35% 소진 룰 대신 돌파선 상한으로 판정 (→ 감시)")
+        BI._PULLBACK_WATCH.clear()
         r = run([cand("ZZTL.KS", avgvol=100_000)])                         # 100원 × 10만 주 = 1,000만 원
         check(r["entered"] == [] and "거래대금" in r["rejected"].get("ZZTL.KS", ""), "최근 20일 평균 거래대금 30억 미만 → 제외")
         BE.D["snapshot_earnings"] = lambda ts: {"ZZTE.KS": (TODAY + timedelta(days=2)).isoformat()}
@@ -302,7 +304,7 @@ with A.app.app_context():
         finally:
             BE.D["TrendSetup"] = realM
         check(isinstance(r, dict) and "error" in r, f"후보 조회 오류 → 예외 없이 요약만 (5분 체크 루프와 격리): {r.get('error', '')[:50]}")
-        check(BI.run("KR", now=k(8, 30)) == {"skipped": "시간 밖"}, "장 시작 전 → 아무것도 안 함")
+        check(BI.run("KR", now=k(8, 30)) == {"skipped": "시간 밖", "flushed": 0}, "장 시작 전 → 아무것도 안 함 (감시 없음 → 정리 0)")
         s_ = A._bot_summary(A.BotStrategy.query.filter_by(key="aggressive_momentum").first(),
                             json.loads(A.BotStrategy.query.filter_by(key="aggressive_momentum").first().params_json))
         others = [A._bot_summary(st_, json.loads(st_.params_json)) for st_ in A.BotStrategy.query.filter(A.BotStrategy.key != "aggressive_momentum").all()]

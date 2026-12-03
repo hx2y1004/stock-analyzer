@@ -7636,6 +7636,7 @@ def _signal_dict(s):
         "exit_price": s.exit_price, "exit_date": s.exit_date.isoformat() if s.exit_date else None,
         "pnl_pct": s.pnl_pct, "holding_days": s.holding_days,
         "entry_source": "intraday_breakout" if (s.evidence_json and "intraday_breakout" in s.evidence_json) else "batch",
+        "entry_mode": "intraday_pullback" if (s.evidence_json and "intraday_pullback" in s.evidence_json) else None,   # ⚡ 눌림 재돌파
     }
 
 
@@ -8322,6 +8323,7 @@ def ai_bots_detail(key):
                 "filled_date": sig.filled_date.isoformat() if (sig and sig.filled_date) else None,
                 "holding_days": sig.holding_days if sig else None, "signal_id": pos.signal_id,
                 "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
+                "entry_mode": "intraday_pullback" if (sig and sig.evidence_json and "intraday_pullback" in sig.evidence_json) else None,
                 "to_low20_pct": _to_low20_pct(sig, cur) if key == "trend_long" else None,   # 📈 중장기 추세: 20일 저점까지 여유
                 "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
             })
