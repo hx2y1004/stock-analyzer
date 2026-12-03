@@ -7851,8 +7851,13 @@ body.al-lock { overflow: hidden; }
 .hm-bubbles > svg { display: block; }
 .hm-bub-empty { display: grid; place-items: center; }
 .hm-bub { cursor: pointer; outline: none; }
-.hm-bub circle { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; transition: filter .15s, stroke .15s; }
-.hm-bub:hover circle, .hm-bub:focus-visible circle { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.38); stroke-width: 1; }
+.hm-bub .hm-bub-fill { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; transition: filter .15s, stroke .15s; }
+.hm-bub:hover .hm-bub-fill, .hm-bub:focus-visible .hm-bub-fill { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.38); stroke-width: 1; }
+/* 뉴스 급증(is_hot_news): 원래 반지름 안쪽 이중 링 — 바깥 링 + 어두운 틈 + 줄인 채움 원 */
+.hm-bub .hm-bub-ring { stroke: rgba(241, 245, 249, 0.82); stroke-width: 1.5; transition: stroke .15s; }
+.hm-bub:hover .hm-bub-ring, .hm-bub:focus-visible .hm-bub-ring { stroke: rgba(241, 245, 249, 0.98); }
+.hm-hot-legend { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hm-hot-legend svg { flex: none; }
 .hm-bub text { fill: #fff; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.18); stroke-width: 2px; }
 .hm-bub-nm { font-weight: 800; letter-spacing: -0.02em; }
 .hm-bub-pc { font-weight: 700; font-variant-numeric: tabular-nums; opacity: .95; }
