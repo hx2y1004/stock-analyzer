@@ -7399,6 +7399,17 @@ bot_engine.D["weekly_tick"] = bot_report.weekly_tick
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
+# 1회 정리: 2026-12-03 구버전 갭 가드로 대량 기각된 공격형 장중 돌파 SKIPPED_GAP (ai_cache 완료 플래그, 실패해도 시작은 계속)
+with app.app_context():
+    try:
+        import bot_intraday as _bi_cleanup
+        _bi_cleanup.cleanup_legacy_gap_skips()
+    except Exception as e:
+        app.logger.warning(f"[BOT] 구버전 장중 SKIPPED_GAP 정리 건너뜀: {e}")
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
 # 공시·수주 레이더 (DART · SEC EDGAR). 새 스레드 없이 봇 스케줄러 루프에서 주기적으로 (DART 15분 · SEC 30분)
 import disclosures
 

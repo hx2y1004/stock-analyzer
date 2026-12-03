@@ -76,6 +76,11 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### ⚡ 장중 돌파 SKIPPED_GAP 당일 쿨다운 + 구버전 기각 1회 정리 (2026-12-03)
+- `bot_intraday.blocked_today`: SKIPPED_GAP 은 `signal_date >= today` 일 때만 차단하고 24시간 규칙도 건너뜀(어제 오후 보류 종목이 오늘 오전 재돌파하면 재검토). CANCELLED 등 다른 체결 전 기각은 4일 차단 유지.
+- `cleanup_legacy_gap_skips()`: app.py 시작 때 1번(app_context · try/except · rollback). 플래그 `cleanup:intraday_legacy_gap_20261203` 없을 때만, 공격형 · SKIPPED_GAP · 2026-12-03 · `entry_source=intraday_breakout` · `gap` 에 `pivot_gap_pct` 없는 행만 삭제 → 건수 로그 + 플래그 저장. 실패 시 플래그를 저장하지 않아 다음 시작에 재시도.
+- 테스트 `tests/test_bot_intraday_cooldown.py`(9), phase3 쿨다운 케이스 갱신.
+
 ### ⚡ 장중 돌파 추격 가드 분리 (2026-12-03)
 - 문제: 공격형 장중 돌파가 정규 배치용 `gap_check`(전일 대비 6% · 기대수익 35% 소진)를 그대로 써서, 돌파 당일 자연스럽게 +5~8% 오른 정상 돌파까지 `SKIPPED_GAP` 으로 막힘.
 - `bot_risk.intraday_gap_check(exec, pivot, ref, max_above_pivot=0.035, max_day_gain=0.10)` + `intraday_guard(params)`(DB `entry_guard.intraday_max_above_pivot`·`intraday_max_day_gain` 우선). 돌파선 대비 +3.5% 초과 또는 전일 대비 +10% 초과만 보류, 35% 소진 룰 없음. 정규 `gap_check`·다른 봇은 그대로.
