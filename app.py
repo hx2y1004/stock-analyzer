@@ -8100,7 +8100,9 @@ def _bot_summary(st, p):
     if st.key == "aggressive_momentum":                 # Phase 3 (공격형 전용)
         import bot_intraday
         intraday = (f"⚡ 장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
-                    f"추세 셋업 돌파 종목만 · 3일 안 AI 평가 재사용 · 일일 AI 최대 {bot_intraday.ai_cap()}회 · 위 방어 규칙 동일 적용")
+                    f"추세 셋업 돌파 종목만 · 추격 과열 보류(돌파선 +{bot_risk.intraday_guard(p)['max_above_pivot'] * 100:g}% · "
+                    f"당일 +{bot_risk.intraday_guard(p)['max_day_gain'] * 100:g}% 초과) · 3일 안 AI 평가 재사용 · "
+                    f"일일 AI 최대 {bot_intraday.ai_cap()}회 · 그 밖의 방어 규칙 동일 적용")
     # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — AI 봇 3종만, 기준선 정량은 미적용)
     bo = (mc.get("bull_override") or {}) if mc else {}
     if st.key in bot_risk.CONTROL_KEYS:

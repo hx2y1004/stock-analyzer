@@ -99,6 +99,9 @@ def _leading_today(market):
         import sector_map
         snap = sector_map.get(market)
         groups = (snap or {}).get("groups") or []
+        # 장 초반 첫 갱신 전에는 전일 스냅샷이라 오늘의 주도 섹터가 아님 → 가산 없이
+        if not snap or snap.get("data_date") != str(datetime.now(be._tz(market)).date()):
+            return []
         if not groups:
             return []
         vols = {}
@@ -349,7 +352,6 @@ def _run(market, now, cands, macro):
         except Exception:
             db.session.rollback()
     floor = bot_risk.min_turnover(market)
-    guard = bot_risk.entry_guard(STRATEGY, p)
     new_objs = []
 
     def reject(t, why):
@@ -391,7 +393,9 @@ def _run(market, now, cands, macro):
             continue
         krx_prev = be.D["krx_prev"](t) if (market == "KR" and be.D.get("krx_prev")) else None
         ref, ref_src = bot_risk.pick_ref(c.get("prev_close"), krx_prev)
-        ok, gwhy, ginfo = bot_risk.gap_check(c["price"], ref, target, guard)
+        # 장중 돌파 전용 추격 가드: 돌파선 대비 +3.5% · 전일 대비 +10% 상한 (정규 시가 갭 가드의 기대수익 35% 소진 룰은 미적용)
+        ig = bot_risk.intraday_guard(p)
+        ok, gwhy, ginfo = bot_risk.intraday_gap_check(c["price"], c.get("pivot"), ref, ig["max_above_pivot"], ig["max_day_gain"])
         ev = {"entry_source": SOURCE, "size_mult": SIZE_MULT, "pivot": c["pivot"], "pivot_kind": c.get("pivot_kind"), "gap_open": c["price"],
               "prev_close": c.get("prev_close"), "ref": ref, "ref_src": ref_src, "gap": ginfo, "total_score": c["total_score"],
               "breakout_at": c.get("breakout_at"), "macro": {k: macro.get(k) for k in ("regime", "label", "score")}}

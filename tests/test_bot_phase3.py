@@ -164,13 +164,14 @@ with A.app.app_context():
 
         # ── 5) 갭 가드 · 거래대금 · 실적 블랙아웃 · Risk-Off ──
         n_ai = len(ai_calls)
-        r = run([cand("ZZTX.KS", price=107.0)])
+        r = run([cand("ZZTX.KS", price=103.0, prev=99.0)])                # pivot 98.01 → 돌파선 +5.09%
         g = S.query.filter_by(ticker="ZZTX.KS").first()
-        check(g and g.status == "SKIPPED_GAP" and g.fill_price is None and "+7.00%" in g.status_reason and len(ai_calls) == n_ai,
-              f"갭 +7% > 공격형 6% → SKIPPED_GAP 기록 · AI 호출 없음 ('{g and g.status_reason}')")
-        r = run([cand("ZZTY.KS", price=105.0)])
+        check(g and g.status == "SKIPPED_GAP" and g.fill_price is None and "돌파선 대비 +5.09%" in g.status_reason and len(ai_calls) == n_ai,
+              f"돌파선 +5.1% > 3.5% → SKIPPED_GAP 기록 · AI 호출 없음 ('{g and g.status_reason}')")
+        r = run([cand("ZZTY.KS", price=105.0)])                             # 전일 +5% · 돌파선 +6.06%
         g = S.query.filter_by(ticker="ZZTY.KS").first()
-        check(g and g.status == "SKIPPED_GAP" and "기대수익" in g.status_reason, "갭 +5%가 기대수익(약 13.4%)의 35%(4.7%) 소진 → SKIPPED_GAP")
+        check(g and g.status == "SKIPPED_GAP" and "돌파선 대비" in g.status_reason and "기대수익" not in g.status_reason,
+              "장중 돌파는 기대수익 35% 소진 룰 대신 돌파선 상한으로 판정")
         r = run([cand("ZZTL.KS", avgvol=100_000)])                         # 100원 × 10만 주 = 1,000만 원
         check(r["entered"] == [] and "거래대금" in r["rejected"].get("ZZTL.KS", ""), "최근 20일 평균 거래대금 30억 미만 → 제외")
         BE.D["snapshot_earnings"] = lambda ts: {"ZZTE.KS": (TODAY + timedelta(days=2)).isoformat()}
