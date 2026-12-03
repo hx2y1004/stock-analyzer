@@ -7834,3 +7834,18 @@ body.al-lock { overflow: hidden; }
 .si-pop p { margin: 0 0 7px; font-size: 12.5px; line-height: 1.6; color: var(--text2); word-break: keep-all; overflow-wrap: anywhere; }
 .si-pop p b { color: var(--text); font-weight: 700; }
 .si-pop-note { font-size: 11.5px; color: var(--text2); opacity: .85; }
+
+/* ── 홈 섹터맵: 주도 섹터 Top 2 강조 (안쪽 그림자라 칸 좌표 · 잘림 영향 없음, 배경 색은 그대로) ── */
+.hm-abs.hm-tm-lead { box-shadow: inset 0 0 0 2px #f59e0b, inset 0 0 14px rgba(245, 158, 11, 0.28); z-index: 2; }
+.hm-abs.hm-tm-lead:hover { box-shadow: inset 0 0 0 2px #fbbf24, inset 0 0 18px rgba(245, 158, 11, 0.36); z-index: 2; }
+.hm-lead-badge { position: absolute; top: 6px; left: 6px; z-index: 3; pointer-events: none; padding: 2px 6px; border-radius: 999px;
+  background: rgba(245, 158, 11, 0.94); color: #111827; font-size: 10px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+/* 배지가 왼쪽 위 이름과 겹치지 않게: 넉넉한 칸('★ 주도 N위')은 내용을 배지 높이만큼 내리고,
+   좁은 칸('★N')은 높이를 쓰지 않도록 첫 줄 섹터명만 배지 폭만큼 들여 쓴다 (등락률이 아래로 잘리지 않게) */
+.hm-tm-lead.hm-has-badge:not(.hm-badge-s) .hm-in { padding-top: 26px; }
+.hm-tm-lead.hm-badge-s .hm-in > .hm-name { padding-left: 26px; min-height: 18px; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .hm-lead-badge { top: 4px; left: 4px; padding: 1px 5px; font-size: 9px; }
+  .hm-tm-lead.hm-has-badge:not(.hm-badge-s) .hm-in { padding-top: 20px; }
+  .hm-tm-lead.hm-badge-s .hm-in > .hm-name { padding-left: 22px; min-height: 15px; }
+}

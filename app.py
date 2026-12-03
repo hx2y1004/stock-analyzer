@@ -1055,7 +1055,24 @@ def market_sectormap():
     if not snap:
         sector_map.warmup_async((market,))
         return jsonify({"market": market, "warming": True, "groups": []})
-    return jsonify(snap)
+    # 캐시 dict 는 그대로 두고 얕은 복사에만 주도 섹터 Top 2 를 붙인다 (market_regime 30분 캐시 · 스냅샷 DB, 외부 호출 0)
+    out = dict(snap)
+    out["leading_sectors"] = _sectormap_leading(market)
+    return jsonify(out)
+
+
+def _sectormap_leading(market):
+    """섹터맵 강조용 주도 섹터 Top 2 [{rank, sector, name, ret_pct, basis}]. 실패하면 [] (섹터맵은 항상 정상 응답)."""
+    try:
+        return [{k: x.get(k) for k in ("rank", "sector", "name", "ret_pct", "basis")}
+                for x in (market_regime.get_leading(market) or [])]
+    except Exception as e:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        app.logger.info(f"[sectormap] 주도 섹터 조회 실패 → 강조 없이 응답: {e}")
+        return []
 
 
 # 급등/급락 관찰 유니버스 — 유동성 큰 대표주 (한국 25 + 미국 30)

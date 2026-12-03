@@ -451,6 +451,9 @@ function renderSectorMap(d) {
     : c <= -2 ? 'hm-dn3' : c <= -1 ? 'hm-dn2' : c < -0.15 ? 'hm-dn1' : 'hm-flat';
   const rects = _squarify(groups.map(g => ({ g, v: g.market_cap })), 0, 0, W, H);
   const MOB_HM = window.matchMedia('(max-width: 767px)').matches;
+  // 주도 섹터 Top 2 (market_regime — AI 봇과 같은 기준): 금색 안쪽 테두리 · 글로우 · 코너 배지. 배경(당일 등락률 색)은 그대로
+  const LEAD = {};
+  (d.leading_sectors || []).forEach((x) => { if (x && x.sector) LEAD[x.sector] = x; });
   // 좌표를 정수 픽셀로: 이웃 칸이 같은 경계값을 반올림하므로 빈틈·겹침 없이 맞닿고, 2px 테두리 두 개 = 모든 틈 4px
   const snapped = rects.map(r => {
     const x0 = Math.round(r.x), y0 = Math.round(r.y), x1 = Math.round(r.x + r.w), y1 = Math.round(r.y + r.h);
@@ -465,11 +468,22 @@ function renderSectorMap(d) {
     const nPrev = big ? Math.max(0, Math.min(3, Math.floor((h - 78) / 18))) : 0;   // 높이에 들어가는 만큼만
     const preview = nPrev ? g.members.slice(0, nPrev).map(m =>
       `<span class="hm-mini"><span>${escapeHtmlMain(m.name)}</span><span>${fmtPct(m.change_pct)}</span></span>`).join('') : '';
-    const label = `${g.name} ${fmtPct(c)} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
-    return `<button type="button" class="hm-tile hm-abs ${colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}"
-        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"
+    const lead = LEAD[g.key];
+    let label = `${g.name} ${fmtPct(c)} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
+    let badge = '', leadCls = '';
+    if (lead) {
+      const rp = Number(lead.ret_pct || 0);
+      label += ` · ${lead.basis || '20일'} 주도 섹터 ${lead.rank}위 (${rp >= 0 ? '+' : ''}${rp.toFixed(1)}%)`;
+      // 반응형 배지: 넉넉한 칸(PC) '★ 주도 N위' · 좁은 칸/모바일 '★N' · 극소형 칸은 배지 없이 테두리 · 글로우만
+      const noBadge = w < 48 || h < 40;
+      const wide = !MOB_HM && w >= 115 && h >= 68;
+      leadCls = ` hm-tm-lead${noBadge ? '' : ' hm-has-badge'}${!noBadge && !wide ? ' hm-badge-s' : ''}`;
+      if (!noBadge) badge = `<span class="hm-lead-badge" aria-hidden="true">${wide ? `★ 주도 ${lead.rank}위` : `★${lead.rank}`}</span>`;
+    }
+    return `<button type="button" class="hm-tile hm-abs ${colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}${leadCls}"
+        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"${lead ? ` data-lead-rank="${lead.rank}"` : ''}
         onclick="toggleSectorDrill('${g.key}')" title="${escapeHtmlMain(label)}" aria-label="${escapeHtmlMain(label)}">
-        <span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${fmtPct(c)}</span>`}${breadth}${preview}</span>
+        ${badge}<span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${fmtPct(c)}</span>`}${breadth}${preview}</span>
       </button>`;
   }).join('')}</div>`;
   if (MOB_HM) {
