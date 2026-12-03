@@ -132,6 +132,72 @@ def snapshot_all(prices=None):
         D["save_snapshot"](u.id, round(tot), round(cash), round(pos))
 
 
+# ── 계좌 MDD 킬 스위치 (ai_cache 잠금 — 만료 없음, 재시작에도 유지) ─────────────────────
+KILL_PREFIX = "bot_killswitch:"
+
+
+def peak_equity(user):
+    """역대 최고 총자산: 저장된 AssetSnapshot 최고치 · 시작 자본 중 큰 값."""
+    A = D["AssetSnapshot"]
+    hi = D["db"].session.query(D["db"].func.max(A.total_assets_krw)).filter(A.user_id == user.id).scalar()
+    base = user.initial_capital or INITIAL
+    return max(float(hi or 0), float(base))
+
+
+def killswitch_state(strategy_key):
+    """잠금 dict(triggered_at · dd_pct · peak_equity · cur_equity · threshold) | None."""
+    try:
+        hit = D["ai_cache"].get(KILL_PREFIX + strategy_key, use_mem=False) if D.get("ai_cache") else None
+    except Exception:
+        D["db"].session.rollback()
+        hit = None
+    return hit[0] if hit and hit[0] else None
+
+
+def killswitch_reset(strategy_key):
+    """수동 재가동: 잠금 행 삭제. → 지우기 전 상태 | None"""
+    prev = killswitch_state(strategy_key)
+    A = D.get("AiCache")
+    if A is not None:
+        A.query.filter_by(cache_key=KILL_PREFIX + strategy_key).delete(synchronize_session=False)
+        D["db"].session.commit()
+    try:
+        D["ai_cache"].invalidate(KILL_PREFIX + strategy_key)
+    except Exception:
+        pass
+    if prev:
+        log(f"킬 스위치 수동 재가동: {strategy_key} (발동 {prev.get('dd_pct')}%)")
+    return prev
+
+
+def check_killswitch(strategy_key, user, params, prices=None, fx=None, values=None, name=None):
+    """매수 직전 확인 → (차단 여부, 사유). 잠금이 있으면 바로 차단. 없으면 낙폭을 계산해 임계치 이하면 잠금 저장 +
+    최초 1회 알림. 대조군(baseline_quant)은 대상 아님."""
+    if strategy_key not in bot_risk.KILL_KEYS:
+        return False, None
+    st = killswitch_state(strategy_key)
+    if st:
+        return True, f"[리스크] MDD 킬 스위치 정지 중 ({st.get('dd_pct')}%)"
+    thr = bot_risk.kill_threshold(params)
+    tot, _, _ = equity(user, prices, fx, values=values)
+    peak = max(peak_equity(user), tot)
+    dd = bot_risk.drawdown_pct(tot, peak)
+    if not bot_risk.kill_triggered(strategy_key, dd, thr):
+        return False, None
+    state = {"triggered_at": datetime.utcnow().isoformat() + "Z", "dd_pct": dd, "peak_equity": round(peak),
+             "cur_equity": round(tot), "threshold": thr}
+    D["ai_cache"].put(KILL_PREFIX + strategy_key, None, "bot_killswitch", state, None, None, use_mem=False)
+    log(f"🚨 킬 스위치 발동: {strategy_key} 고점 {peak:,.0f} → {tot:,.0f} ({dd}%, 임계 {thr}%)")
+    if D.get("alert_owner"):
+        try:
+            D["alert_owner"](f"🚨 [{name or strategy_key}] 고점 대비 {dd:.1f}% 도달 — 신규 매수 자동 정지",
+                             f"임계 {thr:.1f}% · 고점 {peak:,.0f}원 → 현재 {tot:,.0f}원. 기존 보유 종목 손절·익절은 그대로 진행돼요. "
+                             f"/ai-bots 에서 수동 재가동할 수 있어요.", f"bot-kill-{strategy_key}")
+        except Exception as e:
+            log(f"킬 스위치 알림 실패 {strategy_key}: {e}")
+    return True, f"[리스크] MDD 킬 스위치 정지 중 ({dd}%)"
+
+
 def day_change_pct(strategy_key, prices=None):
     """하루 손실 한도 판정: 직전 날짜 스냅샷 대비 현재 총자산 변화(%). 계좌가 없으면 None."""
     u = bot_users().get(strategy_key)
@@ -163,6 +229,7 @@ def _sync(prices):
     out = {"bought": 0, "sold": 0, "skipped": 0}
     linked = {p.signal_id for p in P.query.with_entities(P.signal_id).all()}
     regimes = {}                                         # 시장별 국면 (이번 sync 에서 1번만)
+    kills = {}                                           # 전략별 킬 스위치 판정 (이번 sync 에서 1번만)
 
     # 1) 매수: 체결가가 있는(=체결된) 신호 중 아직 계좌에 반영 안 된 것. 체결 순서대로
     todo = (Sig.query.filter(Sig.fill_price.isnot(None), Sig.status.in_(["ACTIVE"] + list(FINAL)))
@@ -179,7 +246,11 @@ def _sync(prices):
         open_n = P.query.filter_by(user_id=u.id, status="OPEN").count()
         reason, qty = None, 0
         mp = bot_risk.max_positions(sig.strategy_key, risk)
-        if open_n >= mp:
+        if sig.strategy_key not in kills:                # 계좌 MDD 킬 스위치 — 신규 매수만 차단 (아래 매도는 그대로)
+            kills[sig.strategy_key] = check_killswitch(sig.strategy_key, u, params, prices, fx, name=st.name)
+        if kills[sig.strategy_key][0]:
+            reason = kills[sig.strategy_key][1]
+        elif open_n >= mp:
             reason = f"[리스크] 최대 보유 {mp}종목 도달"
         else:
             vals = holding_values(u, prices, fx)

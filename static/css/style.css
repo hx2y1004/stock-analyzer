@@ -7859,3 +7859,22 @@ body.al-lock { overflow: hidden; }
 .hm-mode button.active { background: var(--bg3); color: var(--text); }
 .hm-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-width: 640px) { .hm-mode button { padding: 2px 8px; font-size: 11.5px; } }
+
+/* ── /ai-bots: MDD 킬 스위치 발동 봇 카드만 상단 경고 배너 · 수동 재가동 ── */
+.ab-card-kill { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ab-card-kill > .ab-card { flex: 1 1 auto; }
+.ab-kill { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px;
+  border-radius: 10px; border: 1px solid rgba(248,81,73,.5); background: rgba(248,81,73,.12); }
+.ab-kill-t { font-size: 12.5px; font-weight: 700; color: #f87171; min-width: 0; }
+.ab-kill-btn { flex: none; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(248,81,73,.6); background: var(--bg2); color: var(--text);
+  font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.ab-kill-btn:hover { background: var(--bg3); }
+.ab-kill-btn:disabled { opacity: .6; cursor: default; }
+.ab-kill-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (min-width: 768px) {
+  /* PC · 태블릿 다열 그리드: 배너를 카드 윗부분에 겹쳐 올려 다른 카드와 위쪽 정렬 · 높이를 맞춘다 */
+  .ab-card-kill { position: relative; display: grid; }
+  .ab-card-kill > .ab-kill { position: absolute; top: 3px; left: 1px; right: 1px; z-index: 1; flex-direction: column; align-items: flex-start;
+    gap: 6px; border-radius: 0; border-width: 0 0 1px; }
+  .ab-card-kill > .ab-card::before { content: ''; display: block; flex: none; height: 62px; margin: -4px -4px 0; }
+}

@@ -7357,6 +7357,21 @@ bot_engine.D["split_guard"] = splits.guard_drop
 bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 기준가 (캐시만, 네트워크 없음)
 bot_engine.D["TrendSetup"] = TrendSetup                        # Phase 3 장중 돌파 후보 (DB 만)
 bot_engine.D["ScreenerSnapshot"] = ScreenerSnapshot            # 장중 돌파: 오늘의 주도 섹터 거래량 배수 (DB 만)
+
+
+def _alert_owner(title, body, tag):
+    """소유자(TOSS_OWNER_*) 웹 푸시 · 인앱 알림 — 봇 리스크(시세 장애 · MDD 킬 스위치)."""
+    for uid in _owner_user_ids():
+        try:
+            notifier.notify_user(uid, "bot_risk", title, body, "/ai-bots", tag=tag)
+        except Exception as e:
+            app.logger.warning(f"[BOT] 소유자 알림 실패: {e}")
+
+
+bot_engine.D["alert_owner"] = lambda t, b, tag: _alert_owner(t, b, tag)
+bot_trader.D["alert_owner"] = lambda t, b, tag: _alert_owner(t, b, tag)
+bot_trader.D["ai_cache"] = ai_cache
+bot_trader.D["AiCache"] = AiCache
 # Phase 4: AI ROI 실증 스냅샷 · 주간 손절 오답노트 (AI 호출 0, 새 스레드 없음)
 import bot_report
 
@@ -8148,6 +8163,7 @@ def ai_bots_overview():
             "enabled": st.enabled, "color": BOT_COLORS.get(st.key, "#3987e5"),
             "nickname": u.nickname if u else None, "summary": _bot_summary(st, p),
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
+            "killswitch": _killswitch_info(st.key, p),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
                         "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0),
                         "skipped_gap": sig_counts.get("SKIPPED_GAP", 0)},
@@ -8183,10 +8199,31 @@ def ai_bots_overview():
         app.logger.warning(f"[BOTREPORT] overview: {e}")
         roi, postmortem = None, None
     return jsonify({"bots": bots, "comparison": cmp_, "next_batch": bot_engine.next_batch_times(),
+                    "can_manage": _is_toss_owner(),
                     "roi": roi, "weekly_postmortem": postmortem,
                     "initial_capital": bot_trader.INITIAL, "recent_runs": runs,
                     "ai_budget_limit": bot_engine.ai_budget_limit(), "kr_earnings_filter": "active",
                     "disclaimer": BOT_DISCLAIMER})
+
+
+def _killswitch_info(key, params):
+    """/ai-bots 카드용 킬 스위치 상태. 대조군은 대상 아님(None)."""
+    if key not in bot_risk.KILL_KEYS:
+        return None
+    st = bot_trader.killswitch_state(key)
+    return {"active": bool(st), "dd_pct": (st or {}).get("dd_pct"), "triggered_at": (st or {}).get("triggered_at"),
+            "threshold": (st or {}).get("threshold", bot_risk.kill_threshold(params))}
+
+
+@app.route("/api/ai-bots/<key>/killswitch/reset", methods=["POST"])
+def ai_bots_killswitch_reset(key):
+    """MDD 킬 스위치 수동 재가동 (소유자 전용 — 다른 봇 관리 API 와 같은 _is_toss_owner, 외부인에겐 404)."""
+    if not _is_toss_owner():
+        return jsonify({"error": "Not Found"}), 404
+    st = BotStrategy.query.filter_by(key=key).first_or_404()
+    prev = bot_trader.killswitch_reset(key)
+    return jsonify({"ok": True, "key": key, "was_active": bool(prev), "previous": prev,
+                    "killswitch": _killswitch_info(key, json.loads(st.params_json))})
 
 
 @app.route("/api/ai-bots/chart")

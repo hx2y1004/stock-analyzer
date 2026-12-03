@@ -883,7 +883,7 @@ def apply_extra_exits(sig_rows, feats, strategies, assessments):
 
 # ── 배치 본체 ──────────────────────────────────────────────────────────────────
 def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True,
-               leading=None, bull=None, index_above="auto"):
+               leading=None, bull=None, index_above="auto", now=None):
     """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용).
     fresh_macro=True(기본): 배치 시작 때 매크로 국면·선행지표를 캐시 대신 지금 1회 새로 받아 진입 조건에 쓴다 (실패하면 기존 캐시)."""
     if not _RUN_LOCK.acquire(blocking=False):
@@ -1000,6 +1000,26 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         # 2) 사후 추적 (dry_run 이면 저장하지 않음)
         open_before = [r.id for r in S.query.filter(S.market == market, S.status.in_(["PENDING", "ACTIVE"])).all()]
         summary["tracked"] = track_signals(market, track_data, strategies, commit=not dry_run)
+        # 2.5) 시세 신선도 가드: 마지막 봉이 기대 거래일보다 2거래일 이상 늦은 종목은 후보 제외,
+        #      절반 이상이면 외부 시세 장애로 보고 그날 신규 매수 중단 (보유 추적 · 청산은 위에서 이미 끝남)
+        stale = set()
+        if not external or now is not None:
+            exp = bot_risk.expected_trading_day(market, now)
+            stale = {t for t, x in feats.items() if bot_risk.is_stale_daily(x.get("date"), exp, market)}
+            summary["stale"] = {"expected": str(exp) if exp else None, "count": len(stale), "total": len(feats)}
+            if feats and len(stale) / len(feats) >= bot_risk.STALE_HALT_RATIO:
+                why = f"시세 지연 {len(stale)}/{len(feats)}종목(기대 거래일 {exp}) — 외부 시세 장애로 신규 매수 중단"
+                summary.update(ok=True, skipped=why, stale_halt=True, seconds=round(time.time() - t0, 1))
+                log(f"run {market}: {why}")
+                if dry_run:
+                    db.session.rollback()
+                else:
+                    _stale_alert(market, exp, len(stale), len(feats))
+                    _notify([], open_before)
+                    summary["account"] = _sync_accounts(data)
+                return summary
+            if stale:
+                log(f"run {market}: 시세 지연 종목 {len(stale)}개 후보 제외 (기대 거래일 {exp})")
         if not external and as_of != market_today(market):
             # 휴장일이거나 장중 수동 실행(오늘 봉 미완성) → 추적만 하고 신규 신호는 만들지 않음
             summary.update(ok=True, skipped="오늘 완성된 봉이 없음 (휴장일 또는 장 마감 전)",
@@ -1022,7 +1042,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         cand = {}          # ticker → [(strat, path, qscore, ev)]
         liq_out, liq_floor = 0, bot_risk.min_turnover(market)
         for t, x in feats.items():
-            if x["date"] != as_of:                       # 오늘 봉이 없는 종목(거래정지 등)
+            if x["date"] != as_of or t in stale:         # 오늘 봉이 없는 종목(거래정지 등) · 2거래일 이상 지연 시세
                 continue
             if x["vol_ratio"] is None or x["vol_ratio"] < COMMON["vol_ratio_floor"]:
                 continue
@@ -1297,6 +1317,24 @@ def _sync_accounts(data=None, prices=None):
         D["db"].session.rollback()
         log(f"계좌 동기화 실패: {e}")
         return {"error": str(e)[:200]}
+
+
+def _stale_alert(market, exp, n, total):
+    """외부 시세 장애 경고 — 시장 · 기대 거래일당 1회 (ai_cache 표시)."""
+    key = f"bot_stale_alert:{market}:{exp}"
+    try:
+        if D["ai_cache"].get(key, use_mem=False):
+            return False
+        D["ai_cache"].put(key, None, "bot_stale_alert", {"n": n, "total": total}, None, 3 * 86400, use_mem=False)
+        if D.get("alert_owner"):
+            D["alert_owner"](f"⚠️ {market} 시세 지연 — AI 봇 신규 매수 중단",
+                             f"{total}종목 중 {n}종목의 일봉이 {exp} 기준 2거래일 이상 늦어요. 외부 시세 장애로 보고 오늘 신규 매수를 멈췄어요 "
+                             f"(보유 종목 손절·익절은 그대로).", f"bot-stale-{market}-{exp}")
+        return True
+    except Exception as e:
+        D["db"].session.rollback()
+        log(f"시세 지연 알림 실패: {e}")
+        return False
 
 
 def _notify(new_objs, open_before_ids):
