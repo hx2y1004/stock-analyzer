@@ -81,6 +81,11 @@ check([z["sector"] for z in tu] == ["energy", "tech"] and tu[0]["basis"] == "5�
 only_chg = [row(f"C{i}", "semi", chg=1.5) for i in range(3)] + [row(f"F{i}", "finance", chg=-0.5) for i in range(3)]
 check(MR.leading_sectors(only_chg, "KR")[0]["basis"] == "당일", "20 · 5일 값이 없으면 당일 등락률 기준")
 check(MR.leading_sectors([row("E1", "etc", 10)] * 5, "KR") == [] and MR.leading_sectors([], "US") == [], "후보 없음 → 빈 목록")
+check(top[0]["adv_ratio"] == 100.0 and top[1]["adv_ratio"] == 100.0, "반환 항목에 adv_ratio(기준 수익률 플러스 종목 비율 %)")
+check(MR.leading_sectors([row(f"N{i}", "semi", -1 - i) for i in range(4)] + [row(f"M{i}", "auto", 0) for i in range(3)], "KR") == [],
+      "약세장(전 섹터 수익률 ≤ 0) → [] (AI 봇 주도 섹터 +6 · 눌림목도 적용 안 됨)")
+skew = [row("BIG", "semi", 40, cap=300e12)] + [row(f"q{i}", "semi", -3) for i in range(3)] + [row(f"A{i}", "auto", 2) for i in range(3)]
+check([z["sector"] for z in MR.leading_sectors(skew, "KR")] == ["auto"], "초대형주 1개 쏠림(상승 비율 25%) 섹터 제외 → 확산된 자동차만")
 check(MR.sector_of("005930.KS") == ("KR", "semi") and MR.sector_of("NVDA") == ("US", "semi"), "sector_universe.json 매핑")
 check(MR.leading_line("KR", top[0]) == "현재 KR 시장 주도 섹터 1위(반도체 · +12.0%)", f"프롬프트 1줄: {MR.leading_line('KR', top[0])}")
 

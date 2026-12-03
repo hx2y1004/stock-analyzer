@@ -436,10 +436,29 @@ async function loadSectorMap() {
   }
 }
 
+// 섹터맵 [오늘 | 20일] — 시장(KR/US)을 바꿔도 유지, 다시 받지 않고 같은 응답으로 다시 그린다
+let _hmMode = 'today';
+try { if (localStorage.getItem('hmMode') === '20d') _hmMode = '20d'; } catch (e) { /* 저장소 막힘 → 기본 */ }
+function _paintHmMode() {
+  document.querySelectorAll('#hmMode button').forEach((b) => {
+    const on = b.dataset.hm === _hmMode;
+    b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('#hmMode button');
+  if (!b || b.dataset.hm === _hmMode) return;
+  _hmMode = b.dataset.hm;
+  try { localStorage.setItem('hmMode', _hmMode); } catch (err) { /* 무시 */ }
+  _paintHmMode();
+  if (_sectorMapData && !_sectorMapData.warming) renderSectorMap(_sectorMapData);
+});
+
 function renderSectorMap(d) {
   const el = document.getElementById('mdHeatmap');
   if (!el) return;
   _sectorMapData = d;
+  _paintHmMode();
   _sectorHint(d);
   const groups = (d.groups || []).filter(g => g.market_cap > 0);
   if (!groups.length) { el.innerHTML = '<div class="empty-state">데이터 없음</div>'; return; }
@@ -449,41 +468,56 @@ function renderSectorMap(d) {
   const colorCls = (c) =>
     c >= 2 ? 'hm-up3' : c >= 1 ? 'hm-up2' : c > 0.15 ? 'hm-up1'
     : c <= -2 ? 'hm-dn3' : c <= -1 ? 'hm-dn2' : c < -0.15 ? 'hm-dn1' : 'hm-flat';
+  // 20일 수익률은 변동폭이 커서 전용 구간 (±2 / ±5 / ±10%) — 값이 없으면 회색
+  const colorCls20 = (c) => c == null ? 'hm-flat'
+    : c >= 10 ? 'hm-up3' : c >= 5 ? 'hm-up2' : c > 2 ? 'hm-up1'
+    : c <= -10 ? 'hm-dn3' : c <= -5 ? 'hm-dn2' : c < -2 ? 'hm-dn1' : 'hm-flat';
+  const M20 = _hmMode === '20d', R20 = d.sector_ret20 || {};
   const rects = _squarify(groups.map(g => ({ g, v: g.market_cap })), 0, 0, W, H);
   const MOB_HM = window.matchMedia('(max-width: 767px)').matches;
   // 주도 섹터 Top 2 (market_regime — AI 봇과 같은 기준): 금색 안쪽 테두리 · 글로우 · 코너 배지. 배경(당일 등락률 색)은 그대로
   const LEAD = {};
-  (d.leading_sectors || []).forEach((x) => { if (x && x.sector) LEAD[x.sector] = x; });
+  ((M20 ? (d.leading_20d || d.leading_sectors) : d.leading_today) || []).forEach((x) => { if (x && x.sector) LEAD[x.sector] = x; });
   // 좌표를 정수 픽셀로: 이웃 칸이 같은 경계값을 반올림하므로 빈틈·겹침 없이 맞닿고, 2px 테두리 두 개 = 모든 틈 4px
   const snapped = rects.map(r => {
     const x0 = Math.round(r.x), y0 = Math.round(r.y), x1 = Math.round(r.x + r.w), y1 = Math.round(r.y + r.h);
     return { g: r.g, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }).filter(r => r.w > 0 && r.h > 0);
   el.innerHTML = `<div class="hm-treemap" style="height:${H}px">${snapped.map(({ g, x, y, w, h }) => {
-    const c = g.change_pct;
+    const r20 = R20[g.key];
+    const c = M20 ? (r20 && r20.ret_pct != null ? r20.ret_pct : null) : g.change_pct;
     // 모바일(≤767px)은 좁은 칸에서 등락률이 테두리 밖으로 잘리므로 기준을 넓힌다 (라벨 숨김 → 누르면 구성 종목 창에 이름·등락률)
     const tiny = MOB_HM ? (w < 56 || h < 36) : (w < 40 || h < 30);
     const big = w >= 150 && h >= 96, mid = w >= 74 && h >= 56, narrow = !tiny && w < 84;
-    const breadth = mid ? `<span class="hm-br">${g.advancing_count}↑ ${g.declining_count}↓</span>` : '';
-    const nPrev = big ? Math.max(0, Math.min(3, Math.floor((h - 78) / 18))) : 0;   // 높이에 들어가는 만큼만
+    const breadth = !mid ? '' : M20
+      ? (r20 ? `<span class="hm-br">20일 상승 ${r20.adv_count}/${r20.total_count}</span>` : '')
+      : `<span class="hm-br">${g.advancing_count}↑ ${g.declining_count}↓</span>`;
+    // 구성 종목 미리보기는 당일 등락률이라 '오늘' 보기에서만
+    const nPrev = big && !M20 ? Math.max(0, Math.min(3, Math.floor((h - 78) / 18))) : 0;   // 높이에 들어가는 만큼만
     const preview = nPrev ? g.members.slice(0, nPrev).map(m =>
       `<span class="hm-mini"><span>${escapeHtmlMain(m.name)}</span><span>${fmtPct(m.change_pct)}</span></span>`).join('') : '';
     const lead = LEAD[g.key];
-    let label = `${g.name} ${fmtPct(c)} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
+    const cTxt = c == null ? '—' : fmtPct(c);
+    let label = M20
+      ? `${g.name} ${(r20 && r20.basis) || '20일'} ${cTxt}${r20 ? ` · 상승 ${r20.adv_count}/${r20.total_count}종목` : ''} · 시총 비중 ${g.cap_share}%`
+      : `${g.name} ${cTxt} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
     let badge = '', leadCls = '';
     if (lead) {
       const rp = Number(lead.ret_pct || 0);
-      label += ` · ${lead.basis || '20일'} 주도 섹터 ${lead.rank}위 (${rp >= 0 ? '+' : ''}${rp.toFixed(1)}%)`;
+      const extra = [lead.adv_ratio != null ? `상승 종목 ${Number(lead.adv_ratio).toFixed(0)}%` : '',
+                     lead.vol_ratio != null ? `거래량 ${Number(lead.vol_ratio).toFixed(1)}배` : ''].filter(Boolean).join(' · ');
+      label += ` · ${M20 ? `${lead.basis || '20일'} ` : '오늘 '}주도 섹터 ${lead.rank}위 (${rp >= 0 ? '+' : ''}${rp.toFixed(1)}%${extra ? ` · ${extra}` : ''})`;
       // 반응형 배지: 넉넉한 칸(PC) '★ 주도 N위' · 좁은 칸/모바일 '★N' · 극소형 칸은 배지 없이 테두리 · 글로우만
       const noBadge = w < 48 || h < 40;
       const wide = !MOB_HM && w >= 115 && h >= 68;
-      leadCls = ` hm-tm-lead${noBadge ? '' : ' hm-has-badge'}${!noBadge && !wide ? ' hm-badge-s' : ''}`;
+      // 배지와 섹터명이 겹치지 않게: 칸이 충분히 높으면 내용을 배지 아래로 내리고, 낮은 칸(64px 미만)은 섹터명만 배지 옆으로 들여 쓴다
+      leadCls = ` hm-tm-lead${noBadge ? '' : ' hm-has-badge'}${!noBadge && h < 64 ? ' hm-badge-s' : ''}`;
       if (!noBadge) badge = `<span class="hm-lead-badge" aria-hidden="true">${wide ? `★ 주도 ${lead.rank}위` : `★${lead.rank}`}</span>`;
     }
-    return `<button type="button" class="hm-tile hm-abs ${colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}${leadCls}"
+    return `<button type="button" class="hm-tile hm-abs ${M20 ? colorCls20(c) : colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}${leadCls}"
         style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"${lead ? ` data-lead-rank="${lead.rank}"` : ''}
         onclick="toggleSectorDrill('${g.key}')" title="${escapeHtmlMain(label)}" aria-label="${escapeHtmlMain(label)}">
-        ${badge}<span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${fmtPct(c)}</span>`}${breadth}${preview}</span>
+        ${badge}<span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${cTxt}</span>`}${breadth}${preview}</span>
       </button>`;
   }).join('')}</div>`;
   if (MOB_HM) {

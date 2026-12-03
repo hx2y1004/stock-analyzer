@@ -1055,24 +1055,34 @@ def market_sectormap():
     if not snap:
         sector_map.warmup_async((market,))
         return jsonify({"market": market, "warming": True, "groups": []})
-    # 캐시 dict 는 그대로 두고 얕은 복사에만 주도 섹터 Top 2 를 붙인다 (market_regime 30분 캐시 · 스냅샷 DB, 외부 호출 0)
+    # 캐시 dict 는 그대로 두고 얕은 복사에만 붙인다 (market_regime 30분 캐시 · 스냅샷 DB, 외부 호출 0). 각각 실패하면 [] / {}
     out = dict(snap)
-    out["leading_sectors"] = _sectormap_leading(market)
+    out["leading_today"] = _sectormap_safe(lambda: _sectormap_today(market, snap), [], "오늘의 주도 섹터")
+    out["leading_20d"] = _sectormap_safe(lambda: [
+        {k: x.get(k) for k in ("rank", "sector", "name", "ret_pct", "basis", "adv_ratio")}
+        for x in (market_regime.get_leading(market) or [])], [], "20일 주도 섹터")
+    out["sector_ret20"] = _sectormap_safe(lambda: market_regime.get_sector_returns_20d(market) or {}, {}, "섹터 20일 수익률")
+    out["leading_sectors"] = out["leading_20d"]          # 예전 화면(캐시된 main.js) 호환
     return jsonify(out)
 
 
-def _sectormap_leading(market):
-    """섹터맵 강조용 주도 섹터 Top 2 [{rank, sector, name, ret_pct, basis}]. 실패하면 [] (섹터맵은 항상 정상 응답)."""
+def _sectormap_safe(fn, fallback, what):
     try:
-        return [{k: x.get(k) for k in ("rank", "sector", "name", "ret_pct", "basis")}
-                for x in (market_regime.get_leading(market) or [])]
+        return fn()
     except Exception as e:
         try:
             db.session.rollback()
         except Exception:
             pass
-        app.logger.info(f"[sectormap] 주도 섹터 조회 실패 → 강조 없이 응답: {e}")
-        return []
+        app.logger.info(f"[sectormap] {what} 계산 실패 → 강조 없이 응답: {e}")
+        return fallback
+
+
+def _sectormap_today(market, snap):
+    """오늘의 주도 섹터 Top 2: 섹터맵 groups + 스크리너 스냅샷에 이미 저장된 거래량 배수(외부 호출 0)."""
+    vols = dict(db.session.query(ScreenerSnapshot.ticker, ScreenerSnapshot.volume_ratio)
+                .filter(ScreenerSnapshot.market == market, ScreenerSnapshot.volume_ratio.isnot(None)).all())
+    return market_regime.today_leading_sectors(snap.get("groups") or [], vols)
 
 
 # 급등/급락 관찰 유니버스 — 유동성 큰 대표주 (한국 25 + 미국 30)
