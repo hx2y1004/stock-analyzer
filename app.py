@@ -1063,6 +1063,7 @@ def market_sectormap():
         for x in (market_regime.get_leading(market) or [])], [], "20일 주도 섹터")
     out["sector_ret20"] = _sectormap_safe(lambda: market_regime.get_sector_returns_20d(market) or {}, {}, "섹터 20일 수익률")
     out["leading_sectors"] = out["leading_20d"]          # 예전 화면(캐시된 main.js) 호환
+    out["themes"] = _sectormap_safe(lambda: market_regime.get_theme_map(market) or [], [], "세부 테마")   # 홈 '테마' 버블맵
     return jsonify(out)
 
 
@@ -5041,6 +5042,11 @@ def analyze():
         except Exception:
             db.session.rollback()
             stock_data["leading_sector"] = None
+        try:                                   # 세부 강세 테마 Top 2 대표주면 보조 배지 (주도 섹터 배지가 없을 때만 표시)
+            stock_data["leading_theme"] = market_regime.leading_theme_for(ticker)
+        except Exception:
+            db.session.rollback()
+            stock_data["leading_theme"] = None
 
         def calc_return(days):
             if len(df) > days:
@@ -7322,6 +7328,7 @@ bot_engine.init({
     "theme_line": lambda t: theme_news.prompt_line(t),    # 소속 테마 뉴스 평소 2.5배↑ 급증이면 AI 검증 프롬프트 1줄 (DB 캐시만)     # 📈 중장기 추세 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 캐시만)
     # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — 스냅샷 DB · 이미 조회된 지수/VIX 캐시만, 외부 호출 0)
     "leading": lambda m, force=False: market_regime.get_leading(m, force=force),
+    "leading_themes": lambda m, force=False: market_regime.get_leading_themes(m, force=force),   # 세부 강세 테마 Top 2 (+4, 섹터와 max)
     "bull": lambda m, vix=None: market_regime.get_bull(m, vix=vix),
     "notify": notifier.dispatch,
     "sync": bot_trader.sync, "snapshot": bot_trader.snapshot_all, "day_change": bot_trader.day_change_pct,

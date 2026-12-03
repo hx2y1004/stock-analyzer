@@ -1,0 +1,259 @@
+"""홈 섹터맵 '테마' 버블맵 · 세부 강세 테마 보조 레이어 (market_regime) 단위 테스트 (네트워크 없음).
+
+  1) build_theme_map: 대표주 단순 평균(당일 · 20일) · 상승 수 · 🔥(buzz ≥ 2.0) · 구성 종목 등락률 순 · 스냅샷 없는 종목
+  2) leading_themes: 20일 평균 > 0 · 20일 플러스 비율 50%↑ 중 상위 2 · theme_by_ticker · theme_line 문구
+  3) combined_bonus: max(주도 섹터 +6, 세부 테마 +4) 1번만 (합산 아님) · 상한 100
+  4) get_theme_map: 스냅샷 DB 만 · 30분 캐시 · force 재계산 · 오류 → 이전 값 / [] · leading_theme_for
+  5) /api/market/sectormap: themes 추가 · 원본 캐시 비오염 · 실패 → [] · 외부 호출 0
+  6) 봇 배치 통합: 테마만 +4 · 섹터+테마 +6(중복 없음) · 기준선 정량 미적용 · 프롬프트 '세부 강세 테마' 줄
+실행:  python tests/test_theme_map.py
+"""
+import copy
+import os
+import socket
+import sys
+from datetime import date
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER"):
+    os.environ.setdefault(k, "0")
+os.environ.setdefault("DISCLOSURES_ENABLED", "0")
+os.environ.setdefault("THEME_NEWS_ENABLED", "0")
+os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
+
+import numpy as np
+import pandas as pd
+
+passed = failed = 0
+
+
+def check(cond, msg):
+    global passed, failed
+    if cond:
+        passed += 1
+        print("✓", msg)
+    else:
+        failed += 1
+        print("✗", msg)
+
+
+class NoNet:
+    def __enter__(self):
+        self.calls, self._o = [], socket.socket.connect
+        socket.socket.connect = lambda s, a, _c=self.calls: (_c.append(a), (_ for _ in ()).throw(OSError("no net")))[1]
+        return self
+
+    def __exit__(self, *a):
+        socket.socket.connect = self._o
+
+
+import app as A
+import bot_engine as BE
+import market_regime as MR
+import sector_map as SM
+
+# ── 1) build_theme_map ─────────────────────────────────────────────────────────────
+TH = [{"id": "zz_a", "name": "테마A", "market": "US", "sector": "반도체", "tickers": ["ZZA1", "ZZA2", "ZZA3"]},
+      {"id": "zz_b", "name": "테마B", "market": "US", "sector": "소프트웨어", "tickers": ["ZZB1", "ZZB2"]},
+      {"id": "zz_c", "name": "테마C", "market": "US", "sector": "에너지", "tickers": ["ZZC1", "ZZC2", "ZZC3", "ZZC4"]}]
+SN = {"ZZA1": {"name": "에이1", "price": 10.0, "change_pct": 4.0, "ret20": 12.0},
+      "ZZA2": {"name": "에이2", "price": 20.0, "change_pct": -1.0, "ret20": 6.0},
+      "ZZA3": {"name": "에이3", "price": 30.0, "change_pct": 3.0, "ret20": -3.0},
+      "ZZB1": {"name": "비1", "price": 5.0, "change_pct": -2.0, "ret20": 30.0},
+      "ZZB2": {"name": "비2", "price": 6.0, "change_pct": -4.0, "ret20": -2.0},
+      "ZZC1": {"name": "씨1", "price": 1.0, "change_pct": 0.2, "ret20": 2.0},
+      "ZZC2": {"name": "씨2", "price": 1.0, "change_pct": 0.0, "ret20": -1.0},
+      "ZZC3": {"name": "씨3", "price": 1.0, "change_pct": None, "ret20": -1.0}}       # ZZC4 스냅샷 없음
+tm = MR.build_theme_map(TH, SN, {"zz_a": 2.4, "zz_b": 1.9})
+by = {x["id"]: x for x in tm}
+a = by["zz_a"]
+check(a["change_pct"] == 2.0 and a["ret20"] == 5.0 and a["adv_count"] == 2 and a["total_count"] == 3,
+      f"테마A: 당일 평균 (4-1+3)/3=2.0 · 20일 평균 5.0 · 상승 2/3 → {a['change_pct']} · {a['ret20']}")
+check(a["is_hot_news"] is True and a["buzz_ratio"] == 2.4 and by["zz_b"]["is_hot_news"] is False,
+      "🔥 = 테마 뉴스 평소 2.0배 이상 (2.4 → 표시 · 1.9 → 없음)")
+check([m["ticker"] for m in a["members"]] == ["ZZA1", "ZZA3", "ZZA2"] and set(a["members"][0]) == {"ticker", "name", "price", "change_pct"},
+      "구성 종목: 당일 등락률 큰 순 · {ticker, name, price, change_pct}")
+c = by["zz_c"]
+check(c["total_count"] == 2 and c["members"][-1]["ticker"] in ("ZZC3", "ZZC4") and c["members"][-1]["change_pct"] is None
+      and len(c["members"]) == 4 and next(m for m in c["members"] if m["ticker"] == "ZZC4")["name"] == "ZZC4",
+      "스냅샷 없는 대표주도 목록엔 남기되(이름=티커 · 값 None) 평균에서 제외, 값 없는 종목은 뒤로")
+check([x["id"] for x in tm] == ["zz_a", "zz_c", "zz_b"], "테마 목록: 당일 평균 등락률 큰 순")
+check(MR.build_theme_map(TH[:1], {})[0]["change_pct"] is None, "스냅샷이 하나도 없으면 change_pct None (화면은 '—')")
+
+# ── 2) leading_themes ───────────────────────────────────────────────────────────────
+lt = MR.leading_themes(tm)
+# B: ret20 평균 14.0, 플러스 1/2 = 50% → 통과(경계 포함) · A: 5.0, 2/3 · C: 0.0/1/4 → 제외 (> 0 아님)
+check([x["id"] for x in lt] == ["zz_b", "zz_a"] and lt[0]["rank"] == 1 and lt[1]["rank"] == 2,
+      f"20일 평균 > 0 · 플러스 비율 50%↑(경계 포함) 중 20일 평균 큰 순 Top 2 → {[(x['id'], x['ret20'], x['adv20_ratio']) for x in lt]}")
+check(lt[0]["adv20_ratio"] == 50.0 and lt[0]["tickers"] == ["ZZB1", "ZZB2"], "adv20_ratio(%) · 대표주 티커 목록")
+check("zz_c" not in [x["id"] for x in MR.leading_themes(tm, top_n=5)], "20일 평균 0 이하 테마는 Top N 을 늘려도 제외")
+weak = MR.build_theme_map([TH[0]], {"ZZA1": {"ret20": 40.0}, "ZZA2": {"ret20": -1.0}, "ZZA3": {"ret20": -2.0}})
+check(MR.leading_themes(weak) == [], "한 종목 쏠림(평균 +12% 지만 플러스 1/3) → 제외")
+check(MR.leading_themes([]) == [] and MR.leading_themes(None) == [], "입력 없으면 []")
+tbt = MR.theme_by_ticker(lt + [{"rank": 3, "id": "zz_x", "name": "X", "ret20": 1, "tickers": ["ZZA1"]}])
+check(tbt["ZZB1"]["id"] == "zz_b" and tbt["ZZA1"]["id"] == "zz_a", "theme_by_ticker: 여러 테마 소속이면 순위 높은 테마")
+check(MR.theme_line(lt[1]) == "세부 강세 테마: 테마A (20일 +5.0%)" and MR.theme_line(None) == "", f"프롬프트 문구: {MR.theme_line(lt[1])}")
+
+# ── 3) combined_bonus ───────────────────────────────────────────────────────────────
+li, ti = {"rank": 1}, {"rank": 1}
+check([MR.combined_bonus(70, li, None), MR.combined_bonus(70, None, ti), MR.combined_bonus(70, li, ti), MR.combined_bonus(70, None, None)]
+      == [76, 74, 76, 70], "섹터 +6 · 테마 +4 · 둘 다 +6(합산 10 아님) · 없음 0")
+check(MR.combined_bonus(98, None, ti) == 100 and MR.combined_bonus(99, li, ti) == 100, "상한 100")
+check(MR.THEME_BONUS == 4 and MR.LEADING_BONUS == 6, "가산점 상수 (테마 4 · 섹터 6)")
+
+# ── 4) get_theme_map (DB 스냅샷 · 30분 캐시) ─────────────────────────────────────────
+Snap = A.ScreenerSnapshot
+saved_list, saved_buzz = MR._THEMES["list"], MR._theme_buzz
+with A.app.app_context():
+    try:
+        Snap.query.filter(Snap.ticker.like("ZZ%")).delete(synchronize_session=False)
+        for t, v in SN.items():
+            A.db.session.add(Snap(ticker=t, name=v["name"], market="US", price=v["price"], change_pct=v["change_pct"], ret20=v["ret20"]))
+        A.db.session.commit()
+        MR._THEMES["list"] = TH + [{"id": "zz_k", "name": "한국테마", "market": "KR", "tickers": ["ZZA1"]}]
+        MR._theme_buzz = lambda ths: {"zz_a": 2.4}
+        MR._CACHE["themes"].clear()
+        with NoNet() as nn:
+            g1 = MR.get_theme_map("US", now=1000.0)
+        check(nn.calls == [], "get_theme_map: 외부 호출 0 (스냅샷 DB 만)")
+        check([x["id"] for x in g1] == ["zz_a", "zz_c", "zz_b"] and g1[0]["is_hot_news"] and g1[0]["members"][0]["name"] == "에이1",
+              "DB 스냅샷 → 시장(US) 테마만 · 등락률 순 · 🔥 · 종목명")
+        Snap.query.filter_by(ticker="ZZA1").update({"change_pct": -9.0})
+        A.db.session.commit()
+        check(MR.get_theme_map("US", now=1000.0 + 29 * 60)[0]["change_pct"] == 2.0, "30분 안: 캐시 값 그대로")
+        check(next(x for x in MR.get_theme_map("US", now=1000.0 + 31 * 60) if x["id"] == "zz_a")["change_pct"] == round((-9 - 1 + 3) / 3, 2),
+              "30분 지나면 재계산")
+        Snap.query.filter_by(ticker="ZZA1").update({"change_pct": 4.0})
+        A.db.session.commit()
+        check(MR.get_theme_map("US", force=True)[0]["change_pct"] == 2.0, "force=True → 즉시 재계산")
+        MR._CACHE["themes"].clear()
+        MR.get_theme_map("US", now=5000.0)
+        check(MR.leading_theme_for("ZZB2")["id"] == "zz_b" and MR.leading_theme_for("ZZC1") is None and MR.leading_theme_for("zza1")["id"] == "zz_a",
+              "leading_theme_for: 강세 테마 대표주면 항목 · 아니면 None (소문자 티커도)")
+        saved_q = Snap.query
+        MR._CACHE["themes"]["US"]["ts"] = 0
+        type(Snap).query = property(lambda s: (_ for _ in ()).throw(RuntimeError("db down")))
+        try:
+            g_err = MR.get_theme_map("US", now=10 ** 9)
+        finally:
+            del type(Snap).query
+        check([x["id"] for x in g_err] == ["zz_a", "zz_c", "zz_b"], "DB 오류 → rollback 후 이전 캐시 값")
+        MR._CACHE["themes"].clear()
+        type(Snap).query = property(lambda s: (_ for _ in ()).throw(RuntimeError("db down")))
+        try:
+            check(MR.get_theme_map("US") == [], "DB 오류 · 캐시 없음 → []")
+        finally:
+            del type(Snap).query
+        MR.reset_cache()
+        check(MR._CACHE["themes"] == {}, "reset_cache 가 테마 캐시도 비움")
+    finally:
+        MR._THEMES["list"], MR._theme_buzz = saved_list, saved_buzz
+        MR._CACHE["themes"].clear()
+
+# ── 5) /api/market/sectormap themes ───────────────────────────────────────────────────
+SNAP = {"market": "US", "updated_at": "2026-12-03T00:00:00Z", "groups": [{"key": "semi", "name": "반도체", "market_cap": 1e12,
+        "change_pct": 1.0, "advancing_count": 1, "total_count": 1, "members": []}]}
+before = copy.deepcopy(SNAP)
+orig = (SM.get, MR.get_theme_map, MR.get_leading, MR.get_sector_returns_20d)
+try:
+    SM.get = lambda m: SNAP if m == "US" else None
+    MR.get_leading = lambda m, force=False, now=None: []
+    MR.get_sector_returns_20d = lambda m, force=False, now=None: {}
+    MR.get_theme_map = lambda m, force=False, now=None: tm
+    with A.app.test_client() as cl, NoNet() as nn:
+        j = cl.get("/api/market/sectormap?market=US").get_json()
+    check(nn.calls == [], "sectormap: 외부 호출 0")
+    check(j["themes"] == tm and j["groups"] == SNAP["groups"], "응답에 themes (테마별 대표주 평균 · 구성 종목)")
+    check(SNAP == before and "themes" not in SNAP, "원본 섹터맵 캐시 dict 오염 없음")
+    MR.get_theme_map = lambda m, force=False, now=None: (_ for _ in ()).throw(RuntimeError("boom"))
+    with A.app.test_client() as cl:
+        r = cl.get("/api/market/sectormap?market=US")
+    check(r.status_code == 200 and r.get_json()["themes"] == [] and r.get_json()["groups"] == SNAP["groups"], "테마 계산 실패 → themes [] · 섹터맵 정상")
+finally:
+    SM.get, MR.get_theme_map, MR.get_leading, MR.get_sector_returns_20d = orig
+
+# ── 6) 봇 배치 통합 ───────────────────────────────────────────────────────────────────
+AS_OF = date(2026, 11, 19)
+tickers = ["ZZTH", "ZZTB", "ZZTN"]          # 테마만 · 섹터+테마 · 둘 다 아님
+
+
+def feat(**kw):
+    base = dict(date=AS_OF, close=101.0, open=100.0, high=101.5, low=99.5, prev_close=100.5, ma5=101.0, ma20=100.5, ma60=96.0,
+                prev_ma20=99.9, rsi=60.0, prev_rsi=49.0, macd=0.2, macd_signal=0.3, macd_hist=-0.1, prev_macd_hist=-0.12, macd_up=True,
+                macd_golden=True, macd_dead=False, cloud_top=97.0, above_cloud=True, bb_pos=55.0, prev_bb_pos=52.0, atr=2.0,
+                vol_ratio=1.8, low20=96.0, high60=120.0, bullish_candle=True, chg_pct=0.5, market="US")
+    base.update(kw)
+    return base
+
+
+def make_df(n=120):
+    idx = pd.bdate_range(end=AS_OF, periods=n)
+    cc = np.linspace(90, 101, n)
+    return pd.DataFrame({"Open": cc, "High": cc * 1.01, "Low": cc * 0.99, "Close": cc, "Volume": np.full(n, 5e6)}, index=idx)
+
+
+feats = {t: feat() for t in tickers}
+data = {t: make_df() for t in tickers}
+lead_us = [{"rank": 1, "sector": "zz_lead", "name": "시험섹터", "ret_pct": 7.5, "count": 5, "basis": "20일"}]
+lead_th = [{"rank": 1, "id": "zz_hot", "name": "시험테마", "sector": "시험", "market": "US", "ret20": 12.34, "adv20_ratio": 80.0,
+            "tickers": ["ZZTH", "ZZTB"]}]
+seen, blog = [], []
+saved = {k: getattr(BE, k) for k in ("compute_features", "fundamentals", "_news_for", "_drop_unfinished_bar", "universe", "_final_check")}
+saved_d = {k: BE.D.get(k) for k in ("on_features", "snapshot_earnings", "earnings_peek", "recent_disclosures", "split_market",
+                                    "drop_decision", "leading_themes")}
+saved_cb, saved_map, saved_sleep = MR.combined_bonus, dict(MR._universe()[0]), BE.time.sleep
+with A.app.app_context():
+    try:
+        MR._universe()[0].update({"ZZTB": ("US", "zz_lead"), "ZZTH": ("US", "zz_other"), "ZZTN": ("US", "zz_other")})
+        BE.compute_features = lambda df, _m={id(v): k for k, v in data.items()}: dict(feats[_m[id(df)]])
+        BE.fundamentals = lambda t, df: {"fund_score": 90, "factors": {}, "dcf_fair": 150, "analyst_target": 150, "earnings_date": None}
+        BE._news_for = lambda t: []
+        BE._drop_unfinished_bar = lambda m, dd: dd
+        BE.universe = lambda m: [(t, t) for t in tickers]
+        BE.time.sleep = lambda s: None
+        BE._final_check = lambda st, path, x, fd, a_, vix, as_of: (seen.append((st["key"], x.get("ticker"))), "시험 중단")[1]
+        MR.combined_bonus = lambda qs, li_, ti_: (blog.append((qs, saved_cb(qs, li_, ti_), bool(li_), bool(ti_))), saved_cb(qs, li_, ti_))[1]
+        BE.D.update(on_features=None, snapshot_earnings=lambda ts: {}, earnings_peek=lambda t: None, recent_disclosures=lambda t: [],
+                    split_market=None, drop_decision=None, leading_themes=lambda m, force=False: lead_th)
+        with NoNet() as nn:
+            res = BE.run_market("US", dry_run=True, tickers=tickers, data=data, vix=18.0,
+                                macro={"regime": "neutral", "label": "중립", "score": 0, "line": ""},
+                                leading=lead_us, bull={"on": False})
+        check(nn.calls == [], "배치(세부 테마 포함): 외부 호출 0")
+        check(blog and all(b - a_ == (6 if li_ else 4) or b == 100 for a_, b, li_, ti_ in blog),
+              f"가산: 섹터+테마 +6 (중복 없음) · 테마만 +4 → {sorted(set((li_, ti_, b - a_) for a_, b, li_, ti_ in blog))}")
+        check({(li_, ti_) for _, _, li_, ti_ in blog} == {(True, True), (False, True)}, "섹터+테마(ZZTB) · 테마만(ZZTH) 두 경우 모두 가산 경로 통과")
+        check(res["theme_hits"] and "baseline_quant" not in res["theme_hits"] and "baseline_quant" not in res["leading_hits"],
+              f"기준선 정량(대조군)은 테마 · 섹터 가산 모두 미적용 → theme_hits {res['theme_hits']}")
+        check(res["candidates"].get("baseline_quant") == 3, f"기준선 정량 후보 수는 그대로 3 → {res['candidates']}")
+        check(res["leading_themes"] == [{k: lead_th[0][k] for k in ("rank", "id", "name", "ret20", "adv20_ratio")}],
+              "실행 로그(summary)에 세부 강세 테마 Top 2 기록")
+        tbt = MR.theme_by_ticker(lead_th)
+        ctx = BE._ctx_line("US", "ZZTH", {"line": ""}, {z["sector"]: z for z in lead_us}, tbt)
+        check(ctx == "세부 강세 테마: 시험테마 (20일 +12.3%)", f"주도 섹터 줄이 없어도 테마 줄 단독 → {ctx}")
+        ctx2 = BE._ctx_line("US", "ZZTB", {"line": "매크로 중립"}, {z["sector"]: z for z in lead_us}, tbt)
+        check("주도 섹터 1위" in ctx2 and ctx2.endswith("세부 강세 테마: 시험테마 (20일 +12.3%)"), f"섹터 + 테마 둘 다 → {ctx2}")
+        check(BE._ctx_line("US", "ZZTN", {"line": ""}, {}, tbt) is None, "어느 쪽도 아니면 컨텍스트 없음")
+        check(BE._ctx_line("US", "ZZTH", {"line": ""}, {}) is None, "theme_by_t 를 안 넘기는 예전 호출도 그대로 동작")
+    finally:
+        for k, v in saved.items():
+            setattr(BE, k, v)
+        BE.D.update(saved_d)
+        BE.time.sleep = saved_sleep
+        MR.combined_bonus = saved_cb
+        for t in tickers:
+            MR._universe()[0].pop(t, None)
+        MR._universe()[0].update(saved_map)
+        Snap.query.filter(Snap.ticker.like("ZZ%")).delete(synchronize_session=False)
+        A.db.session.commit()
+
+print(f"\n{passed} passed, {failed} failed")
+print("ALL PASS" if not failed else "SOME FAILED")
+
+
+def test_all_checks_passed():
+    assert failed == 0, f"{failed} checks failed (위 ✗ 출력 참고)"
+
+
+if __name__ == "__main__":
+    sys.exit(1 if failed else 0)
