@@ -112,7 +112,14 @@
     el.classList.toggle('n5', OV.bots.length === 5);           // 5봇: PC 5열 · 2열 화면은 마지막 카드 풀폭
     el.innerHTML = OV.bots.map((b) => {
       const a = b.account || {}, s = b.stats || {};
-      return `
+      const ks = b.killswitch;
+      // MDD 킬 스위치 발동 봇만: 카드 위 경고 배너 (+ 소유자에게만 '수동 재가동'). 평소에는 아무것도 추가하지 않음
+      const kill = ks && ks.active ? `
+        <div class="ab-kill" role="alert" style="--bot:${esc(b.color)}">
+          <span class="ab-kill-t">🛑 MDD 킬 스위치 정지 중 (${ks.dd_pct != null ? Number(ks.dd_pct).toFixed(1) : '—'}%)</span>
+          ${OV.can_manage ? `<button type="button" class="ab-kill-btn" data-key="${esc(b.key)}">수동 재가동</button>` : ''}
+        </div>` : '';
+      return `${kill ? `<div class="ab-card-kill">${kill}` : ''}
       <button type="button" class="ab-card" data-key="${esc(b.key)}" style="--bot:${esc(b.color)}" aria-pressed="false" aria-label="${esc(b.name)} 상세 보기">
         <div class="ab-card-top">
           <span class="ab-card-name"><span class="ab-swatch" aria-hidden="true"></span>${esc(b.emoji)} ${esc(b.name)}</span>
@@ -130,8 +137,18 @@
         </div>
         <div class="ab-chips">${(CHIPS[b.key] || []).map((c) => `<span class="ab-chip">${esc(c)}</span>`).join('')}</div>
         <div class="ab-card-mini">보유 ${s.open || 0} · MDD ${s.mdd_pct == null ? '—' : pct(s.mdd_pct)}</div>
-      </button>`;
+      </button>${kill ? '</div>' : ''}`;
     }).join('');
+    el.querySelectorAll('.ab-kill-btn').forEach((btn) => btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!confirm('MDD 킬 스위치를 해제하고 신규 매수를 다시 시작할까요?')) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch(`/api/ai-bots/${encodeURIComponent(btn.dataset.key)}/killswitch/reset`, { method: 'POST' });
+        if (!r.ok) throw new Error(r.status);
+        await loadOverview();
+      } catch (err) { btn.disabled = false; alert('재가동하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+    }));
     el.querySelectorAll('.ab-card').forEach((c) => c.addEventListener('click', () => openDetail(c.dataset.key, window.innerWidth < 1100)));
   }
 

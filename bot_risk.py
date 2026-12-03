@@ -212,3 +212,95 @@ def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount
             if left < buf - 1e-9:
                 return False, f"[리스크] {level} 국면 현금 버퍼: 매수 후 현금 {left * 100:.0f}% < {buf * 100:.0f}%", {"cash_after": round(left, 4), "buffer": buf}
     return True, None, {}
+
+
+# ── 시세 데이터 신선도 가드 (순수 계산 · market_hours 만) ──────────────────────────────
+STALE_DAILY_LAG = 2               # 일봉 마지막 봉이 기대 거래일보다 2거래일 이상 뒤처지면 오래된 시세
+STALE_LIVE_MIN = 35               # 장중 실시간 값이 35분 넘게 갱신 안 됨(섹터맵 15분 갱신 2회 이상 중단)
+STALE_HALT_RATIO = 0.5            # 배치 종목 절반 이상이 오래된 시세면 외부 시세 장애 → 그날 신규 매수 중단
+
+
+def _mkt_now(market, now=None):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("Asia/Seoul" if market == "KR" else "America/New_York")
+    if now is None:
+        return datetime.now(tz)
+    return now.astimezone(tz) if now.tzinfo else now.replace(tzinfo=tz)
+
+
+def expected_trading_day(market, now=None):
+    """지금 시점에 이미 정규장이 끝났어야 할 가장 최근 거래일 (오늘 마감 뒤면 오늘). 10일 안에 없으면 None."""
+    from datetime import timedelta
+    import market_hours
+    n = _mkt_now(market, now)
+    d = n.date()
+    w = market_hours.session_window(market, d)
+    if w and (n.hour, n.minute) >= tuple(w[1]):
+        return d
+    for _ in range(10):
+        d -= timedelta(days=1)
+        if market_hours.session_window(market, d):
+            return d
+    return None
+
+
+def trading_days_after(a, b, market):
+    """a 다음 날부터 b 까지(b 포함) 거래일 수 (주말 · 공휴일 제외, market_hours 기준). a ≥ b 면 0."""
+    from datetime import timedelta
+    import market_hours
+    if a is None or b is None or a >= b:
+        return 0
+    n, d = 0, a
+    while d < b and n < 400:
+        d += timedelta(days=1)
+        if market_hours.session_window(market, d):
+            n += 1
+    return n
+
+
+def is_stale_daily(bar_date, expected_date, market, max_lag_days=STALE_DAILY_LAG):
+    """일봉 마지막 봉 날짜가 기대 거래일보다 max_lag_days 거래일 이상 뒤처졌으면 True. 날짜를 모르면 False(판정 보류)."""
+    if bar_date is None or expected_date is None:
+        return False
+    if hasattr(bar_date, "date") and not isinstance(bar_date, type(expected_date)):
+        bar_date = bar_date.date()
+    return trading_days_after(bar_date, expected_date, market) >= max_lag_days
+
+
+def is_stale_live(live_at_utc, now_utc=None, max_minutes=STALE_LIVE_MIN):
+    """장중 실시간 값 시각(UTC, naive 또는 aware)이 max_minutes 넘게 지났으면 True. 값이 없으면 True."""
+    from datetime import datetime, timezone
+    if live_at_utc is None:
+        return True
+    now_utc = now_utc or datetime.now(timezone.utc)
+    a = live_at_utc if live_at_utc.tzinfo else live_at_utc.replace(tzinfo=timezone.utc)
+    b = now_utc if now_utc.tzinfo else now_utc.replace(tzinfo=timezone.utc)
+    return (b - a).total_seconds() > max_minutes * 60
+
+
+# ── 계좌 MDD 킬 스위치 (판정만 — 잠금 저장 · 알림은 bot_trader) ──────────────────────────
+KILL_KEYS = ("aggressive_momentum", "balanced_swing", "conservative_value", "trend_long")   # 대조군 baseline_quant 제외
+KILL_DEFAULT_PCT = -15.0
+
+
+def kill_threshold(params):
+    """전략 params 의 risk.mdd_kill_pct (없으면 -15.0). 양수로 적어도 음수로 맞춘다."""
+    try:
+        v = ((params or {}).get("risk") or {}).get("mdd_kill_pct")
+        return -abs(float(v)) if v is not None else KILL_DEFAULT_PCT
+    except (TypeError, ValueError):
+        return KILL_DEFAULT_PCT
+
+
+def drawdown_pct(cur, peak):
+    """고점 대비 낙폭 % (cur / peak - 1). 값이 없으면 None."""
+    try:
+        return round((float(cur) / float(peak) - 1) * 100, 2) if cur is not None and peak else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def kill_triggered(strategy_key, dd_pct, threshold):
+    """킬 스위치 발동 여부: 대상 봇이고 낙폭이 임계치 이하."""
+    return strategy_key in KILL_KEYS and dd_pct is not None and dd_pct <= threshold

@@ -111,6 +111,10 @@
 - `trend_long_plan.vol_ratio`: `ai_analysis.tl_vol_ratio` — 마지막 봉 거래량이 0 · 비어 있으면 직전 완료 거래일 / 그 앞 20봉 평균, `vol_prev_day` 표시(카드 '(직전 거래일)').
 - 캐시: main.js v127 · style.css v154 · SW sa-v124.
 
+### AI 봇 시세 신선도 가드 · 계좌 MDD 킬 스위치 (2026-12-03, 후속 PR)
+- 킬 스위치 잠금은 ai_cache 행이라 재시작에도 유지 — 해제는 `/ai-bots` 카드 '수동 재가동'(소유자) 또는 `POST /api/ai-bots/<key>/killswitch/reset`. 로컬 balanced_swing 계좌는 고점 대비 약 -9% 라 아직 발동 안 함.
+- 알림은 소유자(`TOSS_OWNER_*`)에게 `notifier.notify_user(kind='bot_risk')`.
+
 ### ⚡ 장중 돌파 × 오늘의 주도 섹터 (2026-12-03, 후속 PR)
 - 공격형 모멘텀 장중 돌파 경로만: 후보 정렬 +6 · 신규 AI 프롬프트 1줄 · evidence `leading_today`. 정규 장 마감 배치 · 다른 봇 · 대조군은 그대로.
 - 오늘의 주도 섹터는 섹터맵 15분 스냅샷 기준이라, 섹터맵이 그날 아직 안 돌았으면(장 초반) 전일 기준 스냅샷의 Top 2 가 쓰일 수 있다.

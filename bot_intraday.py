@@ -136,7 +136,7 @@ def candidates(market, limit=MAX_CANDIDATES):
         out.append({"ticker": r.ticker, "name": r.name or r.ticker, "prev_close": r.price, "price": float(r.live_price),
                     "pivot": r.pivot, "pivot_kind": r.pivot_kind, "avg_volume20": r.avg_volume20,
                     "total_score": base, "eff_score": min(100, base + LEADING_TODAY_BONUS) if li else base,
-                    "leading_today": li, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
+                    "leading_today": li, "live_at": r.live_at, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
                     "change_pct": r.live_change_pct, "high52": r.high52,
                     "breakout_at": r.breakout_at.isoformat() + "Z" if r.breakout_at else None})
     out.sort(key=lambda c: (-c["eff_score"], -c["total_score"]))
@@ -355,8 +355,15 @@ def _run(market, now, cands, macro):
     def reject(t, why):
         stats["rejected"][t] = why
 
+    from datetime import timezone as _tzu
+    now_utc = now.astimezone(_tzu.utc)
     for c in cands:
         t = c["ticker"]
+        la = c.get("live_at")
+        if la is not None and bot_risk.is_stale_live(la, now_utc):     # 섹터맵 15분 갱신이 2회 이상 멈춘 값으로는 진입 안 함
+            mins = int((now_utc - (la if la.tzinfo else la.replace(tzinfo=_tzu.utc))).total_seconds() // 60)
+            reject(t, f"실시간 시세 지연 ({mins}분 전 값)")
+            continue
         if open_n >= max_pos:
             reject(t, f"최대 보유 {max_pos}종목")
             continue
