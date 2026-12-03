@@ -43,6 +43,7 @@ KST = ZoneInfo("Asia/Seoul")
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=KST)
 TODAY = NOW.date()
 KST_DAY = datetime.now(KST).date()
+_TODAY_KR = str(KST_DAY)   # _leading_today 는 스냅샷 data_date 가 오늘이어야 반영
 S, AS, TS, Snap = A.AiSignal, A.AiStockAssessment, A.TrendSetup, A.ScreenerSnapshot
 
 # ── 1) 문구 · 헬퍼 ────────────────────────────────────────────────────────────────
@@ -70,7 +71,7 @@ with A.app.app_context():
         for t, v in (("ZZIP1.KS", 2.0), ("ZZIP2.KS", 1.6), ("ZZIP3.KS", 1.2)):
             A.db.session.add(Snap(ticker=t, name=t, market="KR", volume_ratio=v))
         A.db.session.commit()
-        SM.get = lambda m: {"groups": GROUPS} if m == "KR" else None
+        SM.get = lambda m: {"groups": GROUPS, "data_date": _TODAY_KR} if m == "KR" else None
         lt = BI._leading_today("KR")
         check([x["sector"] for x in lt] == ["zz_power"] and lt[0]["vol_ratio"] == 1.6 and lt[0]["adv_ratio"] == 96.2,
               f"_leading_today: 섹터맵 groups + 스냅샷 거래량 배수(중앙값 1.6) → {lt}")
@@ -88,7 +89,7 @@ with A.app.app_context():
         saved_sec = {t: sec_map.get(t) for t in ("ZZIB.KS", "ZZIC.KS", "ZZIE.KS")}
         sec_map["ZZIB.KS"] = sec_map["ZZIC.KS"] = sec_map["ZZIE.KS"] = ("KR", "zz_power")
         try:
-            SM.get = lambda m: {"groups": GROUPS} if m == "KR" else None
+            SM.get = lambda m: {"groups": GROUPS, "data_date": _TODAY_KR} if m == "KR" else None
             cs = [c for c in BI.candidates("KR") if c["ticker"].startswith("ZZI")]
             order = [c["ticker"] for c in cs]
             by = {c["ticker"]: c for c in cs}

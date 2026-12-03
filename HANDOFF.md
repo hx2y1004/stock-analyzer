@@ -76,6 +76,12 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### ⚡ 장중 돌파 추격 가드 분리 (2026-12-03)
+- 문제: 공격형 장중 돌파가 정규 배치용 `gap_check`(전일 대비 6% · 기대수익 35% 소진)를 그대로 써서, 돌파 당일 자연스럽게 +5~8% 오른 정상 돌파까지 `SKIPPED_GAP` 으로 막힘.
+- `bot_risk.intraday_gap_check(exec, pivot, ref, max_above_pivot=0.035, max_day_gain=0.10)` + `intraday_guard(params)`(DB `entry_guard.intraday_max_above_pivot`·`intraday_max_day_gain` 우선). 돌파선 대비 +3.5% 초과 또는 전일 대비 +10% 초과만 보류, 35% 소진 룰 없음. 정규 `gap_check`·다른 봇은 그대로.
+- `bot_intraday._run` 이 새 가드 사용(보류 시 `SKIPPED_GAP` 기록 · evidence `gap` 에 `pivot_gap_pct`·`gap_pct`·상한). `_leading_today` 는 섹터맵 `data_date` 가 시장 기준 오늘이 아니면 [] (장 초반 첫 갱신 전 전일 스냅샷 가산 방지).
+- `/ai-bots` 문구 '돌파선 +3.5% · 당일 +10% 초과 보류'. 캐시 ai_bots.js v33, SW sa-v140. 테스트 `tests/test_bot_intraday_gap.py`(17), phase3 · intraday_leading 갱신.
+
 ### 발굴 '테마 뉴스' 급증 레이더 (2026-12-02)
 - 새 파일 `theme_universe.json`(테마 31개) · `analysis/theme_news.py` · `tests/test_theme_news.py`. 모델 `ThemeNewsDaily` + 시작 때 `theme_news.ensure_table()`.
 - 수집은 스크리너 순환 스레드 안(`screener._theme_tick`, `_idle` 로 10분 쉬는 동안에도 6초마다 확인) — 25초 간격 · 테마당 2시간. 봇 작업 중엔 쉼.
