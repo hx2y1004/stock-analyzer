@@ -7851,8 +7851,8 @@ body.al-lock { overflow: hidden; }
 .hm-bubbles > svg { display: block; }
 .hm-bub-empty { display: grid; place-items: center; }
 .hm-bub { cursor: pointer; outline: none; }
-.hm-bub circle { stroke: rgba(255, 255, 255, 0.10); stroke-width: 1; transition: filter .15s, stroke .15s; }
-.hm-bub:hover circle, .hm-bub:focus-visible circle { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.55); stroke-width: 1.5; }
+.hm-bub circle { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; transition: filter .15s, stroke .15s; }
+.hm-bub:hover circle, .hm-bub:focus-visible circle { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.38); stroke-width: 1; }
 .hm-bub text { fill: #fff; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.18); stroke-width: 2px; }
 .hm-bub-nm { font-weight: 800; letter-spacing: -0.02em; }
 .hm-bub-pc { font-weight: 700; font-variant-numeric: tabular-nums; opacity: .95; }
