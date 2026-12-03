@@ -7247,6 +7247,7 @@ def debug_ai():
     out["kr_short"] = kr_short.status()
     try:
         out["theme_news"] = theme_news.status()        # 테마 뉴스 레이더: 소스 · 백오프 · 최근 오류
+        out["premarket_news"] = premarket_news.status()
     except Exception as e:
         out["theme_news"] = {"error": str(e)[:200]}
     return jsonify(out)
@@ -7492,6 +7493,20 @@ import screener_signals
 from models import ScreenerSignal
 # 테마 뉴스 급증 레이더 (발굴 > 테마 뉴스): 새 스레드 없이 스크리너 순환 스레드가 theme_news.tick() 을 부른다
 theme_news.init({"app": app, "db": db, "Snapshot": ScreenerSnapshot})
+# 장전 뉴스 브리핑 (발굴 > 테마 뉴스 > 장전 뉴스): theme_news.tick() 안에서 한국 거래일 08:40 이후 하루 1번
+from analysis import premarket_news
+
+
+def _premarket_recipients():
+    """장전 3관왕 요약 푸시 받는 사람: 소유자 + 공시 알림을 켠 사용자."""
+    ids = set(_owner_user_ids())
+    ids |= {s.user_id for s in UserSignalSubscription.query.filter_by(disclosure_alerts=True).all()}
+    return sorted(ids)
+
+
+premarket_news.init({"app": app, "db": db, "ai_cache": ai_cache, "ai_json": _ai_json, "Disclosure": DisclosureEvent,
+                     "notify_user": notifier.notify_user, "recipients": _premarket_recipients,
+                     "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None)})
 with app.app_context():
     try:
         theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)
@@ -8675,6 +8690,49 @@ def screener_theme_news():
     return jsonify({"market": market, "sort": sort, "themes": items, "updated_at": max((x.get("updated_at") or "" for x in items), default=None) or None,
                     "source": "google_rss", "google_backoff": st["google_backoff"],
                     "refresh_hours": round(theme_news.THEME_REFRESH / 3600, 1)})
+
+
+_PM_REFRESH = {"at": 0.0}
+
+
+@app.route("/api/screener/premarket-news")
+def screener_premarket_news():
+    """장전 뉴스 브리핑 (ai_cache 만, 요청 중 외부 호출 0). 오늘 것이 없으면 가장 최근 거래일 브리핑."""
+    try:
+        p = premarket_news.latest()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[PREMARKET] latest: {e}")
+        p = None
+    today = datetime.now(premarket_news.KST)
+    can_refresh = bool(current_user.is_authenticated and _is_toss_owner())
+    if not p:
+        return jsonify({"available": False, "today": str(today.date()), "ready_at": "08:40", "can_refresh": can_refresh})
+    return jsonify(dict(p, available=True, today=str(today.date()), ready_at="08:40", can_refresh=can_refresh))
+
+
+@app.route("/api/screener/premarket-news/refresh", methods=["POST"])
+@login_required
+def screener_premarket_news_refresh():
+    """소유자 전용: 지금 장전 뉴스 브리핑 1회 생성 (DB 헤드라인 · 공시 + AI 1회, RSS 보충 없음). 60초에 1번."""
+    if not _is_toss_owner():
+        return jsonify({"error": "권한이 없습니다"}), 403
+    if time.time() - _PM_REFRESH["at"] < 60:
+        return jsonify({"ok": False, "error": "잠시 뒤 다시 시도해 주세요 (60초에 1번)."}), 429
+    _PM_REFRESH["at"] = time.time()
+    body = request.get_json(silent=True) or {}
+    now_kst = datetime.now(premarket_news.KST)
+    day = now_kst.date()
+    if not market_hours.is_trading_day("KR", day) or (now_kst.hour, now_kst.minute) < premarket_news.READY_AT:
+        day = market_hours.prev_trading_day("KR", day)      # 주말 · 08:40 전에는 직전 거래일 브리핑을 다시 만든다
+    try:
+        p = premarket_news.generate(day, now_kst, push=bool(body.get("push")))
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[PREMARKET] refresh: {e}")
+        return jsonify({"ok": False, "error": str(e)[:200]}), 500
+    return jsonify({"ok": True, "date": p["date"], "mode": p["mode"], "items": p["items_total"],
+                    "triple": p["triple_count"], "pushed": p.get("pushed", 0)})
 
 
 @app.route("/api/screener/meta")

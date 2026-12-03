@@ -76,6 +76,12 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 발굴 > 테마 뉴스 > 장전 뉴스 (2026-12-03)
+- 새 `analysis/premarket_news.py`(구조는 CLAUDE.md 표). `theme_news.tick()` 맨 앞에서 `_premarket_step` 이 차례를 확인 — 새 스레드 · 스키마 변경 없음, 외부 호출은 RSS 보충 최대 3건 + LLM 1회/일.
+- API `GET /api/screener/premarket-news` · `POST /api/screener/premarket-news/refresh`(소유자). 화면 `?tab=theme-news&view=premarket`.
+- 캐시: screener.js v23, style.css v166(전 템플릿), SW sa-v141. 테스트 `tests/test_premarket_news.py`(36), `test_theme_news.py` 는 `_premarket_step` 을 끄고 실행(시각에 따라 tick 을 가로채지 않게).
+- 운영 확인 거리: 첫 거래일 08:40 이후 `/api/debug/ai` 의 `premarket_news.last`(mode ai/keyword · 기사 수). AI 키 · 쿼터가 없으면 키워드 분류로 표시된다.
+
 ### ⚡ 장중 돌파 SKIPPED_GAP 당일 쿨다운 + 구버전 기각 1회 정리 (2026-12-03)
 - `bot_intraday.blocked_today`: SKIPPED_GAP 은 `signal_date >= today` 일 때만 차단하고 24시간 규칙도 건너뜀(어제 오후 보류 종목이 오늘 오전 재돌파하면 재검토). CANCELLED 등 다른 체결 전 기각은 4일 차단 유지.
 - `cleanup_legacy_gap_skips()`: app.py 시작 때 1번(app_context · try/except · rollback). 플래그 `cleanup:intraday_legacy_gap_20261203` 없을 때만, 공격형 · SKIPPED_GAP · 2026-12-03 · `entry_source=intraday_breakout` · `gap` 에 `pivot_gap_pct` 없는 행만 삭제 → 건수 로그 + 플래그 저장. 실패 시 플래그를 저장하지 않아 다음 시작에 재시도.

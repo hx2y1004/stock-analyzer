@@ -7878,3 +7878,51 @@ body.al-lock { overflow: hidden; }
     gap: 6px; border-radius: 0; border-width: 0 0 1px; }
   .ab-card-kill > .ab-card::before { content: ''; display: block; flex: none; height: 62px; margin: -4px -4px 0; }
 }
+
+/* ══ 발굴 > 테마 뉴스 > 장전 뉴스 (한국장 전용 · 신규 · 연속 · 업종 파급) ═══════════════════════ */
+.tn-viewrow { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; }
+.tn-view { padding: 2px; }
+.tn-view button { padding: 4px 12px; font-size: 12.5px; }
+.tn-buzzhead { display: flex; flex-direction: column; gap: 12px; }
+.tn-buzzhead[hidden], .pm-list[hidden], .tn-list[hidden] { display: none; }
+.pm-core { height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text2);
+  font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.pm-core[aria-pressed="true"] { color: #fbbf24; border-color: rgba(251,191,36,.55); background: rgba(251,191,36,.12); }
+.pm-core:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pm-core[hidden], .pm-asof[hidden] { display: none; }
+.pm-asof { margin-left: auto; font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.pm-sec { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px 4px; min-width: 0; }
+.pm-sec-h { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.pm-sec-h h3 { margin: 0; font-size: 15px; font-weight: 800; }
+.pm-crown { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 800;
+  color: #fbbf24; background: rgba(251,191,36,.14); white-space: nowrap; }
+.pm-crown.c2 { color: var(--text2); background: var(--bg3); }
+.pm-n { margin-left: auto; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.pm-items { list-style: none; margin: 0; padding: 0; }
+.pm-it { padding: 10px 0; border-top: 1px solid var(--border); min-width: 0; }
+.pm-it:first-child { border-top: 0; }
+.pm-title { display: block; color: var(--text); font-size: 14px; font-weight: 700; line-height: 1.45; text-decoration: none; overflow-wrap: anywhere; }
+a.pm-title:hover { text-decoration: underline; }
+.pm-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; min-width: 0; }
+.pm-tags { display: inline-flex; gap: 4px; flex: none; white-space: nowrap; }
+.pm-tag { display: inline-flex; align-items: center; height: 19px; padding: 0 6px; border: 1px solid; border-radius: 5px;
+  font-size: 11px; font-weight: 800; letter-spacing: -0.2px; cursor: help; }
+.pm-tag.t-new { color: #10b981; border-color: rgba(16,185,129,.45); background: rgba(16,185,129,.12); }
+.pm-tag.t-cont { color: #38bdf8; border-color: rgba(56,189,248,.45); background: rgba(56,189,248,.12); }
+.pm-tag.t-spill { color: #f59e0b; border-color: rgba(245,158,11,.45); background: rgba(245,158,11,.12); }
+.pm-src { font-size: 11.5px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pm-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.pm-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg3); color: var(--text); font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.pm-chip:hover { border-color: var(--accent); color: var(--accent); }
+.pm-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.pm-foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+@media (min-width: 900px) { .pm-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) {
+  .pm-asof { flex-basis: 100%; margin-left: 0; white-space: normal; }
+  .pm-sec { padding: 11px 12px 2px; }
+  .pm-title { font-size: 13.5px; }
+  .pm-tag { padding: 0 5px; font-size: 10.5px; }
+}
+.tn-headcard.pm-mode { padding-top: 10px; padding-bottom: 10px; }

@@ -37,6 +37,7 @@ def check(cond, msg):
 
 import app as A
 from analysis import theme_news as T
+T._premarket_step = lambda now_dt: None      # 장전 뉴스 단계는 tests/test_premarket_news.py 에서 따로 (시각에 따라 tick 을 가로채지 않게)
 
 NOW = datetime(2026, 12, 2, 6, 0, tzinfo=timezone.utc)        # 15:00 KST (수)
 rfc = lambda dt: dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
