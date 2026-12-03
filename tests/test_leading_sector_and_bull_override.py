@@ -71,7 +71,7 @@ top = MR.leading_sectors(kr, "KR")
 check([z["sector"] for z in top] == ["semi", "auto"] and [z["rank"] for z in top] == [1, 2],
       f"KR Top 2 = 반도체 · 자동차 (지주·기타 +40% · 2종목 방산 +30% 제외) → {[(z['name'], z['ret_pct']) for z in top]}")
 check(top[0]["name"] == "반도체" and top[0]["basis"] == "20일" and top[0]["count"] == 3, "섹터 이름 · 기준(20일) · 종목 수")
-check(abs(top[0]["ret_pct"] - round((12 * 100 + 13 + 14) / 102, 2)) < 0.01, f"시가총액 가중 평균 ({top[0]['ret_pct']})")
+check(top[0]["ret_pct"] == 13.0, f"유효 시총 5종목↓ → 동일 가중 (12+13+14)/3 = 13.0, 초대형주(100조) 독식 없음 ({top[0]['ret_pct']})")
 
 us = ([row(f"U{i}", "energy", r20=None, r5=6) for i in range(3)] + [row(f"V{i}", "tech", r20=None, r5=2) for i in range(4)]
       + [row(f"W{i}", "utilities", r20=None, r5=-1) for i in range(3)] + [row("X0", "health", r20=50, r5=1)])
@@ -87,7 +87,7 @@ check(MR.leading_sectors([row(f"N{i}", "semi", -1 - i) for i in range(4)] + [row
 skew = [row("BIG", "semi", 40, cap=300e12)] + [row(f"q{i}", "semi", -3) for i in range(3)] + [row(f"A{i}", "auto", 2) for i in range(3)]
 check([z["sector"] for z in MR.leading_sectors(skew, "KR")] == ["auto"], "초대형주 1개 쏠림(상승 비율 25%) 섹터 제외 → 확산된 자동차만")
 check(MR.sector_of("005930.KS") == ("KR", "semi") and MR.sector_of("NVDA") == ("US", "semi"), "sector_universe.json 매핑")
-check(MR.leading_line("KR", top[0]) == "현재 KR 시장 주도 섹터 1위(반도체 · +12.0%)", f"프롬프트 1줄: {MR.leading_line('KR', top[0])}")
+check(MR.leading_line("KR", top[0]) == "현재 KR 시장 주도 섹터 1위(반도체 · +13.0%)", f"프롬프트 1줄: {MR.leading_line('KR', top[0])}")
 
 # ── 2) +6점 · 20일선 눌림목 ────────────────────────────────────────────────────────
 li = top[0]
