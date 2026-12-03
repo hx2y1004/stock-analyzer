@@ -398,7 +398,10 @@ function _sectorHint(d) {
   const md = t ? `${t.getMonth() + 1}/${t.getDate()} ` : '';
   const today = t && t.toDateString() === new Date().toDateString();
   const kind = d.reason === 'close' ? '장 마감' : d.reason === 'intraday' ? '장중' : '';
-  hint.innerHTML = `주요 <b>${d.covered_count}</b>종목 시총가중 · ${today ? '' : md}${hm} 기준${kind ? ` (${kind})` : ''}`
+  // 장 마감 스냅샷은 서버 갱신 시각 대신 실제 시세 날짜(data_date)로: '12/2 장 마감 기준'
+  const dd = d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
+  const basis = dd && dd.length === 3 ? `${+dd[1]}/${+dd[2]} 장 마감 기준` : `${today ? '' : md}${hm} 기준${kind ? ` (${kind})` : ''}`;
+  hint.innerHTML = `주요 <b>${d.covered_count}</b>종목 시총가중 · ${basis}`
     + ` · 상승 <span class="up">${d.advancing_count}</span> · 하락 <span class="down">${d.declining_count}</span>`
     + `<span class="md-hint-sub"> · 색 = 등락률, 크기 = 섹터 시가총액 비중, 클릭하면 구성 종목</span>`;
 }
@@ -492,11 +495,13 @@ function renderSectorMap(d) {
     const breadth = !mid ? '' : M20
       ? (r20 ? `<span class="hm-br">20일 상승 ${r20.adv_count}/${r20.total_count}</span>` : '')
       : `<span class="hm-br">${g.advancing_count}↑ ${g.declining_count}↓</span>`;
+    const lead = LEAD[g.key];
+    // 강조 타일은 배지 높이만큼 내용이 내려가므로(약 26px) 미리보기 줄 수를 그만큼 덜 잡아 테두리에 닿거나 잘리지 않게
+    const pushDown = !!lead && !(w < 48 || h < 40) && h >= 64;
     // 구성 종목 미리보기는 당일 등락률이라 '오늘' 보기에서만
-    const nPrev = big && !M20 ? Math.max(0, Math.min(3, Math.floor((h - 78) / 18))) : 0;   // 높이에 들어가는 만큼만
+    const nPrev = big && !M20 ? Math.max(0, Math.min(3, Math.floor((h - (pushDown ? 104 : 78)) / 18))) : 0;   // 높이에 들어가는 만큼만
     const preview = nPrev ? g.members.slice(0, nPrev).map(m =>
       `<span class="hm-mini"><span>${escapeHtmlMain(m.name)}</span><span>${fmtPct(m.change_pct)}</span></span>`).join('') : '';
-    const lead = LEAD[g.key];
     const cTxt = c == null ? '—' : fmtPct(c);
     let label = M20
       ? `${g.name} ${(r20 && r20.basis) || '20일'} ${cTxt}${r20 ? ` · 상승 ${r20.adv_count}/${r20.total_count}종목` : ''} · 시총 비중 ${g.cap_share}%`
@@ -520,6 +525,11 @@ function renderSectorMap(d) {
         ${badge}<span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${cTxt}</span>`}${breadth}${preview}</span>
       </button>`;
   }).join('')}</div>`;
+  // 구성 종목 미리보기: 계산보다 글자가 커서(글꼴 · 배지 여백) 마지막 줄이 칸 아래 테두리에 닿거나 잘리면 그 줄부터 뺀다
+  el.querySelectorAll('.hm-abs .hm-mini').forEach((m) => {
+    const t = m.closest('.hm-abs');
+    if (m.getBoundingClientRect().bottom > t.getBoundingClientRect().bottom - 4) m.remove();
+  });
   if (MOB_HM) {
     // 모바일: 그래도 이름·등락률이 칸 밖으로 넘치는 블록은 라벨을 숨긴다
     el.querySelectorAll('.hm-abs:not(.hm-tiny)').forEach((t) => {
