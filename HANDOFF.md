@@ -111,6 +111,10 @@
 - `trend_long_plan.vol_ratio`: `ai_analysis.tl_vol_ratio` — 마지막 봉 거래량이 0 · 비어 있으면 직전 완료 거래일 / 그 앞 20봉 평균, `vol_prev_day` 표시(카드 '(직전 거래일)').
 - 캐시: main.js v127 · style.css v154 · SW sa-v124.
 
+### 홈 섹터맵 주도 섹터 Top 2 강조 (2026-12-03)
+- `/api/market/sectormap` 응답에 `leading_sectors` (캐시 dict 는 얕은 복사로 그대로). 트리맵 타일 `hm-tm-lead` · `data-lead-rank` · 코너 배지, 툴팁에 '20일 주도 섹터 N위 (+X.X%)'. 헤더 · `#mdHeatmapHint` 는 그대로.
+- 좁은 칸 배지('★N')는 섹터명만 들여 써 높이를 쓰지 않음. PC 높이 49px 같은 낮은 칸은 강조 전에도 등락률이 잘리던 칸(기존 동작).
+
 ### 추세 셋업 한국 0건 수정 (2026-12-02, 후속 PR)
 - 원인: KOSPI 200일선 아래 → 한국 전 종목 -30% 페널티 + 가산 전 확정 총점 60 컷. 로컬 실측 KOSPI 3개월 -22.5%, 200일선 아래.
 - 수정: 페널티 -15%(`BEAR_FACTOR`), 컷오프는 가산 후 최종 총점, `SCORE_VERSION`=2 → 배포 뒤 첫 시작 70초 후 시장별 1회 재확정(약 2분씩, 기존 rebuild 경로).
