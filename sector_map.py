@@ -25,6 +25,7 @@ import time
 from datetime import datetime, timedelta
 
 import market_hours
+from market_regime import weighted_avg      # 대섹터 집계 공용 가중(한 종목 20% 상한 · 5종목↓ 동일 가중) — 20일 집계와 같은 식
 
 D = {}
 _MEM = {}                      # market → payload
@@ -232,7 +233,8 @@ def fetch_toss(market):
 
 # ── 집계 ───────────────────────────────────────────────────────────────────────
 def aggregate(rows, sector_defs):
-    """섹터별 시총가중 등락률·총시총·상승/하락/보합 수. 시총 없는 종목은 가중치에서만 빠지고 분포에는 들어간다."""
+    """섹터별 시총가중 등락률(한 종목 비중 20% 상한, 넘친 몫은 나머지에 시총 비례 재분배)·총시총·상승/하락/보합 수.
+    시총 없는 종목은 가중치에서만 빠지고 분포에는 들어간다. 유효 시총 종목 5개↓ · 총 시총 0 이면 전 종목 단순 평균('simple')."""
     by = {}
     for r in rows:
         by.setdefault(r["sector"], []).append(r)
@@ -244,12 +246,8 @@ def aggregate(rows, sector_defs):
             continue
         capped = [r for r in mem if r["market_cap"] and r["market_cap"] > 0]
         cap = sum(r["market_cap"] for r in capped)
-        if cap > 0:
-            chg = sum(r["market_cap"] * r["change_pct"] for r in capped) / cap
-            basis = "cap_weighted"
-        else:
-            chg = sum(r["change_pct"] for r in mem) / len(mem)
-            basis = "simple"
+        chg = weighted_avg([r["change_pct"] for r in mem], [r["market_cap"] for r in mem])
+        basis = "cap_weighted" if len(capped) >= 6 and cap > 0 else "simple"
         adv = sum(1 for r in mem if r["change_pct"] > 0)
         dec = sum(1 for r in mem if r["change_pct"] < 0)
         mem.sort(key=lambda r: -(r["market_cap"] or 0))

@@ -76,8 +76,8 @@ check(MR.today_leading_sectors([grp("bank", -0.1, 9, 10), grp("etc", 3, 9, 10)],
 
 # ── 3) 섹터 수익률 맵 ──────────────────────────────────────────────────────────────
 sr = MR.sector_returns([row("e1", "etc", 4), row("e2", "etc", -2), row("s1", "semi", 10, cap=3e12), row("s2", "semi", -2, cap=1e12)])
-check(sr["etc"] == {"ret_pct": 1.0, "adv_count": 1, "total_count": 2, "basis": "20일"} and sr["semi"]["ret_pct"] == 7.0,
-      f"sector_returns: 지주·기타 포함 전 섹터 · 시총가중 · 확산도 → {sr}")
+check(sr["etc"] == {"ret_pct": 1.0, "adv_count": 1, "total_count": 2, "basis": "20일"} and sr["semi"]["ret_pct"] == 4.0,
+      f"sector_returns: 지주·기타 포함 전 섹터 · 5종목↓ 동일 가중(반도체 (10-2)/2=4.0) · 확산도 → {sr}")
 saved_rows = MR._snapshot_rows
 try:
     calls = []

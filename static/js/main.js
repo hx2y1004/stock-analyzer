@@ -528,7 +528,7 @@ function renderSectorMap(d) {
 }
 
 // ── 섹터맵 '테마' 보기: 세부 테마 버블맵 (SVG · 원 패킹 직접 구현, 차트 라이브러리 없음) ──────────────────
-// 원 크기 = 대표주 평균 등락률 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(에메랄드 · 레드/크림슨 그라데이션) · 이중 링 = 테마 뉴스 평소 2배↑
+// 원 크기 = 대표주 등락률(6종목↓ 중앙값 · 7종목↑ 최고·최저 제외 평균) 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(에메랄드 · 레드/크림슨 그라데이션) · 이중 링 = 테마 뉴스 평소 2배↑
 const _BUB_FILL = [
   // [클래스, 기준, 안쪽 색, 바깥 색]
   ['up2', (c) => c >= 2, '#34d399', '#059669'],          // +2%↑ 맑은 에메랄드
@@ -576,7 +576,7 @@ function _themeHint(d) {
   const hot = th.some((x) => x.is_hot_news) ? ' · <span class="hm-hot-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
     + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
   hint.innerHTML = `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}`
-    + '<span class="md-hint-sub"> · 세부 테마 대표주 평균 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
+    + '<span class="md-hint-sub"> · 세부 테마 대표주 중앙값 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
 }
 
 function renderThemeBubbles(d, el, W, H) {
@@ -693,6 +693,10 @@ function openThemeDrill(id) {
   const mkt = _sectorMapData.market;
   const mem = (x.members || []).filter((m) => m && m.ticker);
   const adv = mem.filter((m) => m.change_pct > 0).length, dec = mem.filter((m) => m.change_pct < 0).length;
+  // 동반 상승 비율: 등락률이 있는 대표주 중 상승 종목 (오르는데 절반 미만만 올랐으면 '일부 종목 편중')
+  const tot = x.total_count || 0, br = x.breadth != null ? x.breadth : (tot ? x.adv_count / tot * 100 : null);
+  const breadthTxt = tot ? `<span class="sm-breadth">상승 ${x.adv_count || 0}/${tot} (${Math.round(br)}%)`
+    + `${x.change_pct > 0 && br < 50 ? '<span class="sm-skew"> · 일부 종목 편중</span>' : ''}</span>` : '';
   const unch = mem.length - adv - dec, n = mem.length || 1;
   const c = x.change_pct;
   title.textContent = `${mkt === 'KR' ? '🇰🇷' : '🇺🇸'} ${x.name}`;
@@ -700,7 +704,8 @@ function openThemeDrill(id) {
   desc.innerHTML = `
     <div class="sm-summary">
       <span class="sm-chg ${c > 0 ? 'up' : c < 0 ? 'down' : ''}">${c == null ? '—' : fmtPct(c)}</span>
-      <span class="sm-basis">세부 테마 대표주 ${mem.length}종목 단순 평균${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
+      ${breadthTxt}
+      <span class="sm-basis">세부 테마 대표주 ${mem.length}종목 ${tot >= 7 ? '절사평균(최고·최저 제외)' : '중앙값'}${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
     </div>
     <div class="sm-bar" role="img" aria-label="상승 ${adv}, 보합 ${unch}, 하락 ${dec}">
       <i class="sm-adv" style="width:${adv / n * 100}%"></i><i class="sm-unch" style="width:${unch / n * 100}%"></i><i class="sm-dec" style="width:${dec / n * 100}%"></i>
@@ -742,7 +747,7 @@ function toggleSectorDrill(key) {
   desc.innerHTML = `
     <div class="sm-summary">
       <span class="sm-chg ${c > 0 ? 'up' : c < 0 ? 'down' : ''}">${fmtPct(c)}</span>
-      <span class="sm-basis">${g.basis === 'simple' ? '단순 평균' : '시총가중'} · ${g.total_count}종목 · 시총 ${_fmtCap(g.market_cap, mkt)} (시장의 ${g.cap_share}%)</span>
+      <span class="sm-basis">${g.basis === 'simple' ? '단순 평균' : '시총가중(1종목 20% 상한)'} · ${g.total_count}종목 · 시총 ${_fmtCap(g.market_cap, mkt)} (시장의 ${g.cap_share}%)</span>
     </div>
     <div class="sm-bar" role="img" aria-label="상승 ${g.advancing_count}, 보합 ${g.unchanged_count}, 하락 ${g.declining_count}">
       <i class="sm-adv" style="width:${pa}%"></i><i class="sm-unch" style="width:${pu}%"></i><i class="sm-dec" style="width:${pd}%"></i>

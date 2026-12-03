@@ -11,8 +11,10 @@
    지수 자료는 app 이 넘겨 주는 '이미 조회된' 캐시만 쓴다 (홈 시황 캐시 · 벤치마크 캐시 · market_breadth_daily 지수 종가).
 
 ③ 세부 테마 (theme_universe.json 31개 · 대표주 3~5종목) — 홈 섹터맵 '테마' 버블맵 · AI 봇 보조 가점 · 종목 상세 배지
-   screener_snapshots(change_pct · ret20 · price · name) + 최신 theme_news_daily buzz_ratio 만으로 대표주 단순 평균 (30분 캐시).
-   강세 테마 Top 2 = 대표주 20일 평균 > 0 · 20일 상승 종목 50% 이상 중 20일 평균 상위 2개.
+   screener_snapshots(change_pct · ret20 · price · name) + 최신 theme_news_daily buzz_ratio 만으로 대표주 이상치 방어 평균
+   (_robust_ret: 7종목↑ 최고·최저 1개씩 뺀 절사평균, 6종목↓ 중앙값 · 30분 캐시).
+   강세 테마 Top 2 = 유효 4종목↑ · 대표 20일 수익률 > 0 · 20일 상승 종목 60% 이상 중
+   strength = ret20 × (0.5 + 0.5 × 상승 비율) 상위 2개.
    봇 가점은 대분류 주도 섹터(+6)와 겹치지 않게 max(섹터 +6, 테마 +4) 1번만.
 
 대조군 '기준선 정량'(baseline_quant)은 이 모듈의 어떤 보정도 받지 않는다 — 호출하는 쪽(bot_engine)에서 CONTROL_KEYS 로 거른다.
@@ -47,7 +49,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _CACHE = {"leading": {}, "bull": {}, "ret20": {}, "themes": {}}
 THEME_BONUS = 4                         # 세부 강세 테마 소속 정량 1차 가산점 (주도 섹터 +6 과 max 로 1번만)
 THEME_TTL = 30 * 60
-THEME_MIN_ADV = 0.50                    # 강세 테마: 대표주 20일 수익률 플러스 비율 50% 이상
+THEME_MIN_ADV = 0.60                    # 강세 테마: 대표주 20일 수익률 플러스 비율 60% 이상
+THEME_MIN_N = 4                         # 강세 테마: 20일 수익률이 있는 대표주 4종목 이상 (3종목↓ 초소형 테마는 봇 가점 제외)
+SECTOR_CAP = 0.20                       # 대섹터 집계: 한 종목 비중 상한 20% (초대형주 독식 방지)
+CAP_MIN_N = 6                           # 유효 시총 종목이 이보다 적으면(5개↓) 동일 가중
 HOT_NEWS_RATIO = 2.0                    # 테마 뉴스 평소 2배 이상 → is_hot_news
 _THEMES = {"list": None}
 _LOCK = threading.Lock()
@@ -111,9 +116,50 @@ def pick_basis(rows):
     return (best[0], best[1]) if best else (None, None)
 
 
+def cap_weights(mcaps, cap=SECTOR_CAP, min_n=CAP_MIN_N):
+    """시총 → 가중치(합 1, 입력 순서 그대로). 한 종목 비중이 cap 을 넘으면 cap 으로 고정하고 넘친 몫을
+    나머지 종목에 시총 비례로 다시 나눈다(반복 클리핑). 시총 없는 종목은 0.
+    유효 시총 종목이 min_n 개 미만(5개↓)이거나 총 시총이 0이면 전 종목 동일 가중(1/N)."""
+    n = len(mcaps)
+    if not n:
+        return []
+    m = [(_f(v) or 0.0) if (_f(v) or 0) > 0 else 0.0 for v in mcaps]
+    valid = [i for i in range(n) if m[i] > 0]
+    if len(valid) < min_n or sum(m) <= 0:
+        return [1.0 / n] * n
+    w = [0.0] * n
+    fixed = set()
+    while True:
+        free = [i for i in valid if i not in fixed]
+        rest = 1.0 - cap * len(fixed)
+        tot = sum(m[i] for i in free)
+        if not free or tot <= 0:
+            break
+        over = []
+        for i in free:
+            w[i] = rest * m[i] / tot
+            if w[i] > cap + 1e-12:
+                over.append(i)
+        if not over:
+            break
+        for i in over:
+            fixed.add(i)
+            w[i] = cap
+    return w
+
+
+def weighted_avg(vals, mcaps, cap=SECTOR_CAP):
+    """cap_weights 로 가중 평균 (vals 와 mcaps 는 같은 순서 · 값 None 없음). 입력 없으면 None."""
+    if not vals:
+        return None
+    w = cap_weights(mcaps, cap)
+    return sum(v * x for v, x in zip(vals, w)) / (sum(w) or 1.0)
+
+
 def sector_returns(rows, key=None, label=None):
-    """섹터별 시가총액 가중 수익률 · 확산도 {sector: {ret_pct, adv_count, total_count, basis}} (모든 섹터, 지주·기타 포함).
-    key 를 안 주면 pick_basis 로 고른다(20일 → 5일 → 당일). total_count = 기준 값이 있는 종목 수, adv_count = 그중 > 0."""
+    """섹터별 시가총액 가중 수익률(한 종목 20% 상한 · 5종목↓ 동일 가중) · 확산도 {sector: {ret_pct, adv_count, total_count, basis}}
+    (모든 섹터, 지주·기타 포함). key 를 안 주면 pick_basis 로 고른다(20일 → 5일 → 당일).
+    total_count = 기준 값이 있는 종목 수, adv_count = 그중 > 0."""
     rows = [r for r in rows if r.get("sector")]
     if key is None:
         key, label = pick_basis(rows)
@@ -124,15 +170,11 @@ def sector_returns(rows, key=None, label=None):
         v = _f(r.get(key))
         if v is None:
             continue
-        w = _f(r.get("market_cap"))
-        w = w if (w and w > 0) else 1.0           # 시총이 없는 종목은 가중에서 거의 빠짐
-        a = agg.setdefault(r["sector"], [0.0, 0.0, 0, 0])
-        a[0] += v * w
-        a[1] += w
-        a[2] += 1
-        a[3] += 1 if v > 0 else 0
-    return {s: {"ret_pct": round(a[0] / a[1], 2), "adv_count": a[3], "total_count": a[2], "basis": label}
-            for s, a in agg.items() if a[1] > 0}
+        a = agg.setdefault(r["sector"], ([], []))
+        a[0].append(v)
+        a[1].append(r.get("market_cap"))
+    return {s: {"ret_pct": round(weighted_avg(vs, cs), 2), "adv_count": sum(1 for v in vs if v > 0), "total_count": len(vs),
+                "basis": label} for s, (vs, cs) in agg.items() if vs}
 
 
 def leading_sectors(rows, market, top_n=TOP_N, min_members=MIN_MEMBERS, names=None):
@@ -352,9 +394,21 @@ def get_bull(market, vix=None, force=False, now=None):
 
 
 # ── ③ 세부 테마 ─────────────────────────────────────────────────────────────────
-def _avg(vals):
-    vals = [v for v in vals if v is not None]
-    return round(sum(vals) / len(vals), 2) if vals else None
+def _robust_ret(vals):
+    """소수 종목 급등락 왜곡 방어 평균: 유효 7종목↑ 최고·최저 1개씩 뺀 절사평균, 1~6종목 중앙값, 없으면 None."""
+    v = sorted(x for x in vals if x is not None)
+    n = len(v)
+    if not n:
+        return None
+    if n >= 7:
+        v = v[1:-1]
+        return round(sum(v) / len(v), 2)
+    mid = n // 2
+    return round(v[mid] if n % 2 else (v[mid - 1] + v[mid]) / 2, 2)
+
+
+def _pct(a, b):
+    return round(a / b * 100, 1) if b else None
 
 
 def themes_for(market):
@@ -370,8 +424,9 @@ def themes_for(market):
 
 def build_theme_map(themes, snaps, buzz=None):
     """순수 계산. themes: theme_universe 항목들 · snaps: {ticker: {name, price, change_pct, ret20}} · buzz: {theme_id: ratio}.
-    → 테마별 대표주 단순 평균 [{id, name, sector, change_pct, ret20, adv_count, total_count, adv20_count, ret20_count,
-       buzz_ratio, is_hot_news, members}] — 당일 등락률 큰 순(값 없으면 뒤)."""
+    → 테마별 대표주 이상치 방어 평균(_robust_ret) [{id, name, sector, change_pct, ret20, adv_count, total_count, breadth,
+       adv20_count, ret20_count, breadth20, buzz_ratio, is_hot_news, members}] — 당일 등락률 큰 순(값 없으면 뒤).
+       breadth · breadth20 = 당일 · 20일 상승 종목 비율(%)."""
     buzz = buzz or {}
     out = []
     for t in themes:
@@ -384,23 +439,31 @@ def build_theme_map(themes, snaps, buzz=None):
         r20 = [m["ret20"] for m in mem if m["ret20"] is not None]
         mem.sort(key=lambda m: (m["change_pct"] is None, -(m["change_pct"] or 0)))
         br = _f(buzz.get(t["id"]))
+        adv, adv20 = sum(1 for c in chg if c > 0), sum(1 for c in r20 if c > 0)
         out.append({"id": t["id"], "name": t["name"], "sector": t.get("sector"), "market": t.get("market"),
-                    "change_pct": _avg(chg), "ret20": _avg(r20),
-                    "adv_count": sum(1 for c in chg if c > 0), "total_count": len(chg),
-                    "adv20_count": sum(1 for c in r20 if c > 0), "ret20_count": len(r20),
+                    "change_pct": _robust_ret(chg), "ret20": _robust_ret(r20),
+                    "adv_count": adv, "total_count": len(chg), "breadth": _pct(adv, len(chg)),
+                    "adv20_count": adv20, "ret20_count": len(r20), "breadth20": _pct(adv20, len(r20)),
                     "buzz_ratio": br, "is_hot_news": br is not None and br >= HOT_NEWS_RATIO,
                     "members": [{k: m[k] for k in ("ticker", "name", "price", "change_pct")} for m in mem]})
     out.sort(key=lambda x: (x["change_pct"] is None, -(x["change_pct"] or 0)))
     return out
 
 
-def leading_themes(items, top_n=TOP_N, min_adv=THEME_MIN_ADV):
-    """강세 테마 Top N: 대표주 20일 평균 > 0 · 20일 플러스 비율 ≥ 50% 중 20일 평균 큰 순 → [{rank, id, name, ret20, adv20_ratio, tickers}]."""
-    ok = [x for x in items or [] if x.get("ret20") is not None and x["ret20"] > 0 and x.get("ret20_count")
+def theme_strength(x):
+    """강세 정렬 점수 = 20일 대표 수익률 × (0.5 + 0.5 × 20일 상승 비율) — 몇 종목만 오른 테마는 깎인다."""
+    return x["ret20"] * (0.5 + 0.5 * x["adv20_count"] / x["ret20_count"])
+
+
+def leading_themes(items, top_n=TOP_N, min_adv=THEME_MIN_ADV, min_n=THEME_MIN_N):
+    """강세 테마 Top N: 20일 수익률 있는 대표주 min_n(4)개↑ · 대표 20일 수익률 > 0 · 20일 플러스 비율 ≥ 60% 중
+    theme_strength 큰 순 → [{rank, id, name, ret20, adv20_ratio, strength, tickers}]."""
+    ok = [x for x in items or [] if x.get("ret20") is not None and x["ret20"] > 0 and (x.get("ret20_count") or 0) >= min_n
           and x["adv20_count"] / x["ret20_count"] >= min_adv]
-    ok.sort(key=lambda x: -x["ret20"])
+    ok.sort(key=lambda x: -theme_strength(x))
     return [{"rank": i + 1, "id": x["id"], "name": x["name"], "sector": x.get("sector"), "market": x.get("market"),
              "ret20": x["ret20"], "adv20_ratio": round(x["adv20_count"] / x["ret20_count"] * 100, 1),
+             "strength": round(theme_strength(x), 2),
              "tickers": [m["ticker"] for m in x["members"]]} for i, x in enumerate(ok[:top_n])]
 
 

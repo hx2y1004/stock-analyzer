@@ -1,7 +1,8 @@
 """홈 섹터맵 '테마' 버블맵 · 세부 강세 테마 보조 레이어 (market_regime) 단위 테스트 (네트워크 없음).
 
-  1) build_theme_map: 대표주 단순 평균(당일 · 20일) · 상승 수 · 🔥(buzz ≥ 2.0) · 구성 종목 등락률 순 · 스냅샷 없는 종목
-  2) leading_themes: 20일 평균 > 0 · 20일 플러스 비율 50%↑ 중 상위 2 · theme_by_ticker · theme_line 문구
+  1) build_theme_map: 이상치 방어 평균(_robust_ret: 7종목↑ 절사평균 · 6종목↓ 중앙값) · breadth · 뉴스 급증(buzz ≥ 2.0) · 구성 종목 순서
+  1-b) cap_weights: 대섹터 한 종목 20% 상한(반복 클리핑) · 5종목↓ 동일 가중 — 섹터맵 당일 · 20일 집계 공용
+  2) leading_themes: 유효 4종목↑ · 20일 상승 60%↑ · strength 정렬 · theme_by_ticker · theme_line 문구
   3) combined_bonus: max(주도 섹터 +6, 세부 테마 +4) 1번만 (합산 아님) · 상한 100
   4) get_theme_map: 스냅샷 DB 만 · 30분 캐시 · force 재계산 · 오류 → 이전 값 / [] · leading_theme_for
   5) /api/market/sectormap: themes 추가 · 원본 캐시 비오염 · 실패 → [] · 외부 호출 0
@@ -52,10 +53,11 @@ import bot_engine as BE
 import market_regime as MR
 import sector_map as SM
 
-# ── 1) build_theme_map ─────────────────────────────────────────────────────────────
+# ── 1) build_theme_map (이상치 방어 평균 · breadth) ───────────────────────────────────
 TH = [{"id": "zz_a", "name": "테마A", "market": "US", "sector": "반도체", "tickers": ["ZZA1", "ZZA2", "ZZA3"]},
       {"id": "zz_b", "name": "테마B", "market": "US", "sector": "소프트웨어", "tickers": ["ZZB1", "ZZB2"]},
-      {"id": "zz_c", "name": "테마C", "market": "US", "sector": "에너지", "tickers": ["ZZC1", "ZZC2", "ZZC3", "ZZC4"]}]
+      {"id": "zz_c", "name": "테마C", "market": "US", "sector": "에너지", "tickers": ["ZZC1", "ZZC2", "ZZC3", "ZZC4"]},
+      {"id": "zz_d", "name": "테마D", "market": "US", "sector": "산업재", "tickers": ["ZZD1", "ZZD2", "ZZD3", "ZZD4"]}]
 SN = {"ZZA1": {"name": "에이1", "price": 10.0, "change_pct": 4.0, "ret20": 12.0},
       "ZZA2": {"name": "에이2", "price": 20.0, "change_pct": -1.0, "ret20": 6.0},
       "ZZA3": {"name": "에이3", "price": 30.0, "change_pct": 3.0, "ret20": -3.0},
@@ -63,36 +65,93 @@ SN = {"ZZA1": {"name": "에이1", "price": 10.0, "change_pct": 4.0, "ret20": 12.
       "ZZB2": {"name": "비2", "price": 6.0, "change_pct": -4.0, "ret20": -2.0},
       "ZZC1": {"name": "씨1", "price": 1.0, "change_pct": 0.2, "ret20": 2.0},
       "ZZC2": {"name": "씨2", "price": 1.0, "change_pct": 0.0, "ret20": -1.0},
-      "ZZC3": {"name": "씨3", "price": 1.0, "change_pct": None, "ret20": -1.0}}       # ZZC4 스냅샷 없음
+      "ZZC3": {"name": "씨3", "price": 1.0, "change_pct": None, "ret20": -1.0},       # ZZC4 스냅샷 없음
+      "ZZD1": {"name": "디1", "price": 2.0, "change_pct": 0.1, "ret20": 9.0},
+      "ZZD2": {"name": "디2", "price": 2.0, "change_pct": 0.05, "ret20": 6.0},
+      "ZZD3": {"name": "디3", "price": 2.0, "change_pct": -0.1, "ret20": 4.0},
+      "ZZD4": {"name": "디4", "price": 2.0, "change_pct": -0.2, "ret20": -1.0}}
 tm = MR.build_theme_map(TH, SN, {"zz_a": 2.4, "zz_b": 1.9})
 by = {x["id"]: x for x in tm}
 a = by["zz_a"]
-check(a["change_pct"] == 2.0 and a["ret20"] == 5.0 and a["adv_count"] == 2 and a["total_count"] == 3,
-      f"테마A: 당일 평균 (4-1+3)/3=2.0 · 20일 평균 5.0 · 상승 2/3 → {a['change_pct']} · {a['ret20']}")
+check(a["change_pct"] == 3.0 and a["ret20"] == 6.0 and a["adv_count"] == 2 and a["total_count"] == 3,
+      f"테마A(3종목): 중앙값 — 당일 [4,-1,3] → 3.0 · 20일 [12,6,-3] → 6.0 · 상승 2/3 → {a['change_pct']} · {a['ret20']}")
+check(a["breadth"] == 66.7 and a["breadth20"] == 66.7 and by["zz_b"]["breadth"] == 0.0 and by["zz_b"]["breadth20"] == 50.0,
+      "breadth · breadth20 = 당일 · 20일 상승 종목 비율(%)")
+check(by["zz_b"]["change_pct"] == -3.0 and by["zz_d"]["ret20"] == 5.0, "짝수 종목 중앙값 = 가운데 두 값 평균 (B -3.0 · D 20일 (6+4)/2=5.0)")
 check(a["is_hot_news"] is True and a["buzz_ratio"] == 2.4 and by["zz_b"]["is_hot_news"] is False,
-      "🔥 = 테마 뉴스 평소 2.0배 이상 (2.4 → 표시 · 1.9 → 없음)")
+      "뉴스 급증 = 테마 뉴스 평소 2.0배 이상 (2.4 → 표시 · 1.9 → 없음)")
 check([m["ticker"] for m in a["members"]] == ["ZZA1", "ZZA3", "ZZA2"] and set(a["members"][0]) == {"ticker", "name", "price", "change_pct"},
       "구성 종목: 당일 등락률 큰 순 · {ticker, name, price, change_pct}")
 c = by["zz_c"]
 check(c["total_count"] == 2 and c["members"][-1]["ticker"] in ("ZZC3", "ZZC4") and c["members"][-1]["change_pct"] is None
       and len(c["members"]) == 4 and next(m for m in c["members"] if m["ticker"] == "ZZC4")["name"] == "ZZC4",
       "스냅샷 없는 대표주도 목록엔 남기되(이름=티커 · 값 None) 평균에서 제외, 값 없는 종목은 뒤로")
-check([x["id"] for x in tm] == ["zz_a", "zz_c", "zz_b"], "테마 목록: 당일 평균 등락률 큰 순")
-check(MR.build_theme_map(TH[:1], {})[0]["change_pct"] is None, "스냅샷이 하나도 없으면 change_pct None (화면은 '—')")
+check([x["id"] for x in tm] == ["zz_a", "zz_c", "zz_d", "zz_b"], f"테마 목록: 당일 대표 등락률 큰 순 → {[(x['id'], x['change_pct']) for x in tm]}")
+check(MR.build_theme_map(TH[:1], {})[0]["change_pct"] is None and MR.build_theme_map(TH[:1], {})[0]["breadth"] is None,
+      "스냅샷이 하나도 없으면 change_pct · breadth None (화면은 '—')")
 
-# ── 2) leading_themes ───────────────────────────────────────────────────────────────
+# _robust_ret: 1종목 상한가(+30%) 이상치
+R = MR._robust_ret
+seven = [30.0, 1.0, 0.5, 0.0, -0.5, 1.5, -1.0]                     # 7종목, 한 종목만 +30%
+check(R(seven) == round((1.0 + 0.5 + 0.0 - 0.5 + 1.5) / 5, 2) == 0.5,
+      f"7종목↑ 절사평균: 최고(+30) · 최저(-1) 제외 → {R(seven)} (단순 평균이면 {round(sum(seven) / 7, 2)})")
+check(R([30.0, 1.0, 0.0, -1.0]) == 0.5 and R([30.0, 1.0, 2.0]) == 2.0 and R([30.0]) == 30.0,
+      "1~6종목 중앙값: [+30,1,0,-1] → 0.5 · [+30,1,2] → 2.0 · 1종목은 그 값")
+check(R([]) is None and R([None, None]) is None and R([None, 4.0, None]) == 4.0, "값 없음 → None · None 은 빼고 계산")
+check(R([30.0, 30.0, 1, 0, 0, -1, -30.0]) == 6.0, "7종목: 최고 · 최저 1개씩만 제외 (+30 두 개면 하나는 남음)")
+
+# ── 1-b) cap_weights: 대섹터 한 종목 20% 상한 ─────────────────────────────────────────
+W = MR.cap_weights([600, 50, 50, 50, 50, 50, 50, 50, 50])          # 초대형주 1개가 원래 60%
+check(abs(W[0] - 0.20) < 1e-9 and abs(sum(W) - 1) < 1e-9 and all(abs(x - 0.10) < 1e-9 for x in W[1:]),
+      f"초대형주 60% → 20% 고정, 넘친 40%p 는 나머지에 시총 비례 (각 10%) → {[round(x, 3) for x in W]}")
+W2 = MR.cap_weights([500, 300, 40, 30, 20, 10, 50, 50])            # 두 종목 초과 → 반복 클리핑
+check(abs(W2[0] - 0.2) < 1e-9 and abs(W2[1] - 0.2) < 1e-9 and max(W2) <= 0.2 + 1e-9 and abs(sum(W2) - 1) < 1e-9
+      and abs(W2[2] / W2[3] - 40 / 30) < 1e-9, f"두 종목 초과도 반복 클리핑으로 모두 ≤ 20% · 나머지는 시총 비율 유지 → {[round(x, 3) for x in W2]}")
+check(MR.cap_weights([900, 1, 1]) == [1 / 3] * 3 and MR.cap_weights([0, 0, None]) == [1 / 3] * 3 and MR.cap_weights([]) == [],
+      "유효 시총 5개↓ 또는 총 시총 0 → 동일 가중(1/N)")
+check(MR.cap_weights([100, None, 10, 10, 10, 10, 10])[1] == 0.0, "시총 없는 종목은 가중 0 (유효 6종목↑일 때)")
+chg = [-10.0] + [1.0] * 8
+check(round(MR.weighted_avg(chg, [600] + [50] * 8), 2) == round(0.2 * -10 + 0.8 * 1, 2) == -1.2,
+      f"초대형주 -10% 영향은 20%만: 원래 시총가중 {round((600 * -10 + 400) / 1000, 2)} → 상한 적용 -1.2")
+groups = SM.aggregate([{"ticker": f"T{i}", "name": f"T{i}", "sector": "semi", "market_cap": cap, "change_pct": c_, "price": 1}
+                       for i, (cap, c_) in enumerate(zip([600] + [50] * 8, chg))], [("semi", "반도체")])
+check(groups[0]["change_pct"] == -1.2 and groups[0]["basis"] == "cap_weighted" and groups[0]["market_cap"] == 1000,
+      f"섹터맵 당일 집계도 같은 상한 (basis 'cap_weighted' 유지) → {groups[0]['change_pct']}")
+g3 = SM.aggregate([{"ticker": f"K{i}", "name": "", "sector": "tel", "market_cap": cap, "change_pct": c_, "price": 1}
+                   for i, (cap, c_) in enumerate([(900, 3.0), (50, 0.0), (50, 0.0)])], [("tel", "통신")])
+check(g3[0]["change_pct"] == 1.0 and g3[0]["basis"] == "simple", "섹터맵: 3종목 섹터(KR 통신 등)는 동일 가중 → basis 'simple'")
+sr = MR.sector_returns([{"sector": "semi", "ret20": c_, "market_cap": cap} for cap, c_ in zip([600] + [50] * 8, chg)], "ret20", "20일")
+check(sr["semi"]["ret_pct"] == -1.2 and sr["semi"]["basis"] == "20일", "20일 대섹터 집계(get_sector_returns_20d)도 같은 상한 · basis 그대로")
+
+# ── 2) leading_themes (유효 4종목↑ · 20일 상승 60%↑ · strength 정렬) ──────────────────
 lt = MR.leading_themes(tm)
-# B: ret20 평균 14.0, 플러스 1/2 = 50% → 통과(경계 포함) · A: 5.0, 2/3 · C: 0.0/1/4 → 제외 (> 0 아님)
-check([x["id"] for x in lt] == ["zz_b", "zz_a"] and lt[0]["rank"] == 1 and lt[1]["rank"] == 2,
-      f"20일 평균 > 0 · 플러스 비율 50%↑(경계 포함) 중 20일 평균 큰 순 Top 2 → {[(x['id'], x['ret20'], x['adv20_ratio']) for x in lt]}")
-check(lt[0]["adv20_ratio"] == 50.0 and lt[0]["tickers"] == ["ZZB1", "ZZB2"], "adv20_ratio(%) · 대표주 티커 목록")
-check("zz_c" not in [x["id"] for x in MR.leading_themes(tm, top_n=5)], "20일 평균 0 이하 테마는 Top N 을 늘려도 제외")
-weak = MR.build_theme_map([TH[0]], {"ZZA1": {"ret20": 40.0}, "ZZA2": {"ret20": -1.0}, "ZZA3": {"ret20": -2.0}})
-check(MR.leading_themes(weak) == [], "한 종목 쏠림(평균 +12% 지만 플러스 1/3) → 제외")
+# A: 3종목 → 제외 · B: 2종목 → 제외 · C: 20일 대표 -1 → 제외 · D: 4종목, 3/4 = 75% · 20일 5.0 → 통과
+check([x["id"] for x in lt] == ["zz_d"] and lt[0]["rank"] == 1 and lt[0]["adv20_ratio"] == 75.0,
+      f"N≤3 테마(A · B)는 20일 수익률이 높아도 제외 → {[(x['id'], x['ret20'], x['adv20_ratio']) for x in lt]}")
+check(lt[0]["strength"] == round(5.0 * (0.5 + 0.5 * 0.75), 2) and lt[0]["tickers"] == ["ZZD1", "ZZD2", "ZZD3", "ZZD4"],
+      f"strength = ret20 × (0.5 + 0.5 × 상승 비율) = {lt[0]['strength']} · 대표주 티커 목록")
+
+
+def mk(id_, r20s):
+    th = {"id": id_, "name": id_, "market": "US", "tickers": [f"{id_}{i}" for i in range(len(r20s))]}
+    return th, {f"{id_}{i}": {"ret20": v} for i, v in enumerate(r20s)}
+
+
+cases = [mk("half", [10, 9, -1, -2]),                 # 상승 50% → 60% 미달 제외
+         mk("p60", [6, 5, 4, -1, -2]),                # 상승 60% 경계 → 통과 (중앙값 4)
+         mk("broad", [5, 4, 3, 3, 2]),                # 100% · 중앙값 3 → strength 3.0
+         mk("narrow", [20, 12, 8, -1, -3])]           # 60% · 중앙값 8 → strength 6.4
+ths, sn = [c_[0] for c_ in cases], {k: v for c_ in cases for k, v in c_[1].items()}
+lt2 = MR.leading_themes(MR.build_theme_map(ths, sn), top_n=5)
+check("half" not in [x["id"] for x in lt2], "20일 동반 상승 50%(< 60%) 테마는 가점 대상 제외")
+check([x["id"] for x in lt2] == ["narrow", "p60", "broad"] and [x["strength"] for x in lt2] == [6.4, 3.2, 3.0],
+      f"60% 경계 포함 · strength 내림차순 → {[(x['id'], x['ret20'], x['adv20_ratio'], x['strength']) for x in lt2]}")
+check([x["id"] for x in MR.leading_themes(MR.build_theme_map([mk("s", [9, 9, 9])[0]], mk("s", [9, 9, 9])[1]))] == [],
+      "3종목 테마는 100% 상승이어도 제외 (N ≥ 4)")
 check(MR.leading_themes([]) == [] and MR.leading_themes(None) == [], "입력 없으면 []")
-tbt = MR.theme_by_ticker(lt + [{"rank": 3, "id": "zz_x", "name": "X", "ret20": 1, "tickers": ["ZZA1"]}])
-check(tbt["ZZB1"]["id"] == "zz_b" and tbt["ZZA1"]["id"] == "zz_a", "theme_by_ticker: 여러 테마 소속이면 순위 높은 테마")
-check(MR.theme_line(lt[1]) == "세부 강세 테마: 테마A (20일 +5.0%)" and MR.theme_line(None) == "", f"프롬프트 문구: {MR.theme_line(lt[1])}")
+tbt = MR.theme_by_ticker(lt2 + [{"rank": 9, "id": "zz_x", "name": "X", "ret20": 1, "tickers": ["NARROW0"]}])
+check(tbt["NARROW0"]["id"] == "narrow" and tbt["BROAD1"]["id"] == "broad", "theme_by_ticker: 여러 테마 소속이면 순위 높은 테마 · 대문자 키")
+check(MR.theme_line(lt[0]) == "세부 강세 테마: 테마D (20일 +5.0%)" and MR.theme_line(None) == "", f"프롬프트 문구: {MR.theme_line(lt[0])}")
 
 # ── 3) combined_bonus ───────────────────────────────────────────────────────────────
 li, ti = {"rank": 1}, {"rank": 1}
@@ -116,19 +175,20 @@ with A.app.app_context():
         with NoNet() as nn:
             g1 = MR.get_theme_map("US", now=1000.0)
         check(nn.calls == [], "get_theme_map: 외부 호출 0 (스냅샷 DB 만)")
-        check([x["id"] for x in g1] == ["zz_a", "zz_c", "zz_b"] and g1[0]["is_hot_news"] and g1[0]["members"][0]["name"] == "에이1",
+        check([x["id"] for x in g1] == ["zz_a", "zz_c", "zz_d", "zz_b"] and g1[0]["is_hot_news"] and g1[0]["members"][0]["name"] == "에이1",
               "DB 스냅샷 → 시장(US) 테마만 · 등락률 순 · 🔥 · 종목명")
         Snap.query.filter_by(ticker="ZZA1").update({"change_pct": -9.0})
         A.db.session.commit()
-        check(MR.get_theme_map("US", now=1000.0 + 29 * 60)[0]["change_pct"] == 2.0, "30분 안: 캐시 값 그대로")
-        check(next(x for x in MR.get_theme_map("US", now=1000.0 + 31 * 60) if x["id"] == "zz_a")["change_pct"] == round((-9 - 1 + 3) / 3, 2),
+        check(MR.get_theme_map("US", now=1000.0 + 29 * 60)[0]["change_pct"] == 3.0, "30분 안: 캐시 값 그대로")
+        check(next(x for x in MR.get_theme_map("US", now=1000.0 + 31 * 60) if x["id"] == "zz_a")["change_pct"] == -1.0,
               "30분 지나면 재계산")
         Snap.query.filter_by(ticker="ZZA1").update({"change_pct": 4.0})
         A.db.session.commit()
-        check(MR.get_theme_map("US", force=True)[0]["change_pct"] == 2.0, "force=True → 즉시 재계산")
+        check(MR.get_theme_map("US", force=True)[0]["change_pct"] == 3.0, "force=True → 즉시 재계산")
         MR._CACHE["themes"].clear()
         MR.get_theme_map("US", now=5000.0)
-        check(MR.leading_theme_for("ZZB2")["id"] == "zz_b" and MR.leading_theme_for("ZZC1") is None and MR.leading_theme_for("zza1")["id"] == "zz_a",
+        check(MR.leading_theme_for("ZZD2")["id"] == "zz_d" and MR.leading_theme_for("ZZC1") is None and MR.leading_theme_for("zzd1")["id"] == "zz_d"
+              and MR.leading_theme_for("ZZA1") is None,
               "leading_theme_for: 강세 테마 대표주면 항목 · 아니면 None (소문자 티커도)")
         saved_q = Snap.query
         MR._CACHE["themes"]["US"]["ts"] = 0
@@ -137,7 +197,7 @@ with A.app.app_context():
             g_err = MR.get_theme_map("US", now=10 ** 9)
         finally:
             del type(Snap).query
-        check([x["id"] for x in g_err] == ["zz_a", "zz_c", "zz_b"], "DB 오류 → rollback 후 이전 캐시 값")
+        check([x["id"] for x in g_err] == ["zz_a", "zz_c", "zz_d", "zz_b"], "DB 오류 → rollback 후 이전 캐시 값")
         MR._CACHE["themes"].clear()
         type(Snap).query = property(lambda s: (_ for _ in ()).throw(RuntimeError("db down")))
         try:
