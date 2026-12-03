@@ -4,7 +4,9 @@
   2) 같은 live_at(중복 틱)이 반복되면 눌림 · 반등으로 오인하지 않음
   3) 같은 섹터 · 같은 테마 두 번째 장중 진입 차단 (당일 +8% 초과 진입은 35%)
   4) 진입 시간 창이 끝나면 미체결 감시 종목만 하루 1건 SKIPPED_GAP
-  5) Track B 주도 섹터 · 테마 모멘텀 후보 선별 (+3~9% · 거래량 1.8배 · 20일 수익률 > 0) → 진입 evidence track
+  5) Track B 주도 섹터 · 테마 모멘텀 후보 선별 (+3~9% · 거래량 1.3배 · 20일 수익률 > -15%) → 진입 evidence track
+     · 조정 후 반등(주도 섹터 · 20일 -7.5% · +5.4% · 1.4배) → 통과 · 비중 0.35 · rebound_entry
+     · 20일 -20% 폭락 역배열은 계속 제외 · 당일 +7.5% 는 돌파선 1.03 기준으로 장중 추격 가드 통과
 
 로컬 DB(instance/portfolio.db)에 'ZZI' 시험 행을 만들었다가 끝나면 지운다. AI · 알림 · 계좌 동기화는 가짜.
 실행:  python tests/test_bot_intraday.py      (저장소 루트에서 · pytest 도 가능)
@@ -38,6 +40,7 @@ def check(cond, msg):
 import app as A
 import bot_engine as BE
 import bot_intraday as BI
+import bot_risk as BR
 import market_regime as MR
 import sector_map as SM
 
@@ -66,8 +69,10 @@ check(BI.pullback_trigger({"peak_price": 107.0, "min_after_peak": 104.0, "pivot"
 check(BI.pullback_trigger({"peak_price": 118.0, "min_after_peak": 115.0, "pivot": 110.0, "ref_price": 100.0}, 116.0)[0] is None,
       "전일 +16% (>15%) → 강세 재돌파도 안 함")
 check(BI.entry_size(BI.MODE_PULLBACK, 0.03) == 0.35 and BI.entry_size(BI.MODE_BREAKOUT, 0.085) == 0.35
-      and BI.entry_size(BI.MODE_BREAKOUT, 0.05) == 0.5 and BI.entry_size(BI.MODE_BREAKOUT, None) == 0.5,
-      "비중: 눌림 재돌파 · 당일 +8% 초과 0.35, 그 밖 0.5")
+      and BI.entry_size(BI.MODE_BREAKOUT, 0.05) == 0.5 and BI.entry_size(BI.MODE_BREAKOUT, None) == 0.5
+      and BI.entry_size(BI.MODE_BREAKOUT, 0.054, rebound=True) == 0.35,
+      "비중: 눌림 재돌파 · 당일 +8% 초과 · Track B 반등 초입 0.35, 그 밖 0.5")
+check(BI.TB_VOL_MIN == 1.3 and BI.TB_PIVOT_MULT == 1.03 and BI.TB_RET20_MIN == -15.0, "Track B 기준: 거래량 1.3배 · 돌파선 전일 +3% · 20일 -15% 초과")
 sm = lambda ev: BI.size_mult(SimpleNamespace(evidence_json=json.dumps(ev)))
 check(sm({"entry_source": "intraday_breakout", "size_mult": 0.35}) == 0.35 and sm({"entry_source": "intraday_breakout"}) == 0.5
       and sm({"entry_source": "intraday_breakout", "size_mult": 7}) == 0.5 and sm({"path": "momentum"}) == 1.0,
@@ -222,7 +227,9 @@ with A.app.app_context():
         spec = {   # ticker: (sector?, chg, live_volume, ret20, snap_vol_ratio)
             "ZZIM1.KS": ("zz_lead", 5.0, 600_000_000, 6.0, 0.9),       # 선정 (장중 거래량)
             "ZZIM2.KS": ("zz_lead", 10.0, 600_000_000, 6.0, 3.0),      # +10% → 제외
-            "ZZIM3.KS": ("zz_lead", 4.0, 600_000_000, -2.0, 3.0),      # 20일 수익률 마이너스 → 제외
+            "ZZIM3.KS": ("zz_lead", 4.0, 600_000_000, -20.0, 3.0),     # 20일 -20% 폭락 역배열 → 제외
+            "ZZIM7.KS": ("zz_lead", 5.4, None, -7.5, 1.4),             # 조정 후 반등 (주도 섹터 · 20일 -7.5% · 1.4배) → 선정
+            "ZZIM8.KS": ("zz_lead", 7.5, None, 5.0, 2.0),              # 당일 +7.5% → 선정 · 돌파선 1.03 기준 가드 통과
             "ZZIM4.KS": (None, 3.5, None, 3.0, 2.0),               # 테마 소속 · 장중 거래량 없음 → 스냅샷 2.0배 → 선정
             "ZZIM5.KS": (None, 6.0, None, 3.0, 1.2),               # 거래량 1.2배 → 제외
             "ZZIM6.KS": ("zz_other", 5.0, 600_000_000, 6.0, 3.0),      # 주도 섹터 · 테마 아님 → 제외
@@ -239,17 +246,32 @@ with A.app.app_context():
         themes = [{"id": "zz_th", "name": "시험테마", "tickers": ["ZZIM4.KS", "ZZIM5.KS"]}]
         got = BI.leading_momentum_candidates("KR", lead=lead, themes=themes)
         ids = [c["ticker"] for c in got]
-        check(sorted(ids) == ["ZZIM1.KS", "ZZIM4.KS"], f"Track B 선별: +3~9% · 거래량 1.8배↑ · 20일 > 0 · 주도 섹터/테마 소속만 ({ids})")
+        check(sorted(ids) == ["ZZIM1.KS", "ZZIM4.KS", "ZZIM7.KS", "ZZIM8.KS"],
+              f"Track B 선별: +3~9% · 거래량 1.3배↑ · 20일 > -15% · 주도 섹터/테마 소속만 ({ids})")
+        c7 = next((c for c in got if c["ticker"] == "ZZIM7.KS"), {})
+        c8 = next((c for c in got if c["ticker"] == "ZZIM8.KS"), {})
+        check(c7.get("ret20") == -7.5 and c7.get("vol_ratio") == 1.4 and c7.get("rebound_entry") is True
+              and not next((c for c in got if c["ticker"] == "ZZIM1.KS"), {}).get("rebound_entry"),
+              f"주도 섹터 · 20일 -7.5% · +5.4% · 1.4배 → Track B 통과 (반등 초입 표시) ({c7.get('ret20')}, {c7.get('vol_ratio')})")
+        check("ZZIM3.KS" not in ids, "20일 -20% 폭락 역배열은 계속 제외")
+        ok8, why8, info8 = BR.intraday_gap_check(c8["price"], c8["pivot"], c8["prev_close"])
+        ok8_old = BR.intraday_gap_check(c8["price"], round(c8["prev_close"] * 1.02, 4), c8["prev_close"])[0]
+        check(ok8 and not ok8_old and info8["pivot_gap_pct"] < 5.0,
+              f"당일 +7.5% → 돌파선 1.03 기준 +{info8['pivot_gap_pct']}% 로 가드 통과 (1.02 였다면 +5.39% 로 감시행)")
         c1 = next((c for c in got if c["ticker"] == "ZZIM1.KS"), {})
         c4 = next((c for c in got if c["ticker"] == "ZZIM4.KS"), {})
         check(c1.get("track") == "leading_momentum" and c1.get("vol_src") == "intraday" and c4.get("vol_src") == "snapshot"
               and c4.get("vol_ratio") == 2.0 and (c4.get("leading_theme") or {}).get("id") == "zz_th"
               and (c1.get("leading_today") or {}).get("sector") == "zz_lead",
               f"거래량 배수 출처 · 주도 섹터/테마 표시 ({c1.get('vol_src')}, {c4.get('vol_src')})")
-        check(abs(c1["pivot"] - round(100.0 * 1.02, 4)) < 0.01 and c1["pivot_kind"] == "전일 종가 +2%" and abs(c1["prev_close"] - 100.0) < 0.01,
-              f"Track B 돌파 기준가 = 전일 종가 × 1.02 ({c1.get('pivot')})")
-        check([c["ticker"] for c in BI.leading_momentum_candidates("KR", exclude=["ZZIM1.KS"], lead=lead, themes=themes)] == ["ZZIM4.KS"],
-              "Track A 에 이미 있는 종목은 제외")
+        check(abs(c1["pivot"] - round(100.0 * 1.03, 4)) < 0.01 and c1["pivot_kind"] == "전일 종가 +3%" and abs(c1["prev_close"] - 100.0) < 0.01,
+              f"Track B 돌파 기준가 = 전일 종가 × 1.03 ({c1.get('pivot')})")
+        check(sorted(c["ticker"] for c in BI.leading_momentum_candidates("KR", exclude=["ZZIM1.KS"], lead=lead, themes=themes))
+              == ["ZZIM4.KS", "ZZIM7.KS", "ZZIM8.KS"], "Track A 에 이미 있는 종목은 제외")
+        lead_weak = [dict(lead[0], adv_ratio=55.0)]
+        check("ZZIM7.KS" not in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes)]
+              and "ZZIM1.KS" in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes)],
+              "동반 상승 60% 미만 섹터면 20일 마이너스 반등은 제외 (플러스 종목은 그대로)")
         check(BI.leading_momentum_candidates("KR", lead=[], themes=[]) == [], "주도 섹터 · 테마가 없으면 Track B 없음")
         r = run([dict(c1, live_at=L[0])])
         sb = S.query.filter_by(ticker="ZZIM1.KS").first()
@@ -257,6 +279,15 @@ with A.app.app_context():
         check(r["entered"] == ["ZZIM1.KS"] and evb.get("track") == "leading_momentum" and evb.get("size_mult") == 0.5
               and evb.get("vol_ratio") == c1["vol_ratio"] and "주도 섹터 모멘텀" in sb.reason,
               f"Track B 진입 → evidence track · 거래량 배수 ({r['rejected'].get('ZZIM1.KS')}, {sb and sb.reason[:40]})")
+        check(not evb.get("rebound_entry"), "20일 플러스 종목은 rebound_entry 없음")
+        S.query.filter_by(ticker="ZZIM1.KS").delete()                      # 같은 섹터 하루 1종목 규칙을 피해 반등 진입만 따로 확인
+        A.db.session.commit()
+        r = run([dict(c7, live_at=L[0])])
+        s7 = S.query.filter_by(ticker="ZZIM7.KS").first()
+        ev7 = ev_of(s7)
+        check(r["entered"] == ["ZZIM7.KS"] and ev7.get("size_mult") == 0.35 and ev7.get("rebound_entry") is True
+              and BI.size_mult(s7) == 0.35 and "35% 분할 진입" in s7.reason,
+              f"반등 초입 Track B 진입 → size_mult 0.35 · rebound_entry ({r['rejected'].get('ZZIM7.KS')}, {ev7.get('size_mult')})")
     finally:
         SM.get = saved_get
         MR.themes_for = saved_themes_for
