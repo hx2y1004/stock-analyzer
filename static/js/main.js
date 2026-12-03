@@ -531,11 +531,11 @@ function renderSectorMap(d) {
 // 원 크기 = 대표주 평균 등락률 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(시안 B 그라데이션) · 🔥 = 테마 뉴스 평소 2배↑
 const _BUB_FILL = [
   // [클래스, 기준, 안쪽 색, 바깥 색]
-  ['up2', (c) => c >= 3, '#34d399', '#047857'],          // +3%↑ 선명한 에메랄드
-  ['up1', (c) => c >= 0.5, '#5f9a6e', '#2f5a3c'],        // +0.5~3% 차분한 포레스트 그린
-  ['dn2', (c) => c <= -3, '#e0464a', '#7f1d1d'],         // -3%↓ 짙은 크림슨
-  ['dn1', (c) => c <= -0.5, '#c46a66', '#843c39'],       // -0.5~-3% 톤 다운 레드
-  ['flat', () => true, '#5b6779', '#2d3644'],            // 보합 다크 슬레이트
+  ['up2', (c) => c >= 2, '#34d399', '#059669'],          // +2%↑ 맑은 에메랄드
+  ['up1', (c) => c >= 0.4, '#10b981', '#065f46'],        // +0.4~2% 깊은 에메랄드
+  ['dn2', (c) => c <= -2, '#fb7185', '#be123c'],         // -2%↓ 맑은 로즈
+  ['dn1', (c) => c <= -0.4, '#e11d48', '#881337'],       // -0.4~-2% 깊은 로즈
+  ['flat', () => true, '#475569', '#1e293b'],            // 보합(±0.4% 미만) 슬레이트
 ];
 const _bubCls = (c) => (c == null ? 'flat' : _BUB_FILL.find(([, f]) => f(c))[0]);
 
@@ -603,7 +603,7 @@ function renderThemeBubbles(d, el, W, H) {
       + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '');
     return `<g class="hm-bub" tabindex="0" role="button" data-theme="${escapeHtmlMain(x.id)}" aria-label="${escapeHtmlMain(label)}">
       <title>${escapeHtmlMain(label)}</title>
-      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})"/>
+      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
       <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${r.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
       <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${r.toFixed(1)}">${cTxt}</text>
     </g>`;
