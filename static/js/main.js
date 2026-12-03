@@ -528,7 +528,7 @@ function renderSectorMap(d) {
 }
 
 // ── 섹터맵 '테마' 보기: 세부 테마 버블맵 (SVG · 원 패킹 직접 구현, 차트 라이브러리 없음) ──────────────────
-// 원 크기 = 대표주 평균 등락률 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(시안 B 그라데이션) · 🔥 = 테마 뉴스 평소 2배↑
+// 원 크기 = 대표주 평균 등락률 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(에메랄드 · 레드/크림슨 그라데이션) · 이중 링 = 테마 뉴스 평소 2배↑
 const _BUB_FILL = [
   // [클래스, 기준, 안쪽 색, 바깥 색]
   ['up2', (c) => c >= 2, '#34d399', '#059669'],          // +2%↑ 맑은 에메랄드
@@ -572,7 +572,10 @@ function _themeHint(d) {
   if (!hint) return;
   const th = d.themes || [];
   const up = th.filter((x) => x.change_pct > 0).length, dn = th.filter((x) => x.change_pct < 0).length;
-  hint.innerHTML = `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>`
+  // 뉴스 급증 테마가 있을 때만 범례: 10px 인라인 SVG 이중 원 (이모지 · 유니코드 기호는 OS 글꼴마다 달라 쓰지 않음)
+  const hot = th.some((x) => x.is_hot_news) ? ' · <span class="hm-hot-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
+    + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
+  hint.innerHTML = `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}`
     + '<span class="md-hint-sub"> · 세부 테마 대표주 평균 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
 }
 
@@ -597,15 +600,18 @@ function renderThemeBubbles(d, el, W, H) {
     const x = th[order[p.idx].i];
     const r = Math.max(4, (p.r - GAP) * s), cx = p.x * s + ox, cy = p.y * s + oy;
     const c = x.change_pct, cTxt = c == null ? '—' : fmtPct(c);
-    const name = `${x.is_hot_news ? '🔥 ' : ''}${x.name}`;
-    const fs = Math.max(8, Math.min(17, r * 0.3));
+    const name = x.name;
+    // 뉴스 급증: 원래 반지름 안에 이중 링 (바깥 링 + 2~2.5px 어두운 틈 + 줄인 채움 원) — 옆 원 · SVG 경계를 넘지 않게
+    const ring = !!x.is_hot_news && r >= 16, fr = ring ? r - 3.2 : r;
+    const fs = Math.max(8, Math.min(17, fr * 0.3));
     const label = `${x.name} ${cTxt} · 대표주 ${x.total_count || 0}종목 중 상승 ${x.adv_count || 0}`
       + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '');
     return `<g class="hm-bub" tabindex="0" role="button" data-theme="${escapeHtmlMain(x.id)}" aria-label="${escapeHtmlMain(label)}">
       <title>${escapeHtmlMain(label)}</title>
-      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-      <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${r.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
-      <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${r.toFixed(1)}">${cTxt}</text>
+      ${ring ? `<circle class="hm-bub-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r - 0.75).toFixed(1)}" fill="none" stroke="rgba(241, 245, 249, 0.82)" stroke-width="1.5"/>` : ''}
+      <circle class="hm-bub-fill" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${fr.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
+      <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${fr.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
+      <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${fr.toFixed(1)}">${cTxt}</text>
     </g>`;
   }).join('');
   el.innerHTML = `<div class="hm-bubbles" style="height:${H}px"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="세부 테마 버블맵">`
