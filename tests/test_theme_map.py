@@ -307,6 +307,44 @@ with A.app.app_context():
         Snap.query.filter(Snap.ticker.like("ZZ%")).delete(synchronize_session=False)
         A.db.session.commit()
 
+# ── 6) theme_universe.json 정합성 (실제 파일 · 네트워크 없음)
+print("\n[6] theme_universe.json 정합성")
+import json as _json
+_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(_root, "theme_universe.json"), encoding="utf-8") as _f:
+    _TU = _json.load(_f)
+with open(os.path.join(_root, "sector_universe.json"), encoding="utf-8") as _f:
+    _SU = _json.load(_f)
+_themes = _TU["themes"]
+_ORIG_IDS = {
+    "kr_ssb", "kr_glass_sub", "kr_fuelcell", "kr_mlcc", "kr_hbm", "kr_humanoid", "kr_smr", "kr_defense",
+    "kr_ship", "kr_grid", "kr_obesity", "kr_autonomous", "kr_space", "kr_battery_mat", "kr_semi_equip",
+    "kr_kbeauty", "kr_kfood", "kr_ent", "kr_cdmo", "kr_game",
+    "us_ai_power", "us_smr", "us_humanoid", "us_quantum", "us_glp1", "us_robotaxi", "us_ssb", "us_cyber",
+    "us_space", "us_defense", "us_ai_chip",
+}
+_ids = [t["id"] for t in _themes]
+check(_ORIG_IDS <= set(_ids) and len(_ids) == len(set(_ids)), f"기존 31개 테마 id 전부 유지 · id 중복 없음 ({len(_ids)}개)")
+check(sum(t["market"] == "KR" for t in _themes) == 20 and sum(t["market"] == "US" for t in _themes) == 11,
+      "한국 20 · 미국 11")
+check(all(t.get("query") and t.get("name") for t in _themes), "모든 테마에 name · query")
+_missing = [(t["id"], x) for t in _themes for x in t["tickers"] if x not in _SU[t["market"]]]
+check(not _missing, f"모든 티커가 sector_universe.json[market] 안 (외부 시세 호출 증가 0) → 없는 것 {_missing}")
+_small = [(t["id"], len(t["tickers"])) for t in _themes if len(t["tickers"]) < 5]
+check(not _small, f"모든 테마 5종목 이상 (N<4 자동 탈락 0건) → 미달 {_small}")
+_big = [(t["id"], len(t["tickers"])) for t in _themes if len(t["tickers"]) > 10]
+check(not _big, f"테마당 10종목 이하 → 초과 {_big}")
+_dup = [t["id"] for t in _themes if len(t["tickers"]) != len(set(t["tickers"]))]
+check(not _dup, f"테마 안 중복 티커 0건 → {_dup}")
+from collections import Counter as _Counter
+_cnt = _Counter(x for t in _themes for x in t["tickers"])
+_over = {k: v for k, v in _cnt.items() if v > 3}
+check(not _over, f"한 종목이 3개 초과 테마에 들어가지 않음 → {_over}")
+_byid = {t["id"]: set(t["tickers"]) for t in _themes}
+_ov = len(_byid["us_smr"] & _byid["us_ai_power"]) / len(_byid["us_smr"])
+check(_ov <= 0.5, f"US SMR 원전 ↔ AI 데이터센터·전력 겹침 50% 이하 ({_ov:.0%})")
+check(sum(len(t["tickers"]) >= 7 for t in _themes) >= 20, "대부분(20개↑) 테마가 7종목 이상 → 절사평균 작동")
+
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
 

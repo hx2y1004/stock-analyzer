@@ -219,7 +219,7 @@ with A.app.app_context():
             check(j["market"] == "KR" and all(x["market"] == "KR" for x in j["themes"]) and len(j["themes"]) == 20, "market=KR → 한국 20개 테마만")
             check(ks[0] == "kr_hbm" and ks.index("kr_ship") < ks.index("kr_ssb"), f"sort=ratio: 평소 대비 큰 순 ({ks})")
             check(hb["buzz_ratio"] == round(40 / (64 / 7), 2) and hb["count_24h"] == 40 and len(hb["sparkline"]) == 14 and hb["headlines"][0]["title"] == "HBM4 공급 확대"
-                  and 3 <= len(hb["stocks"]) <= 5 and all("ticker" in s for s in hb["stocks"]) and hb["collecting"] is False,
+                  and 5 <= len(hb["stocks"]) <= 10 and all("ticker" in s for s in hb["stocks"]) and hb["collecting"] is False,
                   f"응답 필드: 배수 {hb['buzz_ratio']} · 건수 · 스파크라인 · 헤드라인 · 대표주 {len(hb['stocks'])}")
             ex = hb["avg_chg"]
             check(hb["mood_badge"] == T.mood(hb["buzz_ratio"], ex), f"재료 성격 배지 = 대표주 평균 등락률 {ex}% 결합 → {hb['mood_badge']}")
