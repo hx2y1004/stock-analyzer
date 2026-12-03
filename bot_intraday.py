@@ -5,9 +5,9 @@
 · 공격형 모멘텀(aggressive_momentum) 봇만. 균형형 · 안정형 · 기준선 정량은 건드리지 않는다.
 · 시간: 한국 09:10 ~ 15:10 KST, 미국 개장 10분 후 ~ 마감 20분 전 (조기폐장일은 market_hours 의 실제 마감 기준).
 · 후보 Track A: trend_setups 표(DB)에서 이번 세션 실시간값이 있고(live_at ≥ computed_at) 현재가 > 돌파 기준가(pivot)인 종목.
-  후보 Track B(leading_momentum): 오늘의 주도 섹터 Top 2 · 강세 테마 Top 2 소속 중 당일 +3 ~ +9% · 거래량 배수 1.8↑
-  (장중 누적 거래량 ÷ 20일 평균 × 경과 비율, 없으면 스크리너 스냅샷 값) · 20일 수익률 > 0. 돌파 기준가는 시가 · 전일 고가가
-  저장돼 있지 않아 전일 종가 × 1.02. 시세는 섹터맵 15분 갱신 · '현시점 갱신'이 채워 둔 값만 쓴다 (여기서 시세를 새로 받지 않음).
+  후보 Track B(leading_momentum): 오늘의 주도 섹터 Top 2 · 강세 테마 Top 2 소속 중 당일 +3 ~ +9% · 거래량 배수 1.3↑
+  (장중 누적 거래량 ÷ 20일 평균 × 경과 비율, 없으면 스크리너 스냅샷 값) · 20일 수익률 > -15%(0 이하는 반등 초입 → 비중 0.35).
+  돌파 기준가는 시가 · 전일 고가가 저장돼 있지 않아 전일 종가 × 1.03. 시세는 섹터맵 15분 갱신 · '현시점 갱신'이 채워 둔 값만 쓴다 (여기서 시세를 새로 받지 않음).
 · 눌림목 감시(_PULLBACK_WATCH, 메모리): 장중 추격 가드(돌파선 +5% · 전일 +12%)에 걸리면 바로 SKIPPED_GAP 으로 버리지 않고
   고점 · 고점 뒤 저점을 새 시세 틱(live_at 이 바뀐 때)마다 갱신 → ① 정상 구간 복귀(돌파선 ~ +5% · 전일 +12% 이하 · 저점 +0.4%)
   또는 ② 강세 갭업 눌림 재돌파(전일 +15% 이하 · 고점 대비 -1.5 ~ -4.5% 눌림 · 저점 +0.6% 반등)면 35% 비중 · 타이트 손절로 진입.
@@ -47,7 +47,9 @@ PB_STRONG_MAX_DAY, PB_DIP_SHALLOW, PB_DIP_DEEP, PB_STRONG_REBOUND = 0.15, 0.985,
 PB_STOP_ENTRY, PB_STOP_LOW = 0.96, 0.99     # 눌림 재진입 손절 = max(기존, 진입가 -4%, 눌림 저점 -1%)
 WATCH_MAX = 40                    # 시장별 감시 종목 상한 (메모리 보호)
 # Track B — 주도 섹터 · 테마 모멘텀
-TB_CHG_MIN, TB_CHG_MAX, TB_VOL_MIN, TB_PIVOT_MULT, TB_MAX = 3.0, 9.0, 1.8, 1.02, 6
+TB_CHG_MIN, TB_CHG_MAX, TB_VOL_MIN, TB_PIVOT_MULT, TB_MAX = 3.0, 9.0, 1.3, 1.03, 6
+TB_RET20_MIN = -15.0             # 동반 상승 60%↑ 주도 섹터 · 강세 테마 소속이면 20일 -15% 초과까지 허용 (조정 후 반등 초입, 비중 0.35)
+TB_LEAD_ADV_MIN = 60.0
 _PULLBACK_WATCH = {}              # {(market, ticker): {peak_price, min_after_peak, last_live_at, pivot, ref_price, candidate, registered_at, ...}}
 AI_REUSE_DAYS = 3
 NEWS_MAX = 5                      # 신규 AI 평가에 넣는 뉴스 헤드라인 최대 개수 (배치와 같은 형식)
@@ -98,9 +100,9 @@ def size_mult(sig):
     return v if 0 < v <= 1 else SIZE_MULT
 
 
-def entry_size(mode, day_gain):
-    """눌림 재돌파 또는 당일 +8% 초과 → 0.35, 그 밖의 장중 돌파 → 0.5."""
-    if mode == MODE_PULLBACK or (day_gain is not None and day_gain > HOT_DAY_GAIN):
+def entry_size(mode, day_gain, rebound=False):
+    """눌림 재돌파 · 당일 +8% 초과 · Track B 반등 초입(20일 수익률 ≤ 0) → 0.35, 그 밖의 장중 돌파 → 0.5."""
+    if rebound or mode == MODE_PULLBACK or (day_gain is not None and day_gain > HOT_DAY_GAIN):
         return SIZE_MULT_REDUCED
     return SIZE_MULT
 
@@ -298,10 +300,11 @@ def candidates(market, limit=MAX_CANDIDATES):
 
 
 def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, themes=None):
-    """Track B: 오늘의 주도 섹터 Top 2 · 강세 테마 Top 2 소속 중 당일 +3 ~ +9% · 거래량 배수 1.8↑ · 20일 수익률 > 0.
+    """Track B: 오늘의 주도 섹터 Top 2 · 강세 테마 Top 2 소속 중 당일 +3 ~ +9% · 거래량 배수 1.3↑ · 20일 수익률 > -15%.
+    20일 수익률 0 이하(조정 후 반등 초입)는 동반 상승 60%↑ 주도 섹터 또는 강세 테마 소속일 때만 · 진입 비중 0.35(rebound_entry).
     trend_setups(실시간값 · 20일 평균 거래량) + screener_snapshots(ret20 · 거래량 배수) — DB · 메모리만, 외부 호출 0.
     거래량 배수: 장중 누적 거래량 ÷ (20일 평균 × 정규장 경과 비율, 최소 0.1) → 없으면 스냅샷 volume_ratio.
-    돌파 기준가: 시가 · 전일 고가가 저장돼 있지 않아 전일 종가 × 1.02."""
+    돌파 기준가: 시가 · 전일 고가가 저장돼 있지 않아 전일 종가 × 1.03 (당일 +8.15% 까지는 돌파선 +5% 가드 안)."""
     be = _be()
     M, Snap = be.D.get("TrendSetup"), be.D.get("ScreenerSnapshot")
     if M is None:
@@ -337,8 +340,16 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
             continue
         sn = snaps.get(r.ticker)
         ret20 = sn.ret20 if sn is not None else None
-        if ret20 is None or ret20 <= 0:
+        so = market_regime.sector_of(r.ticker)
+        li = secs.get(so[1]) if (so and so[0] == market) else None
+        th = th_by.get(r.ticker.upper())
+        if ret20 is None or ret20 <= TB_RET20_MIN:
             continue
+        if ret20 <= 0:
+            # 조정 후 반등: 동반 상승 60%↑ 오늘의 주도 섹터(adv_ratio %) 또는 강세 테마(20일 상승 60%↑ 조건으로 뽑힘) 소속만
+            lead_ok = li is not None and (li.get("adv_ratio") is None or float(li["adv_ratio"]) >= TB_LEAD_ADV_MIN)
+            if not (lead_ok or th):
+                continue
         vr, vsrc = None, None
         if r.live_volume and r.avg_volume20:
             vr, vsrc = r.live_volume / (r.avg_volume20 * max(0.1, prog if prog is not None else 1.0)), "intraday"
@@ -348,16 +359,14 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
             continue
         price = float(r.live_price)
         prev = price / (1 + chg / 100)                       # 섹터맵 등락률과 같은 전일 종가 (한국은 KRX 공식값)
-        so = market_regime.sector_of(r.ticker)
-        th = th_by.get(r.ticker.upper())
         base = r.total_score or 0
         out.append({"ticker": r.ticker, "name": r.name or r.ticker, "prev_close": round(prev, 4), "price": price,
-                    "pivot": round(prev * TB_PIVOT_MULT, 4), "pivot_kind": "전일 종가 +2%", "avg_volume20": r.avg_volume20,
-                    "total_score": base, "eff_score": base, "leading_today": secs.get(so[1]) if so else None,
+                    "pivot": round(prev * TB_PIVOT_MULT, 4), "pivot_kind": "전일 종가 +3%", "avg_volume20": r.avg_volume20,
+                    "total_score": base, "eff_score": base, "leading_today": li,
                     "leading_theme": {"id": th["id"], "name": th["name"]} if th else None,
                     "live_at": r.live_at, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
                     "change_pct": chg, "high52": r.high52, "track": TRACK_B, "vol_ratio": round(vr, 2), "vol_src": vsrc,
-                    "ret20": ret20, "breakout_at": None})
+                    "ret20": ret20, "rebound_entry": ret20 <= 0, "breakout_at": None})
     out.sort(key=lambda c: (-c["vol_ratio"], -c["total_score"]))
     return out[:limit]
 
@@ -732,8 +741,11 @@ def _run(market, now, cands, macro, quotes=None):
             stats["watching"].append(t)
             be.log(f"[intraday] {market} {TAG} {t} 과열 → 눌림목 감시 등록: {gwhy}")
             continue
-        mult = entry_size(mode, day_gain)
+        rebound = track == TRACK_B and bool(c.get("rebound_entry"))
+        mult = entry_size(mode, day_gain, rebound)
         ev["size_mult"] = mult
+        if rebound:
+            ev["rebound_entry"] = True                  # Track B 조정 후 반등 초입 (20일 수익률 ≤ 0) → 비중 축소
         ev["day_gain_pct"] = round(day_gain * 100, 2) if day_gain is not None else None
         if mode == MODE_PULLBACK:
             # 눌림 재진입: 손절 = max(기존, 진입가 -4%, 눌림 저점 -1%) · 손익비 다시 계산
