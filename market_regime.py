@@ -28,6 +28,10 @@ BULL_VIX_MAX = 28.0
 BULL_LABEL = "경계 · 지수 강세"
 INDEX_NAME = {"KR": "KOSPI", "US": "S&P 500"}
 LEADING_TTL = 30 * 60
+MIN_ADV_RATIO = 0.50                    # 주도 섹터(20일): 기준 수익률이 플러스인 종목 비율 50% 이상 (초대형주 1~2개 쏠림 착시 차단)
+TODAY_ADV_RATIO = 0.60                  # 오늘의 주도 섹터: 당일 상승 종목 60% 이상 동반 상승
+TODAY_VOL_MIN_N = 3                     # 거래량 가중: 섹터 안 거래량 배수 3종목 이상일 때만
+TODAY_VOL_CLAMP = (0.7, 2.0)            # score = 등락률 × clamp(섹터 거래량 배수 중앙값, 0.7, 2.0)
 BULL_TTL = 10 * 60
 # 20일선 눌림목 (균형형 · 안정형, 주도 섹터만): 종가 > MA60 · MA20 대비 -2% ~ +3% · RSI 40~58
 PULLBACK = {"ma20_gap_min": -2.0, "ma20_gap_max": 3.0, "rsi_min": 40.0, "rsi_max": 58.0}
@@ -35,7 +39,7 @@ PULLBACK_BOTS = ("balanced_swing", "conservative_value")
 BASES = (("ret20", "20일"), ("ret5", "5일"), ("change_pct", "당일"))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_CACHE = {"leading": {}, "bull": {}}
+_CACHE = {"leading": {}, "bull": {}, "ret20": {}}
 _LOCK = threading.Lock()
 _UNI = {"map": None, "names": None}
 
@@ -97,31 +101,79 @@ def pick_basis(rows):
     return (best[0], best[1]) if best else (None, None)
 
 
-def leading_sectors(rows, market, top_n=TOP_N, min_members=MIN_MEMBERS, names=None):
-    """rows: [{ticker, sector, ret20, ret5, change_pct, market_cap}] (한 시장) → 주도 섹터 [{rank, sector, name, ret_pct, count, basis}].
-
-    섹터별 시가총액 가중 평균 수익률(시총이 없는 종목은 그 섹터 시총 중앙값 대신 1로 — 가중에서 거의 빠짐).
-    지주·기타 제외, 기준 수익률이 있는 종목 min_members 개 미만 섹터 제외."""
-    rows = [r for r in rows if r.get("sector") and r["sector"] not in EXCLUDE_SECTORS]
-    key, label = pick_basis(rows)
+def sector_returns(rows, key=None, label=None):
+    """섹터별 시가총액 가중 수익률 · 확산도 {sector: {ret_pct, adv_count, total_count, basis}} (모든 섹터, 지주·기타 포함).
+    key 를 안 주면 pick_basis 로 고른다(20일 → 5일 → 당일). total_count = 기준 값이 있는 종목 수, adv_count = 그중 > 0."""
+    rows = [r for r in rows if r.get("sector")]
+    if key is None:
+        key, label = pick_basis(rows)
     if not key:
-        return []
+        return {}
     agg = {}
     for r in rows:
         v = _f(r.get(key))
         if v is None:
             continue
         w = _f(r.get("market_cap"))
-        w = w if (w and w > 0) else 1.0
-        a = agg.setdefault(r["sector"], [0.0, 0.0, 0])
+        w = w if (w and w > 0) else 1.0           # 시총이 없는 종목은 가중에서 거의 빠짐
+        a = agg.setdefault(r["sector"], [0.0, 0.0, 0, 0])
         a[0] += v * w
         a[1] += w
         a[2] += 1
-    ranked = sorted(((s, a[0] / a[1], a[2]) for s, a in agg.items() if a[2] >= min_members and a[1] > 0),
-                    key=lambda z: -z[1])[:top_n]
+        a[3] += 1 if v > 0 else 0
+    return {s: {"ret_pct": round(a[0] / a[1], 2), "adv_count": a[3], "total_count": a[2], "basis": label}
+            for s, a in agg.items() if a[1] > 0}
+
+
+def leading_sectors(rows, market, top_n=TOP_N, min_members=MIN_MEMBERS, names=None):
+    """rows: [{ticker, sector, ret20, ret5, change_pct, market_cap}] (한 시장) →
+    주도 섹터 [{rank, sector, name, ret_pct, count, basis, adv_ratio}].
+
+    섹터별 시가총액 가중 평균 수익률. 지주·기타 제외, 기준 수익률이 있는 종목 min_members 개 미만 제외.
+    안전 필터: 섹터 수익률 > 0 (전 섹터 약세면 억지로 뽑지 않고 []) · 기준 수익률 플러스 종목 비율 ≥ 50%(쏠림 착시 차단)."""
+    rows = [r for r in rows if r.get("sector") and r["sector"] not in EXCLUDE_SECTORS]
+    key, label = pick_basis(rows)
+    if not key:
+        return []
+    agg = sector_returns(rows, key, label)
+    ok = [(s, a) for s, a in agg.items()
+          if a["total_count"] >= min_members and a["ret_pct"] > 0 and a["adv_count"] / a["total_count"] >= MIN_ADV_RATIO]
+    ranked = sorted(ok, key=lambda z: -z[1]["ret_pct"])[:top_n]
     nm = names if names is not None else (_universe()[1].get(market) or {})
-    return [{"rank": i + 1, "sector": s, "name": nm.get(s, s), "ret_pct": round(ret, 2), "count": n, "basis": label}
-            for i, (s, ret, n) in enumerate(ranked)]
+    return [{"rank": i + 1, "sector": s, "name": nm.get(s, s), "ret_pct": a["ret_pct"], "count": a["total_count"],
+             "basis": label, "adv_ratio": round(a["adv_count"] / a["total_count"] * 100, 1)}
+            for i, (s, a) in enumerate(ranked)]
+
+
+def _median(vals):
+    v = sorted(vals)
+    n = len(v)
+    return None if not n else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
+
+
+def today_leading_sectors(groups, vol_ratios=None, top_n=TOP_N):
+    """오늘의 주도 섹터 Top N (섹터맵 스냅샷 groups + 이미 저장된 거래량 배수만, 외부 호출 0) →
+    [{rank, sector, name, ret_pct, adv_ratio, vol_ratio}].
+    제외: 지주·기타 · 3종목 미만. 통과: 당일 시총가중 등락률 > 0 · 상승 종목 60% 이상.
+    정렬: 섹터 거래량 배수 3종목 이상이면 score = 등락률 × clamp(중앙값, 0.7, 2.0), 아니면 등락률."""
+    vol_ratios = vol_ratios or {}
+    lo, hi = TODAY_VOL_CLAMP
+    cand = []
+    for g in groups or []:
+        key, n = g.get("key"), int(g.get("total_count") or 0)
+        chg = _f(g.get("change_pct"))
+        if not key or key in EXCLUDE_SECTORS or n < MIN_MEMBERS or chg is None or chg <= 0:
+            continue
+        adv = int(g.get("advancing_count") or 0)
+        if adv / n < TODAY_ADV_RATIO:
+            continue
+        vols = [v for v in (_f(vol_ratios.get(m.get("ticker"))) for m in (g.get("members") or [])) if v is not None and v > 0]
+        med = _median(vols) if len(vols) >= TODAY_VOL_MIN_N else None
+        score = chg * min(hi, max(lo, med)) if med is not None else chg
+        cand.append((score, key, g.get("name") or key, chg, round(adv / n * 100, 1), round(med, 2) if med is not None else None))
+    cand.sort(key=lambda z: -z[0])
+    return [{"rank": i + 1, "sector": k, "name": nm, "ret_pct": round(c, 2), "adv_ratio": ar, "vol_ratio": vr}
+            for i, (_s, k, nm, c, ar, vr) in enumerate(cand[:top_n])]
 
 
 def rank_of(leading, sector):
@@ -229,6 +281,25 @@ def get_leading(market, force=False, now=None):
     return data
 
 
+def get_sector_returns_20d(market, force=False, now=None):
+    """홈 섹터맵 '20일' 보기: 섹터별 수익률 · 확산도 {sector: {ret_pct, adv_count, total_count, basis}} (지주·기타 포함).
+    주도 섹터와 같은 스냅샷 행 · 같은 기준(20일 → 5일 → 당일), 30분 메모리 캐시. 실패하면 이전 값 또는 {}."""
+    now = now or time.time()
+    c = _CACHE["ret20"].get(market)
+    if c and not force and now - c["ts"] < LEADING_TTL:
+        return c["data"]
+    try:
+        data = sector_returns(_snapshot_rows(market))
+    except Exception:
+        try:
+            D["db"].session.rollback()
+        except Exception:
+            pass
+        return c["data"] if c else {}
+    _CACHE["ret20"][market] = {"ts": now, "data": data}
+    return data
+
+
 def leading_for(ticker, market=None, force=False):
     """종목이 속한 섹터가 주도 섹터 Top 2 면 그 항목 + market, 아니면 None."""
     so = sector_of(ticker)
@@ -264,3 +335,4 @@ def get_bull(market, vix=None, force=False, now=None):
 def reset_cache():
     _CACHE["leading"].clear()
     _CACHE["bull"].clear()
+    _CACHE["ret20"].clear()

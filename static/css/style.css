@@ -7849,3 +7849,13 @@ body.al-lock { overflow: hidden; }
   .hm-tm-lead.hm-has-badge:not(.hm-badge-s) .hm-in { padding-top: 20px; }
   .hm-tm-lead.hm-badge-s .hm-in > .hm-name { padding-left: 22px; min-height: 15px; }
 }
+
+/* ── 홈 섹터맵 [오늘 | 20일] 초슬림 토글 (제목과 같은 줄 · 줄바꿈 없음) ── */
+.md-head:has(#hmMode) { flex-wrap: nowrap; }
+.md-head:has(#hmMode) > .card-title { min-width: 0; }
+.hm-mode { display: inline-flex; flex-shrink: 0; padding: 1px; gap: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.hm-mode button { padding: 3px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--text2); font: inherit;
+  font-size: 12px; font-weight: 600; line-height: 1.3; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.hm-mode button.active { background: var(--bg3); color: var(--text); }
+.hm-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 640px) { .hm-mode button { padding: 2px 8px; font-size: 11.5px; } }
