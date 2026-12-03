@@ -76,6 +76,14 @@
   `#pfSubHold`·`#pfSubRisk` 를 둘 다 숨김. 수정 — 시장 현황 탭은 전용 `#mdTabs .md-mtab`(카드 안 핸들러만), 포트폴리오 탭은 `#pfSubTabs .pf-subtab` 로만 선택.
   **규칙: `.pf-subtab` 은 내 포트폴리오 전용. 다른 탭에 재사용하지 말 것.** 캐시: main.js v119, style.css v141, SW sa-v110.
 
+### 홈 섹터맵 [오늘 | 20일 | 테마] 버블맵 + 세부 강세 테마 보조 레이어 (2026-12-03)
+- 홈 섹터맵: 금색 테두리 · 코너 배지(`hm-tm-lead`·`hm-lead-badge`) 제거 → 오늘 · 20일은 강조 없는 시총가중 트리맵. 토글에 '테마' 추가(localStorage `hmMode` = today/20d/theme).
+- 테마 모드: `/api/market/sectormap` 의 `themes`(`market_regime.get_theme_map` — theme_universe 31개 대표주 단순 평균, 스냅샷 DB + 최신 테마 뉴스 buzz, 30분 캐시, 외부 호출 0)로 SVG 버블맵. 원 패킹 직접 구현(`_packCircles`), 트리맵과 같은 높이(H-4), 글자는 실제 폭을 재서 줄임 → 두 줄('·'·공백·'(') → 줄임표. 버블 클릭 → 기존 구성 종목 모달(`openThemeDrill`, 상승순/하락순).
+- AI 봇 3종: 강세 테마 Top 2(20일 평균 > 0 · 플러스 50%↑) 대표주면 정량 가산 `combined_bonus` = max(섹터 +6, 테마 +4) 1번만 · evidence `leading_theme` · 프롬프트 '세부 강세 테마: …' 줄 · 실행 로그 `leading_themes`·`theme_hits`. 기준선 정량 미적용. 20일선 눌림목은 주도 섹터만(그대로).
+- 종목 상세: 주도 섹터 배지가 없을 때 `🔥 강세 테마 · {이름}`(주황, `stock.leading_theme`).
+- 캐시: main.js v135, style.css v167(전 템플릿), SW sa-v142. 테스트 `tests/test_theme_map.py`(39), `test_leading_sector_and_bull_override.py` 는 `combined_bonus` 를 감시하도록 갱신.
+- 운영 확인 거리: 테마 뉴스 수집이 쌓인 뒤 🔥 표시(로컬은 테마 뉴스 행이 없어 확인 못 함).
+
 ### 발굴 > 테마 뉴스 > 장전 뉴스 (2026-12-03)
 - 새 `analysis/premarket_news.py`(구조는 CLAUDE.md 표). `theme_news.tick()` 맨 앞에서 `_premarket_step` 이 차례를 확인 — 새 스레드 · 스키마 변경 없음, 외부 호출은 RSS 보충 최대 3건 + LLM 1회/일.
 - API `GET /api/screener/premarket-news` · `POST /api/screener/premarket-news/refresh`(소유자). 화면 `?tab=theme-news&view=premarket`.

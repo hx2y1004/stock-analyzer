@@ -439,9 +439,9 @@ async function loadSectorMap() {
   }
 }
 
-// 섹터맵 [오늘 | 20일] — 시장(KR/US)을 바꿔도 유지, 다시 받지 않고 같은 응답으로 다시 그린다
+// 섹터맵 [오늘 | 20일 | 테마] — 시장(KR/US)을 바꿔도 유지, 다시 받지 않고 같은 응답으로 다시 그린다
 let _hmMode = 'today';
-try { if (localStorage.getItem('hmMode') === '20d') _hmMode = '20d'; } catch (e) { /* 저장소 막힘 → 기본 */ }
+try { const v = localStorage.getItem('hmMode'); if (v === '20d' || v === 'theme') _hmMode = v; } catch (e) { /* 저장소 막힘 → 기본 */ }
 function _paintHmMode() {
   document.querySelectorAll('#hmMode button').forEach((b) => {
     const on = b.dataset.hm === _hmMode;
@@ -462,12 +462,13 @@ function renderSectorMap(d) {
   if (!el) return;
   _sectorMapData = d;
   _paintHmMode();
-  _sectorHint(d);
-  const groups = (d.groups || []).filter(g => g.market_cap > 0);
-  if (!groups.length) { el.innerHTML = '<div class="empty-state">데이터 없음</div>'; return; }
   // .hm-treemap 은 좌우로 2px 씩 넓혀(바깥 테두리 상쇄) 그린다 → 계산 폭 = 카드 안쪽 폭 + 4
   const W = (el.clientWidth || 600) + 4;
   const H = W < 520 ? Math.round(W * 0.95) : Math.max(300, Math.round(W * 0.56));
+  if (_hmMode === 'theme') { renderThemeBubbles(d, el, W - 4, H - 4); return; }   // 트리맵(-2px 여백 → 보이는 높이 H-4)과 같은 높이
+  _sectorHint(d);
+  const groups = (d.groups || []).filter(g => g.market_cap > 0);
+  if (!groups.length) { el.innerHTML = '<div class="empty-state">데이터 없음</div>'; return; }
   const colorCls = (c) =>
     c >= 2 ? 'hm-up3' : c >= 1 ? 'hm-up2' : c > 0.15 ? 'hm-up1'
     : c <= -2 ? 'hm-dn3' : c <= -1 ? 'hm-dn2' : c < -0.15 ? 'hm-dn1' : 'hm-flat';
@@ -478,9 +479,6 @@ function renderSectorMap(d) {
   const M20 = _hmMode === '20d', R20 = d.sector_ret20 || {};
   const rects = _squarify(groups.map(g => ({ g, v: g.market_cap })), 0, 0, W, H);
   const MOB_HM = window.matchMedia('(max-width: 767px)').matches;
-  // 주도 섹터 Top 2 (market_regime — AI 봇과 같은 기준): 금색 안쪽 테두리 · 글로우 · 코너 배지. 배경(당일 등락률 색)은 그대로
-  const LEAD = {};
-  ((M20 ? (d.leading_20d || d.leading_sectors) : d.leading_today) || []).forEach((x) => { if (x && x.sector) LEAD[x.sector] = x; });
   // 좌표를 정수 픽셀로: 이웃 칸이 같은 경계값을 반올림하므로 빈틈·겹침 없이 맞닿고, 2px 테두리 두 개 = 모든 틈 4px
   const snapped = rects.map(r => {
     const x0 = Math.round(r.x), y0 = Math.round(r.y), x1 = Math.round(r.x + r.w), y1 = Math.round(r.y + r.h);
@@ -495,37 +493,21 @@ function renderSectorMap(d) {
     const breadth = !mid ? '' : M20
       ? (r20 ? `<span class="hm-br">20일 상승 ${r20.adv_count}/${r20.total_count}</span>` : '')
       : `<span class="hm-br">${g.advancing_count}↑ ${g.declining_count}↓</span>`;
-    const lead = LEAD[g.key];
-    // 강조 타일은 배지 높이만큼 내용이 내려가므로(약 26px) 미리보기 줄 수를 그만큼 덜 잡아 테두리에 닿거나 잘리지 않게
-    const pushDown = !!lead && !(w < 48 || h < 40) && h >= 64;
     // 구성 종목 미리보기는 당일 등락률이라 '오늘' 보기에서만
-    const nPrev = big && !M20 ? Math.max(0, Math.min(3, Math.floor((h - (pushDown ? 104 : 78)) / 18))) : 0;   // 높이에 들어가는 만큼만
+    const nPrev = big && !M20 ? Math.max(0, Math.min(3, Math.floor((h - 78) / 18))) : 0;   // 높이에 들어가는 만큼만
     const preview = nPrev ? g.members.slice(0, nPrev).map(m =>
       `<span class="hm-mini"><span>${escapeHtmlMain(m.name)}</span><span>${fmtPct(m.change_pct)}</span></span>`).join('') : '';
     const cTxt = c == null ? '—' : fmtPct(c);
-    let label = M20
+    const label = M20
       ? `${g.name} ${(r20 && r20.basis) || '20일'} ${cTxt}${r20 ? ` · 상승 ${r20.adv_count}/${r20.total_count}종목` : ''} · 시총 비중 ${g.cap_share}%`
       : `${g.name} ${cTxt} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
-    let badge = '', leadCls = '';
-    if (lead) {
-      const rp = Number(lead.ret_pct || 0);
-      const extra = [lead.adv_ratio != null ? `상승 종목 ${Number(lead.adv_ratio).toFixed(0)}%` : '',
-                     lead.vol_ratio != null ? `거래량 ${Number(lead.vol_ratio).toFixed(1)}배` : ''].filter(Boolean).join(' · ');
-      label += ` · ${M20 ? `${lead.basis || '20일'} ` : '오늘 '}주도 섹터 ${lead.rank}위 (${rp >= 0 ? '+' : ''}${rp.toFixed(1)}%${extra ? ` · ${extra}` : ''})`;
-      // 반응형 배지: 넉넉한 칸(PC) '★ 주도 N위' · 좁은 칸/모바일 '★N' · 극소형 칸은 배지 없이 테두리 · 글로우만
-      const noBadge = w < 48 || h < 40;
-      const wide = !MOB_HM && w >= 115 && h >= 68;
-      // 배지와 섹터명이 겹치지 않게: 칸이 충분히 높으면 내용을 배지 아래로 내리고, 낮은 칸(64px 미만)은 섹터명만 배지 옆으로 들여 쓴다
-      leadCls = ` hm-tm-lead${noBadge ? '' : ' hm-has-badge'}${!noBadge && h < 64 ? ' hm-badge-s' : ''}`;
-      if (!noBadge) badge = `<span class="hm-lead-badge" aria-hidden="true">${wide ? `★ 주도 ${lead.rank}위` : `★${lead.rank}`}</span>`;
-    }
-    return `<button type="button" class="hm-tile hm-abs ${M20 ? colorCls20(c) : colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}${leadCls}"
-        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"${lead ? ` data-lead-rank="${lead.rank}"` : ''}
+    return `<button type="button" class="hm-tile hm-abs ${M20 ? colorCls20(c) : colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}"
+        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"
         onclick="toggleSectorDrill('${g.key}')" title="${escapeHtmlMain(label)}" aria-label="${escapeHtmlMain(label)}">
-        ${badge}<span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${cTxt}</span>`}${breadth}${preview}</span>
+        <span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${cTxt}</span>`}${breadth}${preview}</span>
       </button>`;
   }).join('')}</div>`;
-  // 구성 종목 미리보기: 계산보다 글자가 커서(글꼴 · 배지 여백) 마지막 줄이 칸 아래 테두리에 닿거나 잘리면 그 줄부터 뺀다
+  // 구성 종목 미리보기: 계산보다 글자가 커서(글꼴) 마지막 줄이 칸 아래 테두리에 닿거나 잘리면 그 줄부터 뺀다
   el.querySelectorAll('.hm-abs .hm-mini').forEach((m) => {
     const t = m.closest('.hm-abs');
     if (m.getBoundingClientRect().bottom > t.getBoundingClientRect().bottom - 4) m.remove();
@@ -543,6 +525,193 @@ function renderSectorMap(d) {
       }
     });
   }
+}
+
+// ── 섹터맵 '테마' 보기: 세부 테마 버블맵 (SVG · 원 패킹 직접 구현, 차트 라이브러리 없음) ──────────────────
+// 원 크기 = 대표주 평균 등락률 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(시안 B 그라데이션) · 🔥 = 테마 뉴스 평소 2배↑
+const _BUB_FILL = [
+  // [클래스, 기준, 안쪽 색, 바깥 색]
+  ['up2', (c) => c >= 3, '#34d399', '#047857'],          // +3%↑ 선명한 에메랄드
+  ['up1', (c) => c >= 0.5, '#5f9a6e', '#2f5a3c'],        // +0.5~3% 차분한 포레스트 그린
+  ['dn2', (c) => c <= -3, '#e0464a', '#7f1d1d'],         // -3%↓ 짙은 크림슨
+  ['dn1', (c) => c <= -0.5, '#c46a66', '#843c39'],       // -0.5~-3% 톤 다운 레드
+  ['flat', () => true, '#5b6779', '#2d3644'],            // 보합 다크 슬레이트
+];
+const _bubCls = (c) => (c == null ? 'flat' : _BUB_FILL.find(([, f]) => f(c))[0]);
+
+// 원 패킹: 큰 원부터 가운데에 두고, 이미 놓인 원(1개 · 2개)에 접하는 후보 자리 중 겹치지 않으면서
+// 가운데에서 가장 가까운 곳(가로로 긴 상자면 가로 거리를 덜 쳐서 상자 비율에 맞게 퍼짐)을 고른다
+function _packCircles(rs, aspect) {
+  const P = [];
+  const d2 = (x, y) => (x / aspect) * (x / aspect) + y * y;
+  const free = (x, y, r) => P.every((p) => Math.hypot(p.x - x, p.y - y) >= p.r + r - 1e-6);
+  rs.forEach((r, idx) => {
+    if (!P.length) { P.push({ x: 0, y: 0, r, idx }); return; }
+    let best = null;
+    const tryAt = (x, y) => { if (free(x, y, r)) { const s = d2(x, y); if (!best || s < best.s) best = { x, y, s }; } };
+    P.forEach((a) => { for (let k = 0; k < 24; k++) { const t = (k / 24) * Math.PI * 2; tryAt(a.x + (a.r + r) * Math.cos(t), a.y + (a.r + r) * Math.sin(t)); } });
+    for (let i = 0; i < P.length; i++) {
+      for (let j = i + 1; j < P.length; j++) {
+        const a = P[i], b = P[j], ra = a.r + r, rb = b.r + r;
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        if (d > ra + rb || d < Math.abs(ra - rb) || !d) continue;
+        const l = (ra * ra - rb * rb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, ra * ra - l * l));
+        const mx = a.x + (l * dx) / d, my = a.y + (l * dy) / d;
+        tryAt(mx - (h * dy) / d, my + (h * dx) / d);
+        tryAt(mx + (h * dy) / d, my - (h * dx) / d);
+      }
+    }
+    if (!best) { const R = Math.max(...P.map((p) => Math.hypot(p.x, p.y) + p.r)) + r; best = { x: R, y: 0 }; }
+    P.push({ x: best.x, y: best.y, r, idx });
+  });
+  return P;
+}
+
+function _themeHint(d) {
+  const hint = document.getElementById('mdHeatmapHint');
+  if (!hint) return;
+  const th = d.themes || [];
+  const up = th.filter((x) => x.change_pct > 0).length, dn = th.filter((x) => x.change_pct < 0).length;
+  hint.innerHTML = `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>`
+    + '<span class="md-hint-sub"> · 세부 테마 대표주 평균 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
+}
+
+function renderThemeBubbles(d, el, W, H) {
+  _themeHint(d);
+  const th = (d.themes || []).filter((x) => x && x.id);
+  if (!th.length) { el.innerHTML = `<div class="hm-bubbles hm-bub-empty" style="height:${H}px"><div class="empty-state">세부 테마 자료를 모으는 중이에요</div></div>`; return; }
+  const absMax = Math.max(1, ...th.map((x) => Math.abs(x.change_pct || 0)));
+  const cap = Math.min(absMax, 15);                                   // 극단값 하나가 나머지를 눌러 버리지 않게
+  // 반지름(상대값): √|%| 로 키우되 최소 0.42 · 최대 1.0 (보합·자료 없음도 이름이 들어갈 크기)
+  const rel = (c) => 0.42 + 0.58 * Math.sqrt(Math.min(Math.abs(c || 0), cap) / cap);
+  const order = th.map((x, i) => ({ i, r: rel(x.change_pct) })).sort((a, b) => b.r - a.r);
+  const GAP = 0.035;                                                  // 원 사이 틈 (상대값)
+  const packed = _packCircles(order.map((o) => o.r + GAP), W / H);
+  const minX = Math.min(...packed.map((p) => p.x - p.r)), maxX = Math.max(...packed.map((p) => p.x + p.r));
+  const minY = Math.min(...packed.map((p) => p.y - p.r)), maxY = Math.max(...packed.map((p) => p.y + p.r));
+  const PAD = 4, s = Math.min((W - PAD * 2) / (maxX - minX), (H - PAD * 2) / (maxY - minY));
+  const ox = (W - (maxX - minX) * s) / 2 - minX * s, oy = (H - (maxY - minY) * s) / 2 - minY * s;
+  const defs = _BUB_FILL.map(([k, , a, b]) =>
+    `<radialGradient id="hmBg-${k}" cx="38%" cy="32%" r="78%"><stop offset="0%" stop-color="${a}"/><stop offset="100%" stop-color="${b}"/></radialGradient>`).join('');
+  const nodes = packed.map((p) => {
+    const x = th[order[p.idx].i];
+    const r = Math.max(4, (p.r - GAP) * s), cx = p.x * s + ox, cy = p.y * s + oy;
+    const c = x.change_pct, cTxt = c == null ? '—' : fmtPct(c);
+    const name = `${x.is_hot_news ? '🔥 ' : ''}${x.name}`;
+    const fs = Math.max(8, Math.min(17, r * 0.3));
+    const label = `${x.name} ${cTxt} · 대표주 ${x.total_count || 0}종목 중 상승 ${x.adv_count || 0}`
+      + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '');
+    return `<g class="hm-bub" tabindex="0" role="button" data-theme="${escapeHtmlMain(x.id)}" aria-label="${escapeHtmlMain(label)}">
+      <title>${escapeHtmlMain(label)}</title>
+      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})"/>
+      <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${r.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
+      <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${r.toFixed(1)}">${cTxt}</text>
+    </g>`;
+  }).join('');
+  el.innerHTML = `<div class="hm-bubbles" style="height:${H}px"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="세부 테마 버블맵">`
+    + `<defs>${defs}</defs>${nodes}</svg></div>`;
+  // 글자 폭을 실제로 재서 원 안에 들어갈 때까지 줄인다. 한 줄로 안 되면 '·' · 공백 · '(' 에서 두 줄로 나누고,
+  // 그래도 안 되면 이름 줄임표 → 너무 작은 원은 등락률만 (전체 이름은 title · 모달에 그대로)
+  const NS = 'http://www.w3.org/2000/svg';
+  const split2 = (t) => {
+    let best = null;
+    for (let i = 1; i < t.length - 1; i++) {
+      const ch = t[i];
+      if (ch !== '·' && ch !== ' ' && ch !== '(') continue;
+      const a = t.slice(0, i).trim(), b = (ch === '(' ? t.slice(i) : t.slice(i + 1)).trim();
+      if (!a || !b) continue;
+      const score = Math.max(a.length, b.length) + (ch === ' ' ? 0.5 : 0);   // 길이가 같으면 '·' · '(' 에서 나눔
+      if (!best || score < best.score) best = { a, b, score };
+    }
+    return best;
+  };
+  el.querySelectorAll('.hm-bub').forEach((g) => {
+    const nm = g.querySelector('.hm-bub-nm'), pc = g.querySelector('.hm-bub-pc');
+    const r = Number(nm.dataset.r), cx = nm.getAttribute('x'), cy = Number(nm.dataset.cy), maxW = r * 1.72;
+    const fs0 = Number(nm.getAttribute('font-size'));
+    const w = (t) => Math.max(...[...(t.children.length ? t.children : [t])].map((x) => x.getComputedTextLength()));
+    const fit = (t, minFs, lim) => {
+      let fs = Number(t.getAttribute('font-size'));
+      while (w(t) > lim && fs > minFs) { fs -= 0.5; t.setAttribute('font-size', fs); }
+      return w(t) <= lim;
+    };
+    let two = false;
+    const full = nm.textContent;
+    if (!fit(nm, 9, maxW)) {
+      const sp = split2(full);
+      if (sp && r >= 22) {                                 // 두 줄: 원 위아래로 갈수록 폭이 좁아지므로 한계를 조금 더 낮게
+        nm.textContent = '';
+        nm.setAttribute('font-size', fs0);
+        [sp.a, sp.b].forEach((line, k) => {
+          const ts = document.createElementNS(NS, 'tspan');
+          ts.setAttribute('x', cx); ts.setAttribute('dy', k ? '1.08em' : '0'); ts.textContent = line;
+          nm.appendChild(ts);
+        });
+        two = fit(nm, 8, r * 1.5);
+        if (!two) { nm.textContent = full; nm.setAttribute('font-size', 8); }
+      }
+      if (!two && !fit(nm, 8, maxW)) {
+        let n = full.length - 1;
+        while (n > 1) { nm.textContent = full.slice(0, n) + '…'; if (nm.getComputedTextLength() <= maxW) break; n--; }
+        if (nm.getComputedTextLength() > maxW || r < 14) nm.textContent = '';
+      }
+    }
+    fit(pc, 7, maxW);
+    const nfs = Number(nm.getAttribute('font-size')), pfs = Number(pc.getAttribute('font-size'));
+    if (!nm.textContent) { pc.setAttribute('y', (cy + pfs * 0.35).toFixed(1)); return; }
+    // 글자 덩어리(이름 1~2줄 + 등락률)의 세로 가운데를 원 중심에: 첫 줄 기준선 = 위쪽 끝 + 글자 높이 0.8
+    const lines = two ? 2 : 1, total = nfs * (lines - 1) * 1.08 + nfs * 0.8 + pfs * 1.12;
+    const y1 = cy - total / 2 + nfs * 0.8;
+    nm.setAttribute('y', y1.toFixed(1));
+    pc.setAttribute('y', (y1 + nfs * (lines - 1) * 1.08 + pfs * 1.12).toFixed(1));
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const g = e.target.closest && e.target.closest('#mdHeatmap .hm-bub');
+  if (g) openThemeDrill(g.dataset.theme);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const g = e.target.closest && e.target.closest('#mdHeatmap .hm-bub');
+  if (g) { e.preventDefault(); openThemeDrill(g.dataset.theme); }
+});
+
+// 버블 클릭 → 같은 구성 종목 모달 (대표주, 응답에 이미 포함 · 추가 요청 없음)
+function openThemeDrill(id) {
+  if (!_sectorMapData) return;
+  const x = (_sectorMapData.themes || []).find((t) => t.id === id);
+  const title = document.getElementById('sectorModalTitle');
+  const desc = document.getElementById('sectorModalDesc');
+  if (!x || !title) return;
+  const mkt = _sectorMapData.market;
+  const mem = (x.members || []).filter((m) => m && m.ticker);
+  const adv = mem.filter((m) => m.change_pct > 0).length, dec = mem.filter((m) => m.change_pct < 0).length;
+  const unch = mem.length - adv - dec, n = mem.length || 1;
+  const c = x.change_pct;
+  title.textContent = `${mkt === 'KR' ? '🇰🇷' : '🇺🇸'} ${x.is_hot_news ? '🔥 ' : ''}${x.name}`;
+  const g = { members: mem };
+  desc.innerHTML = `
+    <div class="sm-summary">
+      <span class="sm-chg ${c > 0 ? 'up' : c < 0 ? 'down' : ''}">${c == null ? '—' : fmtPct(c)}</span>
+      <span class="sm-basis">세부 테마 대표주 ${mem.length}종목 단순 평균${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
+    </div>
+    <div class="sm-bar" role="img" aria-label="상승 ${adv}, 보합 ${unch}, 하락 ${dec}">
+      <i class="sm-adv" style="width:${adv / n * 100}%"></i><i class="sm-unch" style="width:${unch / n * 100}%"></i><i class="sm-dec" style="width:${dec / n * 100}%"></i>
+    </div>
+    <div class="sm-bar-legend"><span class="up">상승 ${adv}</span><span>보합 ${unch}</span><span class="down">하락 ${dec}</span></div>
+    <div class="sm-sort" role="group" aria-label="정렬">
+      ${[['up', '상승순'], ['down', '하락순']].map(([k, l]) =>
+        `<button type="button" class="sm-sort-btn${k === 'up' ? ' active' : ''}" data-sort="${k}" aria-pressed="${k === 'up'}">${l}</button>`).join('')}
+      <span class="sm-sort-hint">종목을 누르면 분석 페이지로</span>
+    </div>`;
+  const draw = (k) => { const keep = _sectorSort; _sectorSort = k; _renderSectorMembers(g, mkt); _sectorSort = keep; };
+  desc.querySelectorAll('.sm-sort-btn').forEach((b) => b.onclick = () => {
+    desc.querySelectorAll('.sm-sort-btn').forEach((y) => { const on = y === b; y.classList.toggle('active', on); y.setAttribute('aria-pressed', on); });
+    draw(b.dataset.sort);
+  });
+  draw('up');
+  document.getElementById('sectorModal').classList.remove('hidden');
 }
 
 let _smResize = null;
@@ -590,18 +759,19 @@ function toggleSectorDrill(key) {
 function _renderSectorMembers(g, mkt) {
   const list = document.getElementById('sectorModalList');
   const rows = g.members.slice();
-  if (_sectorSort === 'up') rows.sort((a, b) => b.change_pct - a.change_pct);
-  else if (_sectorSort === 'down') rows.sort((a, b) => a.change_pct - b.change_pct);
+  const cv = (m, dflt) => (m.change_pct == null ? dflt : m.change_pct);
+  if (_sectorSort === 'up') rows.sort((a, b) => cv(b, -Infinity) - cv(a, -Infinity));
+  else if (_sectorSort === 'down') rows.sort((a, b) => cv(a, Infinity) - cv(b, Infinity));
   else rows.sort((a, b) => (b.market_cap || 0) - (a.market_cap || 0));
   list.innerHTML = rows.map(m => {
     const cls = m.change_pct > 0 ? 'up' : m.change_pct < 0 ? 'down' : '';
-    const cur = mkt === 'KR'
+    const cur = m.price == null ? '—' : mkt === 'KR'
       ? Math.round(m.price).toLocaleString('ko-KR') + '원'
       : '$' + Number(m.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return `<button class="sector-modal-item" onclick="gotoStock('${m.ticker}')">
         <span class="smi-name"><span class="smi-nm">${escapeHtmlMain(m.name)}</span><span class="smi-cap">${_fmtCap(m.market_cap, mkt)}</span></span>
         <span class="smi-price">${cur}</span>
-        <span class="smi-chg ${cls}">${fmtPct(m.change_pct)}</span>
+        <span class="smi-chg ${cls}">${m.change_pct == null ? '—' : fmtPct(m.change_pct)}</span>
       </button>`;
   }).join('');
   list.scrollTop = 0;
@@ -1739,12 +1909,17 @@ function renderStockInfo(stock) {
   document.getElementById('stockSector').textContent = sectorKo(stock.sector);
   document.getElementById('stockExchange').textContent = stock.exchange ? `· ${exchangeKo(stock.exchange)}` : '';
   // 주도 섹터 Top 2 배지 (AI 봇과 같은 market_regime 기준: 시장별 20일 수익률 시총가중 상위 2개 섹터)
-  const _lb = document.getElementById('leadBadge'), _ls = stock.leading_sector;
+  const _lb = document.getElementById('leadBadge'), _ls = stock.leading_sector, _lt = stock.leading_theme;
   if (_lb) {
-    _lb.hidden = !_ls;
+    _lb.hidden = !_ls && !_lt;
+    _lb.classList.toggle('lead-theme', !_ls && !!_lt);
     if (_ls) {
       _lb.textContent = `주도 섹터 ${_ls.rank}위`;
       _lb.title = `${_ls.market} 시장 주도 섹터 ${_ls.rank}위 · ${_ls.name} ${_ls.ret_pct >= 0 ? '+' : ''}${Number(_ls.ret_pct).toFixed(1)}% (${_ls.basis} 수익률 시총가중, 지주·기타 제외)`;
+      _lb.setAttribute('aria-label', _lb.title);
+    } else if (_lt) {                                   // 대분류 주도 섹터가 아니어도 세부 강세 테마 Top 2 대표주면 보조 배지
+      _lb.textContent = `🔥 강세 테마 · ${_lt.name}`;
+      _lb.title = `세부 강세 테마 ${_lt.rank}위 · ${_lt.name} 대표주 20일 평균 ${_lt.ret20 >= 0 ? '+' : ''}${Number(_lt.ret20).toFixed(1)}% (20일 상승 ${Number(_lt.adv20_ratio).toFixed(0)}%)`;
       _lb.setAttribute('aria-label', _lb.title);
     }
   }

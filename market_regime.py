@@ -10,6 +10,11 @@
    지수가 20일선 아래 · 5일 수익률 ≤ 0 · VIX ≥ 28 · 자료 없음이면 False (기존 엄격한 Risk-Off 그대로).
    지수 자료는 app 이 넘겨 주는 '이미 조회된' 캐시만 쓴다 (홈 시황 캐시 · 벤치마크 캐시 · market_breadth_daily 지수 종가).
 
+③ 세부 테마 (theme_universe.json 31개 · 대표주 3~5종목) — 홈 섹터맵 '테마' 버블맵 · AI 봇 보조 가점 · 종목 상세 배지
+   screener_snapshots(change_pct · ret20 · price · name) + 최신 theme_news_daily buzz_ratio 만으로 대표주 단순 평균 (30분 캐시).
+   강세 테마 Top 2 = 대표주 20일 평균 > 0 · 20일 상승 종목 50% 이상 중 20일 평균 상위 2개.
+   봇 가점은 대분류 주도 섹터(+6)와 겹치지 않게 max(섹터 +6, 테마 +4) 1번만.
+
 대조군 '기준선 정량'(baseline_quant)은 이 모듈의 어떤 보정도 받지 않는다 — 호출하는 쪽(bot_engine)에서 CONTROL_KEYS 로 거른다.
 """
 import json
@@ -39,7 +44,12 @@ PULLBACK_BOTS = ("balanced_swing", "conservative_value")
 BASES = (("ret20", "20일"), ("ret5", "5일"), ("change_pct", "당일"))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_CACHE = {"leading": {}, "bull": {}, "ret20": {}}
+_CACHE = {"leading": {}, "bull": {}, "ret20": {}, "themes": {}}
+THEME_BONUS = 4                         # 세부 강세 테마 소속 정량 1차 가산점 (주도 섹터 +6 과 max 로 1번만)
+THEME_TTL = 30 * 60
+THEME_MIN_ADV = 0.50                    # 강세 테마: 대표주 20일 수익률 플러스 비율 50% 이상
+HOT_NEWS_RATIO = 2.0                    # 테마 뉴스 평소 2배 이상 → is_hot_news
+_THEMES = {"list": None}
 _LOCK = threading.Lock()
 _UNI = {"map": None, "names": None}
 
@@ -341,7 +351,136 @@ def get_bull(market, vix=None, force=False, now=None):
     return data
 
 
+# ── ③ 세부 테마 ─────────────────────────────────────────────────────────────────
+def _avg(vals):
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def themes_for(market):
+    """theme_universe.json 테마 중 시장 것 (1회 읽기)."""
+    if _THEMES["list"] is None:
+        try:
+            with open(os.path.join(HERE, "theme_universe.json"), encoding="utf-8") as f:
+                _THEMES["list"] = json.load(f).get("themes") or []
+        except Exception:
+            _THEMES["list"] = []
+    return [t for t in _THEMES["list"] if t.get("market") == market]
+
+
+def build_theme_map(themes, snaps, buzz=None):
+    """순수 계산. themes: theme_universe 항목들 · snaps: {ticker: {name, price, change_pct, ret20}} · buzz: {theme_id: ratio}.
+    → 테마별 대표주 단순 평균 [{id, name, sector, change_pct, ret20, adv_count, total_count, adv20_count, ret20_count,
+       buzz_ratio, is_hot_news, members}] — 당일 등락률 큰 순(값 없으면 뒤)."""
+    buzz = buzz or {}
+    out = []
+    for t in themes:
+        mem = []
+        for tk in t.get("tickers") or []:
+            r = snaps.get(tk) or {}
+            mem.append({"ticker": tk, "name": r.get("name") or tk, "price": _f(r.get("price")),
+                        "change_pct": _f(r.get("change_pct")), "ret20": _f(r.get("ret20"))})
+        chg = [m["change_pct"] for m in mem if m["change_pct"] is not None]
+        r20 = [m["ret20"] for m in mem if m["ret20"] is not None]
+        mem.sort(key=lambda m: (m["change_pct"] is None, -(m["change_pct"] or 0)))
+        br = _f(buzz.get(t["id"]))
+        out.append({"id": t["id"], "name": t["name"], "sector": t.get("sector"), "market": t.get("market"),
+                    "change_pct": _avg(chg), "ret20": _avg(r20),
+                    "adv_count": sum(1 for c in chg if c > 0), "total_count": len(chg),
+                    "adv20_count": sum(1 for c in r20 if c > 0), "ret20_count": len(r20),
+                    "buzz_ratio": br, "is_hot_news": br is not None and br >= HOT_NEWS_RATIO,
+                    "members": [{k: m[k] for k in ("ticker", "name", "price", "change_pct")} for m in mem]})
+    out.sort(key=lambda x: (x["change_pct"] is None, -(x["change_pct"] or 0)))
+    return out
+
+
+def leading_themes(items, top_n=TOP_N, min_adv=THEME_MIN_ADV):
+    """강세 테마 Top N: 대표주 20일 평균 > 0 · 20일 플러스 비율 ≥ 50% 중 20일 평균 큰 순 → [{rank, id, name, ret20, adv20_ratio, tickers}]."""
+    ok = [x for x in items or [] if x.get("ret20") is not None and x["ret20"] > 0 and x.get("ret20_count")
+          and x["adv20_count"] / x["ret20_count"] >= min_adv]
+    ok.sort(key=lambda x: -x["ret20"])
+    return [{"rank": i + 1, "id": x["id"], "name": x["name"], "sector": x.get("sector"), "market": x.get("market"),
+             "ret20": x["ret20"], "adv20_ratio": round(x["adv20_count"] / x["ret20_count"] * 100, 1),
+             "tickers": [m["ticker"] for m in x["members"]]} for i, x in enumerate(ok[:top_n])]
+
+
+def theme_by_ticker(leading):
+    """{ticker: 강세 테마 항목} — 여러 테마에 속하면 순위가 높은 것."""
+    out = {}
+    for th in leading or []:
+        for tk in th.get("tickers") or []:
+            out.setdefault(tk.upper(), th)
+    return out
+
+
+def combined_bonus(qs, sector_item, theme_item):
+    """정량 1차 가산: max(주도 섹터 +6, 세부 강세 테마 +4) 1번만 (상한 100)."""
+    b = max(LEADING_BONUS if sector_item else 0, THEME_BONUS if theme_item else 0)
+    return min(100, int(qs) + b) if b else int(qs)
+
+
+def theme_line(item):
+    """AI 봇 프롬프트 1줄: '세부 강세 테마: HBM (20일 +12.3%)'. item 없으면 ''."""
+    if not item:
+        return ""
+    return f"세부 강세 테마: {item['name']} (20일 {float(item['ret20']):+.1f}%)"
+
+
+def _theme_buzz(themes):
+    """최신 theme_news_daily buzz_ratio {theme_id: ratio} (DB 만). 실패하면 {}."""
+    try:
+        from analysis import theme_news
+        rows = theme_news.rows_for([t["id"] for t in themes])
+        out = {}
+        for tid, rs in rows.items():
+            m = theme_news.compute(rs)
+            if m and m.get("buzz_ratio") is not None:
+                out[tid] = m["buzz_ratio"]
+        return out
+    except Exception:
+        try:
+            D["db"].session.rollback()
+        except Exception:
+            pass
+        return {}
+
+
+def get_theme_map(market, force=False, now=None):
+    """시장별 세부 테마 집계 (30분 메모리 캐시, DB 만 · 외부 호출 0). 실패하면 이전 값 또는 []."""
+    now = now or time.time()
+    c = _CACHE["themes"].get(market)
+    if c and not force and now - c["ts"] < THEME_TTL:
+        return c["data"]
+    try:
+        ths = themes_for(market)
+        tks = sorted({tk for t in ths for tk in t.get("tickers") or []})
+        M = D["Snapshot"]
+        snaps = {r.ticker: {"name": r.name, "price": r.price, "change_pct": r.change_pct, "ret20": getattr(r, "ret20", None)}
+                 for r in M.query.filter(M.ticker.in_(tks)).all()} if tks else {}
+        data = build_theme_map(ths, snaps, _theme_buzz(ths))
+    except Exception:
+        try:
+            D["db"].session.rollback()
+        except Exception:
+            pass
+        return c["data"] if c else []
+    _CACHE["themes"][market] = {"ts": now, "data": data}
+    return data
+
+
+def get_leading_themes(market, top_n=TOP_N, force=False):
+    return leading_themes(get_theme_map(market, force=force), top_n)
+
+
+def leading_theme_for(ticker, market=None, force=False):
+    """종목이 강세 테마 Top 2 대표주면 그 테마 항목, 아니면 None."""
+    t = (ticker or "").upper()
+    mk = market or ("KR" if t.endswith((".KS", ".KQ")) else "US")
+    return theme_by_ticker(get_leading_themes(mk, force=force)).get(t)
+
+
 def reset_cache():
+    _CACHE["themes"].clear()
     _CACHE["leading"].clear()
     _CACHE["bull"].clear()
     _CACHE["ret20"].clear()

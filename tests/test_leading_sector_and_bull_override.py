@@ -196,8 +196,8 @@ data = {t: make_df() for t in tickers}
 lead_us = [{"rank": 1, "sector": "zz_lead", "name": "시험섹터", "ret_pct": 7.5, "count": 5, "basis": "20일"}]
 seen, bonus_log, prompts = [], [], {}
 saved = {k: getattr(BE, k) for k in ("compute_features", "fundamentals", "_news_for", "_drop_unfinished_bar", "universe", "_final_check")}
-saved_d = {k: BE.D.get(k) for k in ("on_features", "snapshot_earnings", "earnings_peek", "recent_disclosures", "split_market", "drop_decision")}
-saved_bonus, saved_map = MR.bonus_score, dict(MR._universe()[0])
+saved_d = {k: BE.D.get(k) for k in ("on_features", "snapshot_earnings", "earnings_peek", "recent_disclosures", "split_market", "drop_decision", "leading_themes")}
+saved_bonus, saved_map = MR.combined_bonus, dict(MR._universe()[0])
 saved_sleep = BE.time.sleep
 with A.app.app_context():
     try:
@@ -209,9 +209,9 @@ with A.app.app_context():
         BE.universe = lambda m: [(t, t) for t in tickers]
         BE.time.sleep = lambda s: None
         BE._final_check = lambda st, path, x, fd, a, vix, as_of: (seen.append((st["key"], path, x["close"])), "시험 중단")[1]
-        MR.bonus_score = lambda qs, item: (bonus_log.append((qs, saved_bonus(qs, item))), saved_bonus(qs, item))[1]
+        MR.combined_bonus = lambda qs, li, ti: (bonus_log.append((qs, saved_bonus(qs, li, ti))), saved_bonus(qs, li, ti))[1]
         BE.D.update(on_features=None, snapshot_earnings=lambda ts: {}, earnings_peek=lambda t: None, recent_disclosures=lambda t: [],
-                    split_market=None, drop_decision=None)
+                    split_market=None, drop_decision=None, leading_themes=None)
         with NoNetwork() as nn:
             res = BE.run_market("US", dry_run=True, tickers=tickers, data=data, vix=18.0,
                                 macro={"regime": "risk_off", "label": "경계", "score": -3, "line": "매크로 경계"},
@@ -244,7 +244,7 @@ with A.app.app_context():
             setattr(BE, k, v)
         BE.D.update(saved_d)
         BE.time.sleep = saved_sleep
-        MR.bonus_score = saved_bonus
+        MR.combined_bonus = saved_bonus
         for t in tickers:
             MR._universe()[0].pop(t, None)
         MR._universe()[0].update(saved_map)

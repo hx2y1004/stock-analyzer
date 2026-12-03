@@ -947,6 +947,15 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         bull = bull or {}
         macro = dict(macro, bull_override=bool(bull.get("on")))
         lead_by_sector = {z["sector"]: z for z in leading}
+        # 세부 강세 테마 Top 2 (theme_universe 대표주 · 스냅샷 DB 만) — 주도 섹터 +6 과 max 로 1번만 (+4)
+        lead_themes = []
+        if D.get("leading_themes"):
+            try:
+                lead_themes = D["leading_themes"](market, force=True) or []
+            except Exception as e:
+                db.session.rollback()
+                log(f"강세 테마 계산 실패: {e}")
+        theme_by_t = market_regime.theme_by_ticker(lead_themes)
         # 중장기 추세(돈치안) 시장 필터: 대표 지수 종가 > MA20 (이미 조회된 지수 캐시만, 자료 없으면 신규 보류)
         has_trend = any(s["kind"] == "trend" for s in strategies)
         if index_above == "auto":
@@ -962,6 +971,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                    "bull_override": {"on": bool(bull.get("on")), "applied": bool(bull.get("on")) and macro.get("regime") == "risk_off",
                                      "reason": bull.get("reason"), "label": bull.get("label")},
                    "leading_hits": {},
+                   "leading_themes": [{k: z.get(k) for k in ("rank", "id", "name", "ret20", "adv20_ratio")} for z in lead_themes],
+                   "theme_hits": {},
                    "trend_long": ({"index_above_ma20": index_above} if has_trend else None)}
 
         # 1.5) 액면분할 반영 (하루 1회, 추적 전): yfinance 일봉은 분할을 반영한 값이라 신호·계좌가 분할 전 그대로면
@@ -1052,6 +1063,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 continue
             so = market_regime.sector_of(t)
             li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
+            ti = theme_by_t.get(t.upper())
             tx = None
             for st in strategies:
                 if (st["key"], t) in recent:
@@ -1070,10 +1082,14 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     if pb:                                   # 주도 섹터 20일선 눌림목 (과매도까지 안 빠져도 심사 후보)
                         ok, path, qs, ev = True, "leading_pullback", market_regime.pullback_score(x), pev
                 if ok:
-                    if li and not ctrl:
-                        qs = market_regime.bonus_score(qs, li)
-                        ev = dict(ev, leading=li)
-                        summary["leading_hits"][st["key"]] = summary["leading_hits"].get(st["key"], 0) + 1
+                    if (li or ti) and not ctrl:              # max(주도 섹터 +6, 세부 강세 테마 +4) 1번만
+                        qs = market_regime.combined_bonus(qs, li, ti)
+                        if li:
+                            ev = dict(ev, leading=li)
+                            summary["leading_hits"][st["key"]] = summary["leading_hits"].get(st["key"], 0) + 1
+                        if ti:
+                            ev = dict(ev, leading_theme={k: ti.get(k) for k in ("rank", "id", "name", "ret20")})
+                            summary["theme_hits"][st["key"]] = summary["theme_hits"].get(st["key"], 0) + 1
                     cand.setdefault(t, []).append((st, path, qs, ev))
         summary["liquidity_excluded"] = liq_out
         log(f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < "
@@ -1152,7 +1168,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     disc = D["recent_disclosures"](t) or []          # 최근 14일 공시·내부자 (DB 만)
                 except Exception:
                     db.session.rollback()
-            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, _ctx_line(market, t, macro, lead_by_sector), disc)
+            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, _ctx_line(market, t, macro, lead_by_sector, theme_by_t), disc)
             if a is not None:
                 assess[t] = a
         summary["ai_calls_used"] = _budget_used(datetime.now(_tz("KR")).date()) - before
@@ -1450,7 +1466,7 @@ def _final_check(st, path, x, fd, a, vix, as_of):
     return None
 
 
-def _ctx_line(market, ticker, macro, lead_by_sector):
+def _ctx_line(market, ticker, macro, lead_by_sector, theme_by_t=None):
     """AI 검증 프롬프트 [시장 국면] 줄: 매크로 1줄 + 강세장 완화 + 주도 섹터 소속이면 '현재 KR 시장 주도 섹터 1위(반도체 · +8.2%)'."""
     parts = [macro.get("line")] if macro.get("line") else []
     if macro.get("bull_override") and macro.get("regime") == "risk_off":
@@ -1459,6 +1475,9 @@ def _ctx_line(market, ticker, macro, lead_by_sector):
     li = lead_by_sector.get(so[1]) if (so and so[0] == market) else None
     if li:
         parts.append(market_regime.leading_line(market, li))
+    ti = (theme_by_t or {}).get((ticker or "").upper())
+    if ti:                                               # 대분류 주도 섹터가 아니어도 세부 강세 테마면 1줄
+        parts.append(market_regime.theme_line(ti))
     tl = theme_line(ticker)
     if tl:
         parts.append(tl)
