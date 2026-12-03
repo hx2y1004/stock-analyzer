@@ -602,7 +602,7 @@ function renderThemeBubbles(d, el, W, H) {
     const c = x.change_pct, cTxt = c == null ? '—' : fmtPct(c);
     const name = x.name;
     // 뉴스 급증: 원래 반지름 안에 이중 링 (바깥 링 + 2~2.5px 어두운 틈 + 줄인 채움 원) — 옆 원 · SVG 경계를 넘지 않게
-    const ring = !!x.is_hot_news && r >= 16, fr = ring ? r - 3.2 : r;
+    const ring = !!x.is_hot_news && r >= 16, fr = ring ? r - 4 : r;
     const fs = Math.max(8, Math.min(17, fr * 0.3));
     const label = `${x.name} ${cTxt} · 대표주 ${x.total_count || 0}종목 중 상승 ${x.adv_count || 0}`
       + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '');
@@ -695,7 +695,7 @@ function openThemeDrill(id) {
   const adv = mem.filter((m) => m.change_pct > 0).length, dec = mem.filter((m) => m.change_pct < 0).length;
   const unch = mem.length - adv - dec, n = mem.length || 1;
   const c = x.change_pct;
-  title.textContent = `${mkt === 'KR' ? '🇰🇷' : '🇺🇸'} ${x.is_hot_news ? '🔥 ' : ''}${x.name}`;
+  title.textContent = `${mkt === 'KR' ? '🇰🇷' : '🇺🇸'} ${x.name}`;
   const g = { members: mem };
   desc.innerHTML = `
     <div class="sm-summary">
