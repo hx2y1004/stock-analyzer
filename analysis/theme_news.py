@@ -440,6 +440,9 @@ def tick(force=False):
             return None
         now_dt = datetime.now(timezone.utc)
         with D["app"].app_context():
+            pm = _premarket_step(now_dt)                     # 한국 거래일 08:40 이후 하루 1번 장전 뉴스 (외부 호출 최대 1건)
+            if pm:
+                return pm
             t = _due(now_dt)
             if not t:
                 return _backfill_step(now_dt)
@@ -461,6 +464,22 @@ def tick(force=False):
         return None
     finally:
         _LOCK.release()
+
+
+def _premarket_step(now_dt):
+    """장전 뉴스(analysis/premarket_news.py) 차례면 1단계 진행 → 결과 | None. 초기화 전 · 오류는 None (테마 수집 계속)."""
+    try:
+        from analysis import premarket_news as PM
+        if not PM.D.get("ai_cache"):
+            return None
+        return PM.step(now_dt)
+    except Exception as e:
+        _err(f"premarket {type(e).__name__}: {e}")
+        try:
+            D["db"].session.rollback()
+        except Exception:
+            pass
+        return None
 
 
 def _backfill_step(now_dt):

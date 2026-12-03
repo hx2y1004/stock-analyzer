@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=165" />
+  <link rel="stylesheet" href="/static/css/style.css?v=166" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -191,6 +191,15 @@
     <!-- 탭: 테마 뉴스 급증 레이더 -->
     <section role="tabpanel" id="scPanel-theme-news" class="sc-panel" aria-labelledby="scTab-theme-news"{% if init_tab != 'theme-news' %} hidden{% endif %}>
       <div class="card tr-head tn-headcard">
+        <div class="tn-viewrow">
+          <div class="sc-seg tn-view" role="group" aria-label="테마 뉴스 보기" id="tnView">
+            <button type="button" data-v="buzz" class="active" aria-pressed="true">테마 급증</button>
+            <button type="button" data-v="premarket" aria-pressed="false">장전 뉴스</button>
+          </div>
+          <button type="button" class="pm-core" id="pmCore" aria-pressed="false" hidden title="태그가 2개 이상 붙은 핵심 기사만">★ 핵심만 (2개↑)</button>
+          <span class="pm-asof" id="pmAsof" hidden></span>
+        </div>
+        <div class="tn-buzzhead" id="tnBuzzHead">
         <div class="tr-head-top">
           <div class="tr-head-text">
             <h2 class="tr-title">테마 뉴스 급증 레이더</h2>
@@ -217,8 +226,10 @@
           <p><strong>재료 성격</strong> 평소 2배 이상 급증 + 대표주 평균 +1.5% 이상이면 <em>재료 급등</em>, -1.5% 이하면 <em>악재 주의</em>, 그 사이면 <em>관심 집중</em>.</p>
           <p>같은 보도자료를 여러 언론사가 그대로 옮긴 기사는 제목을 비교해 한 건으로 셉니다. 한국 · 미국 모두 Google 뉴스 기준이에요(테마마다 2시간에 한 번, 천천히 돌아가며 확인).</p>
         </details>
+        </div>
       </div>
       <div id="tnList" class="tn-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
+      <div id="pmList" class="pm-list" aria-live="polite" hidden></div>
     </section>
 
     <!-- 탭 4: 비교 -->
@@ -253,6 +264,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
-  <script src="/static/js/screener.js?v=22"></script>
+  <script src="/static/js/screener.js?v=23"></script>
 </body>
 </html>
