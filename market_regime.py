@@ -188,6 +188,15 @@ def leading_line(market, item):
     return f"현재 {market} 시장 주도 섹터 {item['rank']}위({item['name']} · {item['ret_pct']:+.1f}%)"
 
 
+def today_leading_line(market, item):
+    """⚡ 장중 돌파 AI 프롬프트 1줄: '오늘 KR 장중 주도 섹터 1위(전력·에너지 · +6.5% · 상승비율 96%)'. item 없으면 ''."""
+    if not item:
+        return ""
+    adv = item.get("adv_ratio")
+    tail = f" · 상승비율 {float(adv):.0f}%" if adv is not None else ""
+    return f"오늘 {market} 장중 주도 섹터 {item['rank']}위({item['name']} · {float(item['ret_pct']):+.1f}%{tail})"
+
+
 def bonus_score(qs, item):
     """주도 섹터 소속이면 정량 1차 점수 +6 (상한 100)."""
     return min(100, int(qs) + LEADING_BONUS) if item else int(qs)
