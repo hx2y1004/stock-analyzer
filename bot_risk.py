@@ -60,8 +60,8 @@ def gap_check(exec_price, ref_price, target_price, guard):
 
 
 # ── ⚡ 장중 돌파 전용 추격 가드 (정규 시가 갭 가드와 별개) ────────────────────────────────
-INTRADAY_MAX_ABOVE_PIVOT = 0.035   # 돌파 기준가 대비 +3.5% 넘게 이미 오른 뒤엔 추격 안 함
-INTRADAY_MAX_DAY_GAIN = 0.10       # 전일 종가 대비 +10% 넘는 당일 급등은 과열로 보류
+INTRADAY_MAX_ABOVE_PIVOT = 0.05    # 돌파 기준가 대비 +5.0% 넘게 이미 오른 뒤엔 즉시 추격 안 함 (→ bot_intraday 눌림목 감시)
+INTRADAY_MAX_DAY_GAIN = 0.12       # 전일 종가 대비 +12% 넘는 당일 급등은 과열로 즉시 진입 보류 (→ 눌림목 감시)
 
 
 def intraday_guard(params):
@@ -73,7 +73,7 @@ def intraday_guard(params):
 
 def intraday_gap_check(exec_price, pivot, ref_price, max_above_pivot=INTRADAY_MAX_ABOVE_PIVOT, max_day_gain=INTRADAY_MAX_DAY_GAIN):
     """장중 돌파 추격 가드 → (ok, reason | None, info).
-    ① 돌파 기준가 대비 추격 폭 > max_above_pivot(+3.5%) → 보류 ② 전일 종가 대비 당일 상승 > max_day_gain(+10%) → 과열 보류.
+    ① 돌파 기준가 대비 추격 폭 > max_above_pivot(+5.0%) → 보류 ② 전일 종가 대비 당일 상승 > max_day_gain(+12%) → 과열 보류.
     정규 시가 갭 가드의 '기대수익 35% 소진' 룰은 쓰지 않는다 (돌파 당일은 전일 대비 갭이 원래 크다)."""
     info = {"pivot_gap_pct": None, "max_above_pivot_pct": round(max_above_pivot * 100, 2),
             "gap_pct": None, "max_day_gain_pct": round(max_day_gain * 100, 2), "kind": "intraday"}

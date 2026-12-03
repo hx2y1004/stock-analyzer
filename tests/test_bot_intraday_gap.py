@@ -1,8 +1,8 @@
 """⚡ 장중 돌파 전용 추격 가드(bot_risk.intraday_gap_check) + 오늘의 주도 섹터 data_date 가드 단위 테스트 (네트워크 없음).
 
   1) 전일 +7.0% 이지만 돌파선 +1.5% → 통과(진입)
-  2) 돌파선 +4.0% → SKIPPED_GAP (evidence gap 에 pivot_gap_pct)
-  3) 돌파선 +1.0% 지만 전일 +11.0% → SKIPPED_GAP
+  2) 돌파선 +6.0% → 바로 기록하지 않고 눌림목 감시 등록 (상한 5.0%)
+  3) 돌파선 +1.0% 지만 전일 +13.0% → 눌림목 감시 등록 (상한 12.0%)
   4) _leading_today: 섹터맵 data_date 가 오늘이 아니면 []
   5) 정규 장 마감 배치 gap_check(3/4/6% · 기대수익 35% 소진) 동작 그대로
 
@@ -49,19 +49,20 @@ S, AS, TS, P = A.AiSignal, A.AiStockAssessment, A.TrendSetup, A.BotPosition
 ok, why, info = BR.intraday_gap_check(107.0, 105.42, 100.0)
 check(ok and why is None and info["pivot_gap_pct"] == 1.5 and info["gap_pct"] == 7.0,
       f"순수: 전일 +7.0% · 돌파선 +1.5% → 통과 ({info})")
-ok, why, info = BR.intraday_gap_check(104.0, 100.0, 99.0)
-check(not ok and why == "갭 가드: 돌파선 대비 +4.00% > 상한 3.5%" and info["max_above_pivot_pct"] == 3.5,
-      f"순수: 돌파선 +4.0% → 보류 ('{why}')")
-ok, why, info = BR.intraday_gap_check(111.0, 109.9, 100.0)
-check(not ok and why == "갭 가드: 전일 대비 +11.00% > 상한 10.0%" and info["max_day_gain_pct"] == 10.0,
-      f"순수: 돌파선 +1.0% · 전일 +11.0% → 보류 ('{why}')")
-check(BR.intraday_gap_check(103.5, 100.0, 100.0)[0] and BR.intraday_gap_check(110.0, 109.0, 100.0)[0],
-      "경계값: 돌파선 정확히 +3.5% · 전일 정확히 +10% 는 통과(초과만 보류)")
+check(BR.intraday_gap_check(104.0, 100.0, 99.0)[0], "순수: 돌파선 +4.0% → 이제 통과 (상한 3.5% → 5.0%)")
+ok, why, info = BR.intraday_gap_check(106.0, 100.0, 99.0)
+check(not ok and why == "갭 가드: 돌파선 대비 +6.00% > 상한 5.0%" and info["max_above_pivot_pct"] == 5.0,
+      f"순수: 돌파선 +6.0% → 보류 ('{why}')")
+ok, why, info = BR.intraday_gap_check(113.0, 111.9, 100.0)
+check(not ok and why == "갭 가드: 전일 대비 +13.00% > 상한 12.0%" and info["max_day_gain_pct"] == 12.0,
+      f"순수: 돌파선 +1.0% · 전일 +13.0% → 보류 ('{why}')")
+check(BR.intraday_gap_check(105.0, 100.0, 100.0)[0] and BR.intraday_gap_check(112.0, 111.0, 100.0)[0],
+      "경계값: 돌파선 정확히 +5.0% · 전일 정확히 +12% 는 통과(초과만 보류)")
 check(BR.intraday_gap_check(0, 100, 100)[0] and BR.intraday_gap_check(105, None, None)[0],
       "현재가 없음 · 기준값 없음 → 가드 생략(통과)")
 g = BR.intraday_guard({"entry_guard": {"intraday_max_above_pivot": 0.02, "intraday_max_day_gain": 0.08}})
-check(g == {"max_above_pivot": 0.02, "max_day_gain": 0.08} and BR.intraday_guard({}) == {"max_above_pivot": 0.035, "max_day_gain": 0.10},
-      "DB entry_guard.intraday_max_above_pivot · intraday_max_day_gain 우선, 없으면 3.5% · 10%")
+check(g == {"max_above_pivot": 0.02, "max_day_gain": 0.08} and BR.intraday_guard({}) == {"max_above_pivot": 0.05, "max_day_gain": 0.12},
+      "DB entry_guard.intraday_max_above_pivot · intraday_max_day_gain 우선, 없으면 5.0% · 12%")
 
 # ── 5) 정규 배치 갭 가드 그대로 ──────────────────────────────────────────────────────
 ga = BR.entry_guard("aggressive_momentum", {})
@@ -125,21 +126,20 @@ with A.app.app_context():
         check((ev.get("gap") or {}).get("pivot_gap_pct") == 1.5 and (ev.get("gap") or {}).get("kind") == "intraday",
               f"진입 신호 evidence.gap 에 장중 가드 정보 ({ev.get('gap')})")
 
-        # 2) 돌파선 +4.0% → SKIPPED_GAP
-        r = run([cand("ZZGB.KS", 104.0, 99.0, 100.0)])
-        sig = S.query.filter_by(ticker="ZZGB.KS").first()
-        ev = json.loads(sig.evidence_json) if sig and sig.evidence_json else {}
-        check(r["entered"] == [] and sig and sig.status == "SKIPPED_GAP" and sig.fill_price is None
-              and "돌파선 대비 +4.00%" in (sig.status_reason or "") and (ev.get("gap") or {}).get("pivot_gap_pct") == 4.0,
-              f"돌파선 +4.0% → SKIPPED_GAP · evidence.gap 기록 ('{sig and sig.status_reason}')")
+        # 2) 돌파선 +6.0% → 눌림목 감시 (DB 기록 없음)
+        r = run([cand("ZZGB.KS", 106.0, 99.0, 100.0)])
+        w = BI._PULLBACK_WATCH.get(("KR", "ZZGB.KS"))
+        check(r["entered"] == [] and r["watching"] == ["ZZGB.KS"] and S.query.filter_by(ticker="ZZGB.KS").first() is None
+              and w and "돌파선 대비 +6.00%" in w["why"] and (w["ev"].get("gap") or {}).get("pivot_gap_pct") == 6.0,
+              f"돌파선 +6.0% → 눌림목 감시 등록 · evidence.gap 보관 ('{w and w['why']}')")
 
-        # 3) 돌파선 +1.0% · 전일 +11.0% → SKIPPED_GAP
-        r = run([cand("ZZGC.KS", 111.0, 100.0, 109.9)])
-        sig = S.query.filter_by(ticker="ZZGC.KS").first()
-        ev = json.loads(sig.evidence_json) if sig and sig.evidence_json else {}
-        check(r["entered"] == [] and sig and sig.status == "SKIPPED_GAP" and "전일 대비 +11.00%" in (sig.status_reason or "")
-              and (ev.get("gap") or {}).get("gap_pct") == 11.0,
-              f"돌파선 +1.0% · 전일 +11.0% → SKIPPED_GAP ('{sig and sig.status_reason}')")
+        # 3) 돌파선 +1.0% · 전일 +13.0% → 눌림목 감시
+        r = run([cand("ZZGC.KS", 113.0, 100.0, 111.9)])
+        w = BI._PULLBACK_WATCH.get(("KR", "ZZGC.KS"))
+        check(r["entered"] == [] and r["watching"] == ["ZZGC.KS"] and w and "전일 대비 +13.00%" in w["why"]
+              and (w["ev"].get("gap") or {}).get("gap_pct") == 13.0,
+              f"돌파선 +1.0% · 전일 +13.0% → 눌림목 감시 등록 ('{w and w['why']}')")
+        BI._PULLBACK_WATCH.clear()
 
         # 4) _leading_today: data_date 가 오늘이 아니면 []
         GROUPS = [{"key": "zz_power", "name": "전력", "change_pct": 6.0, "advancing_count": 9, "total_count": 10,
