@@ -1,15 +1,17 @@
 """
 주식 검색 DB 빌드 스크립트
-실행: python build_stock_db.py
-결과: stock_db.json 생성
+실행: python scripts/build_stock_db.py   (어느 위치에서 실행해도 됨)
+결과: data/stock_db.json 생성
 """
 import json
+import os
 import time
 import requests
 import pandas as pd
 import FinanceDataReader as fdr
 
-DB_FILE = "stock_db.json"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
+DB_FILE = os.path.join(ROOT, "data", "stock_db.json")
 
 
 def fetch_kospi(top_n=200):

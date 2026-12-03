@@ -648,7 +648,7 @@ def query(args):
 
 def leading_map(market="ALL"):
     """{(market, sector_key): 주도 섹터 항목} — market_regime.get_leading (30분 메모리 캐시 · 스냅샷 DB, 외부 호출 0)."""
-    import market_regime
+    import market.market_regime as market_regime
     out = {}
     for mk in (["KR", "US"] if market not in ("KR", "US") else [market]):
         try:

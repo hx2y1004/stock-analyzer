@@ -14,7 +14,7 @@ os.environ.setdefault("DISCLOSURES_ENABLED", "0")
 os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
 
 import app as A
-import disclosures as DS
+import market.disclosures as DS
 
 passed = failed = 0
 

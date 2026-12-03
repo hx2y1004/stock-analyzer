@@ -1,6 +1,6 @@
 """메인 대시보드 섹터맵 — 전체 유니버스 시총가중 집계 + 상승/하락 분포 + 백그라운드 스냅샷.
 
-- 대상: sector_universe.json (stock_db.json 의 한국 ~350 / 미국 ~537 종목 + 섹터 분류 + 미국 발행주식수)
+- 대상: data/sector_universe.json (data/stock_db.json 의 한국 ~350 / 미국 ~537 종목 + 섹터 분류 + 미국 발행주식수)
 - 시세
   · 한국: 네이버 모바일 '시가총액순' 목록 API (100종목씩, 현재가·등락률·시가총액 한 번에)
   · 미국: yfinance 일봉 묶음 다운로드(40개씩) → 현재가·전일 대비, 시총 = 현재가 × 발행주식수
@@ -24,14 +24,14 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-import market_hours
-from market_regime import weighted_avg      # 대섹터 집계 공용 가중(한 종목 20% 상한 · 5종목↓ 동일 가중) — 20일 집계와 같은 식
+import market.market_hours as market_hours
+from market.market_regime import weighted_avg      # 대섹터 집계 공용 가중(한 종목 20% 상한 · 5종목↓ 동일 가중) — 20일 집계와 같은 식
 
 D = {}
 _MEM = {}                      # market → payload
 _REFRESH_LOCK = threading.Lock()
 _UNIV = None
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
 H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
 
 SESSION = {"KR": ((9, 0), (15, 30)), "US": ((9, 30), (16, 0))}
@@ -68,9 +68,9 @@ def _tz(market):
 def universe():
     global _UNIV
     if _UNIV is None:
-        with open(os.path.join(HERE, "sector_universe.json"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "data", "sector_universe.json"), encoding="utf-8") as f:
             _UNIV = json.load(f)
-        names = {s["symbol"]: s.get("name") for s in json.load(open(os.path.join(HERE, "stock_db.json"), encoding="utf-8"))}
+        names = {s["symbol"]: s.get("name") for s in json.load(open(os.path.join(HERE, "data", "stock_db.json"), encoding="utf-8"))}
         for m in ("KR", "US"):
             for t, v in _UNIV[m].items():
                 v["name"] = names.get(t) or t
@@ -197,7 +197,7 @@ FULL_EVERY = 3600           # 이 간격마다는 전체로 받아 거래량·�
 
 def _toss_enabled():
     try:
-        import toss_api
+        import services.toss_api as toss_api
         return toss_api.is_enabled()
     except Exception:
         return False
@@ -205,7 +205,7 @@ def _toss_enabled():
 
 def fetch_toss(market):
     """→ (rows, 데이터 날짜) | None. 오늘 기준(_BASE)이 없거나 토스가 절반 이상 실패하면 None → 전체 받기."""
-    import toss_api
+    import services.toss_api as toss_api
     base = _BASE.get(market)
     today = str(datetime.now(_tz(market)).date())
     if not base or base["date"] != today:

@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-import market_hours
+import market.market_hours as market_hours
 
 URL = "https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd"
 LOADER = "https://data.krx.co.kr/comm/srt/srtLoader/index.cmd?screenId={screen}&isuCd={code}"

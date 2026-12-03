@@ -10,10 +10,10 @@ import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-import market_hours
-import portfolio_analytics
-import toss_api
-import ai_cache
+import market.market_hours as market_hours
+import services.portfolio_analytics as portfolio_analytics
+import services.toss_api as toss_api
+import services.ai_cache as ai_cache
 try:
     from deep_translator import GoogleTranslator as _GTrans
     from concurrent.futures import ThreadPoolExecutor as _TPE
@@ -72,8 +72,8 @@ from analysis import kr_flow
 from analysis import kr_short
 from analysis import earnings as earnings_mod
 from models import AppliedStockSplit, DropHoldState, DisclosureEvent, StockAlertRule, StockAlertLog, MarketBreadthDaily
-import market_breadth
-import market_regime
+import market.market_breadth as market_breadth
+import market.market_regime as market_regime
 from analysis import theme_news
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
@@ -1682,7 +1682,7 @@ def manifest():
 
 
 # ── 추세 셋업 (장 마감 확정 + 장중 경량 갱신, trend_setups.py) ──────────────────
-import trend_setups
+import screening.trend_setups as trend_setups
 
 
 # 회사 로고: 키 없는 공개 로고 경로 ({symbol} 자리에 티커). 환경변수로 바꿀 수 있고 빈 값이면 이니셜 배지만.
@@ -1692,8 +1692,8 @@ LOGO_URL_TEMPLATE = os.environ.get("LOGO_URL_TEMPLATE", "https://financialmodeli
 @app.context_processor
 def _inject_logo_tpl():
     return {"logo_url_template": LOGO_URL_TEMPLATE}
-import krx_ref
-import bot_risk
+import market.krx_ref as krx_ref
+import bots.bot_risk as bot_risk
 
 
 def _no_store(resp):
@@ -1751,7 +1751,7 @@ STOCK_DB = []
 
 def load_stock_db():
     global STOCK_DB
-    db_path = os.path.join(os.path.dirname(__file__), "stock_db.json")
+    db_path = os.path.join(os.path.dirname(__file__), "data", "stock_db.json")
     if os.path.exists(db_path):
         with open(db_path, encoding="utf-8") as f:
             STOCK_DB = json.load(f)
@@ -6072,7 +6072,7 @@ def _build_badge_context(user, dashboard_summary, positions, holdings_count):
 
 def _check_and_award_badges(user, ctx):
     """ctx에 따라 새로 자격이 된 배지 부여. 새로 받은 키 리스트 반환."""
-    from badges import evaluate_badges
+    from services.badges import evaluate_badges
     earned = {b.badge_key for b in UserBadge.query.filter_by(user_id=user.id).all()}
     new_keys = evaluate_badges(ctx, earned)
     if not new_keys:
@@ -6989,7 +6989,7 @@ def trading_history():
 @login_required
 def my_badges():
     """획득한 배지 목록 + 전체 배지 정의."""
-    from badges import BADGES, badge_public_dict
+    from services.badges import BADGES, badge_public_dict
     earned = {b.badge_key: b.earned_at for b in UserBadge.query.filter_by(user_id=current_user.id).all()}
     all_badges = []
     for b in BADGES:
@@ -7302,11 +7302,11 @@ def debug_toss():
     return jsonify(out)
 
 # ── AI 매매 신호 봇 (Step 1: 신호 생성 파이프라인, Step 2: 관심종목·구독·알림) ──────────
-import bot_engine
-import bot_trader
-import notifier
+import bots.bot_engine as bot_engine
+import bots.bot_trader as bot_trader
+import services.notifier as notifier
 
-import webpush
+import services.webpush as webpush
 webpush.init({"app": app, "db": db, "PushSubscription": PushSubscription})
 notifier.init({
     "app": app, "db": db, "Notification": Notification, "UserSignalSubscription": UserSignalSubscription,
@@ -7352,7 +7352,7 @@ with app.app_context():
         app.logger.warning(f"[BOT] 전략·계좌 초기화 실패: {e}")
 bot_engine.D["paper_exit"] = paper_auto_exits           # 장중 5분 체크 → 모의투자 목표가·손절가 자동 청산
 # 액면분할 자동 반영 (모의·봇·신호·실제 포트폴리오). 봇 장 마감 배치 시작 · 장중 급락 방어에서 부른다
-import splits
+import market.splits as splits
 splits.init({
     "app": app, "db": db, "AppliedStockSplit": AppliedStockSplit, "PaperHolding": PaperHolding, "Holding": Holding,
     "Transaction": Transaction, "User": User, "BotPosition": BotPosition, "AiSignal": AiSignal,
@@ -7381,7 +7381,7 @@ bot_trader.D["alert_owner"] = lambda t, b, tag: _alert_owner(t, b, tag)
 bot_trader.D["ai_cache"] = ai_cache
 bot_trader.D["AiCache"] = AiCache
 # Phase 4: AI ROI 실증 스냅샷 · 주간 손절 오답노트 (AI 호출 0, 새 스레드 없음)
-import bot_report
+import bots.bot_report as bot_report
 
 
 def _owner_user_ids():
@@ -7410,7 +7410,7 @@ bot_engine.D["split_evidence"] = splits.history_evidence
 # 1회 정리: 2026-12-03 구버전 갭 가드로 대량 기각된 공격형 장중 돌파 SKIPPED_GAP (ai_cache 완료 플래그, 실패해도 시작은 계속)
 with app.app_context():
     try:
-        import bot_intraday as _bi_cleanup
+        import bots.bot_intraday as _bi_cleanup
         _bi_cleanup.cleanup_legacy_gap_skips()
     except Exception as e:
         app.logger.warning(f"[BOT] 구버전 장중 SKIPPED_GAP 정리 건너뜀: {e}")
@@ -7419,12 +7419,12 @@ with app.app_context():
         except Exception:
             pass
 # 공시·수주 레이더 (DART · SEC EDGAR). 새 스레드 없이 봇 스케줄러 루프에서 주기적으로 (DART 15분 · SEC 30분)
-import disclosures
+import market.disclosures as disclosures
 
 
 def _disc_kr_prices():
     """섹터맵 스냅샷의 한국 종목 현재가 {ticker: price} (메모리 · DB 에 이미 있는 값, 네트워크 없음)."""
-    import sector_map as _sm
+    import market.sector_map as _sm
     return {m_["ticker"]: m_["price"] for g_ in ((_sm.get("KR") or {}).get("groups") or [])
             for m_ in (g_.get("members") or []) if m_.get("price")}
 
@@ -7439,7 +7439,7 @@ def _disc_state_load(key):
 def _disc_state_save(key, payload, ttl):
     with app.app_context():
         ai_cache.put(key, None, key[:40], payload, None, int(ttl), use_mem=False)
-import sector_map as _sector_map_for_disc
+import market.sector_map as _sector_map_for_disc
 disclosures.init({
     "app": app, "db": db, "DisclosureEvent": DisclosureEvent, "Holding": Holding, "PaperHolding": PaperHolding,
     "WatchlistItem": WatchlistItem, "StockAlertRule": StockAlertRule,
@@ -7451,7 +7451,7 @@ with app.app_context():
     disclosures.migrate_8k_contract()
 
 # ── 내 종목 맞춤 알림 (stock_alerts.py): 목표가·손절가·RSI(장중 5분) · 공시·내부자 매수·실적 D-1(30분) ─────────
-import stock_alerts
+import services.stock_alerts as stock_alerts
 from analysis.advanced import recent_insider_buys as _recent_insider_buys
 
 
@@ -7494,9 +7494,9 @@ bot_engine.D["stock_alert_events"] = stock_alerts.check_events    # 30분 주기
 bot_engine.D["disclosures_tick"] = disclosures.tick
 bot_engine.start_scheduler()
 
-import sector_map
-import screener
-import screener_signals
+import market.sector_map as sector_map
+import screening.screener as screener
+import screening.screener_signals as screener_signals
 from models import ScreenerSignal
 # 테마 뉴스 급증 레이더 (발굴 > 테마 뉴스): 새 스레드 없이 스크리너 순환 스레드가 theme_news.tick() 을 부른다
 theme_news.init({"app": app, "db": db, "Snapshot": ScreenerSnapshot})
@@ -8132,7 +8132,7 @@ def _bot_summary(st, p):
              else "AI·매크로·현금 버퍼 미적용 — 갭 가드·최소 거래대금·섹터 상한은 적용")
     intraday = None
     if st.key == "aggressive_momentum":                 # Phase 3 (공격형 전용)
-        import bot_intraday
+        import bots.bot_intraday as bot_intraday
         intraday = (f"⚡ 장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
                     f"추세 셋업 돌파 종목만 · 추격 과열 보류(돌파선 +{bot_risk.intraday_guard(p)['max_above_pivot'] * 100:g}% · "
                     f"당일 +{bot_risk.intraday_guard(p)['max_day_gain'] * 100:g}% 초과) · 3일 안 AI 평가 재사용 · "

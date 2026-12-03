@@ -34,7 +34,7 @@ def check(cond, msg):
 
 
 import app as A
-import bot_engine as BE
+import bots.bot_engine as BE
 from analysis import ai_analysis as AA
 from analysis.indicators import add_all_indicators
 

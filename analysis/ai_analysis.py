@@ -395,7 +395,7 @@ def combine_scores(tech_gauge, scorecard, macro=None):
         m_adj = int(max(-6, min(6, macro.get("score") or 0)))      # 개별 종목 점수를 과하게 흔들지 않게 ±6 고정
         if bull and m_adj < 0:
             # 강세장 Risk-Off 완화(market_regime — AI 봇과 같은 기준): 음수 감점을 절반으로 (크기 기준 반올림)
-            import market_regime as _mr
+            import market.market_regime as _mr
             m_raw, m_adj = m_adj, _mr.halve_negative(m_adj)
     combined = int(round(max(-100.0, min(100.0, combined + m_adj))))
     tone = (tech_gauge or {}).get("tone") or ("bull" if tv >= 55 else "bear" if tv <= 45 else "neu")

@@ -2,7 +2,7 @@
 
   1) warm_todo: 기술 지표 없는 종목 + (시장별 1회) dc55_high · ma60 이 빈 종목, 완료 표시 뒤에는 다시 안 고름
   2) warm_technicals: 같은 일봉으로 스냅샷 dc/ma 컬럼 + 추세 셋업 방어선(fill_defense) 채움, 완료 표시 저장
-  3) 주도 섹터 키 형식: market_regime 주도 섹터 키 = 스냅샷 sector 키(sector_universe.json 코드, 이름 아님)
+  3) 주도 섹터 키 형식: market_regime 주도 섹터 키 = 스냅샷 sector 키(data/sector_universe.json 코드, 이름 아님)
   4) coverage with_dc · with_ma60 · leading_sector 응답 leading 메타
 로컬 DB 에 'ZZW' 시험 행을 넣으면 끝나고 지운다.
 실행:  python tests/test_snapshot_warm_fill.py
@@ -37,10 +37,10 @@ def check(cond, msg):
 
 
 import app as A
-import market_regime as MR
-import screener as SC
-import trend_setups as TS
-import trends_scanner as TSC
+import market.market_regime as MR
+import screening.screener as SC
+import screening.trend_setups as TS
+import screening.trends_scanner as TSC
 
 
 def mkdf(n=120, last=130.0):

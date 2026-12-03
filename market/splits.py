@@ -342,7 +342,7 @@ def _daily_bars(ticker):
             df = D["bars"](ticker)
         else:
             try:
-                import toss_api
+                import services.toss_api as toss_api
                 df = toss_api.get_candles_df(ticker, interval="1d", min_bars=260)
             except Exception:
                 df = None

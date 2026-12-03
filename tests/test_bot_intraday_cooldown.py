@@ -32,8 +32,8 @@ def check(cond, msg):
 
 
 import app as A
-import bot_engine as BE
-import bot_intraday as BI
+import bots.bot_engine as BE
+import bots.bot_intraday as BI
 
 S, C = A.AiSignal, A.AiCache
 TODAY = date(2026, 12, 3)

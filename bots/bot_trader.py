@@ -17,7 +17,7 @@ import math
 import threading
 from datetime import datetime, timedelta
 
-import bot_risk
+import bots.bot_risk as bot_risk
 
 D = {}
 _SYNC_LOCK = threading.Lock()
@@ -257,7 +257,7 @@ def _sync(prices):
             tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
             # Phase 3: 공격형 ⚡ 장중 진입은 일반 1종목 비중의 50% · 눌림 재돌파 / 당일 +8% 초과는 35% (evidence_json size_mult 우선)
-            import bot_intraday
+            import bots.bot_intraday as bot_intraday
             mult = bot_intraday.size_mult(sig)
             qty = math.floor(tot * risk.get("max_weight", 0.1) * mult / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))

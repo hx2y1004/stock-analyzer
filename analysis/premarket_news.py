@@ -7,7 +7,7 @@
   ③ ①②가 부족하면 Google News RSS 보충 검색(SUPP_QUERIES, 하루 최대 3건) — theme_news 와 같은 25초 간격 · 429 백오프,
      tick 한 번에 외부 호출 1건만.
   → theme_news.dedupe 로 복붙 보도자료 제거 → 최대 POOL_MAX 건.
-태깅: LLM 1회 배치 호출(엄격한 JSON) — 핵심 기사 최대 MAX_PICK 건, 섹터(sector_universe.json 한국) · 태그(신규 · 연속 · 업종 파급) ·
+태깅: LLM 1회 배치 호출(엄격한 JSON) — 핵심 기사 최대 MAX_PICK 건, 섹터(data/sector_universe.json 한국) · 태그(신규 · 연속 · 업종 파급) ·
   관련 종목(한국 유니버스에 실제 있는 티커만, 최대 3개). AI 실패 · 쿨다운이면 키워드 규칙으로 폴백(빈 화면 없음).
 정렬: 기사 = 태그 수 3 → 2 → 1 → 0, 같으면 최신순. 섹터 = 3관왕 보유 → 2관왕 보유 → 기사 수.
 저장: ai_cache `premarket_news:{날짜}`(7일) · `premarket_news:latest`. 3관왕 기사가 있으면 소유자 + 공시 알림 사용자에게
@@ -19,7 +19,7 @@ import re
 import time
 from datetime import date, datetime, timedelta, timezone
 
-import market_hours
+import market.market_hours as market_hours
 from analysis import theme_news as TN
 
 D = {}                                   # app, db, ai_cache, ai_json, Disclosure, notify_user, recipients, last_model
@@ -72,20 +72,20 @@ def log(msg):
         print(f"[PREMARKET] {msg}")
 
 
-# ── 유니버스 (sector_universe.json 한국 섹터 · stock_db.json 한국 종목) ──────────────────
+# ── 유니버스 (data/sector_universe.json 한국 섹터 · data/stock_db.json 한국 종목) ──────────────────
 def _load_uni():
     if _UNI["names"] is not None:
         return
     sectors, smap, names = {}, {}, {}
     try:
-        with open(os.path.join(HERE, "sector_universe.json"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "data", "sector_universe.json"), encoding="utf-8") as f:
             u = json.load(f)
         sectors = {k: n for k, n in ((u.get("sectors") or {}).get("KR") or [])}
         smap = {t.upper(): v.get("sector") for t, v in (u.get("KR") or {}).items() if (v or {}).get("sector")}
     except Exception:
         pass
     try:
-        with open(os.path.join(HERE, "stock_db.json"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "data", "stock_db.json"), encoding="utf-8") as f:
             for s in json.load(f):
                 t = (s.get("symbol") or "").upper()
                 if t.endswith((".KS", ".KQ")) and s.get("name"):

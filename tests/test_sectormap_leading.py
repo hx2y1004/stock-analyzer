@@ -33,8 +33,8 @@ def check(cond, msg):
 
 
 import app as A
-import market_regime as MR
-import sector_map as SM
+import market.market_regime as MR
+import market.sector_map as SM
 
 
 def row(t, sec, r20=None, r5=None, chg=None, cap=1e12):

@@ -35,8 +35,8 @@ def check(cond, msg):
 
 
 import app as A
-import trend_setups as TS
-import trends_scanner as TSC
+import screening.trend_setups as TS
+import screening.trends_scanner as TSC
 
 # ── 1) 약세장 페널티 -15% ─────────────────────────────────────────────────────────
 n = 300
@@ -96,7 +96,7 @@ with A.app.app_context():
                               G(ticker="ZZB4", market="KR", flow_foreign_5d=1e9, flow_inst_5d=2e9, earn_beat_streak=3)])
         A.db.session.commit()
         lead = [{"rank": 1, "sector": "zz_lead", "name": "시험 섹터", "ret_pct": 5.0, "count": 3, "basis": "20일"}]
-        import market_regime as MR
+        import market.market_regime as MR
         saved_lead = dict(MR._CACHE["leading"])
         MR._CACHE["leading"]["KR"] = {"ts": time.time() + 3600, "data": lead}
         TS._sector_of = lambda t: ("KR", "zz_lead") if t in ("ZZB1", "ZZB2", "ZZB3", "ZZB4") else None

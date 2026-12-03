@@ -29,8 +29,8 @@ import json
 import os
 from datetime import date, datetime, timedelta
 
-import bot_risk
-import market_regime
+import bots.bot_risk as bot_risk
+import market.market_regime as market_regime
 
 STRATEGY = "aggressive_momentum"
 SOURCE = "intraday_breakout"
@@ -74,7 +74,7 @@ def ai_cap():
 
 
 def _be():
-    import bot_engine
+    import bots.bot_engine as bot_engine
     return bot_engine
 
 
@@ -226,7 +226,7 @@ def today_groups(market, today):
 # ── 시간 가드 ────────────────────────────────────────────────────────────────
 def window_ok(market, now=None):
     """한국 09:10 ~ 15:10, 미국 정규장 개장 10분 후 ~ 마감 20분 전. 휴장 · 주말이면 False."""
-    import market_hours
+    import market.market_hours as market_hours
     be = _be()
     now = (now or datetime.now(be._tz(market))).astimezone(be._tz(market))
     win = market_hours.session_window(market, now.date())
@@ -249,7 +249,7 @@ def _leading_today(market):
     섹터맵이 없거나 오류면 [] (장중 돌파 루프는 그대로)."""
     be = _be()
     try:
-        import sector_map
+        import market.sector_map as sector_map
         snap = sector_map.get(market)
         groups = (snap or {}).get("groups") or []
         # 장 초반 첫 갱신 전에는 전일 스냅샷이라 오늘의 주도 섹터가 아님 → 가산 없이
@@ -329,7 +329,7 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
     snaps = {}
     if Snap is not None and rows:
         snaps = {r.ticker: r for r in Snap.query.filter(Snap.ticker.in_([r.ticker for r in rows])).all()}
-    import trend_setups
+    import screening.trend_setups as trend_setups
     prog = trend_setups.session_progress(market)
     out = []
     for r in rows:

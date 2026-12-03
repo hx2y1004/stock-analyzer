@@ -39,10 +39,10 @@ def check(cond, msg):
 
 
 import app as A
-import bot_engine as BE
-import bot_intraday as BI
-import bot_risk as R
-import bot_trader as BT
+import bots.bot_engine as BE
+import bots.bot_intraday as BI
+import bots.bot_risk as R
+import bots.bot_trader as BT
 
 ET, KST = ZoneInfo("America/New_York"), ZoneInfo("Asia/Seoul")
 

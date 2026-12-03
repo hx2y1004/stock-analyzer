@@ -34,9 +34,9 @@ def check(cond, msg):
 KST, ET = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
 
 import app as A
-import bot_engine as BE
-import bot_intraday as BI
-import bot_trader as BT
+import bots.bot_engine as BE
+import bots.bot_intraday as BI
+import bots.bot_trader as BT
 
 # ── 1) 시간 가드 ────────────────────────────────────────────────────────────────
 k = lambda h, m, d=date(2026, 12, 2): datetime(d.year, d.month, d.day, h, m, tzinfo=KST)

@@ -17,7 +17,7 @@ os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
 
 import pandas as pd
 
-import bot_risk as R
+import bots.bot_risk as R
 
 passed = failed = 0
 
@@ -58,7 +58,7 @@ check(R.pick_ref(100.0, 102.0) == (102.0, "KRX 전일 종가") and R.pick_ref(10
       and R.pick_ref(100.0, 50.0) == (100.0, "신호 종가") and R.pick_ref(None, None) == (None, None),
       "기준가: KRX 전일 종가 우선 · ±30% 밖(분할 등)이면 신호 종가 · 둘 다 없으면 None")
 
-import bot_engine as BE
+import bots.bot_engine as BE
 ex = {"rr_min": 1.0}
 sig = SimpleNamespace(id=1, ticker="T", strategy_key="balanced_swing", stop_price=95.0, target_price=120.0, price_at_signal=100.0,
                       status="PENDING", status_reason=None, fill_price=None, filled_date=None, peak_price=None, holding_days=None)
@@ -116,7 +116,7 @@ check(R.sector_of("005930.KS") == "KR:semi" and R.sector_of("NVDA") is not None 
       "sector_universe.json 매핑 (1회 캐시)")
 ok, _, _ = R.portfolio_check("aggressive_momentum", P, open_count=2, ticker="ZZZZ.KS", **{**base, "new_amount": 90.0, "cash": 95.0})
 check(ok, "섹터 미매핑 종목 → 섹터 체크 통과 (예외 없음)")
-etc = next((t for t, v in __import__("json").load(open("sector_universe.json", encoding="utf-8"))["KR"].items() if v.get("sector") == "etc"), None)
+etc = next((t for t, v in __import__("json").load(open("data/sector_universe.json", encoding="utf-8"))["KR"].items() if v.get("sector") == "etc"), None)
 check(etc is None or R.sector_of(etc) is None, f"'지주·기타' 섹터는 미매핑 취급 ({etc})")
 # 국면 매핑
 check(R.regime_level("weak", None)[0] == "danger" and R.regime_level("weakening", None)[0] == "defensive"
@@ -148,7 +148,7 @@ check(R.cash_buffer("conservative_value", {}, "defensive") == 0.40 and R.cash_bu
 
 # ── 4) DB 통합: 장중 체결 갭 가드 · 계좌 동기화 리스크 가드 · 대시보드 호환 ────────────────────
 import app as A
-import bot_trader as BT
+import bots.bot_trader as BT
 
 S, Pos = A.AiSignal, A.BotPosition
 
