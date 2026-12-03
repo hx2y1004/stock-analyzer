@@ -22,6 +22,7 @@ import os
 from datetime import date, datetime, timedelta
 
 import bot_risk
+import market_regime
 
 STRATEGY = "aggressive_momentum"
 SOURCE = "intraday_breakout"
@@ -30,6 +31,7 @@ TAG = "⚡ 장중 돌파"
 AI_REUSE_DAYS = 3
 NEWS_MAX = 5                      # 신규 AI 평가에 넣는 뉴스 헤드라인 최대 개수 (배치와 같은 형식)
 MAX_CANDIDATES = 12               # 한 번(5분)에 볼 후보 상한 (점수순)
+LEADING_TODAY_BONUS = 6           # 오늘의 주도 섹터 Top 2 소속 돌파 → 후보 정렬 점수 +6 (DB 점수 · 신뢰도 계산은 그대로)
 KR_WINDOW = ((9, 10), (15, 10))   # 한국 장중 진입 허용 시각
 US_OPEN_DELAY, US_CLOSE_GUARD = 10, 20     # 미국: 개장 10분 후 ~ 마감 20분 전
 
@@ -89,26 +91,56 @@ def window_ok(market, now=None):
 
 
 # ── 후보 (trend_setups, DB 만) ─────────────────────────────────────────────────────
+def _leading_today(market):
+    """오늘의 주도 섹터 Top 2 (섹터맵 스냅샷 groups + 스크리너 스냅샷에 저장된 거래량 배수 — 메모리 · DB 만, 외부 호출 0).
+    섹터맵이 없거나 오류면 [] (장중 돌파 루프는 그대로)."""
+    be = _be()
+    try:
+        import sector_map
+        snap = sector_map.get(market)
+        groups = (snap or {}).get("groups") or []
+        if not groups:
+            return []
+        vols = {}
+        Snap = be.D.get("ScreenerSnapshot")
+        if Snap is not None:
+            vols = dict(be.D["db"].session.query(Snap.ticker, Snap.volume_ratio)
+                        .filter(Snap.market == market, Snap.volume_ratio.isnot(None)).all())
+        return market_regime.today_leading_sectors(groups, vols) or []
+    except Exception as e:
+        try:
+            be.D["db"].session.rollback()
+        except Exception:
+            pass
+        be.log(f"[intraday] {market} 오늘의 주도 섹터 조회 실패 → 가산 없이 진행: {e}")
+        return []
+
+
 def candidates(market, limit=MAX_CANDIDATES):
-    """trend_setups 에서 지금 ⚡ 장중 돌파인 종목 (점수순). → [{ticker, name, prev_close, price, pivot, avg_volume20, total_score, ...}]"""
+    """trend_setups 에서 지금 ⚡ 장중 돌파인 종목. 오늘의 주도 섹터 Top 2 소속이면 정렬 점수 +6(eff_score, DB 점수는 그대로).
+    200건 중 돌파 조건을 통과한 후보를 모두 모은 뒤 eff_score → total_score 순 상위 limit.
+    → [{ticker, name, prev_close, price, pivot, avg_volume20, total_score, eff_score, leading_today, ...}]"""
     be = _be()
     M = be.D.get("TrendSetup")
     if M is None:
         return []
     rows = (M.query.filter(M.market == market, M.pivot.isnot(None), M.live_price.isnot(None), M.live_at.isnot(None))
             .order_by(M.total_score.desc()).limit(200).all())
+    hits = [r for r in rows if r.computed_at and r.live_at >= r.computed_at and r.live_price > r.pivot]
+    lead = {x["sector"]: x for x in (_leading_today(market) if hits else [])}
     out = []
-    for r in rows:
-        if not (r.computed_at and r.live_at >= r.computed_at and r.live_price > r.pivot):
-            continue
+    for r in hits:
+        so = market_regime.sector_of(r.ticker)
+        li = lead.get(so[1]) if (so and so[0] == market) else None
+        base = r.total_score or 0
         out.append({"ticker": r.ticker, "name": r.name or r.ticker, "prev_close": r.price, "price": float(r.live_price),
                     "pivot": r.pivot, "pivot_kind": r.pivot_kind, "avg_volume20": r.avg_volume20,
-                    "total_score": r.total_score or 0, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
+                    "total_score": base, "eff_score": min(100, base + LEADING_TODAY_BONUS) if li else base,
+                    "leading_today": li, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
                     "change_pct": r.live_change_pct, "high52": r.high52,
                     "breakout_at": r.breakout_at.isoformat() + "Z" if r.breakout_at else None})
-        if len(out) >= limit:
-            break
-    return out
+    out.sort(key=lambda c: (-c["eff_score"], -c["total_score"]))
+    return out[:limit]
 
 
 # ── 당일 중복 진입 ─────────────────────────────────────────────────────────────
@@ -130,6 +162,10 @@ def blocked_today(ticker, today, now_utc=None):
 
 
 # ── AI 평가 (3일 재사용 · 장중 하루 10회) ────────────────────────────────────────────
+def market_of_ticker(ticker):
+    return "KR" if (ticker or "").upper().endswith((".KS", ".KQ")) else "US"
+
+
 def _cap_key(day):
     return f"bot_ai_intraday:{day.isoformat()}"
 
@@ -242,6 +278,10 @@ def assess(c, today, macro_line, kst_day, stats):
     tl = be.theme_line(c["ticker"])               # 소속 테마 뉴스 급증 1줄 (DB 캐시만)
     if tl:
         macro_line = f"{macro_line} · {tl}" if macro_line else tl
+    # 오늘의 주도 섹터 소속이면 1줄 — 개별 종목 반짝 돌파와 섹터 동반 수급 돌파를 구분하게
+    ll = market_regime.today_leading_line(c.get("market") or market_of_ticker(c["ticker"]), c.get("leading_today"))
+    if ll:
+        macro_line = f"{macro_line} · {ll}" if macro_line else ll
     return be.get_or_create_assessment(c["ticker"], c["name"], today, x, fund, news, macro_line, disc)
 
 
@@ -348,6 +388,9 @@ def _run(market, now, cands, macro):
         ev = {"entry_source": SOURCE, "size_mult": SIZE_MULT, "pivot": c["pivot"], "pivot_kind": c.get("pivot_kind"), "gap_open": c["price"],
               "prev_close": c.get("prev_close"), "ref": ref, "ref_src": ref_src, "gap": ginfo, "total_score": c["total_score"],
               "breakout_at": c.get("breakout_at"), "macro": {k: macro.get(k) for k in ("regime", "label", "score")}}
+        if c.get("leading_today"):
+            ev["leading_today"] = c["leading_today"]          # 오늘의 주도 섹터 Top 2 소속 (성과 · 근거 추적)
+            ev["eff_score"] = c.get("eff_score")
         base = dict(strategy_key=STRATEGY, ticker=t, name=c["name"], market=market, side="BUY", signal_date=today,
                     price_at_signal=c["price"], entry_price=e, target_price=round(target, 4), stop_price=round(stop, 4),
                     rr=round(rr, 2), quant_score=int(c["total_score"]))
