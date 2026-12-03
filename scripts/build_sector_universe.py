@@ -1,13 +1,13 @@
-"""섹터맵 유니버스 생성 스크립트 → sector_universe.json
+"""섹터맵 유니버스 생성 스크립트 → data/sector_universe.json
 
-stock_db.json 의 종목(한국 KOSPI·KOSDAQ, 미국 S&P500·NASDAQ)마다 섹터 분류와(미국은) 발행주식수를 붙인다.
+data/stock_db.json 의 종목(한국 KOSPI·KOSDAQ, 미국 S&P500·NASDAQ)마다 섹터 분류와(미국은) 발행주식수를 붙인다.
 분류·주식수는 자주 바뀌지 않으므로 이 파일을 저장소에 넣고, 시세·시총은 운영에서 주기적으로 받는다.
 
 - 한국: 네이버 모바일 업종 API(업종 79개) → 대분류 14개로 묶음 (KR_GROUP)
 - 미국: S&P 500 GICS 섹터(공개 데이터셋 CSV) + 나머지는 yfinance info 의 sector. 반도체는 GICS 하위산업으로 분리
 - 미국 발행주식수: yfinance fast_info.shares (시총 = 현재가 × 주식수)
 
-실행: python build_sector_universe.py   (수 분 걸림, 네트워크 필요)
+실행: python scripts/build_sector_universe.py   (수 분 걸림, 네트워크 필요)
 """
 import csv
 import io
@@ -17,7 +17,7 @@ import time
 
 import requests
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
 H = {"User-Agent": "Mozilla/5.0"}
 
 # ── 한국: 네이버 업종 → 대분류 ────────────────────────────────────────────────
@@ -107,7 +107,7 @@ def kr_industries():
 
 
 def main():
-    db = json.load(open(os.path.join(HERE, "stock_db.json"), encoding="utf-8"))
+    db = json.load(open(os.path.join(HERE, "data", "stock_db.json"), encoding="utf-8"))
     kr = [s for s in db if s["symbol"].endswith((".KS", ".KQ"))]
     us = [s for s in db if not s["symbol"].endswith((".KS", ".KQ"))]
 
@@ -154,7 +154,7 @@ def main():
     out = {"generated": time.strftime("%Y-%m-%d"),
            "sources": {"KR": "네이버 증권 업종", "US": "S&P 500 GICS(datasets/s-and-p-500-companies) + yfinance"},
            "sectors": {"KR": KR_SECTORS, "US": US_SECTORS}, "KR": kr_out, "US": us_out}
-    with open(os.path.join(HERE, "sector_universe.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(HERE, "data", "sector_universe.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     print(f"KR {len(kr_out)} (업종 없음 {len(kr_missing)}: {kr_missing[:10]})")
     print(f"US {len(us_out)} (섹터/주식수 없음 {len(us_missing)}: {us_missing[:20]})")

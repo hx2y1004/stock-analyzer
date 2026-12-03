@@ -18,7 +18,7 @@ os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
 import numpy as np
 import pandas as pd
 
-import bot_risk as R
+import bots.bot_risk as R
 
 passed = failed = 0
 
@@ -64,7 +64,7 @@ check(R.earnings_blackout([d(2), d(-1)], AS_OF) == "D+1" and R.earnings_blackout
       "가장 가까운 날짜로 라벨 · date 객체도 됨")
 
 # ── 2) 프롬프트 섹션 ─────────────────────────────────────────────────────────────
-import bot_engine as BE
+import bots.bot_engine as BE
 
 check(BE.disclosure_context([]) == "" and BE.disclosure_context(None) == "", "내역 없음 → 섹션 자체를 넣지 않음")
 ctx = BE.disclosure_context([f"11/2{i} [긍정] 수주: 계약 {i}" for i in range(8)])
@@ -73,8 +73,8 @@ check(ctx.startswith("[최근 14일 공시·내부자 — 보조 컨텍스트]")
 
 # ── 3) DB: 최근 14일 공시·내부자 조회 · 스냅샷 실적일 · 배치 통합 ─────────────────────────────
 import app as A
-import disclosures as DS
-import screener as SC
+import market.disclosures as DS
+import screening.screener as SC
 
 E, SS, S, AS = A.DisclosureEvent, A.ScreenerSnapshot, A.AiSignal, A.AiStockAssessment
 now = datetime.utcnow()

@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER"):
     os.environ.setdefault(k, "0")
 os.environ.setdefault("DISCLOSURES_ENABLED", "0")
+os.environ["THEME_NEWS_ENABLED"] = "1"   # tick 검사용 — pytest 한 프로세스에서 앞 테스트가 남긴 "0" 을 단독 실행과 같게 되돌림
 os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
 
 passed = failed = 0

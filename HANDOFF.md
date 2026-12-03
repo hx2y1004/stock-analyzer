@@ -5,6 +5,28 @@
 
 ---
 
+## 🗂️ 루트 모듈 도메인별 패키지 정리 (2026-12-03, 순수 구조 리팩토링)
+
+- 비즈니스 로직 · 수식 · UI · 정적 자산 변경 없음. `git mv` 로 이동(이력 보존) + import · 파일 경로 · 문서 경로만 수정.
+- 이동 매핑 (루트 유지: `app.py` · `models.py` · `auth.py`, `Procfile` · `railway.toml` 무변경)
+
+| 새 위치 | 파일 |
+|---|---|
+| `bots/` | bot_engine · bot_intraday · bot_risk · bot_trader · bot_report |
+| `market/` | sector_map · market_regime · market_breadth · market_hours · krx_ref · splits · disclosures |
+| `screening/` | screener · screener_signals · trend_setups · trends_scanner |
+| `services/` | ai_cache · notifier · webpush · stock_alerts · portfolio_analytics · badges · toss_api |
+| `scripts/` | build_sector_universe · build_stock_db (기존 generate_icons · toss_to_sql 옆) |
+| `data/` | sector_universe.json · theme_universe.json · stock_db.json |
+
+- import 스타일: `import bots.bot_risk as bot_risk` / `import bots.bot_engine as BE` / `from services.badges import ...` — 기존 이름 · 별칭을 그대로 유지해 본문 코드는 그대로. 지연 import 포함 123곳.
+- JSON 경로: 이동한 모듈의 `HERE` 를 프로젝트 루트로 바꾸고 `os.path.join(HERE, "data", ...)`. `app.py` · `analysis/theme_news.py` · `analysis/premarket_news.py` · 스크립트 · 테스트도 `data/` 로.
+- `scripts/build_stock_db.py` 의 출력 경로가 실행 위치 기준(`stock_db.json`)이던 것을 루트 기준 `data/stock_db.json` 으로 고정.
+- 테스트: `tests/test_theme_news.py` 에 `THEME_NEWS_ENABLED=1` 1줄 — pytest 한 프로세스에서 앞 테스트(test_theme_map · test_premarket_news)가 남긴 `0` 때문에 리팩토링 전부터 `pytest tests` 일괄 실행에서만 실패하던 것(단독 실행은 통과). 이제 `python -m pytest tests` 27/27.
+- 운영 영향: gunicorn 진입점(`app:app`)은 그대로. 서버에서 옛 경로(`python build_stock_db.py` 등)를 직접 부르는 작업이 있다면 `scripts/` 경로로 바꿔야 한다(저장소 안에는 없음).
+
+---
+
 ## 🆕 2026-11-19~20 세션 (클라우드 세션, Opus) — PR #1~#10
 
 > 이 세션은 운영 서버에 접속할 수 없는 클라우드 컨테이너에서 진행했다. 운영 로그·`.env`는 확인하지 못했다.
@@ -44,7 +66,7 @@
 - **종목 페이지 = AI 최대 2회**: 기업 소개(DB 30일) + `get_stock_insight()` 1회 JSON 호출(DB 4시간, 등락률이 2%p 이상 바뀌면 갱신).
   뉴스 번역은 기사 URL 해시 기준 **영구** 캐시(`news_translation:<id>`), 한국 종목 뉴스는 번역 안 함.
   밸류에이션 해설은 인사이트에 포함 — `/api/dcf/comment`는 캐시만 읽는다.
-- **캐시**: `ai_cache` 테이블(models.`AiCache`, `db.create_all`이 생성) + 메모리 LRU 2단(`ai_cache.py`). 재시작·배포 후에도 유지.
+- **캐시**: `ai_cache` 테이블(models.`AiCache`, `db.create_all`이 생성) + 메모리 LRU 2단(`services/ai_cache.py`). 재시작·배포 후에도 유지.
   같은 키의 AI 호출은 `ai_cache.single_flight()`로 1번만(동시 접속·새로고침 연타).
 - **공급자 체인**: Gemini → Groq → (선택) `AI_BACKUP_*` OpenAI 호환. 429 는 재시도하지 않고 모델별 쿨다운
   (`429_rpm` 20~300초 / `429_rpd` Gemini 는 태평양 자정, 그 외 1시간), 404 모델은 6시간 건너뜀.
@@ -102,7 +124,7 @@
 - `/ai-bots` 문구 '돌파선 +3.5% · 당일 +10% 초과 보류'. 캐시 ai_bots.js v33, SW sa-v140. 테스트 `tests/test_bot_intraday_gap.py`(17), phase3 · intraday_leading 갱신.
 
 ### 발굴 '테마 뉴스' 급증 레이더 (2026-12-02)
-- 새 파일 `theme_universe.json`(테마 31개) · `analysis/theme_news.py` · `tests/test_theme_news.py`. 모델 `ThemeNewsDaily` + 시작 때 `theme_news.ensure_table()`.
+- 새 파일 `data/theme_universe.json`(테마 31개) · `analysis/theme_news.py` · `tests/test_theme_news.py`. 모델 `ThemeNewsDaily` + 시작 때 `theme_news.ensure_table()`.
 - 수집은 스크리너 순환 스레드 안(`screener._theme_tick`, `_idle` 로 10분 쉬는 동안에도 6초마다 확인) — 25초 간격 · 테마당 2시간. 봇 작업 중엔 쉼.
   수집원은 한국 · 미국 모두 Google 뉴스 RSS 단독(2026-12-02 후속 PR 에서 네이버 검색 API 코드 제거 — 신규 신청 종료). 끄려면 `THEME_NEWS_ENABLED=0`.
   과거 백필(후속 PR): 직전 평일 7일 × 31테마 ≈ 217건을 25초 순환 안에서 1건씩(오늘 수집 없는 회차만) — 배포 후 약 1.5~2시간이면 '수집 중'이 풀린다. Google `after:`/`before:` 는 경계 날짜 제외라 하루 D 는 `after:D-1 before:D+1`. 운영에서 실제 건수가 나오는지는 미확인(컨테이너에서 news.google.com 차단) → `/api/debug/ai` `theme_news.backfill_left` · `last_error` 로 확인.
@@ -201,7 +223,7 @@
 - 테스트 `tests/test_balanced_ma20_exit.py`. 캐시: main.js v125 · ai_bots.js v29 · style.css v151 · SW sa-v122.
 
 ### 주도 섹터 Top 2 · 강세장 Risk-Off 완화 — AI 봇 · 종목 상세 공통 (2026-12-02)
-- 새 모듈 `market_regime.py`(순수 계산 + DB/캐시 래퍼, 새 스레드 · 외부 호출 0). 스크리너 스냅샷 `ret5` · `ret20` 컬럼 추가(시작 때 inspect → 없으면 ALTER,
+- 새 모듈 `market/market_regime.py`(순수 계산 + DB/캐시 래퍼, 새 스레드 · 외부 호출 0). 스크리너 스냅샷 `ret5` · `ret20` 컬럼 추가(시작 때 inspect → 없으면 ALTER,
   PostgreSQL `DOUBLE PRECISION` · SQLite `FLOAT`), 값은 AI 봇 장 마감 배치 `on_features` 가 이미 받은 일봉으로 채운다 → **배포 직후 첫 배치 전까지는 '당일' 기준**.
 - 홈 시황 `yf.download` 를 같은 1회 요청에서 `period=5d → 2mo` 로 늘려 지수별 `trend`(close · ma20 · ret5, 한국 지수는 네이버 현재가로 오늘 값 보정) 저장.
   `_index_trend`: 홈 시황 캐시(24시간) → 벤치마크 캐시 → `market_breadth_daily.index_close`. `_cached_vix`: 홈 시황 캐시. 셋 다 없으면 완화 없음(엄격).
@@ -245,7 +267,7 @@
   캐시: main.js v122, style.css v147, SW sa-v117.
 
 ### AI 봇 Phase 4: AI ROI 실증 · 주간 손절 오답노트 + 미국 장중 뉴스 원문 (2026-12-01)
-- 새 모듈 `bot_report.py` (AI 호출 0 · 새 스레드 없음 · 외부 호출 0). 집계 범위 훅 `D["scope"]` 는 테스트 전용(운영 미설정 = 전체).
+- 새 모듈 `bots/bot_report.py` (AI 호출 0 · 새 스레드 없음 · 외부 호출 0). 집계 범위 훅 `D["scope"]` 는 테스트 전용(운영 미설정 = 전체).
 - **AI ROI 실증 (ai_cache `bot_roi_snapshot`)**: `bot_engine.run_market` 끝(실행 기록 저장 직후) `D["roi_batch"]` → `bot_report.on_batch(market, data)`.
   ① 최근 60일 `ai_stock_assessments` 중 승인(pass · 치명적 악재 없음)/기각(reject 또는 치명적 악재)의 평가 당시 종가(payload facts 종가) 대비
   5 · 20거래일 뒤 종가 → 표본 `bot_roi_samples`(120일) — 평균 · 5일 승률 · 격차 %p, 각 5건 미만이면 '표본 수집 중 (N건)'.
@@ -264,7 +286,7 @@
 - 테스트 `tests/test_bot_phase4.py` 37건. 캐시: ai_bots.js v25, style.css v146, SW sa-v116.
 
 ### AI 봇 Phase 3: 공격형 모멘텀 × ⚡ 장중 돌파 50% 분할 진입 (2026-12-01)
-- 새 모듈 `bot_intraday.py`. 스케줄러 장중 5분 체크(`intraday_check` → 모의 자동 청산 → 종목 알림) **맨 끝**에서 `bot_intraday.run(market)`,
+- 새 모듈 `bots/bot_intraday.py`. 스케줄러 장중 5분 체크(`intraday_check` → 모의 자동 청산 → 종목 알림) **맨 끝**에서 `bot_intraday.run(market)`,
   예외는 모듈 안에서 모두 삼키고 요약만 돌려줌(바깥에도 try/except 한 번 더). 새 스레드 · 새 외부 시세 호출 없음.
 - 공격형 모멘텀만: 다른 3개 봇 신호 · 계좌 · 규칙 변화 없음 (bot_trader 50% 비중은 `entry_source='intraday_breakout'` 신호에만).
 - 시간 가드 `window_ok`: 한국 09:10~15:10 KST(늦은 개장일은 개장+10분 · 마감-20분으로 줄임), 미국 `market_hours.session_window` 개장+10분 ~ 마감-20분(조기폐장 12:40).
@@ -302,7 +324,7 @@
   '실적 블랙아웃 D-N' 으로 바뀜. 캐시: ai_bots.js v23, style.css v144, SW sa-v114.
 
 ### AI 봇 Phase 1: 시가 갭 가드 · 최소 거래대금 · 포트폴리오 리스크 (2026-12-01)
-- 새 모듈 `bot_risk.py`(순수 계산 · 네트워크/스레드 없음). 파라미터는 `DEFAULT_STRATEGIES` 에 추가 → 시작 때 `seed_strategies` 가 DB 의
+- 새 모듈 `bots/bot_risk.py`(순수 계산 · 네트워크/스레드 없음). 파라미터는 `DEFAULT_STRATEGIES` 에 추가 → 시작 때 `seed_strategies` 가 DB 의
   기존 전략 행에 **없는 키만** 채움(로컬 확인: 4개 전략 모두 추가, 기존 `max_positions` 6/10/10/10 그대로).
 - **시가 갭 가드** (`bot_engine._try_fill` — 장중 5분 체결 · 장 마감 일봉 추적 체결 공통): 손절가 이하 시가(CANCELLED) 판정 다음,
   손익비 판정 전에 `gap = (시가 − 기준가)/기준가` 가 `entry_guard.max_gap_pct`(안정 0.03 · 균형 0.04 · 공격 0.06 · 기준선 0.04) 초과
@@ -314,7 +336,7 @@
 - **최소 거래대금** (`run_market` 정량 1차 직전, 이미 받은 1년 일봉 재사용): 최근 20거래일(부족하면 있는 구간) 평균 종가×거래량,
   결측·0 제외, 값이 없으면 제외. 국내 30억 원 · 미국 $5M(`BOT_MIN_TURNOVER_KR` / `BOT_MIN_TURNOVER_US`). 요약 `liquidity_excluded` + 로그.
 - **포트폴리오 리스크** (`bot_trader._sync` 매수 직전, 순서): ① `risk.max_positions`(없을 때만 공격 8 · 균형 10 · 안정 12 · 기준선 10)
-  ② 섹터 `(같은 섹터 평가액 + 신규 매수액)/총자산 > risk.max_sector_weight 0.30` 차단 — `sector_universe.json` 1회 캐시, 매핑 없음 · '지주·기타'는 통과
+  ② 섹터 `(같은 섹터 평가액 + 신규 매수액)/총자산 > risk.max_sector_weight 0.30` 차단 — `data/sector_universe.json` 1회 캐시, 매핑 없음 · '지주·기타'는 통과
   ③ 국면: 시장 폭(`market_breadth.trend`, DB) `weak`(약세 동조)=위험, `weakening`·`bearish_divergence`=방어 + 홈 시황 매크로 캐시
   (`_MARKET_OVERVIEW_CACHE`, 네트워크 없음) Risk-Off=방어 · 점수 ≤ -5=위험, 둘 중 높은 단계. 매수 후 현금 비중 < 버퍼면 차단
   (`macro.cash_buffer`: 공격 20% · 균형 30% · 안정 40%, 위험 50%. 기준선 정량은 대조군이라 제외). 자료 없음 · 실패 → 정상(통과).
@@ -417,7 +439,7 @@
 
 ### 발굴 스크리너 선행지표 프리셋 3종 (7단계, PR #110)
 - 원칙: 요청 중 외부 호출 0건. 새 표 `screener_signals`(create_all, 기존 `screener_snapshots` 는 ALTER 안 함)를 `/api/screener` 가 바깥 조인.
-- `screener_signals.py` 백그라운드(`screener-signals` 스레드, SCREENER_SCHEDULER=0 이면 꺼짐): 작업 9개씩 동시 3개, 3초 쉼, 할 일 없으면 10분.
+- `screening/screener_signals.py` 백그라운드(`screener-signals` 스레드, SCREENER_SCHEDULER=0 이면 꺼짐): 작업 9개씩 동시 3개, 3초 쉼, 할 일 없으면 10분.
   봇 `_RUN_LOCK` 중엔 대기. 갱신 주기 어닝 12h · 수급 3h · 국내 공매도 6h · 미국 공매도 72h. 실패도 갱신 시각을 남겨 같은 종목을 붙잡지 않음.
   우선순위: 처음 → 오래된 순, 같으면 시장별 시총 순위(원·달러 시총을 섞어 비교하면 한국이 전부 앞서서 번갈아 처리).
   로컬 실측: 약 3건/초 → 첫 채움(~2,100건) 약 11분.
@@ -445,7 +467,7 @@
   - `macro_regime(..., leading=)`: 장단기 역전 −1 · 하이일드 경계 −2 / 안정 +1 · 구리/금 확장 +1 / 둔화 −1 을 기존 점수에 더함(±6 클램핑 그대로).
     종목 분석의 매크로 보정 점수에도 반영된다. 기존 키 유지 + `base_score`(선행지표 제외) · `leading_score` · `leading_indicators`.
   - 홈 시황 응답에 `regime`(risk_on/neutral/risk_off) · `leading_indicators`(상세) · `breadth` 추가 (8단계 AI 봇 재사용용).
-- `market_breadth.py` + `market_breadth_daily` (새 표 → create_all, ALTER 없음). PostgreSQL·SQLite 모두 `INSERT … ON CONFLICT DO UPDATE`,
+- `market/market_breadth.py` + `market_breadth_daily` (새 표 → create_all, ALTER 없음). PostgreSQL·SQLite 모두 `INSERT … ON CONFLICT DO UPDATE`,
   index_close 는 COALESCE 로 기존 값 유지. 섹터맵 `refresh()` → `on_breadth` 훅. 홈 시황을 받을 때 오늘 줄의 지수 종가를 채움.
   판정: 5거래일 미만 '수집 중 (N/5일)', 이후 최근 20거래일 누적 순상승 ÷ 누적 종목 수(±2%)와 지수(±1%) 비교.
 - 홈 '시장 현황' 매크로 줄 아래 '선행지표' 행(4열 → 900px 이하 2열): 값 · 20일 변화 · 상태 배지 · ⓘ 설명(누르면 펼침, 출처 포함). 시장 폭은 한국/미국 토글을 따른다.
@@ -465,7 +487,7 @@
 - 새 테이블(새로 만드는 표라 `db.create_all` 로 PostgreSQL·SQLite 모두 생성, ALTER 없음)
   - `stock_alert_rules`: user·ticker 유니크, target_price / stop_price / rsi_oversold / rsi_overbought / disclosure_enabled / enabled
   - `stock_alert_logs`: (user_id, dedup_key) 유니크 → 이력 행을 먼저 커밋하고 성공한 경우만 발송(동시 실행·재시작에도 1회)
-- `stock_alerts.py`
+- `services/stock_alerts.py`
   - 가격·RSI: `bot_engine` 장중 5분 블록에서 `paper_exit` 다음에 `D["stock_alerts"](market)` — 시장별 정규장에만, 규칙 없으면 쿼리 1번.
     시세는 `app._live_quotes`(토스 20초 공용 캐시 → 단건 경로, 모의투자 자동 청산과 공용으로 추출). RSI(14)는 켠 종목만 일봉 3개월 + 현재가, 30분 캐시.
   - 목표가·손절가: 1회 발송 후 그 조건을 NULL 로 자동 해제 (dedup 키에 가격·날짜). RSI: 같은 (사용자·종목·종류) 24시간 쿨다운.
@@ -558,8 +580,8 @@
 - Yahoo 값은 FINRA 반월 공시 기준이라 2주가량 늦음(툴팁에 표기).
 - 캐시: main.js v104, style.css v123, sa-v91.
 
-### 한·미 휴장일·미국 조기폐장 반영: `market_hours.py` (PR #97)
-- 새 모듈 `market_hours.py` (표준 라이브러리만): `holiday_name` · `session_window` · `is_trading_day` · `is_market_open` · `market_status` · `next/prev_trading_day`.
+### 한·미 휴장일·미국 조기폐장 반영: `market/market_hours.py` (PR #97)
+- 새 모듈 `market/market_hours.py` (표준 라이브러리만): `holiday_name` · `session_window` · `is_trading_day` · `is_market_open` · `market_status` · `next/prev_trading_day`.
   - 미국: 연방 공휴일 규칙 + 토→금·일→월 대체, 1/1 이 토요일이면 대체 휴장 없음(NYSE). 조기폐장 13:00 ET(7/3·추수감사절 다음 날·12/24, 평일·휴장 아닐 때).
     `US_SPECIAL`(2025-01-09 국가 애도일). 2026~2028 은 NYSE 발표(2025-12-23)와 대조해 일치.
   - 한국: 고정 휴장일 + 대체공휴일(토·일 → 다음 평일, 국경일·어린이날·성탄절, 근로자의 날은 2027~), 제헌절 2026~, 연말 휴장(12월 마지막 평일),
@@ -635,7 +657,7 @@
 - 캐시: ai_bots.js v15, style.css v115, sa-v82.
 
 ### 한국 내부자 매수(OpenDART 임원·주요주주 소유보고) · D 14일 자동 백필 (PR #88)
-- `disclosures.py`
+- `market/disclosures.py`
   - 목록(`list.json`)에서 보고서명에 `임원·주요주주특정증권등소유상황보고서`(가운뎃점 없는 표기 포함)가 있고 추적 종목이면 후보.
     `DART_ELESTOCK`(`elestock.json?corp_code=`)에서 같은 `rcept_no` 행의 `sp_stock_lmp_irds_cnt` > 0 (순매수)만 `insider_buy`/positive.
   - 소액 제외: 증감 주수 × 현재가 < 3,000만 원. 현재가는 섹터맵 스냅샷(`D["kr_prices"]`, app.py 에서 주입, 네트워크 없음), 모르면 100주 미만 제외.
@@ -644,7 +666,7 @@
     · 백필 40회/tick(`_bf["KR"]["ins"]` 대기열, 다 비워야 done).
   - `DART_BACKFILL_TYPES = ("B","I","D")`, D 는 60쪽. `start_backfill(types=)`. `_check_backfill`: 한국 공시는 있는데 최근 14일 KR insider_buy 0건이면
     `D` 만 14일 백필 (프로세스당 1번, 알림 없음, external_id 로 중복 없음). `fmt_krw` 1억 미만은 `5,000만원`.
-- `notifier.py` 라벨 `DART 내부자 매수`.
+- `services/notifier.py` 라벨 `DART 내부자 매수`.
 - 확인 못 한 것: 이 환경에서 opendart.fss.or.kr 접속이 막혀 실제 응답을 보지 못함. 엔드포인트·`corp_code`·`sp_stock_lmp_*` 이름은 dart-fss 0.5.0 소스로 확인,
   `rcept_no`·`repror`·`isu_exctv_ofcps`·`isu_main_shrholdr` 는 요청서 기준(모킹 테스트만). 운영 로그 `KR 최근 14일 백필 시작 (최근 14일 내부자 매수 0건 …)` 와 발굴 '공시·수주' 탭 확인 필요.
 
@@ -677,7 +699,7 @@
 
 ### 미국 자사주 매입 수집: SEC EFTS · 128KB · 14일 자동 백필 (PR #84)
 - 증상: 미국 buyback 이 계속 0건. 원인 ① 8-K 앞 16KB 가 iXBRL 헤더(25~60KB)에서 끝나 본문에 못 닿음 ② 발표는 대개 EX-99.1 보도자료·Item 2.02 에 있음 ③ 키워드가 좁음.
-- `disclosures.py`
+- `market/disclosures.py`
   - `DOC_HEAD_BYTES` 128KB. `_BUYBACK_RE` 확장(repurchase of … common stock · repurchase shares · repurchase authorization · share/stock retirement).
     `classify_buyback` 은 키워드 ±200자 안에 발표 문맥(authoriz·approv·announc·expand·increas·new·additional·program·up to·retire·cancel…)이 있고
     부정 문맥(suspend·terminat·paus·discontinu·did not repurchase…)이 없을 때만.
@@ -890,7 +912,7 @@
 - 참고: 급등락 사유 프롬프트는 `analysis/ai_analysis.py` 가 아니라 `app.py` 의 `get_stock_insight` 에 있다.
 
 ### 공시·수주 레이더 1차: DART · SEC EDGAR (PR #63)
-- `disclosures.py` + `DisclosureEvent`(`disclosure_events`, `external_id` 유니크, `disclosed_at` 인덱스, 30일 보관·하루 1회 정리).
+- `market/disclosures.py` + `DisclosureEvent`(`disclosure_events`, `external_id` 유니크, `disclosed_at` 인덱스, 30일 보관·하루 1회 정리).
   - 수집기 = "조회 → 이벤트 dict 목록" 함수, 저장·중복 방지·알림은 공통 `save_events` → `notify`. `COLLECTORS` 에
     (이름, 시장, 주기, 시간대 판정, 함수)로 등록. **2차(나라장터 · USAspending.gov)는 수집 함수 하나 + COLLECTORS 한 줄**이면 된다.
   - 스케줄: 새 스레드 없이 `bot_engine._scheduler_loop`(20초) 끝에서 `disclosures.tick()`. DART 평일 08:00~19:30 KST 15분,
@@ -1000,7 +1022,7 @@
   - 매 회차 `guard_drop`(splits 강제 재조회)이 먼저 돌아서, 늦게라도 splits가 들어오면 보정 후 손절을 취소한다.
 - 한계: 갭이 정확히 2배(-50%)인 실제 폭락은 분할로 보여 보류된다 → PR #56 에서 weak 로 분리해 최대 1시간.
 
-### 액면분할 자동 반영 (PR #54) — `splits.py`, `applied_stock_splits`
+### 액면분할 자동 반영 (PR #54) — `market/splits.py`, `applied_stock_splits`
 - 문제: 분할(예: SNDK 2026-11-20 8:1) 뒤 현재가는 1/8인데 보유 수량·매입가·목표/손절이 그대로라 수익률이 -87%로 보였다. 장중 체크·봇 배치(yfinance 일봉은 분할 반영값)에서 가짜 손절이 날 수 있었다.
 - 분할 찾기: `fetch_splits` = yfinance `Ticker.splits`(12시간 캐시, 최근 400일). 분할 시각은 거래 시작 시각(예: 09:30 ET → UTC naive)이다.
 - 보정 대상과 규칙: **분할 시각 전에 보유하던 몫**만 고친다.
@@ -1069,13 +1091,13 @@
   - 급락 카드에 `.tr-badge.drop` `⚠️ 장중 급락 · 추세 훼손 주의`(툴팁에 오늘 등락률)와 붉은 테두리 `.is-drop`를 표시한다.
   - Perfect Setup은 `🔥 Perfect Setup (어제 종가 기준)`으로 흐리게 취소선을 그어 추천처럼 보이지 않게 한다.
 
-### 한국 종목 전일 종가 기준 통일 (PR #48) — `krx_ref.py`
+### 한국 종목 전일 종가 기준 통일 (PR #48) — `market/krx_ref.py`
 - 현상: 253450.KQ의 등락률이 화면마다 달랐다. 추세 셋업은 33,900원 +8.13%(전일 31,350), 종목 상세는 33,500원 +9.48%(전일 30,600)였다.
 - 원인:
   - 네이버(KRX) 공식 기준은 `33,500 / +2,150 / +6.86%`로 전일 종가가 **31,350**이다. yfinance 일봉도 31,350이었다.
   - 종목 상세만 **토스 일봉**(운영 1순위)의 전날 봉 종가를 썼다. 로컬에서 토스 일봉 11/20 종가를 30,600으로 두면 수정 전 코드가 `30,600 / +9.31%`로 그대로 재현됐다.
   - 토스 일봉에 대체거래소(NXT) 시간외 체결이 섞인 것으로 추정한다. 토스 응답은 직접 확인하지 못했다.
-- 수정: `krx_ref.py`가 네이버 실시간 폴링(50종목 묶음, 1분 캐시)의 `closePrice − compareToPreviousClosePrice`를 KRX 공식 전일 종가로 쓴다.
+- 수정: `market/krx_ref.py`가 네이버 실시간 폴링(50종목 묶음, 1분 캐시)의 `closePrice − compareToPreviousClosePrice`를 KRX 공식 전일 종가로 쓴다.
   - `prev_for_today()`: 마지막 거래일이 오늘이면 그 전일 종가를 쓴다. 개장 전(지난 거래일)이면 그 종가가 오늘 기준이다.
   - `app.prev_closes_today()`: 한국은 krx_ref, 그 외·실패는 스냅샷이다. 스크리너 덧씌우기·관심종목·급등락이 쓴다.
   - 추세 셋업 `_fetch_toss_live`도 한국은 krx_ref를 쓴다.
@@ -1157,7 +1179,7 @@
   - 미국 종목: S&P 500 · Nasdaq · VIX + **USD/KRW 환율** + **소속 섹터**
   - 한국 종목: KOSPI · KOSDAQ · 환율 + **S&P 500** + **소속 섹터**
   - 지수·환율은 `_cached_quote()`가 찾는다. 순서는 반대편 시장 컨텍스트 캐시(`_MARKET_CACHE`) → 홈 시황 캐시(`_MARKET_OVERVIEW_CACHE`)이고, 12시간 넘은 값은 쓰지 않는다. 환율은 마지막으로 모의투자 환율 캐시(`_FX_CACHE`, 등락률 없음)를 본다. 다 비어 있으면(서버 재시작 직후 아무도 홈·다른 시장을 안 본 경우) 그 줄은 생략한다.
-  - 소속 섹터는 `sector_universe.json`으로 종목 → 섹터 키를 찾고, 섹터맵 스냅샷(`sector_map.get`, 메모리 → DB)의 시총가중 등락률과 상승·하락 수를 쓴다. 미매칭이면 생략한다.
+  - 소속 섹터는 `data/sector_universe.json`으로 종목 → 섹터 키를 찾고, 섹터맵 스냅샷(`sector_map.get`, 메모리 → DB)의 시총가중 등락률과 상승·하락 수를 쓴다. 미매칭이면 생략한다.
 - `market_mood()`(규칙 기반, AI 없음) 우선순위:
   1. VIX ≥ 30 → 변동성 경계(빨강)
   2. 지수 ≤ -0.3% & 섹터(없으면 종목) 강세 → 상대 강세(파랑)
@@ -1348,11 +1370,11 @@
   (기준 시각 = 스냅샷 시각). 서버 시작 때와 펀더멘탈 순환이 쉴 때(10분마다) 확인. 그래도 비면 기술 지표 워밍업이 마지막 일봉 종가로 채우고 기준 시각은 그 봉의 마감 시각
 
 ### PWA 웹 푸시 (PR #25) + README 최신화
-- `push_subscriptions` 테이블(기기별, endpoint 유니크, 사용자당 최대 10대). `webpush.py`: VAPID 확인·구독 저장/해제·발송·404/410 만료 구독 자동 삭제
+- `push_subscriptions` 테이블(기기별, endpoint 유니크, 사용자당 최대 10대). `services/webpush.py`: VAPID 확인·구독 저장/해제·발송·404/410 만료 구독 자동 삭제
 - 켜짐 조건: `VAPID_PUBLIC_KEY`·`VAPID_PRIVATE_KEY` 가 있고 pywebpush 를 import 할 수 있을 때. 아니면 푸시만 꺼지고 서버·인앱 알림은 정상
 - `pywebpush==1.14.1` 고정: 최신 2.5.0 은 aiohttp 를 끌어와 import 시 +25MB, 1.14.1 은 +11MB. 실제로 보낼 때만 import
   (이 클라우드 컨테이너의 시스템 파이썬은 http-ece 빌드가 실패했지만 깨끗한 venv 에서는 정상 설치됨. 운영에서 설치가 실패해도 푸시만 꺼진다)
-- `notifier.py`: 인앱에 새로 저장된 알림만 푸시. 한 배치에서 한 사용자에게 4건 이상이면 요약 1건("AI 봇 새 신호 N건 도착 — 탭해서 확인하기" → /ai-bots)
+- `services/notifier.py`: 인앱에 새로 저장된 알림만 푸시. 한 배치에서 한 사용자에게 4건 이상이면 요약 1건("AI 봇 새 신호 N건 도착 — 탭해서 확인하기" → /ai-bots)
   페이로드: 신규 `[봇] 매수 신호 · 티커` / `신뢰도 · 진입/목표/손절 — 근거`, url `/stock/<티커>`. 청산·취소는 url `/ai-bots#<전략키>`
 - API: `GET /api/push/vapid-public-key`, `POST /api/push/subscribe`·`unsubscribe`·`test`. 소유자 진단 `/api/debug/ai` 의 `config.push`
 - 서비스워커 `sa-v56`: `push`(icon·badge·tag) · `notificationclick`(열린 창 포커스 후 이동, 없으면 새 창)
@@ -1364,13 +1386,13 @@
 - 같은 PR: `/ai-bots` 차트 축 라벨 함수가 값 없음(null)에서 오류 나던 것 수정. README 를 현재 구조(Oracle VM·DuckDNS·자동 배포·봇·섹터맵·푸시)로 전면 갱신
 
 ### 섹터맵 개편 (PR #24) — 전체 유니버스 시총가중 + 상승/하락 분포 + 백그라운드 스냅샷
-- 대상: `stock_db.json` 전체(한국 350 / 미국 537). 섹터 분류·미국 발행주식수는 `sector_universe.json`(정적, `build_sector_universe.py` 로 생성)
+- 대상: `data/stock_db.json` 전체(한국 350 / 미국 537). 섹터 분류·미국 발행주식수는 `data/sector_universe.json`(정적, `scripts/build_sector_universe.py` 로 생성)
   - 한국: 네이버 업종 79개 → 대분류 16개(반도체, IT·전자부품, 2차전지·화학 …). 미국: S&P 500 GICS 11개 + 반도체 분리, 나머지 나스닥은 yfinance
   - 자동 분류가 틀린 종목은 스크립트의 `OVERRIDE` 로 손보정. 분기에 한 번쯤 다시 생성 권장(편입·주식수 변화)
 - 시세: 한국은 네이버 '시가총액순' 목록 API(100종목씩, 가격·등락률·시총), 미국은 yfinance 5일 일봉 40개 묶음 → 시총 = 현재가 × 발행주식수
 - 집계: 섹터 등락률 = Σ(시총×등락률)/Σ시총, 트리맵 면적 = 섹터 시총 비중, 섹터마다 total/advancing/declining/unchanged. 시총 없는 종목은 가중치에서만 빠짐(분포엔 포함), 섹터 전체가 시총 없으면 단순 평균(`basis: simple`)
 - 저장: `ai_cache` 의 `sectormap:KR`/`sectormap:US` 한 줄(종목당 6개 필드) + 메모리. `/api/market/sectormap` 은 이 스냅샷만 즉시 반환(로컬 2~3ms). 없으면 `warming: true` 를 주고 백그라운드로 한 번 생성
-- 갱신(`sector_map.py` 스레드, `SECTORMAP_SCHEDULER=0` 으로 끔): 장중 15분마다 매시 7·22·37·52분, 마감 후 확정 1회(한국 15:40 · 미국 16:20 현지), 주말·휴장일(받은 데이터 날짜 ≠ 오늘) 스킵. 봇 장중 체크는 매 5분 정각으로 맞춰 겹치지 않게 했고, 봇 작업 중이면 섹터맵이 잠깐 미룸
+- 갱신(`market/sector_map.py` 스레드, `SECTORMAP_SCHEDULER=0` 으로 끔): 장중 15분마다 매시 7·22·37·52분, 마감 후 확정 1회(한국 15:40 · 미국 16:20 현지), 주말·휴장일(받은 데이터 날짜 ≠ 오늘) 스킵. 봇 장중 체크는 매 5분 정각으로 맞춰 겹치지 않게 했고, 봇 작업 중이면 섹터맵이 잠깐 미룸
 - 로컬 측정: 한국 갱신 약 26초, 미국 약 44초. 프로세스 메모리 +6MB(한국) / +22MB(미국, 첫 회 pandas·yfinance 로딩 포함), 이후 반복해도 증가 없음. 스냅샷 JSON 한국 49KB · 미국 74KB
 - 같은 PR: 시황 카드의 KOSPI·KOSDAQ 을 네이버 값으로. Yahoo 는 장 마감 후 당일 봉 종가가 비어 전날 값(+1.39%)이 오늘처럼 보였다(실제 -5.21%)
 
@@ -1397,7 +1419,7 @@
 
 ### AI 매매 신호 봇 Step 2 (PR #18) — 관심종목 · 신호 알림
 - 새 테이블 2개: `watchlist_items`(사용자·종목 유니크, 최대 100개), `notifications`(사용자·신호·종류 유니크라 중복 저장 없음, 60일 지나면 삭제)
-- `notifier.py`: Provider 구조. 지금은 사이트 안 알림(`InAppProvider`)만 있고, 웹 푸시·이메일 등은 `NotifyProvider.send()` 를 구현해 `PROVIDERS` 에 등록한 뒤 `NOTIFY_PROVIDERS` 환경변수로 켠다
+- `services/notifier.py`: Provider 구조. 지금은 사이트 안 알림(`InAppProvider`)만 있고, 웹 푸시·이메일 등은 `NotifyProvider.send()` 를 구현해 `PROVIDERS` 에 등록한 뒤 `NOTIFY_PROVIDERS` 환경변수로 켠다
 - 발송 규칙: 새 매수 신호는 구독 조건(봇 여러 개, 범위 전체/보유(실제+모의투자)/관심종목, 최소 신뢰도)에 맞는 사용자에게. 청산·취소 알림은 그 신호의 매수 알림을 받은 사용자에게만
 - 봇 배치(`bot_engine.run_market`)가 끝나면 자동 발송. 알림 실패는 배치 결과에 영향 없음
 - API: `/api/watchlist`(GET·POST, DELETE `/<ticker>`), `/api/signal-subscription`(GET·PUT), `/api/notifications`(`?limit=0` 이면 안 읽은 개수만), `/api/notifications/read`(POST `{"ids":[..]}` 또는 `{"all":true}`)
@@ -1408,7 +1430,7 @@
 
 ### AI 매매 신호 봇 Step 1 (PR #17) — 신호 생성 파이프라인
 - 새 테이블 4개 (`db.create_all()` 이 생성, 기존 테이블 변경 없음): `bot_strategies`, `ai_stock_assessments`, `ai_signals`, `user_signal_subscriptions`(Step 2에서 사용)
-- `bot_engine.py`: 장 마감 후 시장별 하루 1회 배치 (한국 평일 15:45 KST 이후, 미국 평일 16:30 뉴욕시각 이후). 60초마다 확인하는 백그라운드 스레드, `ai_cache` 테이블의 `bot_lock:{시장}:{날짜}` 키로 하루 한 번만 실행
+- `bots/bot_engine.py`: 장 마감 후 시장별 하루 1회 배치 (한국 평일 15:45 KST 이후, 미국 평일 16:30 뉴욕시각 이후). 60초마다 확인하는 백그라운드 스레드, `ai_cache` 테이블의 `bot_lock:{시장}:{날짜}` 키로 하루 한 번만 실행
 - 흐름: 일봉 1년치 묶음 다운로드 → 기존 신호 추적 → 공통 필터(거래량 평균 30% 미만, 미국 실적 D-3, 봇·종목 24시간 쿨다운) → 봇별 정량 1차 → 상위 40종목만 펀더멘탈 → AI 평가(종목당 하루 1회, 모든 봇 공유) → 봇별 판정 → 손익비 미달 기각 → 하루 제한 → `ai_signals` 저장
 - 봇 4개: 공격형 모멘텀 / 균형형 스윙 / 안정형 가치 / 기준선 정량(균형형과 같은 규칙, AI 없음). 파라미터는 `bot_strategies.params_json` (앱 시작 시 없을 때만 기본값을 넣고, 있으면 건드리지 않음)
 - 체결 방식 B: 신호 다음 장 시가로 체결. 시가 ≤ 손절가이거나 갭 상승으로 손익비가 기준 미만이면 `CANCELLED`
@@ -1450,7 +1472,7 @@
 - 분기 매출 추세 배지: 발표 전 분기(actual null) 제외.
 - 손절가 문구를 실제 계산식(최근 저점 + ATR)에 맞춤. 판단이 `avoid`일 때 매수 구간·가이드 문구를 참고용으로 표시.
 - 분석 문구 가격: 원화 정수, 그 외 소수 2자리 (`_fp`, 스레드별 자릿수). EPS 7일 하향 열 이름 오타(`downLast7Days`).
-- 한국 종목명은 `stock_db.json` 한글명, 섹터/거래소 한글 표기. 차트 가격축 통화별 포맷.
+- 한국 종목명은 `data/stock_db.json` 한글명, 섹터/거래소 한글 표기. 차트 가격축 통화별 포맷.
 
 ### 검색·모의투자·포트폴리오 UX
 - 한글 종목명 + Enter → 검색 API로 티커 변환. 서버도 `/stock/<이름>` → `/stock/<티커>` 302.
@@ -1564,7 +1586,7 @@
 - 토스 `live` API는 **콘솔 등록 IP에서만** 토큰 발급됨
 - 과거: Railway egress IP가 재배포마다 바뀌어 매번 재등록 필요했음
 - **현재: 고정 IP 프록시(`TOSS_PROXY_URL`)로 영구 해결** ✅
-- IPv6 우회: `toss_api.py`에서 `urllib3 HAS_IPV6=False`로 IPv4 강제 (유지)
+- IPv6 우회: `services/toss_api.py`에서 `urllib3 HAS_IPV6=False`로 IPv4 강제 (유지)
 - 진단: `/api/debug/toss` → `proxy_egress_ip: <ORACLE_VM_IP>`, `toss_token_ok: true` 확인
 
 ### 다음 우선 작업 후보 (사용자 결정 대기)
@@ -1604,13 +1626,13 @@ stock-analyzer/
 ├─ app.py                    # Flask 메인 (모든 라우트/API)
 ├─ auth.py                   # OAuth (Google/Kakao) 블루프린트
 ├─ models.py                 # SQLAlchemy 모델 (User, Holding, Transaction, AssetSnapshot, UserBadge)
-├─ badges.py                 # 25개 배지 정의 + evaluate 엔진
-├─ toss_api.py               # 토스증권 Open API (시세/캔들/환율/계좌/보유종목 + OAuth2)
+├─ services/badges.py                 # 25개 배지 정의 + evaluate 엔진
+├─ services/toss_api.py               # 토스증권 Open API (시세/캔들/환율/계좌/보유종목 + OAuth2)
 ├─ scripts/toss_to_sql.py    # 토스 보유종목 → holdings INSERT SQL 생성 (IP 우회용)
 ├─ TOSS_PROXY_SETUP.md       # 토스 고정 IP 프록시 설정 가이드 (Oracle VM + tinyproxy)
-├─ trends_scanner.py         # 트렌드 스캐너 v2 (RS/OBV/Base/Perfect Setup)
-├─ build_stock_db.py         # 종목 DB 빌더 → stock_db.json
-├─ stock_db.json             # 종목명/티커 매핑 + 메타 (자동완성용)
+├─ screening/trends_scanner.py         # 트렌드 스캐너 v2 (RS/OBV/Base/Perfect Setup)
+├─ scripts/build_stock_db.py         # 종목 DB 빌더 → data/stock_db.json
+├─ data/stock_db.json             # 종목명/티커 매핑 + 메타 (자동완성용)
 ├─ analysis/
 │  ├─ valuation.py           # NEW — DCF 밸류에이션 (역산 성장률/이익률, 민감도)
 │  ├─ ai_analysis.py         # Groq AI 분석 + 번역 + 캐시 + 스코어카드 연결
@@ -1675,7 +1697,7 @@ stock-analyzer/
 - `id`, `user_id`, `badge_key` (String 50)
 - `earned_at` DateTime
 - 유니크: `(user_id, badge_key)`
-- `badges.py`의 BADGES 정의와 키로 연결
+- `services/badges.py`의 BADGES 정의와 키로 연결
 - `trading_reset` 시 모두 삭제
 
 ### 상수
@@ -1698,7 +1720,7 @@ conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS cash_balance DOUBL
 
 ### 분석
 - `POST /analyze` — 티커 받아 종합 분석 (가격, 지표, AI, 펀더멘털 등)
-- `GET /api/autocomplete?q=...` — 종목 자동완성 (stock_db.json 기반)
+- `GET /api/autocomplete?q=...` — 종목 자동완성 (data/stock_db.json 기반)
 - `GET /api/trends/...` — 트렌드 스캐너 (start/status/result)
 - `GET /api/trends/status` — **절대 캐싱 안 함** (SW에서 명시적 제외)
 
@@ -2036,7 +2058,7 @@ conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS cash_balance DOUBL
 **목적**: 시세/차트/환율을 토스증권 공식 데이터로 (특히 한국 종목 정확도 ↑).
 yfinance/네이버는 폴백으로 유지 → 토스 실패/미커버 시 자동 대체.
 
-**`toss_api.py` (NEW)**:
+**`services/toss_api.py` (NEW)**:
 - OAuth2 Client Credentials → access_token 24h 캐싱 (thread-safe)
 - `get_prices/get_price`: 실시간 시세 (한국+미국)
 - `get_candles_df`: 일봉 페이지네이션(최대 ~2000봉)+60초 캐시, 주/월봉은 일봉 리샘플(W-FRI/ME)
@@ -2098,7 +2120,7 @@ yfinance/네이버는 폴백으로 유지 → 토스 실패/미커버 시 자동
 - 신규 `UserBadge` 모델
 - PostgreSQL 마이그레이션 SQL 추가
 
-**`badges.py` (NEW)**:
+**`services/badges.py` (NEW)**:
 - 25개 배지 7카테고리 5티어: 활동(4) / 수익(6) / 트레이딩(3) / 포트폴리오(3)
   / 글로벌(3) / 성과(3) / 꾸준함(3)
 - 티어: 브론즈/실버/골드/다이아/전설
@@ -2517,7 +2539,7 @@ None 값을 만나면 크래시. 일부 한국 소형주는 marketCap이 None.
 - 정확한 일별 마감 종가가 필요하면 별도 daily cron 필요 (TODO)
 
 ### 7.14 배지 시스템
-- `badges.py`의 `BADGES` 배열에서 추가/수정
+- `services/badges.py`의 `BADGES` 배열에서 추가/수정
 - 각 배지는 `{key, name, icon, tier, category, desc, check(ctx)}` 형식
 - ctx 키 추가 시 `_build_badge_context()`도 함께 수정 필수
 - 새 배지는 다음 dashboard 호출에서 자동 평가/부여
@@ -2606,7 +2628,7 @@ TOSS_PROXY_URL=            # (선택) 고정 IP 프록시. 설정 시 토스에 
 - **DART (오픈DART)**: 한국 분기 재무
 - **네이버 금융**: mobile API + integration + wisereport 스크래핑
 - **Google Translate** (deep_translator): 영문 → 한글, 타임아웃 보호
-- **토스증권 Open API**: 시세/캔들/환율 (`toss_api.py`, OAuth2, IP 허용목록 필요)
+- **토스증권 Open API**: 시세/캔들/환율 (`services/toss_api.py`, OAuth2, IP 허용목록 필요)
 
 ---
 
@@ -2721,7 +2743,7 @@ b52dfcb feat: 섹터/테마 강도 랭킹 탭 추가 (모멘텀+거래량/breadt
 **HTML 캐시 버스팅 쿼리**: `?v=53`
 
 **2026-06-05 토스 세션 신규/수정 파일**:
-- `toss_api.py` — 시세/캔들/환율/계좌/보유종목 + OAuth2 + 프록시(`_req`) + 다계좌 합산
+- `services/toss_api.py` — 시세/캔들/환율/계좌/보유종목 + OAuth2 + 프록시(`_req`) + 다계좌 합산
 - `scripts/toss_to_sql.py` (NEW) — 토스 보유종목 → SQL 생성 (IP 우회)
 - `TOSS_PROXY_SETUP.md` (NEW) — 고정 IP 프록시 가이드
 - `models.py` — `PaperHolding` 모델 추가
@@ -2734,7 +2756,7 @@ b52dfcb feat: 섹터/테마 강도 랭킹 탭 추가 (모멘텀+거래량/breadt
 
 **2026-05-22 저녁 세션 신규/수정 파일**:
 - `models.py` — `AssetSnapshot`, `UserBadge` 모델 추가 + User.nickname/is_public
-- `badges.py` (NEW) — 25개 배지 정의 + evaluate 엔진
+- `services/badges.py` (NEW) — 25개 배지 정의 + evaluate 엔진
 - `app.py` — 마이그레이션 SQL, 스냅샷 헬퍼, 벤치마크 fetcher, 배지 ctx 빌더/부여 엔진,
   `/api/trading/history`, `/api/me/badges`, `/api/me/nickname`, `/api/leaderboard`,
   `/leaderboard` 라우트, 시가총액 None 안전 포맷

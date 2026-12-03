@@ -52,9 +52,9 @@ class NoNetwork:
 
 
 import app as A
-import bot_engine as BE
-import bot_risk as R
-import market_regime as MR
+import bots.bot_engine as BE
+import bots.bot_risk as R
+import market.market_regime as MR
 from analysis import ai_analysis as AA
 
 # ── 1) 주도 섹터 Top 2 (순수 계산) ────────────────────────────────────────────────

@@ -34,10 +34,10 @@ def check(cond, msg):
 
 
 import app as A
-import bot_engine as BE
-import bot_intraday as BI
-import market_regime as MR
-import sector_map as SM
+import bots.bot_engine as BE
+import bots.bot_intraday as BI
+import market.market_regime as MR
+import market.sector_map as SM
 
 KST = ZoneInfo("Asia/Seoul")
 NOW = datetime(2026, 12, 2, 10, 0, tzinfo=KST)

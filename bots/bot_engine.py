@@ -23,10 +23,10 @@ from datetime import datetime, timedelta, date
 import numpy as np
 import pandas as pd
 
-import market_hours
-import market_regime
+import market.market_hours as market_hours
+import market.market_regime as market_regime
 
-import bot_risk
+import bots.bot_risk as bot_risk
 
 D = {}                      # app.py 가 넘겨주는 의존성 (app, db, 모델, 헬퍼 함수)
 _RUN_LOCK = threading.Lock()
@@ -1591,7 +1591,7 @@ def overlay_live(quotes, tickers, pending, market):
     현재가 = 토스, 고가·저가는 토스 가격까지 넓힌다 → Yahoo 15~20분 지연 없이 손절·익절 판정.
     Yahoo 에 오늘 봉이 없는 종목은 보유(ACTIVE) 신호만 토스 가격 한 점으로 판정한다(체결 대기 신호는 시가가 필요해 건너뜀)."""
     try:
-        import toss_api
+        import services.toss_api as toss_api
         got = toss_api.get_prices_cached(tickers)
     except Exception as e:
         log(f"intraday 토스 시세 실패: {e}")
@@ -1700,7 +1700,7 @@ def _first_regular_bar(df, market, today, live=None):
 def _toss_session_quotes(tickers, market, today):
     """토스 1분봉에서 오늘 정규장 첫 봉 시가. US 는 현재가를 토스 실시간 가격으로."""
     try:
-        import toss_api
+        import services.toss_api as toss_api
         if not toss_api.is_enabled():
             return {}
     except Exception:
@@ -1895,7 +1895,7 @@ def _scheduler_loop():
                                             log(f"scheduler: {market} 종목 알림 실패: {e}")
                                     # Phase 3: 공격형 모멘텀 ⚡ 장중 돌파 50% 분할 진입 (맨 끝, 예외는 bot_intraday 안에서 격리)
                                     try:
-                                        import bot_intraday
+                                        import bots.bot_intraday as bot_intraday
                                         bot_intraday.run(market)
                                     except Exception as e:
                                         D["db"].session.rollback()

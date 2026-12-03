@@ -50,8 +50,8 @@ class NoNetwork:
 
 
 import app as A
-import bot_engine as BE
-import bot_risk as R
+import bots.bot_engine as BE
+import bots.bot_risk as R
 from analysis import ai_analysis as AA
 from analysis.indicators import add_all_indicators
 

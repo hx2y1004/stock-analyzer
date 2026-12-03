@@ -49,9 +49,9 @@ class NoNet:
 
 
 import app as A
-import bot_engine as BE
-import market_regime as MR
-import sector_map as SM
+import bots.bot_engine as BE
+import market.market_regime as MR
+import market.sector_map as SM
 
 # ── 1) build_theme_map (이상치 방어 평균 · breadth) ───────────────────────────────────
 TH = [{"id": "zz_a", "name": "테마A", "market": "US", "sector": "반도체", "tickers": ["ZZA1", "ZZA2", "ZZA3"]},
@@ -307,13 +307,13 @@ with A.app.app_context():
         Snap.query.filter(Snap.ticker.like("ZZ%")).delete(synchronize_session=False)
         A.db.session.commit()
 
-# ── 6) theme_universe.json 정합성 (실제 파일 · 네트워크 없음)
-print("\n[6] theme_universe.json 정합성")
+# ── 6) data/theme_universe.json 정합성 (실제 파일 · 네트워크 없음)
+print("\n[6] data/theme_universe.json 정합성")
 import json as _json
 _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with open(os.path.join(_root, "theme_universe.json"), encoding="utf-8") as _f:
+with open(os.path.join(_root, "data", "theme_universe.json"), encoding="utf-8") as _f:
     _TU = _json.load(_f)
-with open(os.path.join(_root, "sector_universe.json"), encoding="utf-8") as _f:
+with open(os.path.join(_root, "data", "sector_universe.json"), encoding="utf-8") as _f:
     _SU = _json.load(_f)
 _themes = _TU["themes"]
 _ORIG_IDS = {
@@ -329,7 +329,7 @@ check(sum(t["market"] == "KR" for t in _themes) == 20 and sum(t["market"] == "US
       "한국 20 · 미국 11")
 check(all(t.get("query") and t.get("name") for t in _themes), "모든 테마에 name · query")
 _missing = [(t["id"], x) for t in _themes for x in t["tickers"] if x not in _SU[t["market"]]]
-check(not _missing, f"모든 티커가 sector_universe.json[market] 안 (외부 시세 호출 증가 0) → 없는 것 {_missing}")
+check(not _missing, f"모든 티커가 data/sector_universe.json[market] 안 (외부 시세 호출 증가 0) → 없는 것 {_missing}")
 _small = [(t["id"], len(t["tickers"])) for t in _themes if len(t["tickers"]) < 5]
 check(not _small, f"모든 테마 5종목 이상 (N<4 자동 탈락 0건) → 미달 {_small}")
 _big = [(t["id"], len(t["tickers"])) for t in _themes if len(t["tickers"]) > 10]

@@ -22,11 +22,11 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
-import bot_risk
-import market_hours
+import bots.bot_risk as bot_risk
+import market.market_hours as market_hours
 
-import toss_api
-import trends_scanner
+import services.toss_api as toss_api
+import screening.trends_scanner as trends_scanner
 
 D = {}
 MIN_SCORE = 15            # (예전 기준 — 메타 '후보' 수 비교용) 목록에 올리던 최소 총점
@@ -322,7 +322,7 @@ def _fetch_toss_live(market, base):
     kprev = {}
     if market == "KR":
         try:
-            import krx_ref                                  # 한국: KRX 공식 전일 종가 (종목 상세와 같은 기준)
+            import market.krx_ref as krx_ref                                  # 한국: KRX 공식 전일 종가 (종목 상세와 같은 기준)
             kprev = krx_ref.prev_closes_today(list(got))
         except Exception:
             kprev = {}
@@ -598,7 +598,7 @@ def _context(market, tickers, today):
         return ctx
     db = D["db"]
     try:
-        import market_regime
+        import market.market_regime as market_regime
         ctx["leading"] = market_regime.get_leading(market) or []
     except Exception:
         db.session.rollback()
@@ -667,7 +667,7 @@ def enrich(d, ctx, sector_of=None):
 
 def _sector_of(t):
     try:
-        import market_regime
+        import market.market_regime as market_regime
         return market_regime.sector_of(t)
     except Exception:
         return None

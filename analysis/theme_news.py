@@ -63,7 +63,7 @@ def log(msg):
 def themes():
     if _CACHE["themes"] is None:
         try:
-            with open(os.path.join(HERE, "theme_universe.json"), encoding="utf-8") as f:
+            with open(os.path.join(HERE, "data", "theme_universe.json"), encoding="utf-8") as f:
                 _CACHE["themes"] = json.load(f).get("themes") or []
         except Exception:
             _CACHE["themes"] = []

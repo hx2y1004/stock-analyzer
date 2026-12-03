@@ -10,7 +10,7 @@
    지수가 20일선 아래 · 5일 수익률 ≤ 0 · VIX ≥ 28 · 자료 없음이면 False (기존 엄격한 Risk-Off 그대로).
    지수 자료는 app 이 넘겨 주는 '이미 조회된' 캐시만 쓴다 (홈 시황 캐시 · 벤치마크 캐시 · market_breadth_daily 지수 종가).
 
-③ 세부 테마 (theme_universe.json 31개 · 대표주 3~5종목) — 홈 섹터맵 '테마' 버블맵 · AI 봇 보조 가점 · 종목 상세 배지
+③ 세부 테마 (data/theme_universe.json 31개 · 대표주 3~5종목) — 홈 섹터맵 '테마' 버블맵 · AI 봇 보조 가점 · 종목 상세 배지
    screener_snapshots(change_pct · ret20 · price · name) + 최신 theme_news_daily buzz_ratio 만으로 대표주 이상치 방어 평균
    (_robust_ret: 7종목↑ 최고·최저 1개씩 뺀 절사평균, 6종목↓ 중앙값 · 30분 캐시).
    강세 테마 Top 2 = 유효 4종목↑ · 대표 20일 수익률 > 0 · 20일 상승 종목 60% 이상 중
@@ -45,7 +45,7 @@ PULLBACK = {"ma20_gap_min": -2.0, "ma20_gap_max": 3.0, "rsi_min": 40.0, "rsi_max
 PULLBACK_BOTS = ("balanced_swing", "conservative_value")
 BASES = (("ret20", "20일"), ("ret5", "5일"), ("change_pct", "당일"))
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
 _CACHE = {"leading": {}, "bull": {}, "ret20": {}, "themes": {}}
 THEME_BONUS = 4                         # 세부 강세 테마 소속 정량 1차 가산점 (주도 섹터 +6 과 max 로 1번만)
 THEME_TTL = 30 * 60
@@ -71,14 +71,14 @@ def _f(v):
         return None
 
 
-# ── 섹터 유니버스 (sector_universe.json, 1회 읽기) ─────────────────────────────
+# ── 섹터 유니버스 (data/sector_universe.json, 1회 읽기) ─────────────────────────────
 def _universe():
     if _UNI["map"] is None:
         with _LOCK:
             if _UNI["map"] is None:
                 m, names = {}, {}
                 try:
-                    with open(os.path.join(HERE, "sector_universe.json"), encoding="utf-8") as f:
+                    with open(os.path.join(HERE, "data", "sector_universe.json"), encoding="utf-8") as f:
                         u = json.load(f)
                     for mk in ("KR", "US"):
                         names[mk] = {k: n for k, n in ((u.get("sectors") or {}).get(mk) or [])}
@@ -92,7 +92,7 @@ def _universe():
 
 
 def sector_of(ticker):
-    """→ (market, sector_key) | None — sector_universe.json 기준."""
+    """→ (market, sector_key) | None — data/sector_universe.json 기준."""
     return _universe()[0].get((ticker or "").upper())
 
 
@@ -415,7 +415,7 @@ def themes_for(market):
     """theme_universe.json 테마 중 시장 것 (1회 읽기)."""
     if _THEMES["list"] is None:
         try:
-            with open(os.path.join(HERE, "theme_universe.json"), encoding="utf-8") as f:
+            with open(os.path.join(HERE, "data", "theme_universe.json"), encoding="utf-8") as f:
                 _THEMES["list"] = json.load(f).get("themes") or []
         except Exception:
             _THEMES["list"] = []

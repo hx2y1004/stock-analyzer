@@ -33,7 +33,7 @@ def check(cond, msg):
 
 
 import app as A
-import sector_map as SM
+import market.sector_map as SM
 
 # ── 1) 최신 봉 Volume NaN ──────────────────────────────────────────────────────────
 idx = pd.to_datetime(["2026-11-26", "2026-11-28", "2026-12-01", "2026-12-02"])

@@ -15,11 +15,11 @@ import json
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dotenv import load_dotenv
 load_dotenv()
-import toss_api
+import services.toss_api as toss_api
 
 
 def load_symbol_set():
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "stock_db.json")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "stock_db.json")
     syms = set()
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:

@@ -53,10 +53,10 @@ class NoNetwork:
 
 
 import app as A
-import market_regime as MR
-import screener as SC
-import trend_setups as TS
-import trends_scanner as TSC
+import market.market_regime as MR
+import screening.screener as SC
+import screening.trend_setups as TS
+import screening.trends_scanner as TSC
 
 LEAD_US = [{"rank": 1, "sector": "zz_semi", "name": "반도체", "ret_pct": 8.2, "count": 5, "basis": "20일"},
            {"rank": 2, "sector": "zz_soft", "name": "소프트웨어", "ret_pct": 4.1, "count": 4, "basis": "20일"}]

@@ -33,9 +33,9 @@ def check(cond, msg):
 
 
 import app as A
-import bot_engine as BE
-import bot_intraday as BI
-import bot_report as BR
+import bots.bot_engine as BE
+import bots.bot_intraday as BI
+import bots.bot_report as BR
 
 KST = ZoneInfo("Asia/Seoul")
 S, AS, AC = A.AiSignal, A.AiStockAssessment, A.AiCache

@@ -77,7 +77,7 @@ check("$1.8M 매도" in us[0]["reasons"] and any("집중" in r for r in us[1]["r
 
 
 # ── 3) Form 4 XML (disclosures.parse_form4) · 집중 매도 이력 ─────────────────────────────
-import disclosures as DS
+import market.disclosures as DS
 
 
 def form4(owner, sales=(), buys=(), title="Chief Financial Officer"):
@@ -135,7 +135,7 @@ check(log2.owners_near("ZZTB", "2026-11-25") == {"SMITH BOB", "LEE ANN"}, "매�
 
 # ── 4) DB: 백필 푸시 미발송 · 정기 수집 알림 · 중복 차단 ─────────────────────────────────
 import app as A
-import stock_alerts as SA
+import services.stock_alerts as SA
 
 E, L, R, N = A.DisclosureEvent, A.StockAlertLog, A.StockAlertRule, A.Notification
 uid = None
@@ -182,7 +182,7 @@ with A.app.app_context():
     check(notified == [], "백필 저장 중 공시 레이더 알림(notify) 0회")
     check(marks == [("US", 2)] and DS._backfilled["US"] is True, "매도 백필 끝 표시 1회 (재시작해도 다시 안 돎)")
     check(DS._notify(bf_rows) == 0 and notified == [], "_notify 에 백필 행을 넘겨도 걸러서 0건")
-    import notifier
+    import services.notifier as notifier
     check(notifier._dispatch_disclosures(bf_rows) == 0, "notifier.dispatch_disclosures 도 백필 행은 0건")
 
     # (b) 같은 백필을 다시 돌려도 중복 저장 없음 (external_id)

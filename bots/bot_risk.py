@@ -8,7 +8,7 @@
 2) 최소 거래대금 (bot_engine.run_market 정량 1차 전): 최근 20거래일 평균 거래대금(종가 × 거래량)이
    국내 30억 원 · 미국 $5M 미만이면 후보 제외 (환경변수 BOT_MIN_TURNOVER_KR / BOT_MIN_TURNOVER_US).
 3) 포트폴리오 리스크 (bot_trader._sync 매수 직전, 순서대로): ① 최대 보유 종목 수(risk.max_positions 기존값 존중)
-   ② 같은 섹터(sector_universe.json) 평가액 + 신규 매수액 > 총자산 30%(risk.max_sector_weight) 이면 차단
+   ② 같은 섹터(data/sector_universe.json) 평가액 + 신규 매수액 > 총자산 30%(risk.max_sector_weight) 이면 차단
    ③ 국면(market_breadth 추세 + 홈 시황 매크로 국면 캐시)이 방어/위험이면 매수 후 현금 비중 최소 버퍼 미만 차단.
    위반하면 bot_positions 에 SKIPPED + skip_reason '[리스크] …' (기존 스킵 관례 그대로).
 """
@@ -19,7 +19,7 @@ import math
 import os
 import threading
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
 
 # ── 1) 시가 갭 가드 ──────────────────────────────────────────────────────────────
 GAP_DEFAULTS = {"aggressive_momentum": 0.06, "balanced_swing": 0.04, "conservative_value": 0.03, "baseline_quant": 0.04,
@@ -177,7 +177,7 @@ def sector_of(ticker):
             if _SECTORS["map"] is None:
                 m = {}
                 try:
-                    with open(os.path.join(HERE, "sector_universe.json"), encoding="utf-8") as f:
+                    with open(os.path.join(HERE, "data", "sector_universe.json"), encoding="utf-8") as f:
                         u = json.load(f)
                     for mk in ("KR", "US"):
                         for t, v in (u.get(mk) or {}).items():
@@ -265,7 +265,7 @@ def _mkt_now(market, now=None):
 def expected_trading_day(market, now=None):
     """지금 시점에 이미 정규장이 끝났어야 할 가장 최근 거래일 (오늘 마감 뒤면 오늘). 10일 안에 없으면 None."""
     from datetime import timedelta
-    import market_hours
+    import market.market_hours as market_hours
     n = _mkt_now(market, now)
     d = n.date()
     w = market_hours.session_window(market, d)
@@ -281,7 +281,7 @@ def expected_trading_day(market, now=None):
 def trading_days_after(a, b, market):
     """a 다음 날부터 b 까지(b 포함) 거래일 수 (주말 · 공휴일 제외, market_hours 기준). a ≥ b 면 0."""
     from datetime import timedelta
-    import market_hours
+    import market.market_hours as market_hours
     if a is None or b is None or a >= b:
         return 0
     n, d = 0, a

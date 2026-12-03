@@ -176,7 +176,7 @@ finally:
     A.yf.download, A._naver_index = real_dl, real_nv
 
 # ── 3) bot_engine.run_market: 배치 시작 때 force_refresh=True 로 1회, 로그 기록 ─────────────
-import bot_engine as BE
+import bots.bot_engine as BE
 
 seen, logs = [], []
 real_ctx, real_log = BE.D.get("macro_ctx"), BE.log

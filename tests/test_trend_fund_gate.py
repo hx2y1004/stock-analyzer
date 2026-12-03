@@ -50,8 +50,8 @@ class NoNetwork:
 
 
 import app as A
-import bot_engine as BE
-import screener as SC
+import bots.bot_engine as BE
+import screening.screener as SC
 from analysis import ai_analysis as AA
 
 # ── 1) 순수 함수 ────────────────────────────────────────────────────────────────
