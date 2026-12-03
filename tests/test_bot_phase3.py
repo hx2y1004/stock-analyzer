@@ -149,12 +149,17 @@ with A.app.app_context():
         A.db.session.commit()
         r = run([cand("ZZTA.KS")])
         check(r["entered"] == [] and "오늘" in r["rejected"].get("ZZTA.KS", ""), f"오늘 이미 진입 후 청산 → 재진입 차단 ({r['rejected'].get('ZZTA.KS')})")
-        A.db.session.add(S(strategy_key="aggressive_momentum", ticker="ZZTG.KS", name="g", market="KR", signal_date=TODAY - timedelta(days=1),
+        A.db.session.add(S(strategy_key="aggressive_momentum", ticker="ZZTG.KS", name="g", market="KR", signal_date=TODAY,
                            price_at_signal=100, entry_price=100, target_price=110, stop_price=96, status="SKIPPED_GAP",
                            created_at=datetime.utcnow() - timedelta(hours=30)))
+        A.db.session.add(S(strategy_key="aggressive_momentum", ticker="ZZTJ.KS", name="j", market="KR", signal_date=TODAY - timedelta(days=1),
+                           price_at_signal=100, entry_price=100, target_price=110, stop_price=96, status="SKIPPED_GAP",
+                           created_at=datetime.utcnow() - timedelta(hours=20)))
         A.db.session.commit()
         r = run([cand("ZZTG.KS")])
         check(r["entered"] == [] and "SKIPPED_GAP" in r["rejected"].get("ZZTG.KS", ""), "오늘 시가 갭 기각(SKIPPED_GAP) 종목 → 재진입 차단")
+        r = run([cand("ZZTJ.KS")])
+        check(r["entered"] == ["ZZTJ.KS"], f"어제 SKIPPED_GAP(24시간 안이어도) → 오늘 재돌파면 다시 검토 ({r['rejected'].get('ZZTJ.KS')})")
         A.db.session.add(S(strategy_key="balanced_swing", ticker="ZZTH.KS", name="h", market="KR", signal_date=TODAY,
                            price_at_signal=100, entry_price=100, target_price=110, stop_price=96, status="ACTIVE"))
         A.db.session.commit()

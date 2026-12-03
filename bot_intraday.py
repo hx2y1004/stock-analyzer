@@ -148,13 +148,19 @@ def candidates(market, limit=MAX_CANDIDATES):
 
 # ── 당일 중복 진입 ─────────────────────────────────────────────────────────────
 def blocked_today(ticker, today, now_utc=None):
-    """대기·보유 중 · 최근 24시간 안 신호(배치 · 장중) · 오늘 체결 · 최근 4일 안 체결 전 기각(SKIPPED_GAP · CANCELLED) → 사유 | None."""
+    """대기·보유 중 · 최근 24시간 안 신호(배치 · 장중) · 오늘 체결 · 체결 전 기각 → 사유 | None.
+    SKIPPED_GAP(갭 과열 보류)는 당일만 차단 — 다음 거래일에 다시 돌파하면 새로 검토한다(24시간 규칙도 적용 안 함).
+    그 밖의 체결 전 기각(CANCELLED 등)은 최근 4일 차단 유지."""
     be = _be()
     S = be.D["AiSignal"]
     now_utc = now_utc or datetime.utcnow()
     for s in S.query.filter(S.strategy_key == STRATEGY, S.ticker == ticker).order_by(S.id.desc()).limit(20).all():
         if s.status in ("PENDING", "ACTIVE"):
             return "이미 대기 · 보유 중"
+        if s.status == "SKIPPED_GAP":
+            if s.signal_date and s.signal_date >= today:
+                return "오늘 SKIPPED_GAP 기각"
+            continue
         if s.created_at and s.created_at >= now_utc - timedelta(hours=24):
             return "오늘 이미 신호 있음"
         if s.filled_date and s.filled_date >= today:
@@ -162,6 +168,56 @@ def blocked_today(ticker, today, now_utc=None):
         if s.status in be.UNFILLED_STATUSES and s.signal_date and s.signal_date >= today - timedelta(days=4):
             return f"최근 {s.status} 기각"
     return None
+
+
+# ── 1회 정리: 구버전 갭 가드로 대량 기각된 2026-12-03 장중 돌파 SKIPPED_GAP ──────────────────
+LEGACY_GAP_FLAG = "cleanup:intraday_legacy_gap_20261203"
+LEGACY_GAP_DATE = date(2026, 12, 3)
+
+
+def _is_legacy_gap_row(s):
+    try:
+        ev = json.loads(s.evidence_json or "{}")
+    except Exception:
+        return False
+    if not isinstance(ev, dict) or ev.get("entry_source") != SOURCE:
+        return False
+    g = ev.get("gap")
+    return isinstance(g, dict) and "pivot_gap_pct" not in g
+
+
+def cleanup_legacy_gap_skips():
+    """앱 시작 때 1번: 공격형 · SKIPPED_GAP · 2026-12-03 · 장중 돌파 · evidence gap 에 pivot_gap_pct 없음(구버전) 행만 삭제.
+    완료 플래그(ai_cache)가 있으면 아무것도 안 함. → 삭제 건수 | None(이미 완료) · 실패해도 예외를 밖으로 내지 않음."""
+    be = _be()
+    db = be.D["db"]
+    try:
+        if be.D["ai_cache"].get(LEGACY_GAP_FLAG, use_mem=False):
+            return None
+        S = be.D["AiSignal"]
+        rows = S.query.filter(S.strategy_key == STRATEGY, S.status == "SKIPPED_GAP",
+                              S.signal_date == LEGACY_GAP_DATE).all()
+        ids = [s.id for s in rows if _is_legacy_gap_row(s)]
+        if ids:
+            P = be.D.get("BotPosition")
+            if P is not None:
+                P.query.filter(P.signal_id.in_(ids)).delete(synchronize_session=False)
+            S.query.filter(S.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+        be.D["ai_cache"].put(LEGACY_GAP_FLAG, None, "cleanup", {"deleted": len(ids), "at": datetime.utcnow().isoformat()},
+                             None, 3650 * 86400, use_mem=False)
+        be.log(f"[intraday] 구버전 장중 돌파 SKIPPED_GAP 1회 정리: {len(ids)}건 삭제 ({LEGACY_GAP_DATE})")
+        return len(ids)
+    except Exception as e:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        try:
+            be.log(f"[intraday] 구버전 SKIPPED_GAP 정리 실패(무시): {e}")
+        except Exception:
+            pass
+        return 0
 
 
 # ── AI 평가 (3일 재사용 · 장중 하루 10회) ────────────────────────────────────────────
