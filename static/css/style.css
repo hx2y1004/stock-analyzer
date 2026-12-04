@@ -8161,3 +8161,79 @@ a.pm-title:hover { text-decoration: underline; }
 :is(.pg-aibots, .pg-trading, .pg-leaderboard) :is(.down, b.down, .num.down, .ab-card-ret.down, .ab-sb b.down, .ab-mi-right b.down, .ab-mi-meta .down,
   .ps-return-pct.down, .ps-val.down, .ps-return.down, .ps-stats .down, .tx-table .down, .tx-grid .down, .ts-row.down, .pft-pl.down, .pf-return.down .pf-return-pct,
   .lb-pct.neg) { color: var(--down); }
+
+/* ══ UI 통일 3차 (2026-12-04): 홈 · 종목 상세 — 섹터맵 · 테마 버블맵 시장별 색 + 일반 영역 한국식 · 플랫 컨트롤 ══ */
+/* 섹터맵 칸 색: 시장별 변수 (KR 기본 · US 는 [data-mkt="US"]) — 테마 버블은 main.js 가 같은 표(_HM_PAL)로 그라데이션 */
+#mdHeatmap, #mdHeatmapHint, .pg-home {
+  --hm-up1: #9F1239; --hm-up2: #BE123C; --hm-up3: #F04452;
+  --hm-dn1: #1E40AF; --hm-dn2: #1D4ED8; --hm-dn3: #3182F6; --hm-flat: #30363d;
+}
+#mdHeatmap[data-mkt="US"], #mdHeatmapHint[data-mkt="US"] {
+  --hm-up1: #166534; --hm-up2: #15803D; --hm-up3: #22C55E;
+  --hm-dn1: #991B1B; --hm-dn2: #B91C1C; --hm-dn3: #EF4444;
+}
+#mdHeatmap .hm-up3, .hm-scale .hm-up3 { background: var(--hm-up3); opacity: 1; }
+#mdHeatmap .hm-up2, .hm-scale .hm-up2 { background: var(--hm-up2); opacity: 1; }
+#mdHeatmap .hm-up1, .hm-scale .hm-up1 { background: var(--hm-up1); opacity: 1; }
+#mdHeatmap .hm-dn1, .hm-scale .hm-dn1 { background: var(--hm-dn1); opacity: 1; }
+#mdHeatmap .hm-dn2, .hm-scale .hm-dn2 { background: var(--hm-dn2); opacity: 1; }
+#mdHeatmap .hm-dn3, .hm-scale .hm-dn3 { background: var(--hm-dn3); opacity: 1; }
+#mdHeatmap .hm-flat, .hm-scale .hm-flat { background: var(--hm-flat); opacity: 1; }
+#mdHeatmap .hm-abs .hm-in { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+/* 범례: 7칸 색 띠 (하락 강 → 보합 → 상승 강), 안내 문구 앞 */
+.hm-scale { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; vertical-align: -1px; white-space: nowrap; font-size: 11px; color: var(--text2); }
+.hm-scale > span:first-child { margin-right: 3px; } .hm-scale > span:last-child { margin-left: 3px; }
+.hm-scale .hm-sw { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+/* 섹터맵 안내의 상승 · 하락 개수도 같은 시장 색 */
+#mdHeatmapHint .up { color: var(--hm-up3); }
+#mdHeatmapHint .down { color: var(--hm-dn3); }
+#mdHeatmapHint .hm-hot-legend { color: var(--text); }
+
+/* 홈 일반 영역 · 종목 상세: 가격 · 등락률 · 수익률 · 손익은 한국식 (상승 빨강 · 하락 파랑) — 섹터맵 칸/범례는 위 시장별 색 */
+/* 단독 .up/.down 은 :where 로 우선순위를 낮춰, 어닝 · 수급 같은 의미 배지(.kf-badge.up 등)의 기존 색은 그대로 둔다 */
+:where(.pg-home) .up { color: var(--up); }
+:where(.pg-home) .down { color: var(--down); }
+.pg-home :is(.price-change.up, .return-value.up, .ss-chg.up, .pf-return.up .pf-return-pct, .pf-return.up .pf-return-amt, .mc-chg.up,
+  .trend-pct.up, .md-idx-chg.up, .md-mac .md-idx-chg .up, .hm-drill-item .up, .md-movers-title.up, .md-mover-chg.up, .smi-chg.up, .watch-chg.up,
+  .sm-chg.up, .sm-bar-legend .up, .tr-px .up, .pe-val.up, .mc-breadth .up, .pft-pl.up, .pft-pl.up .pft-sub, .target-dist.up, .st-p.up,
+  .al-pct.up, .ld-val .up, .ld-sub .up, .detail-chip.up, .sector-chgs span.up, .price-move-banner.up .move-title, .price-move-banner.surge .move-title) { color: var(--up); }
+.pg-home :is(.price-change.down, .return-value.down, .ss-chg.down, .pf-return.down .pf-return-pct, .pf-return.down .pf-return-amt, .mc-chg.down,
+  .trend-pct.down, .md-idx-chg.down, .md-mac .md-idx-chg .down, .hm-drill-item .down, .md-movers-title.down, .md-mover-chg.down, .smi-chg.down, .watch-chg.down,
+  .sm-chg.down, .sm-bar-legend .down, .tr-px .down, .pe-val.down, .mc-breadth .down, .pft-pl.down, .pft-pl.down .pft-sub, .target-dist.down, .st-p.down,
+  .al-pct.down, .ld-val .down, .ld-sub .down, .detail-chip.down, .sector-chgs span.down, .price-move-banner.down .move-title, .price-move-banner.plunge .move-title) { color: var(--down); }
+.pg-home #mdHeatmapHint .up { color: var(--hm-up3); }
+.pg-home #mdHeatmapHint .down { color: var(--hm-dn3); }
+.pg-home .return-bar-fill.up { background: var(--up); }
+.pg-home .return-bar-fill.down { background: var(--down); }
+.pg-home .detail-chip.up { border-color: rgba(240, 68, 82, 0.3); }
+.pg-home .detail-chip.down { border-color: rgba(49, 130, 246, 0.3); }
+.pg-home .trend-pct.up { background: rgba(240, 68, 82, 0.14); }
+.pg-home .trend-pct.down { background: rgba(49, 130, 246, 0.14); }
+.pg-home .price-move-banner.up, .pg-home .price-move-banner.surge { background: rgba(240, 68, 82, 0.08); border-color: rgba(240, 68, 82, 0.3); }
+.pg-home .price-move-banner.down, .pg-home .price-move-banner.plunge { background: rgba(49, 130, 246, 0.08); border-color: rgba(49, 130, 246, 0.3); }
+.pg-home :is(.price-move-banner.up, .price-move-banner.surge) .move-badge { background: rgba(240, 68, 82, 0.2); color: var(--up); }
+.pg-home :is(.price-move-banner.down, .price-move-banner.plunge) .move-badge { background: rgba(49, 130, 246, 0.2); color: var(--down); }
+/* 숫자 정렬 */
+.pg-home :is(.price-change, .current-price, #currentPrice, .md-idx-val, .md-idx-chg, .md-mover-chg, .md-mover-px, .pe-val, .ss-chg, .smi-chg,
+  .watch-chg, .sm-chg, .target-value, .target-dist, .st-v, .st-p, .dd-item, .return-value, .hm-chg, .hm-br) { font-variant-numeric: tabular-nums; }
+
+/* 홈 컨트롤: 파란 알약 대신 1~2차와 같은 플랫 세그먼트 (활성 = --bg3 · 굵게) */
+.pg-home .pf-tabs { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 2px; }
+.pg-home .pf-tab { border-radius: 7px; color: var(--text2); }
+.pg-home .pf-tab:hover { color: var(--text); }
+.pg-home .pf-tab.active { background: var(--bg3); color: var(--text); font-weight: 700; }
+.pg-home .pf-tab:focus-visible, .pg-home .ah-period-btn:focus-visible, .pg-home .market-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pg-home .ah-period-tabs { background: var(--bg); border-color: var(--border); border-radius: var(--radius-ctrl); }
+.pg-home .ah-period-btn { border-radius: 6px; }
+.pg-home .ah-period-btn.active, .pg-home .market-btn.active { background: var(--bg3); color: var(--text); font-weight: 700; box-shadow: none; }
+.pg-home .hm-mode { background: var(--bg); border-color: var(--border); }
+.pg-home .verdict-card .plan-mode { background: var(--bg); border-color: var(--border); border-radius: 10px; }
+.pg-home .verdict-card .pm-btn { border-radius: 7px; }
+.pg-home .verdict-card .pm-btn.active { background: var(--bg3); box-shadow: none; }
+.pg-home .pf-subtab-n { background: var(--bg3); }
+/* 카드 · 컨트롤 모서리와 테두리 */
+.pg-home .card, .pg-home .md-card, .pg-home .portfolio-inner { border-radius: var(--radius); border-color: var(--border); }
+.pg-home .modal-logo { display: flex; justify-content: center; }
+.pg-home .modal-logo-icon { width: 40px; height: 40px; border-radius: 10px; }
+.pg-home .modal-logo-icon svg { width: 24px; height: 24px; }
+.pg-home .md-trends-link, .pg-home .dd-title { display: inline-flex; align-items: center; gap: 5px; }
