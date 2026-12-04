@@ -5,6 +5,35 @@
 
 ---
 
+## 📈 추세 셋업 2단계: 신호 전진(Forward) 검증 `trend_signal_logs` (2026-12-04)
+
+- 목적: 추세 셋업 신호를 포착한 시점 이후의 실제 수익률을 매일 쌓아 검증한다. 기존 KPI는 과거 일봉을 거꾸로 계산한 '추세 시작 후' 수익률이다.
+- 모델 `models.TrendSignalLog` (`trend_signal_logs`):
+  - 유니크 키: (ticker, signal_type, signal_date).
+  - 첫 시작 때 `db.create_all()` 로 표가 생기며, SQLite와 PostgreSQL 모두 동작한다. 마이그레이션 코드는 필요 없다.
+- 배치: 새 스레드나 외부 호출은 없다. `trend_setups.on_batch` 말미에서 `update_signal_logs(market, data, results)` 를 같은 일봉으로 실행하며, 실패해도 확정 저장은 그대로 남는다.
+  1. 체결(`pending → open`): 포착일 다음 첫 유효 시가로 체결한다. 5거래일 동안 유효 시가가 없으면 기록을 지운다. 일봉 자체가 안 들어오는 대기 기록은 14일 뒤 지운다.
+  2. 갱신(`open`): 매번 체결일부터 다시 훑는다(멱등). `hold_days` 는 체결일을 포함한 거래일 수다.
+     - MFE는 고가 기준, MAE는 저가 기준이며 비용을 빼지 않는다.
+     - 수익률은 왕복 비용을 뺀다: 한국 0.25%, 미국 0.10%.
+  3. 청산(종가 기준, 우선순위 순): -7% 손절 → 종가 < MA60 → 60거래일 만기. 사유는 각각 `stop_loss` · `ma60_break` · `max_hold_60d`.
+  4. 신규 기록 대상:
+     - 상승 임박
+     - 상승 지속 중 추세 경과 3거래일 이하
+     - 유효 셋업: 확정 총점 60 이상 · 거래대금 하한 · 종가 > MA60. 배치는 DB 조인을 하지 않으므로 선행지표 가산 전 점수 기준이다.
+     - 같은 (종목, 신호) 조합에 pending 또는 open 기록이 있으면 새로 만들지 않는다.
+- API:
+  - `/api/screener/trend-setups` 최상위와 `meta[시장]` 에 `forward_summary` 를 붙였다. 항목: open · closed · total · pending 건수, since_date, 평균 수익, 승률, 평균 MFE · MAE, by_signal_type, 그리고 합산용 sum 값. 기존 키는 그대로다.
+  - 새 경로 `GET /api/screener/trend-signal-logs?market=&status=&limit=` (limit 최대 200).
+- 화면: KPI 캡션 오른쪽에 `진행 중 | 누적 검증` 토글을 넣었다.
+  - 기본값은 검증 10건 이상이면 누적 검증이다.
+  - 0건이면 같은 높이 안에 '장 마감 배치부터 자동 기록됩니다 (체결 대기 N건)' 을 띄운다.
+  - 캐시 버전: `screener.js` v27, `style.css` v174, SW `sa-v152`.
+- 테스트: `tests/test_trend_signal_logs.py` 40개 확인.
+- 알아 둘 점: 상승 임박 신호는 종가가 60일선 아래일 수 있다. 그런 기록은 체결 당일 종가로 `ma60_break` 청산된다(사양 그대로).
+
+---
+
 ## 🗂️ 루트 모듈 도메인별 패키지 정리 (2026-12-03, 순수 구조 리팩토링)
 
 - 비즈니스 로직 · 수식 · UI · 정적 자산 변경 없음. `git mv` 로 이동(이력 보존) + import · 파일 경로 · 문서 경로만 수정.

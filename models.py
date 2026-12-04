@@ -448,6 +448,34 @@ class TrendSetup(db.Model):
     trend_note        = db.Column(db.String(160))  # 상태 근거 한 줄
 
 
+class TrendSignalLog(db.Model):
+    """추세 셋업 신호 전진(Forward) 검증 기록. 장 마감 배치(trend_setups.update_signal_logs)가
+    신호 포착 → 익일 시가 체결(pending → open) → 매일 종가 · MFE · MAE 갱신 → 청산(closed)까지 추적한다.
+    수익률(current_ret_pct · final_ret_pct)은 왕복 비용(한국 0.25% · 미국 0.10%) 차감 후, MFE · MAE 는 비용 전."""
+    __tablename__ = "trend_signal_logs"
+    __table_args__ = (db.UniqueConstraint("ticker", "signal_type", "signal_date", name="uq_trend_sig_log"),)
+    id              = db.Column(db.Integer, primary_key=True)
+    ticker          = db.Column(db.String(30), nullable=False, index=True)
+    name            = db.Column(db.String(200))
+    market          = db.Column(db.String(4), nullable=False, index=True)       # KR | US
+    signal_type     = db.Column(db.String(20), nullable=False, index=True)      # turning_up | uptrend | setup_60
+    signal_date     = db.Column(db.Date, nullable=False, index=True)            # 포착한 장 마감 기준일
+    entry_date      = db.Column(db.Date)                                         # 익일 시가 체결일
+    entry_price     = db.Column(db.Float)                                        # 익일 시가
+    status          = db.Column(db.String(12), nullable=False, default="pending", index=True)   # pending | open | closed
+    current_price   = db.Column(db.Float)                                        # 최신 종가 (청산이면 청산가)
+    current_ret_pct = db.Column(db.Float)                                        # 비용 차감 후 %
+    mfe_pct         = db.Column(db.Float)                                        # 진입가 대비 기간 최고 고가 %
+    mae_pct         = db.Column(db.Float)                                        # 진입가 대비 기간 최저 저가 %
+    exit_date       = db.Column(db.Date)
+    exit_price      = db.Column(db.Float)
+    exit_reason     = db.Column(db.String(20))                                   # stop_loss | ma60_break | max_hold_60d
+    final_ret_pct   = db.Column(db.Float)                                        # 비용 차감 후 %
+    hold_days       = db.Column(db.Integer, default=0)                           # 체결일 포함 보유 거래일 수
+    created_at      = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at      = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class AppliedStockSplit(db.Model):
     """이미 반영한 액면분할 (멱등성). 같은 보유 건(account_type + holding_id)에 같은 분할(ticker + split_date)은 한 번만.
     account_type: paper(사용자 모의) | bot(봇 모의 계좌) | botpos(봇 포지션) | signal(봇 신호) | real(실제 포트폴리오)"""

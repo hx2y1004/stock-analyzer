@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=173" />
+  <link rel="stylesheet" href="/static/css/style.css?v=174" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -111,11 +111,20 @@
           <label class="tr-ex" title="실적 발표 D-3 ~ D+1 · 장중 +6% 초과 과열 종목을 목록에서 뺍니다"><input type="checkbox" id="trExclude" /> 실적·과열 제외<span class="tr-ex-n" id="trExcludeN"></span></label>
         </div>
         <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
-          <p class="tr-kpi-cap">추세 시작 후 수익률 <span>(익일 시가 기준)</span></p>
-          <div class="tr-kpi-grid">
+          <div class="tr-kpi-top">
+            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(상승 지속 · 하락 임박)의 추세 시작 다음 거래일 시가 대비 수익률">추세 시작 후 수익률 <span>(익일 시가 기준)</span></p>
+            <div class="tr-kpi-mode" id="trKpiMode" role="group" aria-label="수익률 기준">
+              <button type="button" data-k="live" aria-pressed="true">진행 중</button>
+              <button type="button" data-k="fwd" aria-pressed="false">누적 검증</button>
+            </div>
+          </div>
+          <div class="tr-kpi-body">
+          <div class="tr-kpi-grid" id="trKpiGrid">
             <div class="tr-kpi-cell"><span class="tr-kpi-l">평균 수익</span><strong class="tr-kpi-v" id="trKpiRet">-</strong></div>
             <div class="tr-kpi-cell"><span class="tr-kpi-l">승률</span><strong class="tr-kpi-v" id="trKpiWin">-</strong><span class="tr-kpi-s" id="trKpiN">0건</span></div>
             <div class="tr-kpi-cell"><span class="tr-kpi-l">평균 최고수익</span><strong class="tr-kpi-v" id="trKpiMfe">-</strong></div>
+          </div>
+          <p class="tr-kpi-empty" id="trKpiEmpty" hidden></p>
           </div>
         </section>
         <div class="tr-states" id="trStates" role="group" aria-label="추세 상태">
@@ -294,6 +303,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
-  <script src="/static/js/screener.js?v=26"></script>
+  <script src="/static/js/screener.js?v=27"></script>
 </body>
 </html>

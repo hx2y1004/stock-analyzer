@@ -5210,6 +5210,18 @@ body.has-basket .sc-main { padding-bottom: 120px; }
 /* 추세 3상태 — 이모지 없는 3단 미니멀 (요약 KPI 1장 · 상태 필 바 · 3단 카드) */
 .tr-kpi { padding: 14px 16px; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; background: rgba(255,255,255,0.02); }
 .tr-kpi-cap { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--text); }
+.tr-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 22px; margin-bottom: 7px; min-width: 0; }
+.tr-kpi .tr-kpi-top .tr-kpi-cap { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-kpi-mode { flex: 0 0 auto; display: inline-flex; padding: 1px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; }
+.tr-kpi-mode button { height: 18px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text2);
+  font-size: 11.5px; cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+.tr-kpi-mode button[aria-pressed="true"] { background: rgba(255,255,255,0.1); color: #fff; font-weight: 700; }
+.tr-kpi-mode button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tr-kpi-body { position: relative; }
+.tr-kpi-grid.is-empty { visibility: hidden; }        /* 안내 문구가 같은 자리에 겹쳐 카드 높이 그대로 */
+.tr-kpi-empty { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px;
+  text-align: center; font-size: 12.5px; color: var(--text2); line-height: 1.5; }
+.tr-kpi-empty[hidden] { display: none; }
 .tr-kpi-cap span { font-weight: 500; color: var(--text2); margin-left: 4px; font-size: 12px; }
 .tr-kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tr-kpi-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 2px 6px; min-width: 0; text-align: center; }
@@ -5308,6 +5320,9 @@ body.has-basket .sc-main { padding-bottom: 120px; }
   .tr-states button { padding: 6px 9px; font-size: 12px; gap: 4px; }
   .tr-kpi { padding: 10px 8px; }
   .tr-kpi-cap { margin-bottom: 6px; }
+  .tr-kpi-top { margin-bottom: 3px; }
+  .tr-kpi-top .tr-kpi-cap span { display: none; }   /* 좁은 화면: 괄호 설명은 툴팁으로 */
+  .tr-kpi-mode button { padding: 0 7px; }
   .tr-kpi-v { font-size: 18px; }
   .tr-list { grid-template-columns: 1fr; }
   .tr-card2 { padding: 14px; }
@@ -7909,6 +7924,7 @@ body.al-lock { overflow: hidden; }
   .tr-ex { font-size: 12.5px; margin-left: auto; }
   .tr-head--flat .tr-kpi { padding: 10px 10px; }
   .tr-head--flat .tr-kpi-cap { margin-bottom: 6px; }
+  .tr-head--flat .tr-kpi-top { margin-bottom: 3px; }
 }
 
 /* ── 추세 셋업 PC: [시장 | 실적 임박·과열 제외] 왼쪽 묶음 · 개수만 오른쪽, 카드 2열 (3단 카드) ── */
