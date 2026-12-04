@@ -370,6 +370,7 @@ function _tptExit(p) {
     return `<div class="tpt-x ${zone}" title="손절 ${f(lo)} ↔ 익절 ${f(hi)}">
       <span class="tpt-x-track"><span class="tpt-x-fill" style="width:${pos.toFixed(1)}%"></span><span class="tpt-x-dot" style="left:${pos.toFixed(1)}%"></span></span>
       <span class="tpt-x-lab"><span class="s"><em>손절 </em>${((lo / cur - 1) * 100).toFixed(1)}%</span><span class="t"><em>익절 </em>+${((hi / cur - 1) * 100).toFixed(1)}%</span></span>
+      <span class="tpt-x-mlab"><span class="s">손절 ${f(lo)}</span><span class="t">익절 ${f(hi)}</span></span>
     </div>`;
   }
   if (hi != null) return `<span class="tpt-x-one t">익절 ${f(hi)}</span>`;
@@ -385,15 +386,16 @@ function _tptRowHTML(p, rate) {
   const pnl = _convCur(((p.current_price || 0) - p.purchase_price) * p.quantity, p.currency, _posCur, rate);
   const logo = window.renderStockLogo ? renderStockLogo(p.ticker, p.name, 'sm') : '';
   const note = p.note ? `<span class="tpt-note" title="메모 · ${escapeHtml(p.note)}" aria-label="메모 있음">${_NOTE_SVG}</span>` : '';
-  // 모바일 카드 2단 스트립 오른쪽: 손절 · 익절 가격 요약 (PC 는 숨김 — 게이지 칸이 대신 보여 줌)
+  // 모바일 카드 2단 스트립 오른쪽: 손절 · 익절 가격 요약 (PC 는 숨김 — 게이지 칸이 대신 보여 줌).
+  // 둘 다 있어 게이지가 그려지면(.tpt-g) 스트립은 매입→현재만 1줄, 가격은 게이지 바로 위 좌우 끝(.tpt-x-mlab)
   const xs = [p.stop_loss_price != null ? `<span class="s">손절 ${fmtNative(p.stop_loss_price, p.currency)}</span>` : '',
     p.target_price != null ? `<span class="t">익절 ${fmtNative(p.target_price, p.currency)}</span>` : ''].filter(Boolean).join('');
   const gauge = p.stop_loss_price != null && p.target_price != null && p.target_price > p.stop_loss_price && p.current_price != null;
   return `
-    <div class="pft-row tpt-row pf-${cls}" role="row" tabindex="0" data-t="${tk}" data-href="${href}" aria-label="${nm} 종목 분석 보기">
+    <div class="pft-row tpt-row pf-${cls}${gauge ? ' tpt-g' : ''}" role="row" tabindex="0" data-t="${tk}" data-href="${href}" aria-label="${nm} 종목 분석 보기">
       <div class="pft-stock">${logo}<div class="pft-id"><div class="pft-name">${nm}${note}</div><div class="pft-tk">${tk}<span class="tpt-mq"> · ${p.quantity}주</span></div></div></div>
       <div class="pft-qty"><div class="tpt-q">${p.quantity}주</div><div class="pft-sub"><em class="tpt-ml">매입 </em>${fmtNative(p.purchase_price, p.currency)} → <em class="tpt-ml">현재 </em><b class="pf-${cls}">${fmtNative(p.current_price, p.currency)}</b></div></div>
-      <div class="tpt-xs${xs ? '' : ' none'}${p.stop_loss_price != null && p.target_price != null ? ' two' : ''}">${xs || '<span class="tpt-none">손절·익절 미설정</span>'}</div>
+      <div class="tpt-xs${xs ? '' : ' none'}">${xs || '<span class="tpt-none">손절·익절 미설정</span>'}</div>
       <div class="pft-val">${_fmtCur(value, _posCur)}</div>
       <div class="pft-pl ${cls}"><div>${(pnl >= 0 ? '+' : '') + _fmtCur(pnl, _posCur)}</div><div class="pft-sub">${p.pnl_pct == null ? '—' : (p.pnl_pct > 0 ? '+' : '') + p.pnl_pct.toFixed(2) + '%'}</div></div>
       <div class="tpt-exit${p.target_price == null && p.stop_loss_price == null ? ' none' : ''}${gauge ? ' has-g' : ''}">${_tptExit(p)}</div>
