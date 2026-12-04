@@ -5,6 +5,32 @@
 
 ---
 
+## 🎨 전체 UI 통일 1차: 다크 핀테크 토큰 · 헤더 로고 · 발굴 플랫 헤더 · 한국식 등락색 (2026-12-04)
+
+- 프론트만 수정했다 (백엔드 · API 변경 없음). 캐시 버전: `style.css?v=175`(5개 템플릿), `screener.js?v=28`, SW `sa-v153`.
+- 토큰 (`static/css/style.css` 맨 위 `:root`, 기존 변수명 유지):
+  - 배경 3단계 `--bg #0b0e14` · `--bg2 #131922` · `--bg3 #1b2330`, `--border` 8% 흰색 · `--border-strong` 16%.
+  - 글자 `--text #f3f6fb` · `--text2 #9aa4b2` · `--text3 #647082`, `--accent #3b82f6`.
+  - 새 토큰: `--up #f04452`(한국식 상승) · `--down #3182f6`(한국식 하락) · `--radius-ctrl 8px`. `--radius` 는 12px.
+  - `--green` · `--red` · `--yellow` · `--purple` 은 성공 · 경고 배지와 상태 표시용으로 그대로 둔다.
+  - 뒤쪽 `:root` 덮어쓰기(`--border-soft` · `--radius 16px` · `--font-ui`)도 같은 값으로 맞췄다. `--border-soft` 는 이제 `var(--border)`.
+  - 본문 서체는 `'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif`. 웹폰트는 템플릿이 이미 jsDelivr 로 불러온다.
+  - `theme-color` 메타 5개와 `manifest.json` 도 `#0b0e14` 로 바꿨다.
+- 헤더: 5개 템플릿의 `.logo-icon` 이모지를 22×22 둥근 사각(6px, 파랑 15% 배경 + `#3b82f6` 테두리) 안의 상승 그래프 인라인 SVG 로 바꿨다. `.nav-link.active` 는 파란 알약 대신 `var(--bg3)` 배경 + 하단 2px `var(--accent)`(inset 그림자).
+- 발굴 플랫 헤더: 스크리너(`.sc-controls`) · 공시(`.ds-head`) · 테마(`.tn-headcard`) · 비교(`.sc-pick`) 상단에 `sc-flat` 을 붙였다. 추세 셋업 `.tr-head--flat` 과 같은 규격이다(배경 · 테두리 없음, 아래 콘텐츠 카드만 단일 카드).
+  - `card` 클래스는 지우지 않았다. `screener.js` 의 모바일 필터 토글이 `closest('.card')` 로 찾기 때문이다. DOM id 와 JS 동작은 그대로다.
+- 한국식 등락색은 `.sc-main` 범위만 적용했다: 등락률 · 상승여력 · 기간 수익률 · 추세 KPI · 카드 등락 · 스트립 수익률 · 테마 대표주 등락.
+  - 상태색은 유지: 추세 상태 배지 · 스트립 배경 · 상태 스파크라인. 의미 배지도 유지: 어닝 · 수급 `sc-sig`, 기사 수 전날 대비 `tn-b-dod`.
+  - 상태가 없는 카드의 스파크라인 대체색만 JS 에서 빨강 · 파랑으로 바꿨다.
+  - 홈 섹터맵 · 테마 버블맵과 다른 페이지(홈 · AI 봇 · 모의투자 · 랭킹)의 등락색은 그대로다 (3차 PR 에서 시장별로 분기할 예정).
+- 확인: Playwright 1280 · 360px, 5개 페이지 헤더와 발굴 5개 탭.
+  - JS 오류 0건, 가로 넘침 0.
+  - 로고 아이콘 22×22, 활성 메뉴 `rgb(27,35,48)` + 하단 2px 파랑.
+  - 4개 탭 상단 배경 투명 · 테두리 0.
+  - 모바일 필터 열기 · 장전 뉴스 전환 · 비교 예시 버튼 정상.
+
+---
+
 ## 🧭 추세 셋업 3단계: AI 봇 ↔ 추세 3상태 선택적 연동 + turning_up 청산 보완 (2026-12-04)
 
 - 원칙: 새 스레드 · 외부 호출 0. `TrendSetup` 의 `trend_state` · `trend_days` 만 시장별로 1번 읽어 `{ticker: (state, days)}` 맵으로 쓴다 (`trend_setups.trend_state_map`, app 이 `bot_engine.D["trend_map"]` 으로 연결).
