@@ -508,11 +508,43 @@ def _theme_buzz(themes):
         return {}
 
 
+def _sector_snapshot(market):
+    """홈 섹터맵 최신 스냅샷(sector_map.get — 메모리 → ai_cache DB, 외부 호출 0). 없음 · 오류면 None."""
+    try:
+        import market.sector_map as sector_map     # sector_map 이 이 모듈을 import 하므로 지연 import
+        snap = sector_map.get(market)
+        return snap if isinstance(snap, dict) else None
+    except Exception:
+        return None
+
+
+def overlay_live(snaps, sector_snap):
+    """섹터맵 스냅샷(15분 실시간 시세)의 종목별 price · change_pct 로 snaps 를 덮어씀 (ret20 · name 은 그대로).
+    snaps 에 있는 종목만 · 값이 None 이면 건너뜀. → 덮어쓴 종목 수."""
+    n = 0
+    for g in (sector_snap or {}).get("groups") or []:
+        for m in g.get("members") or []:
+            s = snaps.get(m.get("ticker"))
+            if s is None:
+                continue
+            hit = False
+            for k in ("price", "change_pct"):
+                if m.get(k) is not None:
+                    s[k] = m[k]
+                    hit = True
+            n += hit
+    return n
+
+
 def get_theme_map(market, force=False, now=None):
-    """시장별 세부 테마 집계 (30분 메모리 캐시, DB 만 · 외부 호출 0). 실패하면 이전 값 또는 []."""
+    """시장별 세부 테마 집계 (30분 메모리 캐시, DB 만 · 외부 호출 0). 실패하면 이전 값 또는 [].
+    이름 · ret20 · 폴백 가격은 ScreenerSnapshot, 현재가 · 당일 등락률은 홈 섹터맵 스냅샷 값을 우선('오늘' 탭과 같은 시세).
+    섹터맵 updated_at 이 바뀌면 30분 안이라도 재계산."""
     now = now or time.time()
     c = _CACHE["themes"].get(market)
-    if c and not force and now - c["ts"] < THEME_TTL:
+    ssnap = _sector_snapshot(market)
+    s_upd = (ssnap or {}).get("updated_at")
+    if c and not force and now - c["ts"] < THEME_TTL and c.get("sector_updated_at") == s_upd:
         return c["data"]
     try:
         ths = themes_for(market)
@@ -520,6 +552,7 @@ def get_theme_map(market, force=False, now=None):
         M = D["Snapshot"]
         snaps = {r.ticker: {"name": r.name, "price": r.price, "change_pct": r.change_pct, "ret20": getattr(r, "ret20", None)}
                  for r in M.query.filter(M.ticker.in_(tks)).all()} if tks else {}
+        overlay_live(snaps, ssnap)
         data = build_theme_map(ths, snaps, _theme_buzz(ths))
     except Exception:
         try:
@@ -527,7 +560,7 @@ def get_theme_map(market, force=False, now=None):
         except Exception:
             pass
         return c["data"] if c else []
-    _CACHE["themes"][market] = {"ts": now, "data": data}
+    _CACHE["themes"][market] = {"ts": now, "data": data, "sector_updated_at": s_upd}
     return data
 
 
