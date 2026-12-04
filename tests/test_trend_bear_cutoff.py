@@ -131,6 +131,7 @@ try:
         # 실제 KR 행이 더 최근일 수 있으니 base_date 는 오늘 (가장 최신)
     check(TS._needs_build("KR") is True, "최근 확정본이 있어도 점수 식 버전 표시가 없으면 재확정 필요")
     flags[key] = True
+    flags[TS._state_key("KR")] = True             # 추세 3상태 1회 채움 표시도 있으면 (상태 컬럼이 비어 있어도) 재확정 없음
     check(TS._needs_build("KR") is False, "표시가 있으면 재확정 안 함 (재시작마다 재다운로드 없음)")
     flags.clear()
     calls = []

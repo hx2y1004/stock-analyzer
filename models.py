@@ -438,6 +438,14 @@ class TrendSetup(db.Model):
     ma60            = db.Column(db.Float)          # 60일 이동평균 — 유효 셋업 컷오프(종가 > MA60)
     low20           = db.Column(db.Float)          # 직전 20거래일 저가 (마지막 봉 제외) — 방어선
     turnover20      = db.Column(db.Float)          # 최근 20거래일 평균 거래대금 (종가×거래량) — 컷오프
+    # 추세 3상태 (trends_scanner.trend_fields — 장 마감 확정 일봉 역산)
+    trend_state       = db.Column(db.String(20), index=True)   # 'turning_up' | 'uptrend' | 'turning_down' | None
+    trend_since       = db.Column(db.Date)         # 상승 추세 시작일 (종가 > 20일선 > 60일선 첫 성립)
+    trend_days        = db.Column(db.Integer)      # 추세 경과 거래일
+    trend_entry_price = db.Column(db.Float)        # 시작 다음 거래일 시가 (당일이면 종가)
+    trend_ret_pct     = db.Column(db.Float)        # 진입가 대비 확정 종가 수익률 %
+    trend_mfe_pct     = db.Column(db.Float)        # 시작 이후 최고가 기준 최고 수익률 %
+    trend_note        = db.Column(db.String(160))  # 상태 근거 한 줄
 
 
 class AppliedStockSplit(db.Model):

@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=170" />
+  <link rel="stylesheet" href="/static/css/style.css?v=171" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -113,6 +113,29 @@
           <label class="tr-ex"><input type="checkbox" id="trExclude" /> 실적 임박·과열 제외<span class="tr-ex-n" id="trExcludeN"></span></label>
           <span class="sc-asof" id="trCount"></span>
         </div>
+        <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
+          <p class="tr-kpi-cap">추세 시작 후 수익률 <span>진행 중 추세 · 익일 시가 기준</span></p>
+          <div class="tr-kpi-grid">
+            <div class="tr-kpi-card"><span class="tr-kpi-l">평균 수익</span><strong class="tr-kpi-v" id="trKpiRet">-</strong></div>
+            <div class="tr-kpi-card"><span class="tr-kpi-l" id="trKpiWinL">승률</span><strong class="tr-kpi-v" id="trKpiWin">-</strong></div>
+            <div class="tr-kpi-card"><span class="tr-kpi-l">평균 최고수익</span><strong class="tr-kpi-v" id="trKpiMfe">-</strong></div>
+          </div>
+        </section>
+        <div class="tr-statebar">
+          <div class="tr-states" id="trStates" role="group" aria-label="추세 상태">
+            <button type="button" data-s="all" class="active" aria-pressed="true">전체 <span class="tr-n">-</span></button>
+            <button type="button" data-s="turning_up" class="st-up" aria-pressed="false">상승 임박 <span class="tr-n">-</span></button>
+            <button type="button" data-s="uptrend" class="st-on" aria-pressed="false">상승 지속 <span class="tr-n">-</span></button>
+            <button type="button" data-s="turning_down" class="st-down" aria-pressed="false">하락 임박 <span class="tr-n">-</span></button>
+          </div>
+          <label class="tr-sort"><span class="sr-only">정렬</span>
+            <select id="trSort" aria-label="정렬">
+              <option value="score">점수순</option>
+              <option value="early">추세 초입순</option>
+              <option value="return">수익률순</option>
+            </select>
+          </label>
+        </div>
         <div class="tr-patterns" id="trPatterns" role="group" aria-label="패턴">
           <button type="button" data-p="all" class="active" aria-pressed="true">전체</button>
           <button type="button" data-p="perfect" aria-pressed="false">🔥 Perfect Setup</button>
@@ -132,6 +155,11 @@
           <p>변동성(ATR 5% 초과) 감점 · 약세장(지수 200일선 아래) -15%, 핵심 신호 3개 이상이면 Perfect Setup 가산(20일선 이격 +10% 이상 과열은 배지 제외).
             패턴은 하루 한 번 장 마감 뒤 확정하고, 장중에는 섹터맵 15분 시세로 <strong>전날 BB 수축 또는 52주 고점 -3% 이내</strong> 종목이
             돌파 기준가를 넘는지만 봅니다.</p>
+          <p><strong>추세 상태</strong> 상승 지속 = 종가 &gt; 20일선 &gt; 60일선 · 20일선이 5거래일 전보다 높음.
+            하락 임박 = 최근 5거래일 안 상승 지속이었는데 20일선 이탈(한국은 2일 연속 또는 거래량 1.3배 음봉) + 20일 고점 대비 -6%(미국 -7%) 또는 RSI 50 미만 + 종가 ≥ 60일선 -3%.
+            상승 임박 = 종가 ≥ 20일선 -2.5% · 20일선 ≥ 60일선 -5% 또는 BB 폭 수축(최근 120일 하위 25%) · 최근 10일 저점이 그 전 20일 저점보다 높음.
+            추세 시작일은 종가 &gt; 20일선 &gt; 60일선이 처음 성립한 날(1~2일 20일선 이탈은 60일선 위면 같은 추세), 수익률은 그 다음 거래일 시가 기준이에요.
+            상태 목록은 최근 20일 평균 거래대금 하한만 통과하면 포함하고, 상태별 상위 40개까지 보여 줍니다.</p>
         </details>
       </div>
       <div id="trList" class="tr-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
@@ -264,6 +292,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
-  <script src="/static/js/screener.js?v=23"></script>
+  <script src="/static/js/screener.js?v=24"></script>
 </body>
 </html>
