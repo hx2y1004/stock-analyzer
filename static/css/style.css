@@ -2543,12 +2543,8 @@ body {
   padding: 9px 12px;
   background: var(--bg3);
   border-radius: 8px;
-  border-left: 3px solid var(--border);
   transition: all 0.15s;
 }
-.event-row.soon   { border-left-color: rgb(255,185,30); }
-.event-row.urgent { border-left-color: var(--red); background: rgba(248,81,73,0.06); }
-.event-icon { font-size: 18px; flex-shrink: 0; }
 .event-body { flex: 1; min-width: 0; }
 .event-label { font-size: 12px; font-weight: 700; color: var(--text); }
 .event-date  { font-size: 10.5px; color: var(--text2); margin-top: 1px; }
@@ -2559,8 +2555,6 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.event-row.urgent .event-days { color: var(--red); }
-.event-row.soon   .event-days { color: rgb(255,185,30); }
 
 /* 이벤트 빈 상태 */
 .event-empty {
@@ -2585,7 +2579,6 @@ body {
   font-size: 13px;
   text-align: center;
 }
-.position-empty-icon  { font-size: 32px; line-height: 1; }
 .position-empty-price { font-size: 22px; font-weight: 800; color: var(--text); }
 .position-empty-msg   { font-size: 13px; line-height: 1.5; }
 .position-empty-rec {
@@ -2597,9 +2590,6 @@ body {
   font-size: 12px;
   font-weight: 600;
 }
-.position-empty-rec.rec-strong  { background: rgba(63,185,80,0.12);  color: var(--green); }
-.position-empty-rec.rec-neutral { background: rgba(255,185,30,0.10); color: rgb(255,185,30); }
-.position-empty-rec.rec-avoid   { background: rgba(248,81,73,0.10);  color: var(--red); }
 .position-empty-rec .rec-mini-price { color: var(--text); font-weight: 700; font-size: 11.5px; }
 
 .position-login-btn, .position-add-btn {
@@ -2619,79 +2609,6 @@ body {
   background: rgba(88,166,255,0.12);
 }
 
-/* 보유 중: 큰 손익 헤드 */
-.position-holding { display: flex; flex-direction: column; gap: 12px; }
-.position-head {
-  text-align: center;
-  padding: 14px 12px;
-  border-radius: 10px;
-  background: var(--bg3);
-}
-.position-head.pct-up   { background: rgba(63,185,80,0.10); }
-.position-head.pct-down { background: rgba(248,81,73,0.10); }
-.position-head.pct-flat { background: var(--bg3); }
-.position-head .ph-pct {
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -0.5px;
-  line-height: 1;
-}
-.position-head.pct-up   .ph-pct { color: var(--green); }
-.position-head.pct-down .ph-pct { color: var(--red); }
-.position-head.pct-flat .ph-pct { color: var(--text); }
-.position-head .ph-amt {
-  font-size: 13px;
-  font-weight: 600;
-  margin-top: 4px;
-  color: var(--text2);
-}
-.position-head.pct-up   .ph-amt { color: var(--green); }
-.position-head.pct-down .ph-amt { color: var(--red); }
-
-/* 매입→현재→목표 진행률 바 */
-.position-progress { padding: 8px 4px 16px; }
-.pp-track {
-  height: 6px;
-  background: var(--bg3);
-  border-radius: 3px;
-  position: relative;
-}
-.pp-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--green));
-  border-radius: 3px;
-  transition: width 0.4s;
-}
-.pp-marker {
-  position: absolute;
-  top: 100%;
-  transform: translateX(-50%);
-  margin-top: 4px;
-  font-size: 9px;
-  font-weight: 700;
-  white-space: nowrap;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--bg2);
-  border: 1px solid var(--border);
-}
-.pp-marker.pp-buy     { color: var(--text2); }
-.pp-marker.pp-current { color: var(--accent); border-color: var(--accent); top: -18px; }
-.pp-marker.pp-target  { color: var(--green); }
-
-/* 보유/매입/현재 그리드 */
-.position-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  background: var(--bg3);
-  border-radius: 8px;
-  padding: 8px;
-}
-.pg-item { text-align: center; padding: 4px; }
-.pg-label { font-size: 10px; color: var(--text2); margin-bottom: 2px; }
-.pg-val   { font-size: 12px; font-weight: 700; color: var(--text); }
-
 /* 호환용 */
 .position-row {
   display: flex;
@@ -2706,19 +2623,6 @@ body {
   border-top: 1px solid var(--border);
   margin: 4px 0;
 }
-.position-rec {
-  padding: 12px 14px;
-  border-radius: 8px;
-  margin-top: 4px;
-}
-.position-rec.bullish { background: rgba(63,185,80,0.1); border-left: 3px solid var(--green); }
-.position-rec.bearish { background: rgba(248,81,73,0.1); border-left: 3px solid var(--red); }
-.position-rec.neutral { background: rgba(210,153,34,0.08); border-left: 3px solid var(--yellow); }
-.position-rec-action { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
-.position-rec.bullish .position-rec-action { color: var(--green); }
-.position-rec.bearish .position-rec-action { color: var(--red); }
-.position-rec.neutral .position-rec-action { color: var(--yellow); }
-.position-rec-reason { font-size: 12px; color: var(--text2); line-height: 1.6; }
 .position-actions { display: flex; gap: 8px; margin-top: 8px; }
 
 /* ── 52주 고/저가 배지 ── */
@@ -5871,19 +5775,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
   .info-grid { grid-template-columns: 1fr; }
 }
 
-/* 내 포지션 (3열 폭 ~430px 기준으로 정돈) */
-#positionCard .position-head { padding: 12px 10px; }
-#positionCard .ph-pct { font-size: 24px; }
-#positionCard .position-grid { padding: 6px; gap: 4px; }
-.position-extra { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.pe-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--bg3); border-radius: 8px; padding: 6px; }
-.pe-row.scenario { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.pe-item { text-align: center; padding: 2px; min-width: 0; }
-.pe-label { font-size: 10px; color: var(--text2); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pe-val { font-size: 12px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -0.2px; }
-.pe-val.up { color: var(--green); } .pe-val.down { color: var(--red); }
-.pe-sub { font-weight: 600; opacity: .85; font-size: 11px; }
-#positionCard .position-rec { padding: 10px 12px; }
 .info-grid #positionContent { flex: 1 1 auto; display: flex; flex-direction: column; }
 .info-grid #positionContent > .position-empty { flex: 1 1 auto; justify-content: center; }   /* 미보유·비로그인: 늘어난 카드 안 세로 가운데 */
 
@@ -8506,3 +8397,74 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .mc-mood-macro { margin-top: 0; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12px; font-weight: 600; color: var(--text);
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .mc-mood-sep { color: var(--text3); font-weight: 400; }
+
+/* ══ 종목 상세 > 내 포지션 · 다가오는 이벤트 = 시장 컨텍스트와 같은 1px 소프트 틴트 (시안 A, 2026-12-04) ══ */
+/* 카드 하단 콜아웃(margin-top: auto)이 PC 3열에서 같은 선에 오도록 세로 flex 유지 */
+.info-grid > #positionCard, .info-grid > #eventsCard { display: flex; flex-direction: column; }
+.info-grid #positionContent > .position-holding { flex: 1 1 auto; }
+#eventsCard .events-list { flex: 0 1 auto; }
+#eventsCard .ev-callout { margin-top: auto; }
+#eventsCard .events-list + .ev-callout { margin-top: auto; }
+#eventsCard .events-list:has(+ .ev-callout:not(.hidden)) { margin-bottom: 12px; }
+
+/* 보유 중 */
+.position-holding.pv { display: flex; flex-direction: column; gap: 10px; font-variant-numeric: tabular-nums; }
+.pv-hero { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 13px; border-radius: 10px;
+  background: var(--bg3); border: 1px solid var(--border); min-width: 0; }
+.pv-hero.up   { border-color: rgba(240, 68, 82, 0.25); }
+.pv-hero.down { border-color: rgba(49, 130, 246, 0.25); }
+.pv-hero-l, .pv-hero-r { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pv-hero-r { align-items: flex-end; text-align: right; }
+.pv-pct { font-size: 21px; font-weight: 800; line-height: 1.1; letter-spacing: -0.3px; color: var(--text); white-space: nowrap; }
+.pv-amt { font-size: 13px; font-weight: 700; white-space: nowrap; color: var(--text2); }
+.pv-pct.up, .pv-amt.up, .pv-v.up { color: var(--up); }
+.pv-pct.down, .pv-amt.down, .pv-v.down { color: var(--down); }
+.pv-qty { font-size: 12.5px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.pv-val { font-size: 12px; font-weight: 600; color: var(--text2); white-space: nowrap; }
+/* 슬림 레인지 게이지: 손절가 · 현재가 · 목표가 3점 라벨 + 5px 트랙 + 현재 위치 도트 */
+.pv-gauge { display: flex; flex-direction: column; gap: 7px; padding: 0 2px; }
+.pv-gauge-labels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.pv-gl { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pv-gl.mid { align-items: center; text-align: center; }
+.pv-gl.end { align-items: flex-end; text-align: right; }
+.pv-gk { font-size: 11px; font-weight: 600; color: var(--text3); white-space: nowrap; }
+.pv-gv { font-size: 12px; font-weight: 700; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.pv-gl.mid .pv-gv { color: var(--text); }
+.pv-track { position: relative; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); margin: 0 6px; }
+.pv-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: rgba(255, 255, 255, 0.22); }
+.pv-dot { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; transform: translate(-50%, -50%);
+  background: var(--text); box-shadow: 0 0 0 3px var(--bg2); }
+/* 통합 2열 지표 패널 */
+.pv-panel { background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.pv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.pv-cell { min-width: 0; }
+.pv-k { font-size: 11.5px; font-weight: 600; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+.pv-kp { color: var(--text2); }
+.pv-v { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-sub { font-size: 11.5px; font-weight: 600; opacity: .85; }
+.pv-div { height: 1px; background: rgba(255, 255, 255, 0.07); }
+/* 하단 추천 콜아웃 = .mc-mood 재사용 (margin-top: auto 로 카드 바닥) */
+.pv-callout { margin-top: auto; }
+
+/* 비로그인 · 미보유 */
+.position-empty-icon { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--bg3); border: 1px solid var(--border); color: var(--text2); }
+.position-empty-icon svg { display: block; }
+.position-empty-rec { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.position-empty-rec .rec-mini-price { color: var(--text); font-weight: 700; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* 다가오는 이벤트: 1px 테두리 행 · 선형 아이콘 박스 · D-N 소프트 배지 */
+#eventsCard .event-row { background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px 9px 9px; gap: 10px; }
+#eventsCard .event-row.urgent { border-color: rgba(240, 68, 82, 0.30); }
+#eventsCard .event-row.soon   { border-color: rgba(245, 158, 11, 0.24); }
+#eventsCard .event-icon { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--bg2); border: 1px solid var(--border); color: var(--text2); }
+#eventsCard .event-icon svg { display: block; }
+#eventsCard .event-label { font-size: 12.5px; word-break: keep-all; overflow-wrap: break-word; }
+#eventsCard .event-date { font-size: 11px; font-variant-numeric: tabular-nums; }
+#eventsCard .event-days, #eventsCard .ev-dday { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text2); background: rgba(255, 255, 255, 0.06); }
+#eventsCard .event-row.urgent .event-days, #eventsCard .ev-dday.urgent { color: var(--up); background: rgba(240, 68, 82, 0.14); }
+#eventsCard .event-row.soon .event-days, #eventsCard .ev-dday.soon { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
+#eventsCard .event-empty { border: 1px solid var(--border); border-radius: 10px; }
+.ev-callout-what { color: var(--text); font-weight: 700; }
