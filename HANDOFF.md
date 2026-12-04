@@ -5,6 +5,34 @@
 
 ---
 
+## 🧭 추세 셋업 3단계: AI 봇 ↔ 추세 3상태 선택적 연동 + turning_up 청산 보완 (2026-12-04)
+
+- 원칙: 새 스레드 · 외부 호출 0. `TrendSetup` 의 `trend_state` · `trend_days` 만 시장별로 1번 읽어 `{ticker: (state, days)}` 맵으로 쓴다 (`trend_setups.trend_state_map`, app 이 `bot_engine.D["trend_map"]` 으로 연결).
+  - 맵이 없거나 조회가 실패하면 `{}` → 모든 봇이 예전과 똑같이 동작한다. 상태가 없는 종목도 마찬가지다.
+  - 정책 표 `bot_engine.TREND_POLICY` 에 AI 봇 3종만 있다. **중장기 추세(`trend_long`) · 기준선 정량(`baseline_quant`)은 표에 없어 아무 영향이 없다.**
+- 봇별 규칙 (`trend_policy`):
+  | 봇 | 하락 임박 신규 | 우선순위 가산 | 보유 |
+  |---|---|---|---|
+  | 공격형 모멘텀 | 차단 | +5 (상승 임박 · 상승 지속 D+15 이내) | 하락 임박 방어 (아래) |
+  | 균형형 스윙 | 차단 | +4 (상승 임박 · 상승 지속 D+20 이내) | 기존 청산 그대로 |
+  | 안정형 가치 | 차단 없음 | +3 (상승 임박만) | 기존 그대로 |
+- 가산은 **우선순위 전용**이다. 정량 점수(`qs`) · 신뢰도(`conf`) · AI 커트라인 판정은 그대로이고, 펀더멘탈 상위 40 선정(`qs + 가산`)과 봇별 최종 선택 정렬(`conf + 가산`)에만 쓴다.
+- 근거 기록: 후보 근거 `quant` 에 `trend_entry`(`추세 초입(상승 임박)` / `추세 초입(상승 D+4)`) · `trend_bonus` · `trend_state` · `trend_days`, 신호 한 줄 근거에도 문구. 실행 기록(`bot_run`) summary 에 `trend_states`(맵 크기) · `trend_blocked` · `trend_bonus`(봇별 건수) · `trend_defense`(보유 방어 내역), 기각 사유 '추세 하락 임박 (신규 진입 차단)'.
+- 차단은 정량 1차를 통과한 후보에만 센다 (통과 못 한 종목까지 세면 숫자가 부풀어서).
+- 공격형 보유 방어 (`apply_extra_exits(..., trend_map)` → `trend_defense`, 하락 임박일 때만, 다른 청산 사유가 없을 때만):
+  - 종가 < MA20 → 그날 종가로 `TREND_EXIT`('추세 하락 임박 + 20일선 이탈 …'). 기존 상태 코드라 화면 · 알림 · 계좌가 그대로 처리한다.
+  - 수익 중(종가 > 체결가) → 손절을 체결가로 올린다. 지금 손절(원래 손절 · 이미 올린 손절 중 큰 값)보다 높을 때만 바꾸며, 절대 낮추지 않는다.
+  - 올린 손절은 `stop_price` 컬럼이 아니라 `evidence_json.trend_guard = {stop, from, prev_stop, prev_guard, state}` 에 둔다. 이유: `track_signals` 는 매 배치 체결일부터 봉을 다시 훑는데, 컬럼을 바꾸면 과거 눌림까지 소급해 손절이 난다. `_bar_exit(..., floor=)` 가 `from` **다음 봉부터만** 그 값을 쓴다 (`guard_floor`). 장 마감 재계산 · 장중 5분 체크 둘 다 같은 기준이다.
+  - 올린 손절에 걸리면 기존 트레일링 표기 규칙대로 `TRAILING_STOP`(원래 손절보다 높은 손절)으로 남는다.
+- 장중 돌파(공격형, `bot_intraday.apply_trend`): Track A · B · 눌림목 재진입 공통.
+  - 하락 임박 → `trend_blocked` 표시 → 루프 맨 앞에서 기각(AI 호출 없음), `intraday_status` 에 `trend_blocked` · `trend_bonus` 건수와 기각 사유.
+  - 가산은 `eff_score` +5 (원래 값은 `eff_base`, 신뢰도는 `total_score` 그대로). Track A 는 `eff_score → total_score` 재정렬, Track B 는 원래 순서(거래량 배수) 안에서 가산 종목 먼저(안정 정렬). 눌림목 감시에서 되살린 후보는 지난 표시를 지우고 다시 판정해 중복 가산이 없다.
+  - Track A 는 `candidates()` 의 상위 12 안에서만 재정렬한다 (12위 밖 종목을 끌어오지는 않음).
+- turning_up 청산 보완 (`trend_setups.track_log`): 상승 임박 기록은 60일선 아래에서 체결될 수 있어, 체결 후 종가 > MA60 을 한 번이라도 본 뒤에만 `ma60_break` 를 적용한다. 그 전에는 -7% 손절 · 60거래일 만기만. `uptrend` · `setup_60` 은 그대로 (즉시 `ma60_break`). 이미 체결 당일 닫힌 예전 turning_up 기록은 다시 열지 않는다(closed 는 재계산 대상이 아님).
+- 테스트: `tests/test_bot_trend_integration.py`(60개 — 5봇 규칙, 보유 방어 · 손절 비하향 · 소급 없음, 배치 dry-run 통합 · 대조군 불변 · 맵 없음/예외 폴백, 장중 정렬 · 차단 · evidence · 진단), `tests/test_trend_signal_logs.py` 에 turning_up 6개 추가(46개).
+
+---
+
 ## 📈 추세 셋업 2단계: 신호 전진(Forward) 검증 `trend_signal_logs` (2026-12-04)
 
 - 목적: 추세 셋업 신호를 포착한 시점 이후의 실제 수익률을 매일 쌓아 검증한다. 기존 KPI는 과거 일봉을 거꾸로 계산한 '추세 시작 후' 수익률이다.
@@ -30,7 +58,7 @@
   - 0건이면 같은 높이 안에 '장 마감 배치부터 자동 기록됩니다 (체결 대기 N건)' 을 띄운다.
   - 캐시 버전: `screener.js` v27, `style.css` v174, SW `sa-v152`.
 - 테스트: `tests/test_trend_signal_logs.py` 40개 확인.
-- 알아 둘 점: 상승 임박 신호는 종가가 60일선 아래일 수 있다. 그런 기록은 체결 당일 종가로 `ma60_break` 청산된다(사양 그대로).
+- 알아 둘 점: 상승 임박 신호는 종가가 60일선 아래일 수 있다. 처음엔 체결 당일 `ma60_break` 로 닫혔으나, 3단계(위)에서 체결 후 60일선 위 종가를 본 뒤에만 이탈 청산하도록 바꿨다.
 
 ---
 

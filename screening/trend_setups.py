@@ -780,7 +780,9 @@ def signal_types_of(x, floor):
 def track_log(r, df, market):
     """기록 1건을 일봉 df 로 다시 계산 (멱등 — 매번 체결일부터 다시 훑는다). 반환: 'pending' | 'open' | 'closed' | 'drop'.
     pending → 포착일 다음 첫 유효 시가로 체결. open → 체결일부터 봉마다 MFE(고가) · MAE(저가) 갱신,
-    종가 기준 ① -7% 손절 ② 종가 < MA60 ③ 보유 60거래일 순서로 청산. 수익률은 왕복 비용 차감 후."""
+    종가 기준 ① -7% 손절 ② 종가 < MA60 ③ 보유 60거래일 순서로 청산. 수익률은 왕복 비용 차감 후.
+    turning_up(상승 임박)은 60일선 아래에서 포착될 수 있어, 체결 이후 종가 > MA60 을 한 번이라도 본 뒤에만 ②를 적용한다
+    (그 전에는 ①③만)."""
     if df is None or len(df) == 0:
         return r.status
     dates = [_bar_date(i) for i in df.index]
@@ -804,6 +806,7 @@ def track_log(r, df, market):
     hi = lo = last = None
     n = 0
     exit_ = None
+    above = r.signal_type != "turning_up"         # turning_up: 체결 후 종가 > MA60 을 본 뒤부터 60일선 이탈 청산
     for k in range(k0, len(df)):
         c = _pos(df["Close"].iloc[k])
         if c is None:
@@ -815,10 +818,12 @@ def track_log(r, df, market):
         n += 1
         last = (dates[k], c)
         m = ma60.iloc[k]
+        if m == m and c > m:
+            above = True
         reason = None
         if round(c / e - 1, 10) <= SIG_STOP:
             reason = "stop_loss"
-        elif m == m and c < m:
+        elif above and m == m and c < m:
             reason = "ma60_break"
         elif n >= SIG_MAX_HOLD:
             reason = "max_hold_60d"
@@ -840,6 +845,16 @@ def track_log(r, df, market):
         r.status = "open"
         r.exit_date = r.exit_price = r.exit_reason = r.final_ret_pct = None
     return r.status
+
+
+def trend_state_map(market):
+    """AI 봇 연동용: {ticker: (trend_state, trend_days)} — 상태가 있는 종목만 (DB 1회, 외부 호출 0)."""
+    M = D.get("Model")
+    if M is None:
+        return {}
+    rows = (M.query.with_entities(M.ticker, M.trend_state, M.trend_days)
+            .filter(M.market == market, M.trend_state.isnot(None)).all())
+    return {t: (s, d) for t, s, d in rows}
 
 
 def update_signal_logs(market, data, results):

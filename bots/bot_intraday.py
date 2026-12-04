@@ -627,7 +627,8 @@ def _remember(market, now, stats):
         "pullback_entered": list(stats.get("pullback_entered") or []),
         "rejected": [{"ticker": t, "reason": w} for t, w in list(rej.items())[:LAST_REJECTED_MAX]],
         "rejected_total": len(rej),
-        "ai_new": stats.get("ai_new", 0), "ai_reused": stats.get("ai_reused", 0), "ai_capped": stats.get("ai_capped", 0)}
+        "ai_new": stats.get("ai_new", 0), "ai_reused": stats.get("ai_reused", 0), "ai_capped": stats.get("ai_capped", 0),
+        "trend_blocked": stats.get("trend_blocked", 0), "trend_bonus": stats.get("trend_bonus", 0)}
 
 
 def last_status(market=None):
@@ -653,6 +654,43 @@ def run(market, now=None, cands=None, macro=None, quotes=None):
             pass
         be.log(f"[intraday] {market} 장중 돌파 진입 오류 (무시): {str(e)[:160]}")
         return {"error": str(e)[:200]}
+
+
+_TREND_KEYS = ("trend_blocked", "trend_bonus", "trend_entry", "trend_state", "trend_days")
+
+
+def apply_trend(market, cands):
+    """추세 3상태 연동 (공격형): 하락 임박은 trend_blocked 표시, 상승 임박 · 상승 지속 D+15 이내는 eff_score +5 후
+    Track A 는 eff_score → total_score, Track B 는 원래 순서(거래량 배수) 안에서 가산 종목 먼저(안정 정렬).
+    상태 자료가 없으면 후보 그대로. → (후보, 상태 맵)"""
+    be = _be()
+    tmap = be.trend_state_map(market)
+    if not tmap:
+        return cands, tmap
+    out = []
+    for c in cands:
+        # 눌림목 감시에서 되살린 후보는 지난 회차 표시가 남아 있을 수 있어 원래 값으로 되돌린 뒤 다시 판정
+        c = {k: v for k, v in c.items() if k not in _TREND_KEYS}
+        if "eff_base" in c:
+            c["eff_score"] = c.pop("eff_base")
+        ts = tmap.get(c["ticker"])
+        blocked, tb, label = be.trend_policy(STRATEGY, ts)
+        if blocked:
+            c = dict(c, trend_blocked=True, trend_state=ts[0], trend_days=ts[1])
+        elif tb:
+            base = c.get("eff_score") if c.get("eff_score") is not None else (c.get("total_score") or 0)
+            c = dict(c, eff_base=c.get("eff_score"), eff_score=base + tb, trend_bonus=tb, trend_entry=label,
+                     trend_state=ts[0], trend_days=ts[1])
+        out.append(c)
+    a = [c for c in out if (c.get("track") or TRACK_A) == TRACK_A and not c.get("_watch")]
+    b = [c for c in out if c.get("track") == TRACK_B and not c.get("_watch")]
+    rest = [c for c in out if c not in a and c not in b]
+    a.sort(key=lambda c: (-(c.get("eff_score") or 0), -(c.get("total_score") or 0)))
+    b.sort(key=lambda c: -(c.get("trend_bonus") or 0))
+    n_b = sum(1 for c in out if c.get("trend_bonus"))
+    if n_b or any(c.get("trend_blocked") for c in out):
+        be.log(f"[intraday] {market} 추세 연동: 가산 {n_b} · 하락 임박 차단 {sum(1 for c in out if c.get('trend_blocked'))}")
+    return a + b + rest, tmap
 
 
 def _run(market, now, cands, macro, quotes=None):
@@ -681,11 +719,13 @@ def _run(market, now, cands, macro, quotes=None):
     have = {c["ticker"] for c in cands}
     for (mk, t), w in list(_PULLBACK_WATCH.items()):
         if mk == market and t not in have and w.get("fresh"):
-            cands = cands + [dict(w["candidate"], price=w["price"], live_at=w["last_live_at"])]
+            cands = cands + [dict(w["candidate"], price=w["price"], live_at=w["last_live_at"], _watch=True)]
     stats = {"market": market, "candidates": len(cands), "entered": [], "skipped_gap": [], "watching": [], "pullback_entered": [],
-             "rejected": {}, "ai_new": 0, "ai_reused": 0, "ai_capped": 0}
+             "rejected": {}, "ai_new": 0, "ai_reused": 0, "ai_capped": 0, "trend_blocked": 0, "trend_bonus": 0}
     if not cands:
         return stats
+    cands, tmap = apply_trend(market, cands)
+    stats["trend_bonus"] = sum(1 for c in cands if c.get("trend_bonus"))
     # 매크로 국면 (홈 시황 캐시만 — 네트워크 없음) → 공격형 Risk-Off 강화 · 극단 보류
     if macro is None and be.D.get("macro_cached"):
         try:
@@ -730,6 +770,10 @@ def _run(market, now, cands, macro, quotes=None):
     for c in cands:
         t = c["ticker"]
         key = (market, t)
+        if c.get("trend_blocked"):                       # 추세 하락 임박 → 신규 진입 차단 (Track A · B · 눌림 재진입 공통)
+            stats["trend_blocked"] += 1
+            reject(t, be.TREND_BLOCK_WHY)
+            continue
         w = _PULLBACK_WATCH.get(key)
         mode, trig, pinfo = MODE_BREAKOUT, None, None
         if w is not None:
@@ -798,6 +842,9 @@ def _run(market, now, cands, macro, quotes=None):
         if c.get("leading_today"):
             ev["leading_today"] = c["leading_today"]          # 오늘의 주도 섹터 Top 2 소속 (성과 · 근거 추적)
             ev["eff_score"] = c.get("eff_score")
+        if c.get("trend_bonus"):
+            ev.update(trend_entry=c.get("trend_entry"), trend_bonus=c["trend_bonus"], eff_score=c.get("eff_score"),
+                      trend_state=c.get("trend_state"), trend_days=c.get("trend_days"))
         if track == TRACK_B:
             ev.update(vol_ratio=c.get("vol_ratio"), vol_src=c.get("vol_src"), ret20=c.get("ret20"), leading_theme=c.get("leading_theme"))
         base = dict(strategy_key=STRATEGY, ticker=t, name=c["name"], market=market, side="BUY", signal_date=today,
