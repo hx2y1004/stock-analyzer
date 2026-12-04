@@ -148,6 +148,7 @@
       panel.setAttribute('aria-labelledby', 'ndTitle');
       document.body.appendChild(panel);
       document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !panel.classList.contains('hidden')) closePanel(true); });
+      bindSheetDrag();
     }
     panel.innerHTML = `
       <div class="nd-handle" aria-hidden="true"></div>
@@ -201,7 +202,65 @@
     }
   }
 
+  // ── 모바일 바텀시트: 핸들 · 헤더를 아래로 끌어 닫기 (PC 드로어에서는 무시, 목록 스크롤은 건드리지 않음) ──
+  const SHEET_MQ = window.matchMedia ? window.matchMedia('(max-width: 767px)') : { matches: false };
+  const DRAG_START = 6, DRAG_CLOSE = 80, DRAG_VEL = 0.4;   // px · px · px/ms
+  let sheetClosing = false;
+  function resetSheetStyle() {
+    if (panel) { panel.style.transform = ''; panel.style.transition = ''; }
+    if (dim) { dim.style.opacity = ''; dim.style.transition = ''; }
+  }
+  function bindSheetDrag() {
+    let st = null;   // { y0, dy, dragging, samples: [[t, y]] }
+    let swallowClick = false;
+    panel.addEventListener('touchstart', (e) => {
+      if (!SHEET_MQ.matches || sheetClosing || e.touches.length !== 1) { st = null; return; }
+      if (!e.target.closest('.nd-handle, .notify-head')) { st = null; return; }
+      const y = e.touches[0].clientY;
+      st = { y0: y, dy: 0, dragging: false, samples: [[e.timeStamp, y]] };
+    }, { passive: true });
+    panel.addEventListener('touchmove', (e) => {
+      if (!st) return;
+      const y = e.touches[0].clientY, dy = y - st.y0;
+      if (!st.dragging) {
+        if (dy <= DRAG_START) { if (dy < -DRAG_START) st = null; return; }   // 위로 끌면 드래그 아님
+        st.dragging = true;
+        panel.style.transition = 'none'; dim.style.transition = 'none';
+      }
+      e.preventDefault();   // 당겨서 새로고침 · 페이지 스크롤 방지
+      st.dy = Math.max(0, dy);
+      st.samples.push([e.timeStamp, y]);
+      while (st.samples.length > 2 && e.timeStamp - st.samples[0][0] > 100) st.samples.shift();
+      panel.style.transform = `translateY(${st.dy}px)`;
+      const h = panel.offsetHeight || 1;
+      dim.style.opacity = String(1 - Math.min(st.dy / h, 1) * 0.6);
+    }, { passive: false });
+    const end = (e) => {
+      if (!st) return;
+      const s0 = st; st = null;
+      if (!s0.dragging) return;
+      swallowClick = true; setTimeout(() => { swallowClick = false; }, 350);   // 끌기 뒤 버튼 click 오작동 방지
+      const [t0, y0] = s0.samples[0], last = s0.samples[s0.samples.length - 1];
+      const dt = (e && e.type === 'touchend' ? e.timeStamp : last[0]) - t0;
+      const v = dt > 0 ? (last[1] - y0) / dt : 0;
+      if (e && e.type === 'touchend' && (s0.dy >= DRAG_CLOSE || v >= DRAG_VEL)) {
+        sheetClosing = true;
+        panel.style.transition = 'transform 0.2s ease'; dim.style.transition = 'opacity 0.2s ease';
+        panel.style.transform = 'translateY(100%)'; dim.style.opacity = '0';
+        setTimeout(() => { sheetClosing = false; closePanel(); }, 200);
+      } else {
+        panel.style.transition = 'transform 0.2s ease'; dim.style.transition = 'opacity 0.2s ease';
+        panel.style.transform = 'translateY(0)'; dim.style.opacity = '';
+        setTimeout(() => { if (!sheetClosing && !st) resetSheetStyle(); }, 220);
+      }
+    };
+    panel.addEventListener('touchend', end);
+    panel.addEventListener('touchcancel', end);
+    panel.addEventListener('click', (e) => { if (swallowClick) { e.preventDefault(); e.stopPropagation(); } }, true);
+  }
+
   function closePanel(focusBell) {
+    resetSheetStyle();
     if (panel) panel.classList.add('hidden');
     if (dim) dim.classList.add('hidden');
     document.documentElement.classList.remove('nd-lock');

@@ -8350,6 +8350,9 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
     box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.45); padding-bottom: env(safe-area-inset-bottom); animation: ndSlideY .24s cubic-bezier(.2, .8, .2, 1); }
   .notify-panel .nd-handle { display: block; flex: 0 0 auto; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
   .notify-panel .notify-head { padding: 8px 8px 8px 16px; }
+  /* 끌어서 닫기 영역: 핸들 터치 폭 확보 + 브라우저 제스처(당겨서 새로고침) 차단 — 목록(.notify-list)은 그대로 스크롤 */
+  .notify-panel .nd-handle { box-sizing: content-box; padding: 8px 40px; margin: 0 auto -8px; background-clip: content-box; touch-action: none; }
+  .notify-panel .notify-head { touch-action: none; }
   .nd-tabs { padding: 2px 16px 10px; }
   .notify-panel .notify-item { padding: 13px 16px; }
 }

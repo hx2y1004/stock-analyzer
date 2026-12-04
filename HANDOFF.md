@@ -5,6 +5,15 @@
 
 ---
 
+## 👆 알림 바텀시트 끌어서 닫기 (모바일, 2026-12-04)
+
+`static/js/notify.js` `bindSheetDrag()`(패널 생성 때 1번 연결) + `style.css` 모바일 블록. **모바일(`max-width: 767px` matchMedia)에서만** 동작, PC 드로어는 무시.
+- 드래그 영역 = `.nd-handle` · `.notify-head`(둘 다 `touch-action: none`, 핸들은 패딩으로 터치 폭 116×20px — 보이는 막대는 36×4 그대로). `.notify-list` 는 `touch-action: auto` 그대로라 목록 스크롤 유지.
+- 아래로 6px 넘게 움직여야 드래그 시작(버튼 탭 방해 없음, 위로 6px↑면 무시). 드래그 중 `preventDefault`(당겨서 새로고침 차단) · `transition: none` · `translateY(dy)` · 딤 투명도 `1 − dy/시트높이 × 0.6`.
+- 놓을 때 `dy ≥ 80px` 또는 최근 100ms 속도 `≥ 0.4px/ms` → 0.2초 동안 `translateY(100%)` 후 `closePanel()`, 아니면 `transform 0.2s ease` 로 `translateY(0)` 복귀. `touchcancel` 은 항상 복귀. 드래그 직후 350ms 동안 click 캡처 차단(끌다 놓은 자리의 버튼 오작동 방지). `closePanel` 이 인라인 transform · 딤 투명도를 지워 다음 열기는 깨끗한 상태.
+- 캐시: `notify.js?v=12` · `style.css?v=180` · SW `sa-v158`.
+- 검증: import · 테스트 30 통과. Playwright CDP 실제 터치 360px — 느린 50px 복귀 · 핸들 120px 닫힘 · 빠른 40px(속도) 닫힘 · 위로 끌기 무시 · '모두 읽음' 위에서 30px 끌기는 요청 0건 / 탭은 1건 · 목록 터치 스크롤 288px · 다시 열면 transform 없음 · 1280px 드로어 150px 끌어도 그대로, 콘솔 오류 0.
+
 ## 🔔 알림 센터 개편 · 시안 B: PC 우측 드로어 / 모바일 바텀시트 (2026-12-04)
 
 프론트만 (`static/js/notify.js` 패널 부분 · `static/css/style.css` 끝 블록). 백엔드 API · DB · 알림 설정(`openSettings` · 웹 푸시) · 프로필 메뉴(`SAProfile`)는 그대로.
