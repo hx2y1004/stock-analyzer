@@ -401,7 +401,7 @@ function _sectorHint(d) {
   // 장 마감 스냅샷은 서버 갱신 시각 대신 실제 시세 날짜(data_date)로: '12/2 장 마감 기준'
   const dd = d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
   const basis = dd && dd.length === 3 ? `${+dd[1]}/${+dd[2]} 장 마감 기준` : `${today ? '' : md}${hm} 기준${kind ? ` (${kind})` : ''}`;
-  hint.innerHTML = `주요 <b>${d.covered_count}</b>종목 시총가중 · ${basis}`
+  hint.innerHTML = _hmScale() + `주요 <b>${d.covered_count}</b>종목 시총가중 · ${basis}`
     + ` · 상승 <span class="up">${d.advancing_count}</span> · 하락 <span class="down">${d.declining_count}</span>`
     + `<span class="md-hint-sub"> · 색 = 등락률, 크기 = 섹터 시가총액 비중, 클릭하면 구성 종목</span>`;
 }
@@ -457,10 +457,29 @@ document.addEventListener('click', (e) => {
   if (_sectorMapData && !_sectorMapData.warming) renderSectorMap(_sectorMapData);
 });
 
+// UI 통일 3차: 섹터맵 · 테마 버블맵만 시장별 색 — 한국(KR) 상승 빨강 · 하락 파랑 / 미국(US) 상승 초록 · 하락 빨강.
+// 칸 색은 CSS 변수(--hm-up1~3 · --hm-dn1~3)를 [data-mkt] 로 바꾸고, 버블 그라데이션 · 범례도 같은 표를 쓴다 (홈 다른 영역은 한국식 고정)
+const _HM_PAL = {
+  KR: { up: ['#9F1239', '#BE123C', '#F04452'], dn: ['#1E40AF', '#1D4ED8', '#3182F6'] },   // [약 · 중 · 강]
+  US: { up: ['#166534', '#15803D', '#22C55E'], dn: ['#991B1B', '#B91C1C', '#EF4444'] },
+};
+const _hmMkt = (d) => (d && d.market === 'US' ? 'US' : 'KR');
+function _hmSetMkt(d) {
+  const m = _hmMkt(d);
+  ['mdHeatmap', 'mdHeatmapHint'].forEach((id) => { const x = document.getElementById(id); if (x) x.dataset.mkt = m; });
+  return m;
+}
+// 상승 · 하락 색 범례 (하락 강 → 약 · 보합 · 약 → 강 상승) — 시장 전환 때 같이 다시 그린다
+function _hmScale() {
+  const sw = (c) => `<i class="hm-sw ${c}"></i>`;
+  return `<span class="hm-scale" aria-hidden="true"><span>하락</span>${['hm-dn3', 'hm-dn2', 'hm-dn1', 'hm-flat', 'hm-up1', 'hm-up2', 'hm-up3'].map(sw).join('')}<span>상승</span></span>`;
+}
+
 function renderSectorMap(d) {
   const el = document.getElementById('mdHeatmap');
   if (!el) return;
   _sectorMapData = d;
+  _hmSetMkt(d);
   _paintHmMode();
   // .hm-treemap 은 좌우로 2px 씩 넓혀(바깥 테두리 상쇄) 그린다 → 계산 폭 = 카드 안쪽 폭 + 4
   const W = (el.clientWidth || 600) + 4;
@@ -529,14 +548,18 @@ function renderSectorMap(d) {
 
 // ── 섹터맵 '테마' 보기: 세부 테마 버블맵 (SVG · 원 패킹 직접 구현, 차트 라이브러리 없음) ──────────────────
 // 원 크기 = 대표주 등락률(6종목↓ 중앙값 · 7종목↑ 최고·최저 제외 평균) 크기(√|%|, 최소·최대 제한) · 색 = 방향과 강도(에메랄드 · 레드/크림슨 그라데이션) · 이중 링 = 테마 뉴스 평소 2배↑
-const _BUB_FILL = [
-  // [클래스, 기준, 안쪽 색, 바깥 색]
-  ['up2', (c) => c >= 2, '#34d399', '#059669'],          // +2%↑ 맑은 에메랄드
-  ['up1', (c) => c >= 0.4, '#10b981', '#065f46'],        // +0.4~2% 깊은 에메랄드
-  ['dn2', (c) => c <= -2, '#ef4444', '#991b1b'],         // -2%↓ 강한 레드
-  ['dn1', (c) => c <= -0.4, '#be123c', '#6b1227'],       // -0.4~-2% 차분한 딥 크림슨
-  ['flat', () => true, '#475569', '#1e293b'],            // 보합(±0.4% 미만) 슬레이트
-];
+// [클래스, 기준, 안쪽 색, 바깥 색] — 시장별 색(_HM_PAL): 강 = 강→중, 약 = 중→약 그라데이션, 보합은 슬레이트
+const _bubFill = (mkt) => {
+  const p = _HM_PAL[mkt] || _HM_PAL.KR;
+  return [
+    ['up2', (c) => c >= 2, p.up[2], p.up[1]],            // +2%↑
+    ['up1', (c) => c >= 0.4, p.up[1], p.up[0]],          // +0.4~2%
+    ['dn2', (c) => c <= -2, p.dn[2], p.dn[1]],           // -2%↓
+    ['dn1', (c) => c <= -0.4, p.dn[1], p.dn[0]],         // -0.4~-2%
+    ['flat', () => true, '#475569', '#1e293b'],          // 보합(±0.4% 미만)
+  ];
+};
+const _BUB_FILL = _bubFill('KR');
 const _bubCls = (c) => (c == null ? 'flat' : _BUB_FILL.find(([, f]) => f(c))[0]);
 
 // 원 패킹: 큰 원부터 가운데에 두고, 이미 놓인 원(1개 · 2개)에 접하는 후보 자리 중 겹치지 않으면서
@@ -575,7 +598,7 @@ function _themeHint(d) {
   // 뉴스 급증 테마가 있을 때만 범례: 10px 인라인 SVG 이중 원 (이모지 · 유니코드 기호는 OS 글꼴마다 달라 쓰지 않음)
   const hot = th.some((x) => x.is_hot_news) ? ' · <span class="hm-hot-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
     + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
-  hint.innerHTML = `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}`
+  hint.innerHTML = _hmScale() + `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}`
     + '<span class="md-hint-sub"> · 세부 테마 대표주 중앙값 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
 }
 
@@ -594,7 +617,7 @@ function renderThemeBubbles(d, el, W, H) {
   const minY = Math.min(...packed.map((p) => p.y - p.r)), maxY = Math.max(...packed.map((p) => p.y + p.r));
   const PAD = 4, s = Math.min((W - PAD * 2) / (maxX - minX), (H - PAD * 2) / (maxY - minY));
   const ox = (W - (maxX - minX) * s) / 2 - minX * s, oy = (H - (maxY - minY) * s) / 2 - minY * s;
-  const defs = _BUB_FILL.map(([k, , a, b]) =>
+  const defs = _bubFill(_hmMkt(d)).map(([k, , a, b]) =>
     `<radialGradient id="hmBg-${k}" cx="38%" cy="32%" r="78%"><stop offset="0%" stop-color="${a}"/><stop offset="100%" stop-color="${b}"/></radialGradient>`).join('');
   const nodes = packed.map((p) => {
     const x = th[order[p.idx].i];
