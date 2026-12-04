@@ -44,6 +44,7 @@
     badge.textContent = n > 99 ? '99+' : String(n);
     badge.classList.toggle('hidden', !n);
     bell.setAttribute('aria-label', n ? `알림 ${n}개 안 읽음` : '알림');
+    if (typeof setCountPill === 'function' && panel) setCountPill(n);
   }
 
   async function refreshCount() {
@@ -61,86 +62,150 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCount(); });
   }
 
-  function placePanel() {
-    // 종 오른쪽 끝에 맞추되, 화면 밖으로 나가지 않게 좌우 8px 안쪽으로 고정
-    const r = bell.getBoundingClientRect();
-    const vw = document.documentElement.clientWidth;
-    const w = panel.offsetWidth || Math.min(360, vw - 16);
-    const left = Math.min(Math.max(8, r.right - w), vw - w - 8);
-    panel.style.top = (r.bottom + 8) + 'px';
-    panel.style.left = Math.max(8, left) + 'px';
+  // ── 알림 센터: 배경 딤 + PC 우측 드로어 / 모바일 바텀시트 (위치 계산 없음 — CSS 고정 배치) ──
+  const ICON_GEAR = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
+    '<path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  // 표시용 정리: 제목 · 본문의 이모지는 화면에서만 뗀다 (DB 원본 문자열은 그대로)
+  const noEmoji = (s) => String(s == null ? '' : s).replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s{2,}/g, ' ').trim();
+  // 수익률(+X.XX% / -X.XX%)만 한국식 색 강조 — esc 뒤에 감싼다
+  const pctHi = (s) => esc(s).replace(/([+\-−]\d+(?:[.,]\d+)?%)/g, (m) => `<b class="ni-pct ${m[0] === '+' ? 'up' : 'down'}">${m}</b>`);
+  const EXIT_LABELS = ['20일 저점 이탈 청산', '20일선 이탈 청산', '보유 기간 만료', '트레일링 스탑', '목표가 도달', '추세 이탈', 'AI 악재 감지', '손절'];
+  const NF_TABS = [['all', '전체'], ['bot', 'AI 봇'], ['disc', '공시·수주']];
+  // 종류 → 시맨틱 배지(tone: up 빨강 · down 파랑 · amber 앰버 · slate 중립) + 필터 분류 + 정제된 제목 · 본문
+  function classify(n) {
+    let title = noEmoji(n.title), body = noEmoji(n.body), tag = '';
+    const m = title.match(/^\[([^\]]+)\]\s*(.*)$/);
+    if (m) { tag = m[1].trim(); title = m[2]; }
+    const k = n.kind;
+    if (k === 'signal_new') return { cat: 'bot', tone: 'up', badge: '매수 신호', title: title.replace(/\s*매수 신호$/, ''), body };
+    if (k === 'signal_exit') {
+      const L = EXIT_LABELS.find((l) => title.endsWith(' ' + l));
+      if (L) title = title.slice(0, -(L.length + 1));
+      return { cat: 'bot', tone: 'down', badge: L === '손절' ? '손절' : '청산', title, body: L && L !== '손절' ? `${L} · ${body}` : body };
+    }
+    if (k === 'signal_cancel') return { cat: 'bot', tone: 'slate', badge: '신호 취소', title: title.replace(/\s*신호 취소$/, ''), body };
+    if (k === 'bot_risk') return { cat: 'bot', tone: 'slate', badge: '봇 리스크', title, body };
+    if (k === 'disclosure') return { cat: 'disc', tone: 'amber', badge: tag || '공시', title, body };
+    if (k === 'paper_exit') {
+      const loss = /손절/.test(tag + title);
+      return { cat: 'other', tone: loss ? 'down' : 'up', badge: loss ? '자동 손절' : '자동 익절', title, body };
+    }
+    if (k === 'stock_alert') return { cat: 'other', tone: /공시|내부자|계약|수주/.test(title) ? 'amber' : 'slate', badge: '내 종목', title, body };
+    return { cat: 'other', tone: 'slate', badge: tag || '알림', title, body };
   }
 
-  const KIND_ICON = { signal_new: '🟢', signal_exit: '🏁', signal_cancel: '⚪', paper_exit: '🎯', disclosure: '📢' };
+  let dim, nfItems = [], nfTab = 'all', nfUnread = 0;
+  function setCountPill(n) {
+    nfUnread = n;
+    const pill = panel && panel.querySelector('.nd-count');
+    if (pill) { pill.textContent = n > 99 ? '99+' : String(n); pill.hidden = !n; }
+  }
+  function renderList() {
+    const list = panel.querySelector('.notify-list');
+    const rows = nfItems.filter((x) => nfTab === 'all' || x.c.cat === nfTab);
+    if (!rows.length) {
+      list.innerHTML = `<div class="notify-empty">${nfTab === 'all' ? '아직 알림이 없습니다.' : '이 분류의 알림이 없습니다.'}</div>`;
+      return;
+    }
+    list.innerHTML = rows.map(({ n, c }) => `
+      <a class="notify-item${n.read ? '' : ' unread'}" href="${esc(n.link || '#')}" data-id="${n.id}">
+        <span class="ni-r1"><span class="ni-dot" aria-hidden="true"></span><span class="ni-badge tone-${c.tone}">${esc(c.badge)}</span>
+          <span class="ni-time">${esc(ago(n.created_at))}</span></span>
+        <span class="ni-title">${pctHi(c.title)}</span>
+        ${c.body ? `<span class="ni-body">${pctHi(c.body)}</span>` : ''}
+      </a>`).join('') +
+      `<div class="notify-foot">알고리즘 검증용 가상 신호이며 실제 투자 권유가 아닙니다.</div>`;
+    list.querySelectorAll('.notify-item').forEach((a) => {
+      a.addEventListener('click', () => {
+        if (!a.classList.contains('unread')) return;
+        const body = JSON.stringify({ ids: [Number(a.dataset.id)] });
+        try { navigator.sendBeacon('/api/notifications/read', new Blob([body], { type: 'application/json' })); }
+        catch (e) { fetch('/api/notifications/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }); }
+      });
+    });
+  }
+  function setTab(t, focus) {
+    nfTab = t;
+    panel.querySelectorAll('.nd-tab').forEach((b) => {
+      const on = b.dataset.tab === t;
+      b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    });
+    if (nfItems.length || t !== 'all') renderList();
+  }
 
   async function openPanel() {
     if (window.SAProfile) window.SAProfile.close(false);
     if (!panel) {
+      dim = document.createElement('div');
+      dim.className = 'notify-dim hidden';
+      dim.addEventListener('click', () => closePanel());
+      document.body.appendChild(dim);
       panel = document.createElement('div');
       panel.className = 'notify-panel hidden';
       panel.setAttribute('role', 'dialog');
-      panel.setAttribute('aria-label', '알림');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-labelledby', 'ndTitle');
       document.body.appendChild(panel);
-      document.addEventListener('click', (ev) => {
-        if (!panel.classList.contains('hidden') && !panel.contains(ev.target) && !bell.contains(ev.target)) closePanel();
-      });
-      document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closePanel(); });
-      window.addEventListener('resize', () => { if (!panel.classList.contains('hidden')) placePanel(); });
+      document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !panel.classList.contains('hidden')) closePanel(true); });
     }
     panel.innerHTML = `
+      <div class="nd-handle" aria-hidden="true"></div>
       <div class="notify-head">
-        <strong>알림</strong>
+        <div class="nd-title-wrap"><strong id="ndTitle">알림</strong><span class="nd-count" hidden></span></div>
         <div class="notify-head-actions">
           <button type="button" class="notify-link" data-act="readall">모두 읽음</button>
-          <button type="button" class="notify-link" data-act="settings">알림 설정</button>
+          <button type="button" class="nd-icon-btn" data-act="settings" aria-label="알림 설정" title="알림 설정">${ICON_GEAR}</button>
+          <button type="button" class="nd-icon-btn" data-act="close" aria-label="닫기" title="닫기">${ICON_X}</button>
         </div>
       </div>
+      <div class="nd-tabs" role="tablist" aria-label="알림 분류">${NF_TABS.map(([k, l]) =>
+        `<button type="button" class="nd-tab" role="tab" data-tab="${k}" aria-selected="false" tabindex="-1">${l}</button>`).join('')}</div>
       <div class="notify-list"><div class="notify-empty">불러오는 중...</div></div>`;
+    nfItems = [];
+    setTab(nfTab);
+    dim.classList.remove('hidden');
     panel.classList.remove('hidden');
+    document.documentElement.classList.add('nd-lock');
     bell.setAttribute('aria-expanded', 'true');
-    placePanel();
+    panel.querySelector('[data-act="close"]').focus({ preventScroll: true });
+    panel.querySelector('[data-act="close"]').onclick = () => closePanel(true);
     panel.querySelector('[data-act="readall"]').onclick = async () => {
       try { await api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) }); } catch (e) {}
       panel.querySelectorAll('.notify-item.unread').forEach((el) => el.classList.remove('unread'));
-      setBadge(0);
+      nfItems.forEach((x) => { x.n.read = true; });
+      setBadge(0); setCountPill(0);
     };
     panel.querySelector('[data-act="settings"]').onclick = () => { closePanel(); openSettings(); };
+    const tabs = panel.querySelector('.nd-tabs');
+    tabs.addEventListener('click', (e) => { const b = e.target.closest('.nd-tab'); if (b) setTab(b.dataset.tab); });
+    tabs.addEventListener('keydown', (e) => {
+      const i = NF_TABS.findIndex(([k]) => k === nfTab);
+      const j = e.key === 'ArrowRight' ? (i + 1) % NF_TABS.length : e.key === 'ArrowLeft' ? (i - 1 + NF_TABS.length) % NF_TABS.length : -1;
+      if (j >= 0) { e.preventDefault(); setTab(NF_TABS[j][0], true); }
+    });
     const list = panel.querySelector('.notify-list');
     try {
       const d = await api('/api/notifications?limit=20');
-      setBadge(d.unread || 0);
+      setBadge(d.unread || 0); setCountPill(d.unread || 0);
       if (!d.items.length) {
         list.innerHTML = `<div class="notify-empty">아직 알림이 없습니다.<br>
           <button type="button" class="notify-cta">AI 봇 신호 알림 받기</button></div>`;
         list.querySelector('.notify-cta').onclick = () => { closePanel(); openSettings(); };
         return;
       }
-      list.innerHTML = d.items.map((n) => `
-        <a class="notify-item${n.read ? '' : ' unread'}" href="${esc(n.link || '#')}" data-id="${n.id}">
-          <span class="notify-ic" aria-hidden="true">${KIND_ICON[n.kind] || '🔔'}</span>
-          <span class="notify-txt">
-            <span class="notify-title">${esc(n.title)}</span>
-            <span class="notify-body">${esc(n.body || '')}</span>
-            <span class="notify-time">${esc(ago(n.created_at))}</span>
-          </span>
-        </a>`).join('') +
-        `<div class="notify-foot">알고리즘 검증용 가상 신호이며 실제 투자 권유가 아닙니다.</div>`;
-      list.querySelectorAll('.notify-item').forEach((a) => {
-        a.addEventListener('click', () => {
-          if (!a.classList.contains('unread')) return;
-          const body = JSON.stringify({ ids: [Number(a.dataset.id)] });
-          try { navigator.sendBeacon('/api/notifications/read', new Blob([body], { type: 'application/json' })); }
-          catch (e) { fetch('/api/notifications/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }); }
-        });
-      });
+      nfItems = d.items.map((n) => ({ n, c: classify(n) }));
+      renderList();
     } catch (e) {
       list.innerHTML = `<div class="notify-empty">${e.code === 401 ? '로그인이 필요합니다' : '불러오지 못했습니다'}</div>`;
     }
   }
 
-  function closePanel() {
+  function closePanel(focusBell) {
     if (panel) panel.classList.add('hidden');
-    if (bell) bell.setAttribute('aria-expanded', 'false');
+    if (dim) dim.classList.add('hidden');
+    document.documentElement.classList.remove('nd-lock');
+    if (bell) { bell.setAttribute('aria-expanded', 'false'); if (focusBell) bell.focus({ preventScroll: true }); }
   }
 
   // ── 알림 설정 모달 ───────────────────────────────────────────────────────

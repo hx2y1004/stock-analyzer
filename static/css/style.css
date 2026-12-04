@@ -8287,3 +8287,70 @@ a.pm-title:hover { text-decoration: underline; }
 #sectorModal .sm-adv { background: var(--sm-up); }
 #sectorModal .sm-dec { background: var(--sm-dn); }
 .ds-refresh { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ══ 알림 센터 개편 · 시안 B (2026-12-04): 배경 딤 + PC 우측 드로어 410px / 모바일 바텀시트 82vh ══ */
+html.nd-lock, html.nd-lock body { overflow: hidden; }
+.notify-dim { position: fixed; inset: 0; z-index: 1000; background: rgba(5, 8, 13, 0.62);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); animation: ndFade .18s ease-out; }
+.notify-panel { position: fixed; top: 0; right: 0; bottom: 0; left: auto; z-index: 1001; width: 410px; max-width: 100vw; max-height: none;
+  display: flex; flex-direction: column; margin: 0; padding: 0; overflow: hidden; background: var(--bg2);
+  border: 0; border-left: 1px solid var(--border-strong); border-radius: 0; box-shadow: -18px 0 48px rgba(0, 0, 0, 0.45);
+  animation: ndSlideX .22s cubic-bezier(.2, .8, .2, 1); font-variant-numeric: tabular-nums; }
+@keyframes ndFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ndSlideX { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ndSlideY { from { transform: translateY(40px); opacity: .4; } to { transform: none; opacity: 1; } }
+.notify-panel .nd-handle { display: none; }
+.notify-panel .notify-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto;
+  padding: 16px 12px 10px 20px; border: 0; background: none; }
+.nd-title-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.nd-title-wrap strong { font-size: 18px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+.nd-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 7px;
+  border-radius: 999px; background: rgba(49, 130, 246, 0.16); color: #6aa8ff; font-size: 12px; font-weight: 700; }
+.nd-count[hidden] { display: none; }
+.notify-panel .notify-head-actions { display: inline-flex; align-items: center; gap: 2px; }
+.notify-panel .notify-link { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text2);
+  font-size: 13px; font-weight: 500; cursor: pointer; }
+.nd-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 10px; background: none; color: var(--text2); cursor: pointer; }
+.nd-icon-btn svg { width: 18px; height: 18px; }
+@media (hover: hover) { .notify-panel .notify-link:hover, .nd-icon-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); } }
+.notify-panel :is(.notify-link, .nd-icon-btn, .nd-tab, .notify-item):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nd-tabs { display: flex; gap: 6px; flex: 0 0 auto; padding: 2px 20px 12px; border-bottom: 1px solid var(--border); }
+.nd-tab { height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  color: var(--text2); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.nd-tab.active { background: var(--text); border-color: var(--text); color: var(--bg); }
+.notify-panel .notify-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 8px; }
+.notify-panel .notify-item { display: flex; flex-direction: column; align-items: stretch; gap: 4px; position: relative;
+  padding: 14px 20px; border: 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); background: none; color: var(--text); text-decoration: none; }
+.notify-panel .notify-item::after { content: none; }
+.notify-panel .notify-item.unread { background: rgba(49, 130, 246, 0.05); }
+@media (hover: hover) { .notify-panel .notify-item:hover { background: rgba(255, 255, 255, 0.035); } }
+.ni-r1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ni-dot { display: none; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: #3182f6; }
+.notify-item.unread .ni-dot { display: block; }
+.ni-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.ni-badge.tone-up { color: var(--up); background: rgba(240, 68, 82, 0.13); }
+.ni-badge.tone-down { color: var(--down); background: rgba(49, 130, 246, 0.14); }
+.ni-badge.tone-amber { color: #f59e0b; background: rgba(245, 158, 11, 0.13); }
+.ni-badge.tone-slate { color: #a3adbb; background: rgba(148, 163, 184, 0.13); }
+.ni-time { margin-left: auto; color: var(--text3, #6b7684); font-size: 12px; white-space: nowrap; }
+.ni-title { color: var(--text); font-size: 14.5px; font-weight: 600; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.notify-item:not(.unread) .ni-title { color: var(--text2); font-weight: 500; }
+.ni-body { color: var(--text2); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
+.ni-pct { font-weight: 700; }
+.ni-pct.up { color: var(--up); }
+.ni-pct.down { color: var(--down); }
+.notify-panel .notify-empty { padding: 48px 20px; color: var(--text2); font-size: 13.5px; text-align: center; line-height: 1.6; }
+.notify-panel .notify-cta { margin-top: 14px; }
+.notify-panel .notify-foot { padding: 14px 20px 6px; border: 0; color: var(--text3, #6b7684); font-size: 11.5px; text-align: center; }
+/* 모바일: 아래에서 올라오는 바텀시트 (핸들 · 안전 영역) */
+@media (max-width: 767px) {
+  .notify-panel { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-width: 100vw; height: 82vh; height: 82dvh;
+    border-left: 0; border-top: 1px solid var(--border-strong); border-radius: 20px 20px 0 0;
+    box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.45); padding-bottom: env(safe-area-inset-bottom); animation: ndSlideY .24s cubic-bezier(.2, .8, .2, 1); }
+  .notify-panel .nd-handle { display: block; flex: 0 0 auto; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
+  .notify-panel .notify-head { padding: 8px 8px 8px 16px; }
+  .nd-tabs { padding: 2px 16px 10px; }
+  .notify-panel .notify-item { padding: 13px 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .notify-dim, .notify-panel { animation: none; } }

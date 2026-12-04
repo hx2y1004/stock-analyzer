@@ -5,6 +5,18 @@
 
 ---
 
+## 🔔 알림 센터 개편 · 시안 B: PC 우측 드로어 / 모바일 바텀시트 (2026-12-04)
+
+프론트만 (`static/js/notify.js` 패널 부분 · `static/css/style.css` 끝 블록). 백엔드 API · DB · 알림 설정(`openSettings` · 웹 푸시) · 프로필 메뉴(`SAProfile`)는 그대로.
+
+- **배치**: `placePanel()`(종 아래 위치 계산) 삭제 → CSS 고정. 배경 `.notify-dim`(z 1000, `rgba(5,8,13,.62)` + blur 2px, 클릭하면 닫힘) + 패널(z 1001). PC(≥768px) 우측 드로어 410px(왼쪽 `--border-strong` 선, `--bg2`), 모바일(<768px) 바텀시트 82vh(82dvh) · 위 모서리 20px · 36×4 핸들 · `env(safe-area-inset-bottom)`. 열면 `html.nd-lock` 스크롤 잠금 · 닫기 버튼 포커스, ESC · × · 딤으로 닫으면 종으로 포커스 복귀. `role=dialog` + `aria-modal`. 바깥 클릭 감지용 document 리스너 · resize 리스너 제거.
+- **헤더**: `알림` + 안 읽음 알약 `.nd-count`(0이면 숨김, 폴링 `setBadge` 와 모두 읽음 때 같이 갱신) · 오른쪽 `모두 읽음` 텍스트 · 톱니 SVG(알림 설정) · × SVG.
+- **필터 탭** `전체 | AI 봇 | 공시·수주`(클라이언트 필터, 좌우 화살표 키): AI 봇 = `signal_new`·`signal_exit`·`signal_cancel`·`bot_risk`, 공시·수주 = `disclosure`, 나머지(`paper_exit`·`stock_alert` 등)는 전체에만.
+- **항목 3단** (`classify`): ① 안 읽음 6px 파란 점 + 시맨틱 배지 + 오른쪽 상대 시간 ② 정제된 제목 ③ 본문(`tabular-nums`, `+X.XX%` 빨강 · `-X.XX%` 파랑 `.ni-pct`). 배지: 매수 신호(빨강) · 청산/손절(파랑, 청산 사유는 제목 끝에서 떼어 본문 앞으로) · 공시는 `[DART 수주]` 같은 대괄호 라벨(앰버 `#f59e0b`) · 신호 취소/봇 리스크/내 종목/기타(슬레이트) · 모의 자동 익절(빨강)/손절(파랑). 이모지(`\p{Extended_Pictographic}`)는 **표시할 때만** 제거 — DB 문자열 · 푸시 문구는 그대로.
+- 기존 동작 유지: `/api/notifications?limit=20` · 모두 읽음 `{all:true}` · 항목 클릭 `sendBeacon` 읽음 처리 · 빈 상태 'AI 봇 신호 알림 받기' → 설정 · 하단 면책 문구.
+- 캐시: `notify.js?v=11`(5개 템플릿) · `style.css?v=179` · SW `sa-v157`.
+- 검증: `python -c "import app"` · 테스트 30 통과. Playwright 360 · 1280(알림 응답 가로채기 6건): 열기 위치(PC 870,0 410×900 / 모바일 바텀 640px · 반경 20px · 핸들), 탭 전체 6 / AI 봇 4 / 공시 1, 모두 읽음 → POST `{all:true}` · 점 0 · 알약 · 종 배지 숨김, 알림 설정 모달 열림, 딤 클릭 · ESC · × 닫기와 잠금 해제, 이모지 0, 콘솔 오류 0.
+
 ## 🎨 UI 통일 마감 폴리싱: 실사용 결함 4건 + 섹터 · 테마 모달 시장 색 (2026-12-04)
 
 - 화면만 수정했다 (API · DB · 기존 기능 그대로). 캐시 버전: `style.css?v=178`(5개 템플릿), `main.js?v=142`, SW `sa-v156`. `screener.js` 는 바꾸지 않았다.
