@@ -51,6 +51,7 @@ WATCH_MAX = 40                    # 시장별 감시 종목 상한 (메모리 �
 TB_CHG_MIN, TB_CHG_MAX, TB_VOL_MIN, TB_PIVOT_MULT, TB_MAX = 3.0, 9.0, 1.3, 1.03, 6
 TB_RET20_MIN = -15.0             # 동반 상승 60%↑ 주도 섹터 · 강세 테마 소속이면 20일 -15% 초과까지 허용 (조정 후 반등 초입, 비중 0.35)
 TB_LEAD_ADV_MIN = 60.0
+TB_SCORE_FLOOR, TB_SCORE_CAP = 65, 85   # Track B 정렬 · 신뢰도용 점수 바닥 · 상한 (주도 섹터 +6 / 강세 테마 +4 가산 후)
 _PULLBACK_WATCH = {}              # {(market, ticker): {peak_price, min_after_peak, last_live_at, pivot, ref_price, candidate, registered_at, ...}}
 AI_REUSE_DAYS = 3
 NEWS_MAX = 5                      # 신규 AI 평가에 넣는 뉴스 헤드라인 최대 개수 (배치와 같은 형식)
@@ -393,6 +394,8 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
         prev = price / (1 + chg / 100)                       # 섹터맵 등락률과 같은 전일 종가 (한국은 KRX 공식값 기준 등락률)
         base = (r.total_score if r is not None and r.total_score is not None
                 else (sn.trend_score if sn is not None and sn.trend_score is not None else 0)) or 0
+        # 반등 초입은 추세 점수가 낮게 나와 신뢰도 식(0.4 × 점수)에서 수학적으로 막힌다 → 바닥 65 + 주도 섹터 +6 / 강세 테마 +4, 상한 85
+        base = min(TB_SCORE_CAP, max(base, TB_SCORE_FLOOR) + (6 if li else (4 if th else 0)))
         fund = sn.fundamental_score if sn is not None and sn.fundamental_score is not None else (r.fund_score if r is not None else None)
         mom = r.momentum_score if r is not None and r.momentum_score is not None else (sn.momentum_score if sn is not None else None)
         hi52 = sn.high52 if sn is not None and sn.high52 is not None else (r.high52 if r is not None else None)
@@ -608,11 +611,39 @@ def assess(c, today, macro_line, kst_day, stats):
 
 
 # ── 본체 ──────────────────────────────────────────────────────────────────────
+# 시장별 마지막 장중 체크 요약 (진단용 · 메모리만, 재시작하면 비워짐) — /api/ai-bots/overview `intraday_status`
+_LAST_RUN = {}
+LAST_REJECTED_MAX = 10
+
+
+def _remember(market, now, stats):
+    rej = stats.get("rejected") or {}
+    _LAST_RUN[market] = {
+        "at": (now.isoformat() if hasattr(now, "isoformat") else now), "market": market,
+        "candidates": stats.get("candidates", 0), "entered": list(stats.get("entered") or []),
+        "watching": sorted(t for (mk, t) in _PULLBACK_WATCH if mk == market),
+        "pullback_entered": list(stats.get("pullback_entered") or []),
+        "rejected": [{"ticker": t, "reason": w} for t, w in list(rej.items())[:LAST_REJECTED_MAX]],
+        "rejected_total": len(rej),
+        "ai_new": stats.get("ai_new", 0), "ai_reused": stats.get("ai_reused", 0), "ai_capped": stats.get("ai_capped", 0)}
+
+
+def last_status(market=None):
+    """마지막 장중 체크 요약 {시장: {...}} (market 을 주면 그 시장 것만 | None)."""
+    if market:
+        v = _LAST_RUN.get(market)
+        return json.loads(json.dumps(v, default=str)) if v else None
+    return json.loads(json.dumps(_LAST_RUN, default=str))
+
+
 def run(market, now=None, cands=None, macro=None, quotes=None):
     """장중 5분 체크 말미 훅. 예외는 삼키고 요약만 돌려준다 (5분 손절·익절 체크와 격리)."""
     be = _be()
     try:
-        return _run(market, now, cands, macro, quotes)
+        res = _run(market, now, cands, macro, quotes)
+        if isinstance(res, dict) and "candidates" in res:       # 시간 밖 · 비활성은 직전 기록 유지
+            _remember(market, now or datetime.now(be._tz(market)), res)
+        return res
     except Exception as e:
         try:
             be.D["db"].session.rollback()
@@ -802,7 +833,7 @@ def _run(market, now, cands, macro, quotes=None):
         verdict = None
         if a.verdict == "reject" or a.fatal_risk:
             verdict = "AI 거부 / 치명적 악재"
-        elif p["entry"].get("require_catalyst") and not a.catalyst:
+        elif p["entry"].get("require_catalyst") and not a.catalyst and track != TRACK_B:   # Track B 는 주도 섹터 · 테마 동반 상승이 재료
             verdict = "AI 단기 호재 미확인"
         conf = round(0.6 * (a.confidence or 0) + 0.4 * c["total_score"])
         if verdict is None and conf < p["ai_conf_min"]:

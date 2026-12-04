@@ -136,11 +136,15 @@ ro = {"regime": "risk_off", "label": "경계", "score": -5}
 q, note, block = BE.macro_adjust(ag, ro)
 check(block and "-5" in block, "공격형 · 완화 없음: 국면 -5 → 신규 보류 (기존)")
 q, note, block = BE.macro_adjust(ag, dict(ro, bull_override=True))
-check(block is None and q["ai_conf_min"] == 78 and "강세장 완화" in note, f"공격형 · 강세장: -5 보류 해제 · 신뢰도 78 ({note})")
+check(block is None and q["ai_conf_min"] == 75 and note is None, f"공격형 · 강세장: -5 보류 해제 · 신뢰도 기본 75 유지 ({note})")
 q, note, block = BE.macro_adjust(ag, dict(ro, score=-6, bull_override=True))
 check(block is not None, "공격형 · 강세장이어도 극단(-6)은 신규 보류 유지")
 q, note, block = BE.macro_adjust(ag, dict(ro, score=-3))
-check(block is None and q["ai_conf_min"] == 85, "공격형 · 완화 없음 · -3: 신뢰도 85 (기존)")
+check(block is None and q["ai_conf_min"] == 75 and note is None, "공격형 · 일반 경계 -3: 신뢰도 75 유지 (상향 없음)")
+q, note, block = BE.macro_adjust(ag, dict(ro, score=-2))
+check(block is None and q["ai_conf_min"] == 75 and q is ag["params"], "공격형 · 경계 -2: 파라미터 그대로 (75)")
+q, note, block = BE.macro_adjust(ag, dict(ro, score=-4))
+check(block is None and q["ai_conf_min"] == 75, "공격형 · 경계 -4: 아직 보류 아님 · 75")
 q, _, _ = BE.macro_adjust(bs, dict(ro, score=-3))
 check(q["ai_conf_min"] == 82 and q["fund_min"] == 75, "균형형 · 완화 없음: 82 / 75 (기존)")
 q, _, _ = BE.macro_adjust(bs, dict(ro, score=-3, bull_override=True))
@@ -151,9 +155,10 @@ q, note, block = BE.macro_adjust(bq, dict(ro, bull_override=True))
 check(q is bq["params"] and note is None and block is None, "기준선 정량: 매크로 · 강세장 완화 모두 미적용")
 
 check([R.cash_buffer(k, ST[k]["params"], "defensive", bull=True) for k in ("aggressive_momentum", "balanced_swing", "conservative_value")]
-      == [0.10, 0.20, 0.30], "강세장 완화: 방어 현금 버퍼 20→10 · 30→20 · 40→30")
+      == [None, 0.20, 0.30], "강세장 완화: 방어 현금 버퍼 공격형 없음 · 30→20 · 40→30")
 check([R.cash_buffer(k, ST[k]["params"], "defensive") for k in ("aggressive_momentum", "balanced_swing", "conservative_value")]
-      == [0.20, 0.30, 0.40], "완화 없음: 기존 20 · 30 · 40")
+      == [None, 0.30, 0.40], "완화 없음: 공격형 방어 버퍼 없음 · 균형 30 · 안정 40 (기존)")
+check(R.cash_buffer("aggressive_momentum", ag["params"], "danger") == 0.50, "공격형 위험(danger) 단계 버퍼 50% 는 그대로")
 check(R.cash_buffer("balanced_swing", bs["params"], "danger", bull=True) == 0.50, "위험(danger) 단계 버퍼 50% 는 그대로")
 check(R.cash_buffer("baseline_quant", bq["params"], "defensive", bull=True) is None, "기준선 정량: 현금 버퍼 미적용 그대로")
 check("macro" not in bq["params"] and "bull_override" not in str(bq["params"]), "기준선 정량 파라미터에 매크로 · 강세장 키 없음")
@@ -232,7 +237,8 @@ with A.app.app_context():
         check(bonus_log and all(b == min(100, a + 6) for a, b in bonus_log), f"가산 내역 {bonus_log}")
         check(res["leading"] == lead_us and res["bull_override"]["on"] and res["bull_override"]["applied"],
               "실행 로그(summary)에 주도 섹터 Top 2 · 강세장 완화 적용 기록")
-        check("강세장 완화" in (res["macro_adjust"].get("aggressive_momentum") or "") and "baseline_quant" not in res["macro_adjust"],
+        check("강세장 완화" in (res["macro_adjust"].get("balanced_swing") or "") and not res["macro_adjust"].get("aggressive_momentum")
+              and "baseline_quant" not in res["macro_adjust"],
               f"macro_adjust 메모: {res['macro_adjust']}")
         ctx = BE._ctx_line("US", "ZZTP", {"line": "매크로 경계", "regime": "risk_off", "bull_override": True},
                            {z["sector"]: z for z in lead_us})
@@ -254,11 +260,15 @@ with A.app.app_context():
     with A.app.test_client() as c:
         ov = c.get("/api/ai-bots/overview").get_json() or {}
     sm = {b["key"]: b["summary"] for b in ov.get("bots", [])}
+    check(isinstance(ov.get("intraday_status"), dict), "overview 에 intraday_status (장중 마지막 체크 요약) 필드")
     check("+6" in (sm.get("aggressive_momentum") or {}).get("lead", "") and "눌림목" in (sm.get("balanced_swing") or {}).get("lead", "")
           and "눌림목" not in (sm.get("aggressive_momentum") or {}).get("lead", ""), "봇별 전략 규칙 '주도 섹터' 줄")
     check("미적용" in (sm.get("baseline_quant") or {}).get("lead", ""), "기준선 정량 규칙: 주도 섹터 · 강세장 완화 미적용 표기")
-    check("78" in (sm.get("aggressive_momentum") or {}).get("macro", "") and "-6" in (sm.get("aggressive_momentum") or {}).get("macro", ""),
-          "공격형 국면 규칙에 강세장 완화(78 · -6) 표기")
+    am = (sm.get("aggressive_momentum") or {}).get("macro", "")
+    check("75 유지" in am and "-6" in am and "78" not in am and "현금 버퍼 -10%p" not in am,
+          f"공격형 국면 규칙: 경계 75 유지 · 강세장이면 극단 -6 만 보류 ({am})")
+    check("방어 없음" in (sm.get("aggressive_momentum") or {}).get("guard", "") and "방어 30%" in (sm.get("balanced_swing") or {}).get("guard", ""),
+          "현금 버퍼 문구: 공격형 방어 없음 · 균형형 30% 그대로")
 check(BE.ai_budget_limit() == 60 or os.environ.get("AI_DAILY_BUDGET"), "AI 하루 예산 기본 60 유지")
 
 print(f"\n{passed} passed, {failed} failed")

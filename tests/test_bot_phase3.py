@@ -193,8 +193,8 @@ with A.app.app_context():
         check(r["entered"] == [] and "신규 보류" in r["rejected"].get("*", ""), "Risk-Off 극단(국면 점수 -6 ≤ -5) → 장중 신규 전부 보류")
         AI_OUT["confidence"] = 80
         r = run([cand("ZZTN.KS", score=70)], macro={"regime": "risk_off", "label": "경계", "score": -3, "line": "매크로 경계"})
-        check(r["entered"] == [] and "85" in r["rejected"].get("ZZTN.KS", "") and "Risk-Off" in r["rejected"]["ZZTN.KS"],
-              f"Risk-Off(-3): 신뢰도 기준 85 로 강화 → 0.6×80+0.4×70=76 탈락 ({r['rejected'].get('ZZTN.KS')})")
+        check(r["entered"] == ["ZZTN.KS"],
+              f"공격형 Risk-Off(-3): 신뢰도 상향 없이 기본 75 → 0.6×80+0.4×70=76 진입 ({r['rejected'].get('ZZTN.KS')})")
         AI_OUT["confidence"] = 90
         cleanup()
 

@@ -127,12 +127,15 @@ check(R.regime_level(None, {"regime": "risk_off", "score": -3, "label": "경계"
       and R.regime_level("weakening", {"regime": "risk_off", "score": -6})[0] == "danger"
       and R.regime_level(None, {"regime": "risk_on", "score": 3})[0] == "normal", "매크로: Risk-Off=방어 · 점수 ≤ -5=위험 · 둘 중 높은 단계")
 check(R.regime_level(None, None) == ("normal", ""), "국면 자료 없음 → 정상(통과)")
-ok, _, _ = R.portfolio_check("aggressive_momentum", P, open_count=2, ticker="035420.KS",
+ok, _, info = R.portfolio_check("aggressive_momentum", P, open_count=2, ticker="035420.KS",
+                                **{**base, "cash": 40.0, "new_amount": 25.0}, level="defensive")
+check(ok and not info.get("buffer"), "방어 국면 · 공격형: 방어 현금 버퍼 없음 → 매수 후 현금 15% 여도 통과")
+ok, _, _ = R.portfolio_check("balanced_swing", P, open_count=2, ticker="035420.KS",
                              **{**base, "cash": 50.0, "new_amount": 25.0}, level="defensive")
-check(ok, "방어 국면 · 공격형 버퍼 20%: 매수 후 현금 25% → 통과")
-ok, why, info = R.portfolio_check("aggressive_momentum", P, open_count=2, ticker="035420.KS",
+check(ok, "방어 국면 · 균형형(파라미터 버퍼 20%): 매수 후 현금 25% → 통과")
+ok, why, info = R.portfolio_check("balanced_swing", P, open_count=2, ticker="035420.KS",
                                   **{**base, "cash": 40.0, "new_amount": 25.0}, level="defensive")
-check(not ok and "현금 버퍼" in why and info["buffer"] == 0.20, f"매크로 약세(방어) 현금 버퍼 20% 미달(15%) → 차단: {why}")
+check(not ok and "현금 버퍼" in why and info["buffer"] == 0.20, f"매크로 약세(방어) 균형형 현금 버퍼 20% 미달(15%) → 차단: {why}")
 ok, why, _ = R.portfolio_check("aggressive_momentum", P, open_count=2, ticker="035420.KS",
                                **{**base, "cash": 60.0, "new_amount": 20.0}, level="danger")
 check(not ok and "50%" in why, f"위험 국면 50% 버퍼: 매수 후 40% → 차단")
