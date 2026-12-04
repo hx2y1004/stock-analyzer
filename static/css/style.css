@@ -8457,3 +8457,28 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 }
 /* 손절 ↔ 익절 게이지 막대도 한국식 (손절 쪽 파랑 → 익절 쪽 빨강) — 라벨 · 스트립과 같은 색 */
 .pg-trading .tpt-x-track { background: linear-gradient(90deg, rgba(49, 130, 246, 0.45), rgba(139, 148, 158, 0.25) 50%, rgba(240, 68, 82, 0.45)); }
+
+/* ══ 발굴 > 공시·수주 카드 = 추세 셋업 · 스크리너 3단 플랫 카드 (시안 A, 2026-12-04) ══ */
+/* 왼쪽 3px 색 막대 제거 → 1px 테두리 단일 카드. PC 2열 · 모바일(≤ 480px 기존 규칙) 1열 */
+@media (min-width: 768px) { .ds-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ds-item, .ds-item.ds-pos, .ds-item.ds-neg { gap: 10px; padding: 14px; border: 1px solid var(--border); border-left: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--bg2); font-variant-numeric: tabular-nums; }
+/* ① 헤더: 로고 32 · 이름 · 티커·출처 / 소프트 틴트 배지 + 28px ★ */
+.ds-top .ds-acts { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.ds-badge { height: 24px; display: inline-flex; align-items: center; padding: 0 9px; font-size: 12px; font-weight: 700; border: 1px solid transparent; }
+.ds-badge.neg { color: #fb7185; background: rgba(240, 68, 82, 0.14); border-color: rgba(240, 68, 82, 0.28); }
+.ds-badge.pos { color: #4ade80; background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.28); }
+.ds-badge.neu { color: var(--text2); background: var(--bg3); border-color: transparent; }
+.ds-top .sc-star { width: 28px; height: 28px; padding: 0; border-radius: 8px; justify-content: center; }
+.ds-top .sc-star svg { width: 14px; height: 14px; }
+/* ② 제목 + 틴트 요약 스트립 (요약 없으면 생략) */
+.ds-title { font-size: 14.5px; font-weight: 700; line-height: 1.45; }
+.ds-sum { padding: 8px 10px; border-radius: 8px; background: var(--bg3); color: var(--text2); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.ds-item.ds-neg .ds-sum { background: rgba(240, 68, 82, 0.09); }
+.ds-item.ds-pos .ds-sum { background: rgba(34, 197, 94, 0.09); }
+/* ③ 푸터: 얇은 구분선 아래 날짜 · 상대시각 / 인라인 '공시 원문' 링크 */
+.ds-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.ds-foot .ds-src { height: auto; padding: 0; border: 0; border-radius: 0; background: none; gap: 3px; color: #60a5fa; font-size: 12.5px; font-weight: 600; flex: 0 0 auto; }
+.ds-foot .ds-src .ds-ext { flex: 0 0 auto; }
+@media (hover: hover) { .ds-foot .ds-src:hover { border: 0; text-decoration: underline; } }
+.ds-foot .ds-src:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
