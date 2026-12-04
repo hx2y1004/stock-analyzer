@@ -4,6 +4,7 @@
   2) 포착 다음 첫 유효 시가로 체결 (NaN 시가는 건너뜀) · 5거래일 동안 유효 시가가 없으면 정리
   3) MFE(고가) · MAE(저가) · 왕복 비용 차감 (한국 0.25% · 미국 0.10%)
   4) 청산: 종가 -7% 손절 → 종가 < MA60 → 보유 60거래일 만기 (우선순위)
+     · 상승 임박(turning_up)은 체결 후 종가 > MA60 을 한 번 본 뒤에만 60일선 이탈 청산
   5) forward_summary 집계 (시장별 · 합산 · 신호 종류별) · /api/screener/trend-setups · /api/screener/trend-signal-logs
 
 로컬 DB(instance/portfolio.db)에 'ZZF' 시험 행을 만들었다가 끝나면 지운다.
@@ -180,6 +181,34 @@ with A.app.app_context():
     st = TS.update_signal_logs("KR", {}, [res("ZZFC.KS", date(2026, 5, 4), None, None, score=72)])
     check(st.get("new") == 1 and L.query.filter_by(ticker="ZZFC.KS").count() == 2, "청산 뒤 재포착 → 새 pending 1건")
 
+    # (g) 상승 임박(turning_up)은 60일선 아래에서 포착될 수 있다 → 체결 후 종가 > MA60 을 한 번 본 뒤에만 ma60_break
+    tu = [110.0] * 60 + [100.0] * 10                          # 포착일 MA60 ≈ 108.3, 진입 100 (60일선 아래)
+    tail = [100.0, 101.0, 103.0, 112.0, 113.0, 104.0]          # 112 에서 60일선 돌파 → 104 에서 다시 이탈
+    dft = mk(tu + tail)
+    mklog("ZZFT", "US", dft.index[69].date(), st="turning_up")
+    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:1])}, [])
+    r = get("ZZFT", "turning_up")
+    check(r.status == "open" and r.exit_reason is None, f"turning_up: 60일선 아래 진입 당일 청산 안 함 ({r.status}, {r.exit_reason})")
+    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:3])}, [])
+    r = get("ZZFT", "turning_up")
+    check(r.status == "open" and r.hold_days == 3, f"turning_up: 60일선 아래 3일째도 보유 ({r.status}, {r.hold_days})")
+    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:5])}, [])
+    check(get("ZZFT", "turning_up").status == "open", "turning_up: 60일선 돌파 후 위에 있으면 보유")
+    TS.update_signal_logs("US", {"ZZFT": dft}, [])
+    r = get("ZZFT", "turning_up")
+    check(r.status == "closed" and r.exit_reason == "ma60_break" and r.exit_date == dft.index[75].date() and r.exit_price == 104.0,
+          f"turning_up: 60일선 돌파 뒤 재이탈에서 ma60_break ({r.exit_reason}, {r.exit_date})")
+    # 같은 흐름이라도 setup_60 은 예전처럼 진입 당일 ma60_break (변경 없음)
+    mklog("ZZFU", "US", dft.index[69].date(), st="setup_60")
+    TS.update_signal_logs("US", {"ZZFU": dft}, [])
+    r = get("ZZFU", "setup_60")
+    check(r.exit_reason == "ma60_break" and r.exit_date == dft.index[70].date(), f"setup_60 은 즉시 ma60_break 유지 ({r.exit_date})")
+    # turning_up 이 60일선 위로 못 올라가도 -7% 손절은 그대로
+    mklog("ZZFV", "US", dft.index[69].date(), st="turning_up")
+    TS.update_signal_logs("US", {"ZZFV": mk(tu + [100.0, 97.0, 92.5])}, [])
+    r = get("ZZFV", "turning_up")
+    check(r.exit_reason == "stop_loss" and r.exit_date == dft.index[72].date(), f"turning_up: 60일선 아래라도 -7% 손절 ({r.exit_reason})")
+
     # ── 5) forward_summary 집계 ─────────────────────────────────────────────────────
     kr_rows = L.query.filter(L.ticker.like("ZZF%"), L.market == "KR").all()
     fs = TS.forward_summary_of(kr_rows)
@@ -196,7 +225,7 @@ with A.app.app_context():
     mg = TS.merge_forward([fs, us])
     allr = rets + [x.final_ret_pct if x.status == "closed" else x.current_ret_pct
                    for x in L.query.filter(L.ticker.like("ZZF%"), L.market == "US").all()]
-    check(mg["total_count"] == fs["total_count"] + us["total_count"] and mg["avg_ret_pct"] == round(sum(allr) / len(allr), 2),
+    check(mg["total_count"] == fs["total_count"] + us["total_count"] and abs(mg["avg_ret_pct"] - sum(allr) / len(allr)) <= 0.0051,   # 반올림 경계(x.xx5) 오차 허용
           f"시장 합산 평균 ({mg['avg_ret_pct']})")
     c = A.app.test_client()
     j = c.get("/api/screener/trend-setups?market=ALL").get_json()

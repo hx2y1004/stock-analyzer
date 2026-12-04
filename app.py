@@ -7390,6 +7390,7 @@ bot_engine.D["split_market"] = splits.check_market
 bot_engine.D["split_guard"] = splits.guard_drop
 bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 기준가 (캐시만, 네트워크 없음)
 bot_engine.D["TrendSetup"] = TrendSetup                        # Phase 3 장중 돌파 후보 (DB 만)
+bot_engine.D["trend_map"] = trend_setups.trend_state_map         # 추세 3상태 → AI 봇 3종 선택적 연동 (DB 만)
 bot_engine.D["ScreenerSnapshot"] = ScreenerSnapshot            # 장중 돌파: 오늘의 주도 섹터 거래량 배수 (DB 만)
 
 
