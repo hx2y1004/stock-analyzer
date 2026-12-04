@@ -5,6 +5,44 @@
 
 ---
 
+## 🎨 전체 UI 통일 2차: AI 봇 · 모의투자 · 랭킹 (2026-12-04)
+
+- 화면 위주 수정이다. DB 스키마 · API 형식 · 기존 DOM id · JS 기능은 그대로다. 캐시 버전: `style.css?v=176`(5개 템플릿), `ai_bots.js?v=37`, `trading.js?v=69`, `leaderboard.js?v=57`, SW `sa-v154`.
+- 범위 클래스: `<body class="pg-aibots | pg-trading | pg-leaderboard">`. 새 CSS 는 `style.css` 맨 끝 'UI 통일 2차' 블록 하나에 모았다.
+- 공통:
+  - 페이지 제목 20px 플랫 헤더(`.pg-head` · `.pg-title` · `.pg-sub`, AI 봇 `.ab-title` · 랭킹 `.lb-title` 도 20px).
+  - 수익률 · 손익은 세 페이지 모두 한국식(`var(--up)` 빨강 · `var(--down)` 파랑). `:is(.pg-…) :is(…up 선택자 목록)` 한 규칙으로 덮어쓴다.
+  - 숫자는 `tabular-nums`.
+- AI 봇 (`/ai-bots`):
+  - 봇 이름 앞 이모지는 표시할 때만 뗀다(`ai_bots.js` `bname`). DB `Strategy.name` · `emoji` 는 그대로다. 누적 수익률 차트 시리즈 이름도 서버에서 `st.name` 만 보낸다.
+  - 카드는 위 테두리 대신 왼쪽 3px 전략 색 막대(`.ab-card::before`)를 쓰고 스와치는 숨겼다. 상세 제목 · 봇별 규칙에도 같은 색 막대를 붙였다.
+  - `app.BOT_COLORS`(표시 전용) 전략 색: 공격형 `#f59e0b` · 균형형 `#3b82f6` · 안정형 `#22c55e` · 중장기 `#38bdf8` · 기준선 `#94a3b8`. 차트 · 범례 · 칩 공통이다.
+  - 아이콘: 🔔 → 종 SVG, ⚡ → 번개 SVG + 텍스트 배지(`.ab-ib`), 🛑 → 팔각형 SVG. 📈 같은 장식 이모지는 지웠다.
+  - 서버 장중 설명(`summary.intraday`)에 Track B 조건 '당일 +3~9% · 거래량 1.3배↑ · 20일 수익률 -15% 초과'를 넣었다.
+- 모의투자 (`/trading`):
+  - 순서는 플랫 제목 '모의투자' → `내 자산` → `빠른 매수` → 밑줄 하위 탭 4개(`#tdTabs`, `.sc-tabs` 스타일)다.
+  - 탭 구성:
+    - `보유 종목`: 보유 종목 + 자산 변화 추이
+    - `AI 코치`: AI 매매 코치 + AI 포트폴리오 점검
+    - `거래 내역`
+    - `배지`
+  - 패널은 `#tdPanel-{holdings|coach|tx|badges}` 이고 `hidden` 만 토글한다. 기존 카드 DOM id · 로직은 그대로다.
+  - `trading.js` `setTdTab` · `setupTdTabs`:
+    - 좌우 · Home · End 키를 지원한다.
+    - 마지막 탭을 localStorage `tdTab` 에 기억한다(try/catch).
+    - 보유 종목 탭으로 돌아오면 `_ahChart` 크기 재계산 + `fitContent`.
+  - 모바일에서 발굴 탭은 5칸 grid 라 `.sc-tabs.td-tabs` 로 4칸을 덮어쓴다.
+  - 배지 토스트의 🎉 와 잠긴 배지 🔒 는 지우거나 자물쇠 SVG 로 바꿨다. 획득 배지 아이콘(`BADGES` 의 icon)은 콘텐츠라 그대로다.
+- 랭킹 (`/leaderboard`):
+  - 상단 `.lb-hero.lb-flat` 은 배경 · 테두리가 없고 왼쪽 정렬이다. 기간 탭은 `.lb-tabs.sc-seg` 세그먼트(활성 `--bg3`)다.
+  - 메달 이모지 대신 숫자 순위를 쓰고, 1~3위는 금 · 은 · 동 원형 배경이다. 봇 아바타 🤖 는 로봇 SVG 로, 🔄N 은 '초기화 N' 으로 바꿨다. 봇 닉네임 앞 이모지는 표시할 때만 뗀다(`_lbName`).
+- 확인: `python -c "import app"` 성공, `pytest tests` 30 passed.
+- Playwright 1280 · 360px (로컬 테스트 로그인 세션):
+  - 세 페이지 JS 오류 0건, 가로 넘침 0.
+  - 모의투자 4개 탭 전환 시 해당 패널만 보이고, 보유 종목 복귀 시 차트 폭이 정상(1182 / 306px)이다.
+  - AI 봇 화면 · 실행 로그 텍스트에 이모지 0건.
+  - 랭킹 하락 수익률 `rgb(49,130,246)`.
+
 ## 🎨 전체 UI 통일 1차: 다크 핀테크 토큰 · 헤더 로고 · 발굴 플랫 헤더 · 한국식 등락색 (2026-12-04)
 
 - 프론트만 수정했다 (백엔드 · API 변경 없음). 캐시 버전: `style.css?v=175`(5개 템플릿), `screener.js?v=28`, SW `sa-v153`.

@@ -8075,8 +8075,9 @@ def notifications_read():
 
 # ── AI 봇 검증 대시보드 (Step 3) ─────────────────────────────────────────────
 BOT_DISCLAIMER = "AI 매매 신호 및 가상 봇 수익률은 알고리즘 검증용 모의 데이터이며 실제 투자 권유가 아닙니다."
-BOT_COLORS = {"aggressive_momentum": "#3987e5", "balanced_swing": "#d95926",
-              "conservative_value": "#199e70", "baseline_quant": "#c98500", "trend_long": "#0891b2"}
+# 전략 색 (카드 왼쪽 3px 막대 · 누적 수익률 차트 · 범례 공통, 표시 전용 — UI 통일 2차)
+BOT_COLORS = {"aggressive_momentum": "#f59e0b", "balanced_swing": "#3b82f6",
+              "conservative_value": "#22c55e", "baseline_quant": "#94a3b8", "trend_long": "#38bdf8"}
 
 
 def _exit_line(sig):
@@ -8162,8 +8163,9 @@ def _bot_summary(st, p):
     intraday = None
     if st.key == "aggressive_momentum":                 # Phase 3 (공격형 전용)
         import bots.bot_intraday as bot_intraday
-        intraday = (f"⚡ 장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
-                    f"추세 셋업 돌파 종목만 · 추격 과열 보류(돌파선 +{bot_risk.intraday_guard(p)['max_above_pivot'] * 100:g}% · "
+        intraday = (f"장중 돌파 50% 분할 진입 — 한국 09:10~15:10 · 미국 개장 10분 후~마감 20분 전, "
+                    f"추세 셋업 돌파(Track A) + 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.3배↑ · "
+                    f"20일 수익률 -15% 초과) · 추격 과열 보류(돌파선 +{bot_risk.intraday_guard(p)['max_above_pivot'] * 100:g}% · "
                     f"당일 +{bot_risk.intraday_guard(p)['max_day_gain'] * 100:g}% 초과) · 3일 안 AI 평가 재사용 · "
                     f"시장별 일일 AI 최대 {bot_intraday.ai_cap()}회 · 그 밖의 방어 규칙 동일 적용")
     # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (market_regime — AI 봇 3종만, 기준선 정량은 미적용)
@@ -8329,7 +8331,7 @@ def ai_bots_chart():
         base = next((v for d_, v in reversed(ordered) if d_ <= start), ordered[0][1])
         data = [{"date": d_.isoformat(), "return_pct": round((v / base - 1) * 100, 3)}
                 for d_, v in ordered if d_ >= start]
-        series.append({"key": st.key, "name": f"{st.emoji} {st.name}", "color": BOT_COLORS.get(st.key),
+        series.append({"key": st.key, "name": st.name, "color": BOT_COLORS.get(st.key),
                        "kind": "bot", "data": data})
     for label, sym in (("KOSPI", "^KS11"), ("S&P 500", "^GSPC")):
         hist = _fetch_benchmark_history(sym, lookback_days=max(30, (today - start).days + 10))

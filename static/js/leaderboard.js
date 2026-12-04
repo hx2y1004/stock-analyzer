@@ -25,11 +25,13 @@ function _fmtPct(p) {
   return sign + p.toFixed(2) + '%';
 }
 
+// UI 통일 2차: 메달 이모지 대신 숫자 순위 (1~3위는 금 · 은 · 동 원형 배경, CSS .lb-rank-N)
 function _rankMedal(rank) {
-  if (rank === 1) return '🥇';
-  if (rank === 2) return '🥈';
-  if (rank === 3) return '🥉';
   return rank;
+}
+// 봇 닉네임 앞 이모지는 표시할 때만 뗀다 (DB 닉네임은 그대로)
+function _lbName(v) {
+  return String(v == null ? '' : v).replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '') || String(v || '');
 }
 
 let _lbMetric = 'total';
@@ -81,16 +83,16 @@ async function loadLeaderboard(metric, btn) {
         : `<span class="lb-rank">${r.rank}</span>`;
       const meCls = r.is_me ? ' lb-me' : '';
       const img = r.is_bot
-        ? `<div class="lb-avatar lb-avatar-fallback lb-avatar-bot" aria-hidden="true">🤖</div>`
+        ? `<div class="lb-avatar lb-avatar-fallback lb-avatar-bot" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="3" y="5" width="10" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.3V5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6.2" cy="9" r="1" fill="currentColor"/><circle cx="9.8" cy="9" r="1" fill="currentColor"/></svg></div>`
         : r.profile_image
         ? `<img src="${_escName(r.profile_image)}" class="lb-avatar" onerror="this.style.display='none'"/>`
         : `<div class="lb-avatar lb-avatar-fallback">${_escName((r.nickname || '?')[0].toUpperCase())}</div>`;
       const botTag = r.is_bot ? ' <span class="lb-bot-tag" title="알고리즘 검증용 가상 봇 계좌">AI BOT</span>' : '';
       const nameHtml = r.is_bot
-        ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_escName(r.nickname)}</a>`
+        ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_escName(_lbName(r.nickname))}</a>`
         : _escName(r.nickname);
       const resetTag = r.reset_count > 0
-        ? ` <span class="lb-reset-tag" title="1억 초기화 ${r.reset_count}회">🔄${r.reset_count}</span>`
+        ? ` <span class="lb-reset-tag" title="1억 초기화 ${r.reset_count}회">초기화 ${r.reset_count}</span>`
         : '';
       return `
         <div class="lb-row${meCls}${r.is_bot ? ' lb-bot' : ''}">

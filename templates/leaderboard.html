@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=175" />
+  <link rel="stylesheet" href="/static/css/style.css?v=176" />
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -27,7 +27,7 @@
     }
   </script>
 </head>
-<body>
+<body class="pg-leaderboard">
   <!-- 헤더 -->
   <header class="header">
     <div class="header-inner">
@@ -45,14 +45,14 @@
 
   <main class="leaderboard-main">
 
-    <section class="card lb-hero">
+    <section class="card lb-hero lb-flat">
       <h1 class="lb-title">모의투자 랭킹</h1>
       <p class="lb-subtitle">
         닉네임을 설정한 사용자만 랭킹에 표시됩니다.
         <a href="/trading" class="lb-link">→ 모의투자 시작</a>
       </p>
 
-      <div class="lb-tabs">
+      <div class="lb-tabs sc-seg" role="group" aria-label="랭킹 기준">
         <button class="lb-tab active" data-metric="total" onclick="loadLeaderboard('total', this)">전체 수익률</button>
         <button class="lb-tab" data-metric="30d" onclick="loadLeaderboard('30d', this)">30일</button>
         <button class="lb-tab" data-metric="7d"  onclick="loadLeaderboard('7d',  this)">7일</button>
@@ -86,6 +86,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
-  <script src="/static/js/leaderboard.js?v=56"></script>
+  <script src="/static/js/leaderboard.js?v=57"></script>
 </body>
 </html>
