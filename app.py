@@ -311,12 +311,21 @@ with app.app_context():
     try:
         from sqlalchemy import inspect as _sa_inspect6, text as _text_t
         _cols6 = {c["name"] for c in _sa_inspect6(db.engine).get_columns("trend_setups")}
-        for _cn in ("ma20", "ma60", "low20", "turnover20"):
+        _pg6 = db.engine.dialect.name == "postgresql"
+        _flt6 = "DOUBLE PRECISION" if _pg6 else "FLOAT"
+        # 방어선 4개 + 추세 3상태 7개 (2026-12) — 운영 PostgreSQL · 로컬 SQLite 모두 무중단
+        for _cn, _ct in (("ma20", _flt6), ("ma60", _flt6), ("low20", _flt6), ("turnover20", _flt6),
+                         ("trend_state", "VARCHAR(20)"), ("trend_since", "DATE"), ("trend_days", "INTEGER"),
+                         ("trend_entry_price", _flt6), ("trend_ret_pct", _flt6), ("trend_mfe_pct", _flt6),
+                         ("trend_note", "VARCHAR(160)")):
             if _cn not in _cols6:
                 with db.engine.begin() as _ce:
-                    _ce.execute(_text_t(f"ALTER TABLE trend_setups ADD COLUMN {_cn} DOUBLE PRECISION"
-                                        if db.engine.dialect.name == "postgresql" else f"ALTER TABLE trend_setups ADD COLUMN {_cn} FLOAT"))
+                    _ce.execute(_text_t(f"ALTER TABLE trend_setups ADD COLUMN {_cn} {_ct}"))
                 print(f"[migration] trend_setups.{_cn} 추가")
+        _idx6 = {i["name"] for i in _sa_inspect6(db.engine).get_indexes("trend_setups")}
+        if "ix_trend_setups_trend_state" not in _idx6:
+            with db.engine.begin() as _ce:
+                _ce.execute(_text_t("CREATE INDEX IF NOT EXISTS ix_trend_setups_trend_state ON trend_setups (trend_state)"))
     except Exception as e:
         print(f"[migration] trend_setups 방어선 컬럼: {e}")
 
@@ -1707,10 +1716,16 @@ def _trends_market():
     return m if m in ("ALL", "KR", "US") else "ALL"
 
 
+def _trends_args():
+    return {"state": (request.args.get("state") or "all").lower(), "sort": (request.args.get("sort") or "score").lower()}
+
+
 @app.route("/api/trends/setups")
+@app.route("/api/screener/trend-setups")
 def api_trends_setups():
-    """장 마감 확정 셋업 + 장중 돌파 덮어쓰기. DB 조회만 (즉시 응답)."""
-    return _no_store(jsonify(trend_setups.payload(_trends_market())))
+    """장 마감 확정 셋업 + 추세 3상태(상승 임박 · 상승 지속 · 하락 임박) + 장중 돌파 덮어쓰기. DB 조회만 (즉시 응답).
+    state=all|turning_up|uptrend|turning_down · sort=score|early|return → state_counts · summary 포함."""
+    return _no_store(jsonify(trend_setups.payload(_trends_market(), **_trends_args())))
 
 
 @app.route("/api/trends/refresh", methods=["POST"])
@@ -1719,7 +1734,7 @@ def api_trends_refresh():
     돌파 여부 갱신 (토스 실패분은 네이버/Yahoo, 시장별 15초 쿨다운)."""
     market = _trends_market()
     res = trend_setups.refresh_live(market)
-    out = trend_setups.payload(market)
+    out = trend_setups.payload(market, **_trends_args())
     out["refresh"] = res
     return _no_store(jsonify(out))
 

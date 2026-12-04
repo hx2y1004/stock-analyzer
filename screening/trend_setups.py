@@ -45,6 +45,11 @@ REFRESH_COOLDOWN = 15     # 초
 BREAKOUT_PIN_MIN = 25     # ⚡ 장중 돌파를 맨 위로 올리는 최소 총점 (하락 추세 저점수 종목이 돌파만으로 1위가 되지 않게)
 DROP_LIMIT = 10            # 시장별로 목록 뒤에 붙여 보여 줄 장중 급락 종목 수 (경고 배지와 함께)
 INTRADAY_DROP_PCT = -5.0  # 장중 실시간 등락률이 이 이하면 '⚠️ 장중 급락' → 정렬 맨 뒤 그룹 (어제 종가 기준 패턴이 흔들리는 중)
+IN_TREND = ("uptrend", "turning_down")      # 진행 중 추세 (시작일 · 수익률 있음)
+STATES = ("turning_up", "uptrend", "turning_down")
+SORTS = ("score", "early", "return")
+TREND_COLS = ("trend_state", "trend_since", "trend_days", "trend_entry_price", "trend_ret_pct", "trend_mfe_pct", "trend_note")
+STATE_LIMIT = 40          # 시장 · 추세 상태별 최대 표시 개수 (유효 셋업 목록과 별도)
 _CTX = {"ts": 0, "v": None}
 _LIVE_TS = {}             # market → 마지막 현시점 갱신 시각
 _REFRESH_LOCK = threading.Lock()
@@ -141,7 +146,7 @@ def _save(market, results):
         for k in ("stage2", "perfect", "new_high", "near_high", "bb_squeeze", "pivot", "pivot_kind",
                   "high52", "avg_volume20", "base_date"):
             setattr(r, k, x[k])
-        for k in ("ma20", "ma60", "low20", "turnover20"):          # 방어선 · 컷오프 (컬럼 추가 전 행 호환)
+        for k in ("ma20", "ma60", "low20", "turnover20") + TREND_COLS:   # 방어선 · 컷오프 · 추세 3상태 (컬럼 추가 전 행 호환)
             if hasattr(r, k):
                 setattr(r, k, x.get(k))
         r.computed_at = now
@@ -166,6 +171,9 @@ def fill_defense(market, data):
             for k, v in trends_scanner.defense_fields(df).items():
                 if v is not None:
                     setattr(r, k, v)
+            if len(df) >= 66:                           # 추세 3상태도 같은 일봉으로 (상태 없음 = None 으로 덮어씀)
+                for k, v in trends_scanner.trend_fields(df, market).items():
+                    setattr(r, k, v)
             n += 1
         db.session.commit()
     return n
@@ -180,6 +188,7 @@ def on_batch(market, data):
             n = _save(market, _score_all(market, data, names, market_context(), _fund_map(market)))
             if n:
                 _mark_score_current(market)          # 장 마감 확정도 지금 점수 식 → 다음 시작 때 재확정 불필요
+                _mark_state_filled(market)
         log(f"{market} 장 마감 확정 {n}종목 ({time.time() - t0:.1f}s)")
         return n
     except Exception as e:
@@ -554,7 +563,16 @@ def item_dict(r):
     ma20_gap = _gap(ma20, r.price)                 # 확정 종가의 20일선 이격도 (Perfect 과열 판정)
     cur = r.live_price if live else r.price
     chg = r.live_change_pct if live and r.live_change_pct is not None else r.change_pct
+    tst = getattr(r, "trend_state", None)
+    ent = getattr(r, "trend_entry_price", None)
+    t_ret, t_mfe = getattr(r, "trend_ret_pct", None), getattr(r, "trend_mfe_pct", None)
+    if live and ent and tst in IN_TREND and cur:
+        t_ret = round((cur / ent - 1) * 100, 2)               # 장중 현재가 기준으로 즉시 반영
+        t_mfe = round(max(t_mfe or 0.0, t_ret), 2)
+    since = getattr(r, "trend_since", None)
     return {
+        "trend_state": tst, "trend_since": since.isoformat() if since else None, "trend_days": getattr(r, "trend_days", None),
+        "trend_entry_price": ent, "trend_ret_pct": t_ret, "trend_mfe_pct": t_mfe, "trend_note": getattr(r, "trend_note", None),
         "ma20": ma20, "low20": low20, "ma60": getattr(r, "ma60", None), "ma20_gap": ma20_gap,
         "def_ma20_pct": _gap(cur, ma20), "def_low20_pct": _gap(cur, low20),      # 방어선: 현재가 대비 20일선 · 20일 저점
         "turnover20": turnover_of(r), "phase": intraday_phase(breakout, chg),
@@ -673,9 +691,49 @@ def _sector_of(t):
         return None
 
 
-def payload(market="ALL"):
-    """GET /api/trends/setups → 시장별 상위 셋업 + 기준 시각·종목 수. DB 조회만."""
+def trend_summary(ds):
+    """진행 중 추세(상승 지속 + 하락 임박) 요약: 평균 수익 · 승률(수익 > 0) · 평균 최고수익. 합계도 같이(시장 합산용)."""
+    xs = [d for d in ds if d.get("trend_state") in IN_TREND and d.get("trend_ret_pct") is not None]
+    n = len(xs)
+    sr = sum(d["trend_ret_pct"] for d in xs)
+    sm = sum((d.get("trend_mfe_pct") or 0.0) for d in xs)
+    wins = sum(1 for d in xs if d["trend_ret_pct"] > 0)
+    return {"count": n, "wins": wins, "sum_ret": round(sr, 4), "sum_mfe": round(sm, 4),
+            "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(wins / n * 100, 1) if n else None,
+            "avg_mfe_pct": round(sm / n, 2) if n else None}
+
+
+def merge_summary(parts):
+    n = sum(p["count"] for p in parts)
+    sr, sm, w = sum(p["sum_ret"] for p in parts), sum(p["sum_mfe"] for p in parts), sum(p["wins"] for p in parts)
+    return {"count": n, "wins": w, "sum_ret": round(sr, 4), "sum_mfe": round(sm, 4),
+            "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(w / n * 100, 1) if n else None,
+            "avg_mfe_pct": round(sm / n, 2) if n else None}
+
+
+def state_counts(ds):
+    out = {"all": len(ds)}
+    for k in STATES:
+        out[k] = sum(1 for d in ds if d.get("trend_state") == k)
+    return out
+
+
+def sort_key(sort):
+    """score: 기존 순서(돌파 초입 → 총점) · early: 상승 임박 → 추세 경과일 짧은 순 · return: 추세 수익률 높은 순."""
+    if sort == "early":
+        return lambda d: ({"turning_up": 0, "uptrend": 1, "turning_down": 1}.get(d.get("trend_state"), 2),
+                          d.get("trend_days") if d.get("trend_days") is not None else 0, -(d["total_score"] or 0))
+    if sort == "return":
+        return lambda d: (d.get("trend_ret_pct") is None, -(d.get("trend_ret_pct") or 0), -(d["total_score"] or 0))
+    return _rank
+
+
+def payload(market="ALL", state="all", sort="score"):
+    """GET /api/trends/setups (= /api/screener/trend-setups) → 시장별 유효 셋업 + 추세 3상태 종목, 상태 개수 · 진행 중 추세 요약.
+    state=all|turning_up|uptrend|turning_down · sort=score|early|return. DB 조회만."""
     M = D["Model"]
+    state = state if state in STATES else "all"
+    sort = sort if sort in SORTS else "score"
     markets = ["KR", "US"] if market == "ALL" else [market]
     items, meta = [], {}
     for m in markets:
@@ -685,11 +743,24 @@ def payload(market="ALL"):
         floor = bot_risk.min_turnover(m)
         # 1차(DB): 가산을 다 받아도 60 에 못 미치는 행은 제외 → 방어선 → 선행지표 가산 → 최종 총점 60↑ 만
         rows = [r for r in q.filter(M.total_score >= VALID_SCORE - MAX_BONUS).all() if passes_floor(r, floor)]
-        ctx = _context(m, [r.ticker for r in rows], market_today(m))
+        # 추세 3상태: 최소 거래대금만 통과하면 포함 (하락 임박은 60일선 -3% 까지 내려와 있을 수 있음)
+        srows = []
+        if hasattr(M, "trend_state"):
+            seen = {r.ticker for r in rows}
+            for r in q.filter(M.trend_state.in_(STATES)).all():
+                t_ = turnover_of(r)
+                if t_ is not None and t_ >= floor and r.ticker not in seen:
+                    srows.append(r)
+        ctx = _context(m, [r.ticker for r in rows] + [r.ticker for r in srows], market_today(m))
         ds = [d for d in (enrich(item_dict(r), ctx) for r in rows) if (d["total_score"] or 0) >= VALID_SCORE]
         ds.sort(key=_rank)
+        valid_t = {d["ticker"] for d in ds}
+        sds = [enrich(item_dict(r), ctx) for r in rows if r.ticker not in valid_t and getattr(r, "trend_state", None) in STATES]
+        sds += [enrich(item_dict(r), ctx) for r in srows]
+        everything = ds + sds                                   # 상태 집계 · 요약은 표시 개수 제한 전 전체 기준
         newest = M.query.filter(M.market == m).order_by(M.computed_at.desc()).first()
         lives = [d["live_at"] for d in ds if d["live_at"]]
+        summ = trend_summary(everything)
         meta[m] = {
             "universe": universe_count(m), "analyzed": analyzed, "hits": len(ds), "legacy_hits": legacy,
             "earnings_soon": sum(1 for d in ds if d.get("earnings_dday") is not None),
@@ -700,18 +771,33 @@ def payload(market="ALL"):
             "computed_at": _iso(newest.computed_at) if newest else None,
             "live_at": max(lives) if lives else None,
             "session_open": session_progress(m) is not None,
+            "state_counts": state_counts(everything), "summary": summ,
         }
         # 급락 종목은 맨 뒤 그룹이라 상위 LIST_LIMIT 에서 잘려 사라지지 않게 따로 최대 DROP_LIMIT 개를 뒤에 붙인다
         normal = [d for d in ds if not d.get("intraday_drop")][:LIST_LIMIT]
         drops = [d for d in ds if d.get("intraday_drop")][:DROP_LIMIT]
-        items.extend(normal + drops)
-    items.sort(key=_rank)
+        shown = {d["ticker"] for d in normal + drops}
+        extra = []
+        for k in STATES:                                         # 상태별 상위 STATE_LIMIT (정렬 기준 그대로) — 필 바 전환용
+            pool = [d for d in everything if d.get("trend_state") == k]
+            pool.sort(key=sort_key(sort))
+            for d in pool[:STATE_LIMIT]:
+                if d["ticker"] not in shown:
+                    shown.add(d["ticker"])
+                    extra.append(d)
+        items.extend(normal + drops + extra)
+    if state != "all":
+        items = [d for d in items if d.get("trend_state") == state]
+    items.sort(key=sort_key(sort))
     st = build_status(market)
     return {
-        "market": market, "items": items, "meta": meta,
+        "market": market, "state": state, "sort": sort, "items": items, "meta": meta,
         "universe": sum(meta[m]["universe"] for m in markets),
         "analyzed": sum(meta[m]["analyzed"] for m in markets),
         "hits": sum(meta[m]["hits"] for m in markets),
+        "state_counts": {k: sum(meta[m]["state_counts"][k] for m in markets) for k in ("all",) + STATES},
+        "summary": merge_summary([meta[m]["summary"] for m in markets]),
+        "state_limit": STATE_LIMIT,
         "building": st["state"] == "running", "build": st if st["state"] != "idle" else None,
         "min_score": VALID_SCORE, "breakout_pin_min": BREAKOUT_PIN_MIN, "bonus": BONUS,
         "cutoff": {"score": VALID_SCORE, "turnover": {"KR": bot_risk.min_turnover("KR"), "US": bot_risk.min_turnover("US")},
@@ -740,6 +826,31 @@ def _mark_score_current(market):
         log(f"{market} 점수 버전 표시 저장 실패: {e}")
 
 
+def _state_key(market):
+    return f"trend_state_v1:{market}"
+
+
+def _mark_state_filled(market):
+    try:
+        if D.get("flag_put"):
+            D["flag_put"](_state_key(market))
+    except Exception as e:
+        log(f"{market} 추세 상태 채움 표시 저장 실패: {e}")
+
+
+def _state_missing(market):
+    """배포 직후: 추세 3상태를 한 번도 채운 적 없고(ai_cache 표시 없음) 기존 행의 trend_state 가 모두 비었으면 True."""
+    M = D["Model"]
+    if not hasattr(M, "trend_state"):
+        return False
+    try:
+        if D.get("flag_get") and D["flag_get"](_state_key(market)):
+            return False
+    except Exception:
+        return False
+    return M.query.filter(M.market == market, M.trend_state.isnot(None)).count() == 0
+
+
 def _needs_build(market):
     M = D["Model"]
     with D["app"].app_context():
@@ -747,6 +858,8 @@ def _needs_build(market):
         if newest is None or newest.base_date is None:
             return True
         if (market_today(market) - newest.base_date) > timedelta(days=5):
+            return True
+        if _state_missing(market):              # 추세 3상태 컬럼 추가 직후 → 1회 전체 재확정으로 채움
             return True
         return not _score_current(market)       # 점수 식이 바뀐 뒤 처음 시작 → 1회 전체 재확정
 
@@ -756,10 +869,11 @@ def _warm():
     for m in ("KR", "US"):
         try:
             if _needs_build(m):
-                log(f"{m} 셋업 표가 비었거나 오래됨 · 점수 식 변경(v{trends_scanner.SCORE_VERSION}) → 워밍업")
+                log(f"{m} 셋업 표가 비었거나 오래됨 · 점수 식 변경(v{trends_scanner.SCORE_VERSION}) · 추세 상태 미채움 → 워밍업")
                 if rebuild(m):
                     with D["app"].app_context():
                         _mark_score_current(m)
+                        _mark_state_filled(m)
         except Exception as e:
             log(f"{m} 워밍업 오류: {e}")
 
