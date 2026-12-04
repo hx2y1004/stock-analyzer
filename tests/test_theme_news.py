@@ -2,7 +2,7 @@
 
   1) Google RSS XML 파싱 (최근 24시간만 · 태그 · 엔티티) — 수집원은 한국 · 미국 모두 Google News RSS 단독
   2) 제목 정규화 중복 제거 (복붙 보도자료)
-  3) 평일 7일 평균 · 분모 하한 3.0 · 수집 중 · 전날 대비 · 재료 성격(재료 급등 / 악재 주의 / 관심 집중)
+  3) 평일 7일 평균 · 분모 하한 3.0 · 수집 중 · 전날 대비 · 재료 성격(재료 급등 / 약세 주의 / 관심 집중)
   4) 429 · 차단 → 1시간 백오프(그동안 tick 도 쉼) · 이전 DB 값 유지 · 키 환경변수 없이 동작
   5) /api/screener/theme-news 시장 필터 · 정렬, AI 프롬프트 1줄(평소 2.5배↑)
   6) tick: 25초 간격 · 1회 1테마
@@ -95,7 +95,7 @@ low = T.compute(mk({0: 4, 1: 1, 2: 0, 5: 1, 6: 0}), today)
 check(low["buzz_ratio"] == round(4 / 3.0, 2), f"평균이 작으면 분모 하한 3.0 → {low['buzz_ratio']}배 (과장 방지)")
 col = T.compute(mk({0: 20, 1: 5, 2: 5}), today)
 check(col["collecting"] and col["buzz_ratio"] is None and col["history_days"] == 2 and col["dod_pct"] == 300.0, "평일 2일뿐 → 수집 중 · 배수 없음 · 전날 대비만")
-check(T.mood(2.5, 2.0) == "재료 급등" and T.mood(2.0, -1.5) == "악재 주의" and T.mood(3.0, 0.3) == "관심 집중"
+check(T.mood(2.5, 2.0) == "재료 급등" and T.mood(2.0, -1.5) == "약세 주의" and T.mood(3.0, 0.3) == "관심 집중"
       and T.mood(1.9, 5.0) is None and T.mood(None, 3) is None and T.mood(2.2, None) == "관심 집중", "재료 성격: 급등 · 악재 · 관심 집중 · 기준 미달 없음")
 check(T.compute(mk({1: 9}), today)["stale"] is True, "오늘 줄이 없으면 최근 줄 + stale 표시")
 
