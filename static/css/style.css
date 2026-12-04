@@ -8357,3 +8357,101 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .notify-panel .notify-item { padding: 13px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .notify-dim, .notify-panel { animation: none; } }
+
+/* ══ 보유 종목 · 스크리너 카드 = 추세 셋업 플랫 3단 카드 (시안 A, 2026-12-04) ══ */
+/* 외곽 이중 박스 제거: 정렬 · 통화 토글 · 결과 수와 카드가 페이지 배경 위에 바로 놓인다 */
+.card.td-hold-flat, .card.sc-flat-res { background: none; border: 0; box-shadow: none; padding: 0; border-radius: 0; }
+.card.td-hold-flat .pos-header { margin-bottom: 10px; }
+.card.sc-flat-res .sc-results-head { padding: 0 2px; }
+
+/* ── 모의투자 보유 종목: 소프트 액션 버튼 (PC · 모바일 공통, 노란 테두리 제거) ── */
+.pg-trading .tpt-acts .trade-action-btn { border: 1px solid transparent; font-weight: 600; }
+.pg-trading .tpt-acts .trade-action-btn.exit { background: var(--bg3); border-color: var(--border); color: var(--text); }
+.pg-trading .tpt-acts .trade-action-btn.buy { background: rgba(240, 68, 82, 0.14); color: #fb7185; }
+.pg-trading .tpt-acts .trade-action-btn.sell { background: rgba(49, 130, 246, 0.15); color: #60a5fa; }
+@media (hover: hover) {
+  .pg-trading .tpt-acts .trade-action-btn.exit:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--border-strong); }
+  .pg-trading .tpt-acts .trade-action-btn.buy:hover { background: rgba(240, 68, 82, 0.22); border-color: transparent; }
+  .pg-trading .tpt-acts .trade-action-btn.sell:hover { background: rgba(49, 130, 246, 0.24); border-color: transparent; }
+}
+.tpt-mq, .tpt-ml, .tpt-xs { display: none; }
+.tpt-ml { font-style: normal; color: var(--text2); font-weight: 400; }
+/* 모바일 카드 3단: ① 로고 32 · 이름 · 티커·N주 / 평가금액 + 손익 · 수익률 ② bg3 스트립(매입→현재 | 손절 · 익절) + 4px 게이지 ③ 버튼 3칸 · 메모 */
+@media (max-width: 768px) {
+  .positions-list .tpt .tpt-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "stock val" "stock pl" "qty xs" "exit exit" "acts acts" "note note";
+    row-gap: 0; column-gap: 0; padding: 14px; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: var(--radius); background: var(--bg2);
+    font-variant-numeric: tabular-nums;
+  }
+  .positions-list .tpt .tpt-row:last-child { border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+  .positions-list .tpt .sa-logo { --lg-size: 32px; }
+  .positions-list .tpt .pft-stock { align-self: center; gap: 10px; }
+  .positions-list .tpt .pft-name { font-size: 15px; font-weight: 700; }
+  .positions-list .tpt .pft-tk { font-size: 12px; color: var(--text2); }
+  .positions-list .tpt .tpt-mq { display: inline; }
+  .positions-list .tpt .pft-val { padding-left: 10px; font-size: 16px; font-weight: 700; text-align: right; align-self: end; }
+  .positions-list .tpt .pft-pl { padding: 2px 0 0 10px; background: none; border-radius: 0; align-self: start; justify-content: flex-end;
+    font-size: 12.5px; font-weight: 600; gap: 0; }
+  .positions-list .tpt .pft-pl .pft-sub { font-size: 12.5px; font-weight: 600; }
+  .positions-list .tpt .pft-pl .pft-sub::before { content: '\00a0·\00a0'; color: var(--text2); font-weight: 400; }
+  /* ② 슬림 스트립 */
+  .positions-list .tpt .pft-qty { margin-top: 12px; padding: 8px 6px 8px 10px; background: var(--bg3); border-radius: 8px 0 0 8px; align-self: stretch; align-items: center; }
+  .positions-list .tpt .pft-qty .tpt-q { display: none; }
+  .positions-list .tpt .tpt-ml { display: inline; }
+  .positions-list .tpt .tpt-xs { grid-area: xs; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px;
+    padding: 8px 10px 8px 6px; background: var(--bg3); border-radius: 0 8px 8px 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .positions-list .tpt .tpt-xs.none { font-weight: 400; }
+  /* 손절 · 익절이 둘 다 있으면 360px 에서 현재가가 잘리므로 스트립을 두 줄로 (위 매입→현재 · 아래 손절 · 익절) */
+  .positions-list .tpt .tpt-row:has(.tpt-xs.two) { grid-template-areas: "stock val" "stock pl" "qty qty" "xs xs" "exit exit" "acts acts" "note note"; }
+  .positions-list .tpt .tpt-row:has(.tpt-xs.two) .pft-qty { border-radius: 8px 8px 0 0; padding-right: 10px; }
+  .positions-list .tpt .tpt-xs.two { margin-top: 0; padding: 0 10px 8px; border-radius: 0 0 8px 8px; justify-content: flex-start; gap: 12px; }
+  .positions-list .tpt .tpt-xs .s { color: var(--down); }
+  .positions-list .tpt .tpt-xs .t { color: var(--up); }
+  /* 4px 미니 게이지 (손절 · 익절이 둘 다 있을 때만, 라벨은 스트립이 대신) */
+  .positions-list .tpt .tpt-exit { display: none; }
+  .positions-list .tpt .tpt-exit.has-g { display: block; margin-top: 8px; padding: 0 2px; }
+  .positions-list .tpt .tpt-exit.has-g .tpt-x { background: none; padding: 0; border-radius: 0; gap: 0; }
+  .positions-list .tpt .tpt-exit.has-g .tpt-x-lab { display: none; }
+  .positions-list .tpt .tpt-exit.has-g .tpt-x-track { height: 4px; }
+  .positions-list .tpt .tpt-exit.has-g .tpt-x-dot { width: 8px; height: 8px; border-width: 1.5px; }
+  /* ③ 버튼 3칸 */
+  .positions-list .tpt .tpt-acts { margin-top: 12px; column-gap: 8px; }
+  .positions-list .tpt .tpt-acts .trade-action-btn { height: 36px; border-radius: 10px; font-size: 13.5px; }
+  /* 메모: 있을 때만 얇은 구분선 아래 1줄 */
+  .positions-list .tpt .tpt-note-line { grid-column: 1 / -1; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* ── 발굴 > 스크리너 모바일 카드 (≤ 640px — 표는 숨기고 같은 데이터로 카드) ── */
+.sc-mcards { display: none; }
+@media (max-width: 640px) {
+  .sc-flat-res .ab-scroll { display: none; }
+  .sc-mcards { display: flex; flex-direction: column; gap: 10px; }
+  .sc-mcard { display: flex; flex-direction: column; gap: 12px; padding: 14px; margin: 0; min-width: 0; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.07); border-radius: var(--radius); background: var(--bg2); font-variant-numeric: tabular-nums; }
+  .sc-mcard .sa-logo--md { --lg-size: 32px; }
+  .scm-r1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .scm-r1 .sc-name { font-size: 15px; font-weight: 700; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scm-acts { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .scm-fund { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; margin-right: 2px; border-radius: 999px;
+    background: var(--bg3); color: var(--text2); font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .scm-fund.s4, .scm-fund.s5 { color: #34d399; background: rgba(52, 211, 153, 0.13); }
+  .scm-fund.s3 { color: var(--text); }
+  .sc-mcard .sc-star, .sc-mcard .sc-add { width: 28px; height: 28px; padding: 0; margin: 0; justify-content: center; border-radius: 8px; }
+  .sc-mcard .sc-add span { display: none; }
+  .sc-mcard .sc-star svg, .sc-mcard .sc-add svg { width: 14px; height: 14px; }
+  .scm-r2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+  .scm-r2 .tr-pr strong { font-size: 19px; color: var(--text); }
+  .scm-r2 .sc-ai { margin: 0; }
+  .scm-up { flex: 0 0 auto; color: var(--text2); font-size: 12px; white-space: nowrap; }
+  .scm-up b { font-weight: 600; }
+  .scm-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px 0; border-radius: 8px; background: var(--bg3); }
+  .scm-strip > div { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+  .scm-strip > div + div { border-left: 1px solid rgba(255, 255, 255, 0.08); }
+  .scm-strip span { color: var(--text2); font-size: 11px; }
+  .scm-strip b { color: var(--text); font-size: 13.5px; font-weight: 700; }
+  .sc-mcard .sc-sigs { margin: 0; }
+}
+/* 손절 ↔ 익절 게이지 막대도 한국식 (손절 쪽 파랑 → 익절 쪽 빨강) — 라벨 · 스트립과 같은 색 */
+.pg-trading .tpt-x-track { background: linear-gradient(90deg, rgba(49, 130, 246, 0.45), rgba(139, 148, 158, 0.25) 50%, rgba(240, 68, 82, 0.45)); }

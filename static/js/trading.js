@@ -385,15 +385,20 @@ function _tptRowHTML(p, rate) {
   const pnl = _convCur(((p.current_price || 0) - p.purchase_price) * p.quantity, p.currency, _posCur, rate);
   const logo = window.renderStockLogo ? renderStockLogo(p.ticker, p.name, 'sm') : '';
   const note = p.note ? `<span class="tpt-note" title="메모 · ${escapeHtml(p.note)}" aria-label="메모 있음">${_NOTE_SVG}</span>` : '';
+  // 모바일 카드 2단 스트립 오른쪽: 손절 · 익절 가격 요약 (PC 는 숨김 — 게이지 칸이 대신 보여 줌)
+  const xs = [p.stop_loss_price != null ? `<span class="s">손절 ${fmtNative(p.stop_loss_price, p.currency)}</span>` : '',
+    p.target_price != null ? `<span class="t">익절 ${fmtNative(p.target_price, p.currency)}</span>` : ''].filter(Boolean).join('');
+  const gauge = p.stop_loss_price != null && p.target_price != null && p.target_price > p.stop_loss_price && p.current_price != null;
   return `
     <div class="pft-row tpt-row pf-${cls}" role="row" tabindex="0" data-t="${tk}" data-href="${href}" aria-label="${nm} 종목 분석 보기">
-      <div class="pft-stock">${logo}<div class="pft-id"><div class="pft-name">${nm}${note}</div><div class="pft-tk">${tk}</div></div></div>
-      <div class="pft-qty"><div class="tpt-q">${p.quantity}주</div><div class="pft-sub">${fmtNative(p.purchase_price, p.currency)} → <b class="pf-${cls}">${fmtNative(p.current_price, p.currency)}</b></div></div>
+      <div class="pft-stock">${logo}<div class="pft-id"><div class="pft-name">${nm}${note}</div><div class="pft-tk">${tk}<span class="tpt-mq"> · ${p.quantity}주</span></div></div></div>
+      <div class="pft-qty"><div class="tpt-q">${p.quantity}주</div><div class="pft-sub"><em class="tpt-ml">매입 </em>${fmtNative(p.purchase_price, p.currency)} → <em class="tpt-ml">현재 </em><b class="pf-${cls}">${fmtNative(p.current_price, p.currency)}</b></div></div>
+      <div class="tpt-xs${xs ? '' : ' none'}${p.stop_loss_price != null && p.target_price != null ? ' two' : ''}">${xs || '<span class="tpt-none">손절·익절 미설정</span>'}</div>
       <div class="pft-val">${_fmtCur(value, _posCur)}</div>
       <div class="pft-pl ${cls}"><div>${(pnl >= 0 ? '+' : '') + _fmtCur(pnl, _posCur)}</div><div class="pft-sub">${p.pnl_pct == null ? '—' : (p.pnl_pct > 0 ? '+' : '') + p.pnl_pct.toFixed(2) + '%'}</div></div>
-      <div class="tpt-exit${p.target_price == null && p.stop_loss_price == null ? ' none' : ''}">${_tptExit(p)}</div>
+      <div class="tpt-exit${p.target_price == null && p.stop_loss_price == null ? ' none' : ''}${gauge ? ' has-g' : ''}">${_tptExit(p)}</div>
       <div class="tpt-acts">
-        <button type="button" class="trade-action-btn exit" data-act="exit" data-t="${tk}" aria-label="${nm} 목표가·손절가 예약">목표/손절</button>
+        <button type="button" class="trade-action-btn exit" data-act="exit" data-t="${tk}" aria-label="${nm} 목표가·손절가 예약">목표·손절</button>
         <button type="button" class="trade-action-btn buy" data-act="buy" data-t="${tk}" aria-label="${nm} 추가매수">추매</button>
         <button type="button" class="trade-action-btn sell" data-act="sell" data-t="${tk}" aria-label="${nm} 매도">매도</button>
       </div>
