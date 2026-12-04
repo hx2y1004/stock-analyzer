@@ -185,11 +185,13 @@ def on_batch(market, data):
     try:
         with D["app"].app_context():
             names = dict(D["universe"](market))
-            n = _save(market, _score_all(market, data, names, market_context(), _fund_map(market)))
+            results = _score_all(market, data, names, market_context(), _fund_map(market))
+            n = _save(market, results)
             if n:
                 _mark_score_current(market)          # 장 마감 확정도 지금 점수 식 → 다음 시작 때 재확정 불필요
                 _mark_state_filled(market)
-        log(f"{market} 장 마감 확정 {n}종목 ({time.time() - t0:.1f}s)")
+            fwd = update_signal_logs(market, data, results)
+        log(f"{market} 장 마감 확정 {n}종목 ({time.time() - t0:.1f}s) · 전진 검증 {fwd}")
         return n
     except Exception as e:
         log(f"{market} 장 마감 확정 실패: {e}")
@@ -728,6 +730,269 @@ def sort_key(sort):
     return _rank
 
 
+# ── 신호 전진(Forward) 검증: 포착 → 익일 시가 체결 → 매일 종가 · MFE · MAE → 청산 (장 마감 배치에 동기 흡수) ──
+SIG_TYPES = ("turning_up", "uptrend", "setup_60")
+SIG_FEE = {"KR": 0.25, "US": 0.10}   # 왕복 거래비용 % (수익률에서 차감)
+SIG_STOP = -0.07                     # 종가 기준 -7% 손절
+SIG_MAX_HOLD = 60                    # 최대 보유 거래일 (체결일 포함)
+SIG_UPTREND_MAX_DAYS = 3             # 상승 지속은 초입(추세 경과 3거래일 이하)만 신호
+SIG_PENDING_MAX_BARS = 5             # 포착 뒤 5거래일 동안 유효 시가가 없으면 기록 정리
+SIG_PENDING_MAX_DAYS = 14            # 일봉 자체가 안 들어오는(유니버스 이탈 등) 체결 대기 기록 정리 (달력일)
+
+
+def _bar_date(ix):
+    return ix.date() if hasattr(ix, "date") else ix
+
+
+def _pos(v):
+    """양수 실수만 (NaN · 0 · 음수 · 변환 실패 → None)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f > 0 else None
+
+
+def valid_result(x, floor):
+    """score_df 결과(dict)로 본 유효 셋업: 확정 총점 60↑ · 최소 거래대금 · 종가 > MA60 (선행지표 가산 전 — 배치는 DB 조인 없이)."""
+    if (x.get("total_score") or 0) < VALID_SCORE:
+        return False
+    t = x.get("turnover20") or ((x.get("price") or 0) * (x.get("avg_volume20") or 0)) or None
+    if t is None or t < floor:
+        return False
+    ma60 = x.get("ma60")
+    return ma60 is None or (x.get("price") is not None and x["price"] > ma60)
+
+
+def signal_types_of(x, floor):
+    """이번 장 마감 결과 1건이 해당하는 전진 검증 신호 종류."""
+    out = []
+    st = x.get("trend_state")
+    if st == "turning_up":
+        out.append("turning_up")
+    if st == "uptrend" and x.get("trend_days") is not None and x["trend_days"] <= SIG_UPTREND_MAX_DAYS:
+        out.append("uptrend")
+    if valid_result(x, floor):
+        out.append("setup_60")
+    return out
+
+
+def track_log(r, df, market):
+    """기록 1건을 일봉 df 로 다시 계산 (멱등 — 매번 체결일부터 다시 훑는다). 반환: 'pending' | 'open' | 'closed' | 'drop'.
+    pending → 포착일 다음 첫 유효 시가로 체결. open → 체결일부터 봉마다 MFE(고가) · MAE(저가) 갱신,
+    종가 기준 ① -7% 손절 ② 종가 < MA60 ③ 보유 60거래일 순서로 청산. 수익률은 왕복 비용 차감 후."""
+    if df is None or len(df) == 0:
+        return r.status
+    dates = [_bar_date(i) for i in df.index]
+    if r.status == "pending":
+        after = [k for k, d in enumerate(dates) if d > r.signal_date]
+        hit = None
+        for k in after[:SIG_PENDING_MAX_BARS]:
+            o = _pos(df["Open"].iloc[k])
+            if o:
+                hit, price = k, o
+                break
+        if hit is None:
+            return "drop" if len(after) >= SIG_PENDING_MAX_BARS else "pending"
+        r.entry_date, r.entry_price, r.status = dates[hit], price, "open"
+    if r.entry_date not in dates or not _pos(r.entry_price):
+        return r.status
+    k0 = dates.index(r.entry_date)
+    e = float(r.entry_price)
+    fee = SIG_FEE.get(market, 0.0)
+    ma60 = df["Close"].rolling(60).mean()
+    hi = lo = last = None
+    n = 0
+    exit_ = None
+    for k in range(k0, len(df)):
+        c = _pos(df["Close"].iloc[k])
+        if c is None:
+            continue
+        h = _pos(df["High"].iloc[k]) or c
+        lw = _pos(df["Low"].iloc[k]) or c
+        hi = h if hi is None else max(hi, h)
+        lo = lw if lo is None else min(lo, lw)
+        n += 1
+        last = (dates[k], c)
+        m = ma60.iloc[k]
+        reason = None
+        if round(c / e - 1, 10) <= SIG_STOP:
+            reason = "stop_loss"
+        elif m == m and c < m:
+            reason = "ma60_break"
+        elif n >= SIG_MAX_HOLD:
+            reason = "max_hold_60d"
+        if reason:
+            exit_ = (dates[k], c, reason)
+            break
+    if not n:
+        return r.status
+    net = lambda p: round((p / e - 1) * 100 - fee, 2)
+    r.hold_days = n
+    r.mfe_pct = round((hi / e - 1) * 100, 2)
+    r.mae_pct = round((lo / e - 1) * 100, 2)
+    r.current_price, r.current_ret_pct = last[1], net(last[1])
+    if exit_:
+        r.status = "closed"
+        r.exit_date, r.exit_price, r.exit_reason = exit_
+        r.final_ret_pct = net(exit_[1])
+    else:
+        r.status = "open"
+        r.exit_date = r.exit_price = r.exit_reason = r.final_ret_pct = None
+    return r.status
+
+
+def update_signal_logs(market, data, results):
+    """장 마감 배치 말미(on_batch): 이미 받은 일봉(data)으로 기존 기록 체결 · 갱신 · 청산 → 이번 결과에서 신규 신호 기록.
+    같은 (종목, 신호 종류)의 pending · open 기록이 있으면 새로 만들지 않는다 (연속 포착 중복 방지). 외부 호출 0건."""
+    L = D.get("LogModel")
+    if L is None:
+        return {}
+    db = D["db"]
+    now = datetime.utcnow()
+    stat = {"filled": 0, "closed": 0, "dropped": 0, "new": 0}
+    try:
+        for r in L.query.filter(L.market == market, L.status.in_(("pending", "open"))).all():
+            before = r.status
+            df = data.get(r.ticker) if data else None
+            if df is None or len(df) == 0:
+                if before == "pending" and r.signal_date and (market_today(market) - r.signal_date).days > SIG_PENDING_MAX_DAYS:
+                    db.session.delete(r)
+                    stat["dropped"] += 1
+                continue
+            res = track_log(r, df, market)
+            if res == "drop":
+                db.session.delete(r)
+                stat["dropped"] += 1
+                continue
+            r.updated_at = now
+            if before == "pending" and res in ("open", "closed"):
+                stat["filled"] += 1
+            if res == "closed":
+                stat["closed"] += 1
+        db.session.flush()
+        floor = bot_risk.min_turnover(market)
+        active = {(t, s) for t, s in L.query.with_entities(L.ticker, L.signal_type)
+                  .filter(L.market == market, L.status.in_(("pending", "open"))).all()}
+        bases = {x.get("base_date") for x in (results or []) if x.get("base_date")}
+        taken = {(t, s, d) for t, s, d in L.query.with_entities(L.ticker, L.signal_type, L.signal_date)
+                 .filter(L.market == market, L.signal_date.in_(list(bases))).all()} if bases else set()
+        for x in results or []:
+            bd = x.get("base_date")
+            if not bd:
+                continue
+            for st in signal_types_of(x, floor):
+                if (x["ticker"], st) in active or (x["ticker"], st, bd) in taken:
+                    continue
+                db.session.add(L(ticker=x["ticker"], name=x.get("name"), market=market, signal_type=st, signal_date=bd,
+                                 status="pending", current_price=x.get("price"), hold_days=0, created_at=now, updated_at=now))
+                active.add((x["ticker"], st))
+                stat["new"] += 1
+        db.session.commit()
+    except Exception as e:
+        log(f"{market} 전진 검증 기록 실패: {e}")
+        db.session.rollback()
+        stat["error"] = str(e)[:120]
+    return stat
+
+
+def _log_ret(r):
+    return r.final_ret_pct if r.status == "closed" else r.current_ret_pct
+
+
+def forward_summary_of(rows):
+    """기록 목록 → 요약 (비용 차감 후 평균 수익 · 승률(> 0) · 평균 MFE · MAE + 신호 종류별). 합계도 같이 (시장 합산용)."""
+    pend = sum(1 for r in rows if r.status == "pending")
+    opened = [r for r in rows if r.status == "open"]
+    closed = [r for r in rows if r.status == "closed"]
+    xs = [r for r in opened + closed if _log_ret(r) is not None]
+    n = len(xs)
+    sr = sum(_log_ret(r) for r in xs)
+    w = sum(1 for r in xs if _log_ret(r) > 0)
+    mf = [r.mfe_pct for r in xs if r.mfe_pct is not None]
+    ma = [r.mae_pct for r in xs if r.mae_pct is not None]
+    by = {}
+    for k in SIG_TYPES:
+        ks = [r for r in xs if r.signal_type == k]
+        kn, ksr, kw = len(ks), sum(_log_ret(r) for r in ks), sum(1 for r in ks if _log_ret(r) > 0)
+        by[k] = {"count": kn, "sum_ret": round(ksr, 4), "wins": kw,
+                 "avg_ret_pct": round(ksr / kn, 2) if kn else None, "win_rate": round(kw / kn * 100, 1) if kn else None}
+    dates = [r.signal_date for r in rows if r.signal_date]
+    return {
+        "open_count": len(opened), "closed_count": len(closed), "total_count": len(opened) + len(closed), "pending_count": pend,
+        "since_date": min(dates).isoformat() if dates else None,
+        "count": n, "wins": w, "sum_ret": round(sr, 4), "sum_mfe": round(sum(mf), 4), "n_mfe": len(mf),
+        "sum_mae": round(sum(ma), 4), "n_mae": len(ma),
+        "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(w / n * 100, 1) if n else None,
+        "avg_mfe_pct": round(sum(mf) / len(mf), 2) if mf else None, "avg_mae_pct": round(sum(ma) / len(ma), 2) if ma else None,
+        "by_signal_type": by,
+    }
+
+
+def merge_forward(parts):
+    """시장별 forward_summary 합산."""
+    parts = [p for p in parts if p]
+    g = lambda k: sum(p.get(k) or 0 for p in parts)
+    n, sr, w = g("count"), g("sum_ret"), g("wins")
+    nf, nm = g("n_mfe"), g("n_mae")
+    since = [p["since_date"] for p in parts if p.get("since_date")]
+    by = {}
+    for k in SIG_TYPES:
+        bs = [(p.get("by_signal_type") or {}).get(k) or {} for p in parts]
+        kn, ksr, kw = sum(b.get("count") or 0 for b in bs), sum(b.get("sum_ret") or 0 for b in bs), sum(b.get("wins") or 0 for b in bs)
+        by[k] = {"count": kn, "sum_ret": round(ksr, 4), "wins": kw,
+                 "avg_ret_pct": round(ksr / kn, 2) if kn else None, "win_rate": round(kw / kn * 100, 1) if kn else None}
+    return {
+        "open_count": g("open_count"), "closed_count": g("closed_count"), "total_count": g("total_count"),
+        "pending_count": g("pending_count"), "since_date": min(since) if since else None,
+        "count": n, "wins": w, "sum_ret": round(sr, 4), "sum_mfe": round(g("sum_mfe"), 4), "n_mfe": nf,
+        "sum_mae": round(g("sum_mae"), 4), "n_mae": nm,
+        "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(w / n * 100, 1) if n else None,
+        "avg_mfe_pct": round(g("sum_mfe") / nf, 2) if nf else None, "avg_mae_pct": round(g("sum_mae") / nm, 2) if nm else None,
+        "by_signal_type": by,
+    }
+
+
+def forward_summary(market):
+    """시장 1곳 요약 (DB 조회만). 기록 표가 없으면(모델 미연결) None."""
+    L = D.get("LogModel")
+    if L is None:
+        return None
+    try:
+        return forward_summary_of(L.query.filter(L.market == market).all())
+    except Exception as e:
+        log(f"{market} 전진 검증 요약 실패: {e}")
+        D["db"].session.rollback()
+        return None
+
+
+def log_dict(r):
+    d = lambda v: v.isoformat() if v else None
+    return {"id": r.id, "ticker": r.ticker, "name": r.name, "market": r.market, "signal_type": r.signal_type,
+            "signal_date": d(r.signal_date), "status": r.status, "entry_date": d(r.entry_date), "entry_price": r.entry_price,
+            "current_price": r.current_price, "current_ret_pct": r.current_ret_pct, "mfe_pct": r.mfe_pct, "mae_pct": r.mae_pct,
+            "exit_date": d(r.exit_date), "exit_price": r.exit_price, "exit_reason": r.exit_reason,
+            "final_ret_pct": r.final_ret_pct, "hold_days": r.hold_days or 0}
+
+
+def signal_logs(market="ALL", status="all", limit=50):
+    """GET /api/screener/trend-signal-logs → 최근 기록(포착일 최신순) + 요약. DB 조회만."""
+    L = D.get("LogModel")
+    markets = ["KR", "US"] if market == "ALL" else [market]
+    status = status if status in ("pending", "open", "closed") else "all"
+    limit = max(1, min(int(limit or 50), 200))
+    if L is None:
+        return {"market": market, "status": status, "items": [], "summary": None}
+    q = L.query.filter(L.market.in_(markets))
+    if status != "all":
+        q = q.filter(L.status == status)
+    rows = q.order_by(L.signal_date.desc(), L.id.desc()).limit(limit).all()
+    return {"market": market, "status": status, "limit": limit, "items": [log_dict(r) for r in rows],
+            "summary": merge_forward([forward_summary(m) for m in markets]),
+            "fee_pct": SIG_FEE, "rules": {"stop_pct": SIG_STOP * 100, "max_hold_days": SIG_MAX_HOLD, "exit_ma": 60,
+                                          "uptrend_max_days": SIG_UPTREND_MAX_DAYS}}
+
+
 def payload(market="ALL", state="all", sort="score"):
     """GET /api/trends/setups (= /api/screener/trend-setups) → 시장별 유효 셋업 + 추세 3상태 종목, 상태 개수 · 진행 중 추세 요약.
     state=all|turning_up|uptrend|turning_down · sort=score|early|return. DB 조회만."""
@@ -772,6 +1037,7 @@ def payload(market="ALL", state="all", sort="score"):
             "live_at": max(lives) if lives else None,
             "session_open": session_progress(m) is not None,
             "state_counts": state_counts(everything), "summary": summ,
+            "forward_summary": forward_summary(m),
         }
         # 급락 종목은 맨 뒤 그룹이라 상위 LIST_LIMIT 에서 잘려 사라지지 않게 따로 최대 DROP_LIMIT 개를 뒤에 붙인다
         normal = [d for d in ds if not d.get("intraday_drop")][:LIST_LIMIT]
@@ -797,6 +1063,7 @@ def payload(market="ALL", state="all", sort="score"):
         "hits": sum(meta[m]["hits"] for m in markets),
         "state_counts": {k: sum(meta[m]["state_counts"][k] for m in markets) for k in ("all",) + STATES},
         "summary": merge_summary([meta[m]["summary"] for m in markets]),
+        "forward_summary": merge_forward([meta[m]["forward_summary"] for m in markets]),
         "state_limit": STATE_LIMIT,
         "building": st["state"] == "running", "build": st if st["state"] != "idle" else None,
         "min_score": VALID_SCORE, "breakout_pin_min": BREAKOUT_PIN_MIN, "bonus": BONUS,

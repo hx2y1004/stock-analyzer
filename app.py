@@ -77,7 +77,7 @@ import market.market_regime as market_regime
 from analysis import theme_news
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
-                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup)
+                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog)
 from auth import auth_bp
 
 # ── DB URL (로컬: SQLite, Railway: PostgreSQL) ─────────────────────────────────
@@ -1726,6 +1726,17 @@ def api_trends_setups():
     """장 마감 확정 셋업 + 추세 3상태(상승 임박 · 상승 지속 · 하락 임박) + 장중 돌파 덮어쓰기. DB 조회만 (즉시 응답).
     state=all|turning_up|uptrend|turning_down · sort=score|early|return → state_counts · summary 포함."""
     return _no_store(jsonify(trend_setups.payload(_trends_market(), **_trends_args())))
+
+
+@app.route("/api/screener/trend-signal-logs")
+def api_trend_signal_logs():
+    """추세 셋업 신호 전진 검증 기록 (최근 목록 + 요약). DB 조회만.
+    market=ALL|KR|US · status=all|pending|open|closed · limit (기본 50, 최대 200)."""
+    try:
+        limit = int(request.args.get("limit") or 50)
+    except ValueError:
+        limit = 50
+    return _no_store(jsonify(trend_setups.signal_logs(_trends_market(), (request.args.get("status") or "all").lower(), limit)))
 
 
 @app.route("/api/trends/refresh", methods=["POST"])
@@ -7553,6 +7564,7 @@ bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙�
 bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추세 펀더멘털 안전망 예비 값: 스냅샷 DB 조회만
 trend_setups.init({
     "app": app, "db": db, "Model": TrendSetup, "Snap": ScreenerSnapshot, "universe": bot_engine.universe,
+    "LogModel": TrendSignalLog,                                       # 신호 전진 검증 기록 (장 마감 배치가 채움)
     "Signal": ScreenerSignal, "Disclosure": DisclosureEvent,          # 선행지표 4종 · 주의 공시 (DB 조인만)
     # 점수 식 버전 표시 (trends_scanner.SCORE_VERSION) — 바뀐 뒤 첫 시작 때 시장별 1회 전체 재확정
     "flag_get": lambda k: ai_cache.get(k, use_mem=False),

@@ -24,7 +24,7 @@
 
   const TR_STATES = ['turning_up', 'uptrend', 'turning_down'];
   const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
-    tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'early', trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
+    tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'early', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'buzz', pm: null, pmAt: 0, pmSeq: 0, pmCore: store.get('pmCore', false) };
   const TABS = ['screen', 'trends', 'disclosures', 'theme-news', 'compare'];
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
@@ -705,6 +705,18 @@
     const w = ps.reduce((a, p) => a + (p.wins || 0), 0);
     return { count: n, avg_ret_pct: sr / n, win_rate: (w / n) * 100, avg_mfe_pct: sm / n };
   }
+  // 신호 전진 검증 요약 (서버 meta 의 시장별 forward_summary 합계를 합산)
+  function trForward(d, markets) {
+    const ps = markets.map((m) => (d.meta[m] || {}).forward_summary).filter(Boolean);
+    const g = (k) => ps.reduce((a, p) => a + (p[k] || 0), 0);
+    const n = g('count'), nf = g('n_mfe');
+    const since = ps.map((p) => p.since_date).filter(Boolean).sort()[0] || null;
+    return {
+      open_count: g('open_count'), closed_count: g('closed_count'), total_count: g('total_count'), pending_count: g('pending_count'),
+      count: n, since_date: since,
+      avg_ret_pct: n ? g('sum_ret') / n : null, win_rate: n ? (g('wins') / n) * 100 : null, avg_mfe_pct: nf ? g('sum_mfe') / nf : null,
+    };
+  }
   function renderTrendState(d, markets) {
     const cnt = { all: 0, turning_up: 0, uptrend: 0, turning_down: 0 };
     markets.forEach((m) => { const c = (d.meta[m] || {}).state_counts || {}; Object.keys(cnt).forEach((k) => { cnt[k] += c[k] || 0; }); });
@@ -715,9 +727,34 @@
       b.querySelector('.tr-n').textContent = cnt[b.dataset.s].toLocaleString('ko-KR');
     });
     const so = $('#trSort'); if (so) so.value = S.tSort;
-    const sm = trSummary(d, markets);
     const sign = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
     const setV = (el, v, txt) => { el.textContent = txt; el.className = `tr-kpi-v ${v == null ? '' : sign(v)}`; };
+    // KPI 기준: 진행 중(추세 시작 후) | 누적 검증(신호 포착 후 전진 기록, 비용 차감). 직접 고르기 전에는 검증 10건↑이면 누적 검증
+    const fw = trForward(d, markets);
+    const mode = S.tKpi || (fw.total_count >= 10 ? 'fwd' : 'live');
+    $$('#trKpiMode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === mode ? 'true' : 'false'));
+    const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid');
+    empty.hidden = true; grid.classList.remove('is-empty');
+    if (mode === 'fwd') {
+      cap.innerHTML = '신호 포착 후 수익률 <span>(비용 차감)</span>';
+      cap.title = `추세 셋업 신호(상승 임박 · 상승 지속 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — 왕복 비용 한국 0.25% · 미국 0.10% 차감, -7% 손절 · 60일선 이탈 · 60거래일 만기 청산${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
+      if (!fw.total_count) {
+        empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
+        empty.hidden = false; grid.classList.add('is-empty');
+      }
+      if (fw.count) {
+        setV($('#trKpiRet'), fw.avg_ret_pct, pct(fw.avg_ret_pct, 1));
+        setV($('#trKpiWin'), null, `${fw.win_rate.toFixed(0)}%`);
+        if (fw.avg_mfe_pct != null) setV($('#trKpiMfe'), fw.avg_mfe_pct, pct(fw.avg_mfe_pct, 1)); else setV($('#trKpiMfe'), null, '-');
+      } else {
+        ['#trKpiRet', '#trKpiWin', '#trKpiMfe'].forEach((q) => setV($(q), null, '-'));
+      }
+      $('#trKpiN').textContent = `진행 ${fw.open_count.toLocaleString('ko-KR')} · 종료 ${fw.closed_count.toLocaleString('ko-KR')}`;
+      return;
+    }
+    cap.innerHTML = '추세 시작 후 수익률 <span>(익일 시가 기준)</span>';
+    cap.title = '진행 중 추세(상승 지속 · 하락 임박)의 추세 시작 다음 거래일 시가 대비 수익률';
+    const sm = trSummary(d, markets);
     if (sm.count) {
       setV($('#trKpiRet'), sm.avg_ret_pct, pct(sm.avg_ret_pct, 1));
       setV($('#trKpiWin'), null, `${sm.win_rate.toFixed(0)}%`);
@@ -825,6 +862,7 @@
     trTgs.forEach((o) => trToggle(o, o === b && open));
   }));
   S._trOpenMore = () => { if (S.tMoreOpen) trToggle($('#trMoreBtn'), true); };
+  $$('#trKpiMode button').forEach((b) => b.addEventListener('click', () => { S.tKpi = b.dataset.k; b.blur(); renderTrends(); }));
   $$('#trMarket button').forEach((b) => b.addEventListener('click', () => { S.tMarket = b.dataset.m; b.blur(); writeUrl(); renderTrends(); }));
   $$('#trPatterns button').forEach((b) => b.addEventListener('click', () => { S.tPattern = b.dataset.p; b.blur(); writeUrl(); renderTrends(); }));
   $('#trExclude').addEventListener('change', (e) => { S.tExclude = e.target.checked; writeUrl(); renderTrends(); });
