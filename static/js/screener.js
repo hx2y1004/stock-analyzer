@@ -279,10 +279,43 @@
         <td class="sc-act" data-label="">
           <button type="button" class="sc-star" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}" aria-pressed="false" aria-label="${esc(r.name)} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}"></button>
-        </td></tr>`).join('')}</tbody></table></div>`;
+        </td></tr>`).join('')}</tbody></table></div>
+      <div class="sc-mcards">${d.items.map((r) => scCard(r, bKind)).join('')}</div>`;
+    // 모바일 카드: 빈 곳을 누르면 종목 상세 (버튼 · 링크는 각자 동작).
+    // 비교 담기 · ★ 는 누르는 순간 안쪽 아이콘을 다시 그려 e.target 이 문서에서 떨어지므로 이벤트 경로로 판정
+    $$('.sc-mcard', list).forEach((c) => c.addEventListener('click', (e) => {
+      if (e.composedPath().some((el) => el.matches && el.matches('button, a'))) return;
+      if (window.getSelection && String(window.getSelection())) return;
+      location.href = c.dataset.href;
+    }));
     paintRowButtons();
     $$('.sc-add', list).forEach((b) => b.addEventListener('click', () => toggleBasket(b.dataset.t, b.dataset.n)));
     $$('.sc-star', list).forEach((b) => b.addEventListener('click', () => toggleStar(b)));
+  }
+
+  // 모바일(≤ 640px) 결과 카드 — 추세 셋업 카드와 같은 3단: ① 로고 · 이름 · 티커·업종 / 펀더 점수 · ★ · + ② 큰 현재가 · 등락률 / 상승여력 ③ RSI | PER | 상승여력 스트립
+  function scCard(r, bKind) {
+    const t = esc(r.ticker), n = esc(r.name);
+    const fs = r.fundamental_score;
+    const fund = fs == null ? '<span class="scm-fund none">펀더 —</span>' : `<span class="scm-fund s${Math.floor(fs / 20)}">펀더 ${Math.round(fs)}</span>`;
+    return `<div class="card sc-mcard" data-href="/stock/${encodeURIComponent(r.ticker)}">
+      <div class="scm-r1">
+        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(r.ticker, r.name, 'md') : ''}<div class="tr-nm"><a href="/stock/${encodeURIComponent(r.ticker)}" class="sc-name">${n}</a><span>${t}${r.sector_name ? ' · ' + esc(r.sector_name) : ''}</span></div></div>
+        <div class="scm-acts">${fund}
+          <button type="button" class="sc-star" data-t="${t}" data-n="${n}" aria-pressed="false" aria-label="${n} 관심종목">${STAR(false)}</button>
+          <button type="button" class="sc-add" data-t="${t}" data-n="${n}"></button></div>
+      </div>
+      <div class="scm-r2">
+        <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>
+        ${r.upside_pct == null ? '' : `<span class="scm-up">상승여력 <b class="${dir(r.upside_pct)}">${pct(r.upside_pct, 1)}</b></span>`}
+      </div>
+      <div class="scm-strip">
+        <div><span>RSI(14)</span><b>${num(r.rsi14, 0)}</b></div>
+        <div><span>PER(TTM)</span><b>${r.per == null ? '—' : num(r.per, 1, 'x')}</b></div>
+        <div><span>상승여력</span><b class="${dir(r.upside_pct)}">${pct(r.upside_pct, 1)}</b></div>
+      </div>
+      ${bKind ? `<div class="sc-sigs">${sigBadges(r, bKind)}</div>` : ''}
+    </div>`;
   }
 
   function paintRowButtons() {
