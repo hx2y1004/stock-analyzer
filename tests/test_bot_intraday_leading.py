@@ -122,7 +122,7 @@ with A.app.app_context():
         saved_d = {k_: BE.D.get(k_) for k_ in ("ai_json", "notify", "sync", "snapshot", "macro_cached", "snapshot_earnings", "earnings_peek",
                                                "recent_disclosures", "krx_prev")}
         saved_fetch = BI.fetch_news
-        cap_key = BI._cap_key(KST_DAY)
+        cap_key = BI._cap_key("KR", TODAY)
         had_cap = A.AiCache.query.filter_by(cache_key=cap_key).first()
         had_payload = had_cap.payload_json if had_cap else None
         try:

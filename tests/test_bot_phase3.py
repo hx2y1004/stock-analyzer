@@ -96,7 +96,7 @@ with A.app.app_context():
     saved = {k_: getattr(BE, k_) for k_ in ("_budget_used", "_budget_add", "_ai_pace", "_news_for")}
     saved_d = {k_: BE.D.get(k_) for k_ in ("ai_json", "notify", "sync", "snapshot", "macro_cached", "snapshot_earnings", "earnings_peek",
                                            "recent_disclosures", "krx_prev")}
-    cap_key = BI._cap_key(KST_DAY)
+    cap_key = BI._cap_key("KR", TODAY)
     had_cap = A.AiCache.query.filter_by(cache_key=cap_key).first()
     had_cap_payload = had_cap.payload_json if had_cap else None
     AI_OUT = {"confidence": 90, "verdict": "pass", "catalyst": True, "fatal_risk": False, "structural_risk": False, "summary": "돌파 호재"}
@@ -135,7 +135,7 @@ with A.app.app_context():
               f"출처 표시: entry_source=intraday_breakout · size_mult 0.5 · '{sig.reason[:40]}'")
         check(S.query.filter(S.ticker.like("ZZT%"), S.strategy_key != "aggressive_momentum").count() == 0, "다른 봇(균형형 · 안정형 · 기준선) 신호 없음")
         check(len(ai_calls) == 1 and "[최근 14일 공시·내부자" in ai_calls[0][1] and r["ai_new"] == 1, "AI 신규 1회 · 최근 14일 공시 주입")
-        check(BI.intraday_ai_used(KST_DAY) == 1, "장중 AI 카운터 +1")
+        check(BI.intraday_ai_used("KR", TODAY) == 1, "장중 AI 카운터 +1")
         check(synced and synced[-1].get("ZZTA.KS") == 101.0 and notified == [["ZZTA.KS"]], "계좌 동기화 · 새 신호 알림 호출")
         check(with_net == [], "장중 진입(후보 · 공시 · 캐시 조회): 외부 네트워크 호출 0건 (뉴스 · AI 는 가짜)")
         api_sig = A._signal_dict(sig)
@@ -198,24 +198,24 @@ with A.app.app_context():
         AI_OUT["confidence"] = 90
         cleanup()
 
-        # ── 6) AI 3일 캐시 재사용 · 장중 10회 캡 ──
+        # ── 6) AI 3일 캐시 재사용 · 장중 시장별 15회 캡 ──
         n_ai = len(ai_calls)
         A.db.session.add(AS(ticker="ZZTC.KS", as_of=TODAY - timedelta(days=2), confidence=92, verdict="pass", catalyst=True,
                             fatal_risk=False, structural_risk=False, summary="캐시 평가"))
         A.db.session.add(AS(ticker="ZZTO.KS", as_of=TODAY - timedelta(days=4), confidence=92, verdict="pass", catalyst=True,
                             fatal_risk=False, structural_risk=False, summary="오래된 평가"))
         A.db.session.commit()
-        set_cap(10)
+        set_cap(15)
         r = run([cand("ZZTC.KS"), cand("ZZTO.KS")])
         check("ZZTC.KS" in r["entered"] and r["ai_reused"] == 1 and len(ai_calls) == n_ai,
               "2일 전 평가 재사용 → 신규 AI 호출 0회로 진입")
         check("ZZTO.KS" not in r["entered"] and "AI 평가 없음" in r["rejected"].get("ZZTO.KS", "") and r["ai_capped"] == 1,
-              "4일 전 평가는 재사용 안 함 · 장중 10회 도달 → 신규 호출 차단")
-        check(BI.intraday_ai_used(KST_DAY) == 10 and json.loads(S.query.filter_by(ticker="ZZTC.KS").first().evidence_json)["ai_reused"] is True,
-              "캡 도달 후 카운터 그대로 10 · 신호에 AI 재사용 표시")
-        set_cap(9)
+              "4일 전 평가는 재사용 안 함 · 장중 15회 도달 → 신규 호출 차단")
+        check(BI.intraday_ai_used("KR", TODAY) == 15 and json.loads(S.query.filter_by(ticker="ZZTC.KS").first().evidence_json)["ai_reused"] is True,
+              "캡 도달 후 카운터 그대로 15 · 신호에 AI 재사용 표시")
+        set_cap(14)
         r = run([cand("ZZTO.KS")])
-        check(r["entered"] == ["ZZTO.KS"] and len(ai_calls) == n_ai + 1 and BI.intraday_ai_used(KST_DAY) == 10, "9회 → 1회 더 허용 후 10")
+        check(r["entered"] == ["ZZTO.KS"] and len(ai_calls) == n_ai + 1 and BI.intraday_ai_used("KR", TODAY) == 15, "14회 → 1회 더 허용 후 15")
         cleanup()
         BE._budget_used = lambda day: 60
         set_cap(0)
@@ -308,7 +308,7 @@ with A.app.app_context():
         s_ = A._bot_summary(A.BotStrategy.query.filter_by(key="aggressive_momentum").first(),
                             json.loads(A.BotStrategy.query.filter_by(key="aggressive_momentum").first().params_json))
         others = [A._bot_summary(st_, json.loads(st_.params_json)) for st_ in A.BotStrategy.query.filter(A.BotStrategy.key != "aggressive_momentum").all()]
-        check(s_["intraday"] and "50% 분할" in s_["intraday"] and "10회" in s_["intraday"] and all(o["intraday"] is None for o in others),
+        check(s_["intraday"] and "50% 분할" in s_["intraday"] and "시장별 일일 AI 최대 15회" in s_["intraday"] and all(o["intraday"] is None for o in others),
               "/api/ai-bots summary: 공격형에만 '장중' 규칙")
     finally:
         for k_, v in saved.items():

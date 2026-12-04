@@ -122,7 +122,7 @@ with A.app.app_context():
                                            "recent_disclosures", "krx_prev")}
     saved_get, saved_themes_for = SM.get, MR.themes_for
     uni = MR._universe()[0]
-    cap_key = BI._cap_key(KST_DAY)
+    cap_key = BI._cap_key("KR", TODAY)
     had_cap = A.AiCache.query.filter_by(cache_key=cap_key).first()
     had_cap_payload = had_cap.payload_json if had_cap else None
     AI_OUT = {"confidence": 90, "verdict": "pass", "catalyst": True, "fatal_risk": False, "structural_risk": False, "summary": "돌파 호재"}
@@ -407,6 +407,36 @@ with A.app.app_context():
                   f"공격형 · Risk-Off -5: 장중 신규 보류 유지 · last_status 에도 기록 ({r.get('rejected')})")
         finally:
             AI_OUT.update(confidence=90)
+
+        # ── 7) 장중 AI 하루 상한: 시장별 독립 카운트 (새벽 미국장이 오전 한국장 몫을 쓰지 않음) ─────────
+        us_key, kr_key = BI._cap_key("US", TODAY), BI._cap_key("KR", TODAY)
+        check(us_key == f"bot_ai_intraday:US:{TODAY.isoformat()}" and kr_key == f"bot_ai_intraday:KR:{TODAY.isoformat()}" and us_key != kr_key,
+              f"카운터 키가 시장별로 분리 ({us_key}, {kr_key})")
+        check(BI.ai_cap() == 15 or os.environ.get("BOT_INTRADAY_AI_CAP"), f"장중 AI 하루 상한 기본 15 (시장당) ({BI.ai_cap()})")
+        had_us = A.AiCache.query.filter_by(cache_key=us_key).first()
+        try:
+            for k_ in (us_key, kr_key):
+                BE.D["ai_cache"].put(k_, None, "bot_ai_budget", {"n": 0}, None, 3 * 86400, use_mem=False)
+            calls = []
+            BE.D["ai_json"] = lambda sysm, user, **kw: (calls.append(kw.get("ticker")), dict(AI_OUT))[1]
+            for i in range(BI.ai_cap()):                          # 미국장이 상한까지 다 씀
+                BI._intraday_ai_add("US", TODAY)
+            st_us = {"ai_new": 0, "ai_reused": 0, "ai_capped": 0}
+            a_us = BI.assess({"ticker": "ZZIUSX", "name": "ZZIUSX", "price": 10.0, "change_pct": 4.0, "fund_score": 60, "total_score": 70},
+                             TODAY, "", KST_DAY, st_us)
+            check(a_us is None and st_us["ai_capped"] == 1 and calls == [] and BI.intraday_ai_used("US", TODAY) == 15,
+                  "미국 15회 소진 → 미국 신규 AI 차단 (호출 0)")
+            check(BI.intraday_ai_used("KR", TODAY) == 0, "미국이 다 써도 한국 카운터는 0 그대로")
+            st_kr = {"ai_new": 0, "ai_reused": 0, "ai_capped": 0}
+            got_kr = [BI.assess(cand(f"ZZIK{i:02d}.KS", 103.0, 100.0, 102.0), TODAY, "", KST_DAY, st_kr) for i in range(16)]
+            check(st_kr["ai_new"] == 15 and st_kr["ai_capped"] == 1 and all(x is not None for x in got_kr[:15]) and got_kr[15] is None
+                  and len(calls) == 15 and BI.intraday_ai_used("KR", TODAY) == 15 and BI.intraday_ai_used("US", TODAY) == 15,
+                  f"한국은 독립적으로 15회 신규 평가 · 16번째만 캡 (신규 {st_kr['ai_new']} · 캡 {st_kr['ai_capped']})")
+        finally:
+            BE.D["ai_json"] = lambda sysm, user, **kw: dict(AI_OUT)
+            if had_us is None:
+                A.AiCache.query.filter_by(cache_key=us_key).delete(synchronize_session=False)
+            A.db.session.commit()
     finally:
         SM.get = saved_get
         MR.themes_for = saved_themes_for

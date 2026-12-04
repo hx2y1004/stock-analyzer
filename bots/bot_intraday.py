@@ -70,9 +70,9 @@ def news_timeout():
 
 def ai_cap():
     try:
-        return max(0, int(os.environ.get("BOT_INTRADAY_AI_CAP", "10")))
+        return max(0, int(os.environ.get("BOT_INTRADAY_AI_CAP", "15")))
     except ValueError:
-        return 10
+        return 15
 
 
 def _be():
@@ -491,20 +491,21 @@ def market_of_ticker(ticker):
     return "KR" if (ticker or "").upper().endswith((".KS", ".KQ")) else "US"
 
 
-def _cap_key(day):
-    return f"bot_ai_intraday:{day.isoformat()}"
+def _cap_key(market, day):
+    """장중 AI 하루 상한 카운터 키 — 시장별 독립 (새벽 미국장이 오전 한국장 몫을 쓰지 않게). day 는 그 시장 현지 거래일."""
+    return f"bot_ai_intraday:{market}:{day.isoformat()}"
 
 
-def intraday_ai_used(day):
+def intraday_ai_used(market, day):
     be = _be()
-    hit = be.D["ai_cache"].get(_cap_key(day), use_mem=False)
+    hit = be.D["ai_cache"].get(_cap_key(market, day), use_mem=False)
     return int((hit[0] or {}).get("n", 0)) if hit else 0
 
 
-def _intraday_ai_add(day):
+def _intraday_ai_add(market, day):
     be = _be()
-    n = intraday_ai_used(day) + 1
-    be.D["ai_cache"].put(_cap_key(day), None, "bot_ai_budget", {"n": n}, None, 3 * 86400, use_mem=False)
+    n = intraday_ai_used(market, day) + 1
+    be.D["ai_cache"].put(_cap_key(market, day), None, "bot_ai_budget", {"n": n}, None, 3 * 86400, use_mem=False)
     return n
 
 
@@ -575,14 +576,15 @@ def us_headlines_raw(ticker):
 
 
 def assess(c, today, macro_line, kst_day, stats):
-    """3일 안 평가 재사용(뉴스 · 공시 조회도 하지 않음) → 없으면 장중 캡(10) · 전체 예산(60) 안에서만 신규 1회.
+    """3일 안 평가 재사용(뉴스 · 공시 조회도 하지 않음) → 없으면 시장별 장중 캡(15, 시장 현지 날짜 today 기준) · 전체 예산(60, KST) 안에서만 신규 1회.
     신규일 때만 뉴스 헤드라인(최대 5건, 2.5초 제한) + 최근 14일 공시·내부자를 넣는다. → 평가 | None"""
     be = _be()
     a = recent_assessment(c["ticker"], today)
     if a is not None:
         stats["ai_reused"] += 1
         return a
-    if intraday_ai_used(kst_day) >= ai_cap():
+    market = c.get("market") or market_of_ticker(c["ticker"])
+    if intraday_ai_used(market, today) >= ai_cap():
         stats["ai_capped"] += 1
         return None
     if be._budget_used(kst_day) >= be.ai_budget_limit():
@@ -598,7 +600,7 @@ def assess(c, today, macro_line, kst_day, stats):
     fund = {"fund_score": c.get("fund_score")}
     news = fetch_news(c["ticker"])                  # 신규 AI 호출 직전에만 (미국은 영문 원문, 실패 · 시간 초과면 [] → 공시·내부자만)
     stats["news"] = stats.get("news", 0) + len(news)
-    _intraday_ai_add(kst_day)                       # 호출 전에 센다 (실패해도 캡은 지킴)
+    _intraday_ai_add(market, today)                 # 호출 전에 센다 (실패해도 캡은 지킴)
     stats["ai_new"] += 1
     tl = be.theme_line(c["ticker"])               # 소속 테마 뉴스 급증 1줄 (DB 캐시만)
     if tl:
@@ -881,5 +883,5 @@ def _run(market, now, cands, macro, quotes=None):
         stats["account"] = be._sync_accounts(prices={c["ticker"]: c["price"] for c in cands})
     if stats["entered"] or stats["watching"] or stats["ai_new"]:
         be.log(f"[intraday] {market} 장중 돌파 요약 후보 {stats['candidates']} · 진입 {stats['entered']} · 눌림목 감시 등록 {stats['watching']} · "
-               f"AI 신규 {stats['ai_new']}/재사용 {stats['ai_reused']}/캡 {stats['ai_capped']} (장중 AI 오늘 {intraday_ai_used(kst_day)}/{ai_cap()})")
+               f"AI 신규 {stats['ai_new']}/재사용 {stats['ai_reused']}/캡 {stats['ai_capped']} (장중 AI 오늘 {market} {intraday_ai_used(market, today)}/{ai_cap()})")
     return stats

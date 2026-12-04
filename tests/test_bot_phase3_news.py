@@ -54,7 +54,7 @@ with A.app.app_context():
     prompts, news_calls = {}, []
     saved = {k: getattr(BE, k) for k in ("_news_for", "_budget_used", "_budget_add", "_ai_pace")}
     saved_d = {k: BE.D.get(k) for k in ("ai_json", "recent_disclosures")}
-    cap_key = BI._cap_key(KST_DAY)
+    cap_key = BI._cap_key("KR", TODAY)
     had = A.AiCache.query.filter_by(cache_key=cap_key).first()
     had_payload = had.payload_json if had else None
     try:

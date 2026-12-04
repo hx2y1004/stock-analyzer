@@ -142,7 +142,7 @@ python -m pytest tests -q                 # 전체 실행 (파일마다 test_all
 | | `DISCLOSURES_ENABLED` | `0`이면 공시 수집 중단 (화면·API는 저장된 것만 표시). 기본 켜짐 |
 | 테마 뉴스 | `THEME_NEWS_ENABLED` | `0`이면 테마 뉴스 · 장전 뉴스 수집 중단. 기본 켜짐 (Google 뉴스 RSS, 키 없음) |
 | AI 봇 | `AI_DAILY_BUDGET` (기본 60), `BOT_AI_INTERVAL` (기본 4초), `BOT_SCHEDULER` | 봇 AI 평가 하루 상한 · 호출 간격 · 스케줄러 끄기 |
-| | `BOT_INTRADAY_AI_CAP` (기본 10), `BOT_INTRADAY_NEWS_TIMEOUT` (기본 4초) | (선택) 장중 돌파 신규 AI 평가 하루 상한 · 뉴스 조회 제한 시간 |
+| | `BOT_INTRADAY_AI_CAP` (기본 15, 시장별), `BOT_INTRADAY_NEWS_TIMEOUT` (기본 4초) | (선택) 장중 돌파 신규 AI 평가 하루 상한 · 뉴스 조회 제한 시간 |
 | | `BOT_MIN_TURNOVER_KR`, `BOT_MIN_TURNOVER_US` | (선택) 최소 20일 평균 거래대금 (기본 국내 30억 원 · 미국 $5M) |
 | 로그 | `LOG_LEVEL` | 기본 `INFO`(배치·스케줄러 진행: `[BOT]`·`[TRENDS]`·`[SCREENER]`·`[SECTORMAP]`·`[AI]`·`[intraday]` 등). `DEBUG` 면 요청별 세부 진단까지, `WARNING` 이면 경고 이상만 |
 | 섹터맵 · 스크리너 · 추세 셋업 | `SECTORMAP_SCHEDULER`, `SCREENER_SCHEDULER`, `TRENDS_SCHEDULER` | `0`이면 각각의 백그라운드 갱신 끔 (추세 셋업은 첫 워밍업만 끄고, 장 마감 확정·장중 돌파는 봇 배치·섹터맵이 계속 갱신. 스크리너를 끄면 선행지표 수집 · 테마 뉴스 순환도 멈춤) |
