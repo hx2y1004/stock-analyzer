@@ -1408,47 +1408,51 @@ function closeLoginModal(event) {
 
 // ── 내 포지션 카드 렌더링 ─────────────────────────────────────────────────
 // 내 포지션 보강: 금액·비중 줄, 목표가·손절가 시나리오 줄 (분석 응답의 값으로 계산, 추가 호출 없음)
-function _positionExtra(position, analysis, fmtP) {
-  const qty = Number(position.quantity) || 0;
+// 목표가 · 손절가 유효성 (목표가는 현재가 위, 손절가는 현재가 아래 — 현재가가 없으면 매입가 기준)
+function _posLevels(position, analysis) {
   const buy = Number(position.purchase_price) || 0;
   const curP = Number(position.current_price) || 0;
-  if (!qty || !buy) return '';
-  const cost = buy * qty;
-  const value = curP ? curP * qty : null;
-  const pf = position.portfolio;
-  const w = pf && pf.weight_pct != null ? `${pf.weight_pct.toFixed(1)}%` : '—';
-  const wTitle = pf && pf.count > 1
-    ? `보유 ${pf.count}종목 평가금 기준${pf.estimated ? ` · ${pf.estimated}종목은 최근 시세가 없어 매입가로 계산` : ''}`
-    : '보유 종목이 이 종목 하나';
-  const money = (v) => fmtP(Math.round(v), true);
-  const signed = (amt, pct) => {
-    const cls = amt > 0 ? 'up' : amt < 0 ? 'down' : '';
-    const sign = amt > 0 ? '+' : amt < 0 ? '−' : '';
-    return `<div class="pe-val ${cls}">${sign}${money(Math.abs(amt))} <span class="pe-sub">(${sign}${Math.abs(pct).toFixed(1)}%)</span></div>`;
-  };
-  let scenario = '';
   const tgt = analysis ? Number(analysis.target_price) : NaN;
   const stp = analysis ? Number(analysis.stop_loss) : NaN;
-  // 유효: 목표가는 현재가 위, 손절가는 현재가 아래 (현재가가 없으면 매입가 기준)
   const ref = curP || buy;
   const okT = tgt > 0 && tgt > ref;
   const okS = stp > 0 && stp < ref && (!okT || stp < tgt);
+  return { buy, curP, tgt, stp, okT, okS };
+}
+
+// 시안 A 통합 2열 지표 패널: 평균 매입가 · 총 매입금액 / (구분선) 목표가 도달 시 · 손절가 이탈 시
+function _positionExtra(position, analysis, fmtP, withPrice) {
+  const qty = Number(position.quantity) || 0;
+  const { buy, tgt, stp, okT, okS } = _posLevels(position, analysis);
+  if (!qty || !buy) return '';
+  const cost = buy * qty;
+  const money = (v) => fmtP(Math.round(v), true);
+  const cell = (label, val, cls = '') => `<div class="pv-cell"><div class="pv-k">${label}</div><div class="pv-v ${cls}">${val}</div></div>`;
+  const signed = (amt, pct) => {
+    const cls = amt > 0 ? 'up' : amt < 0 ? 'down' : '';
+    const sign = amt > 0 ? '+' : amt < 0 ? '−' : '';
+    return [`${sign}${money(Math.abs(amt))} <span class="pv-sub">(${sign}${Math.abs(pct).toFixed(1)}%)</span>`, cls];
+  };
+  let scenario = '';
   if (okT || okS) {
-    const item = (label, px, ok) => ok
-      ? `<div class="pe-item"><div class="pe-label">${label} ${fmtP(px)}</div>${signed((px - buy) * qty, (px / buy - 1) * 100)}</div>`
-      : `<div class="pe-item"><div class="pe-label">${label}</div><div class="pe-val">—</div></div>`;
+    // 게이지가 없을 때(한쪽만 유효)는 라벨에 가격을 함께 적는다
+    const item = (label, px, ok) => {
+      if (!ok) return cell(label, '—');
+      const [v, cls] = signed((px - buy) * qty, (px / buy - 1) * 100);
+      return cell(withPrice ? `${label} <span class="pv-kp">${fmtP(px)}</span>` : label, v, cls);
+    };
     scenario = `
-      <div class="pe-row scenario" aria-label="목표가·손절가 시나리오">
-        ${item('목표가 도달', tgt, okT)}
-        ${item('손절가 이탈', stp, okS)}
-      </div>`;
+        <div class="pv-div" aria-hidden="true"></div>
+        <div class="pv-grid" aria-label="목표가·손절가 시나리오">
+          ${item('목표가 도달 시', tgt, okT)}
+          ${item('손절가 이탈 시', stp, okS)}
+        </div>`;
   }
   return `
-      <div class="position-extra">
-        <div class="pe-row" aria-label="금액과 비중">
-          <div class="pe-item"><div class="pe-label">총 매입금</div><div class="pe-val">${money(cost)}</div></div>
-          <div class="pe-item"><div class="pe-label">현재 평가금</div><div class="pe-val">${value != null ? money(value) : '—'}</div></div>
-          <div class="pe-item" title="${wTitle}"><div class="pe-label">포트폴리오 비중</div><div class="pe-val">${w}</div></div>
+      <div class="pv-panel">
+        <div class="pv-grid" aria-label="매입 정보">
+          ${cell('평균 매입가', fmtP(buy, true))}
+          ${cell('총 매입금액', money(cost))}
         </div>${scenario}
       </div>`;
 }
@@ -1531,7 +1535,7 @@ function renderPositionCard(position, stock) {
   if (!currentUser) {
     el.innerHTML = `
       <div class="position-empty">
-        <div class="position-empty-icon">🔐</div>
+        <div class="position-empty-icon" aria-hidden="true">${_POS_SVG.lock}</div>
         <div class="position-empty-msg">로그인하면 보유 주식 기준<br>매매 타이밍을 분석해 드려요</div>
         <button class="position-login-btn" onclick="openLoginModal()">로그인하기</button>
       </div>`;
@@ -1552,12 +1556,11 @@ function renderPositionCard(position, stock) {
     let recBlock = '';
     if (analysis && analysis.entry_price != null) {
       const rec = analysis.trade_recommendation;
-      const recIcon = { strong: '🔥', neutral: '⚖️', avoid: '⚠️' }[rec] || '⚖️';
-      const recText = { strong: '진입 추천', neutral: '풀백 대기', avoid: '진입 비추천' }[rec] || '';
+      const recTone = { strong: 'good', neutral: 'caution', avoid: 'danger' }[rec] || 'caution';
+      const recText = { strong: '진입 추천', neutral: '풀백 대기', avoid: '진입 비추천' }[rec] || '풀백 대기';
       recBlock = `
-        <div class="position-empty-rec rec-${rec || 'neutral'}">
-          <span class="rec-mini-icon">${recIcon}</span>
-          <span class="rec-mini-text">${recText}</span>
+        <div class="position-empty-rec">
+          <span class="mc-mood-badge tone-${recTone}">${recText}</span>
           ${rec !== 'avoid' ? `<span class="rec-mini-price">진입가 ${fmtP_(analysis.entry_price)}</span>` : ''}
         </div>`;
     }
@@ -1571,73 +1574,81 @@ function renderPositionCard(position, stock) {
     return;
   }
 
-  // 보유 중 — 비주얼 강조된 카드
+  // 보유 중 — 시안 A: 손익 히어로 → 슬림 레인지 게이지 → 통합 2열 패널 → 하단 추천 콜아웃
   const cur = position.currency || 'USD';
   const fmtP = (v, noRound = false) => v == null ? '—' : cur === 'KRW'
     ? (noRound ? Math.round(Number(v)) : Math.round(v / 10) * 10).toLocaleString('ko-KR') + '원'
     : '$' + Number(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const rec      = position.recommendation;
   const pct      = rec ? rec.return_pct : null;
-  const pctStr   = pct != null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '—';
-  const pctClass = pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat';
-  const pctIcon  = pct > 0 ? '▲' : pct < 0 ? '▼' : '';
+  const pctStr   = pct != null ? `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(2)}%` : '—';
+  const pctClass = pct > 0 ? 'up' : pct < 0 ? 'down' : 'flat';   // 한국식: 수익 빨강(--up) · 손실 파랑(--down)
 
-  // 손익 금액 계산
+  // 손익 금액 (부호는 통화 기호 앞에: −$381.00)
+  const qty = Number(position.quantity) || 0;
   const profitAmt = (position.current_price && position.purchase_price)
-    ? (position.current_price - position.purchase_price) * position.quantity
+    ? (position.current_price - position.purchase_price) * qty
     : null;
-  // 부호는 통화 기호 앞에: -$381.00 (예전 '$-381.00')
   const profitStr = profitAmt != null
-    ? `${profitAmt >= 0 ? '+' : '-'}${fmtP(Math.abs(cur === 'KRW' ? Math.round(profitAmt) : profitAmt))}`
+    ? `${profitAmt > 0 ? '+' : profitAmt < 0 ? '−' : ''}${fmtP(Math.abs(cur === 'KRW' ? Math.round(profitAmt) : profitAmt))}`
     : '';
+  const value = position.current_price ? Number(position.current_price) * qty : null;
+  const pf = position.portfolio;
+  const wTitle = pf && pf.count > 1
+    ? `보유 ${pf.count}종목 평가금 기준${pf.estimated ? ` · ${pf.estimated}종목은 최근 시세가 없어 매입가로 계산` : ''}`
+    : '보유 종목이 이 종목 하나';
+  const weight = pf && pf.weight_pct != null ? ` · 비중 ${pf.weight_pct.toFixed(1)}%` : '';
 
-  // 매입→현재→목표 진행률 (analysis 있으면)
+  // 슬림 레인지 게이지: 손절가 ~ 목표가 사이 현재 위치 (둘 다 유효할 때만)
   const analysis = window._lastAnalysis || null;
-  let progressBar = '';
-  if (analysis && analysis.target_price && position.purchase_price && position.current_price) {
-    const min  = Math.min(position.purchase_price, analysis.stop_loss || position.purchase_price);
-    const max  = Math.max(analysis.target_price, position.current_price);
-    const span = max - min || 1;
-    const curPct = Math.min(100, Math.max(0, (position.current_price - min) / span * 100));
-    const tgtPct = Math.min(100, Math.max(0, (analysis.target_price - min) / span * 100));
-    const buyPct = Math.min(100, Math.max(0, (position.purchase_price - min) / span * 100));
-    progressBar = `
-      <div class="position-progress">
-        <div class="pp-track">
-          <div class="pp-fill" style="width:${curPct}%"></div>
-          <div class="pp-marker pp-buy"     style="left:${buyPct}%" title="매입가 ${fmtP(position.purchase_price)}">매입</div>
-          <div class="pp-marker pp-current" style="left:${curPct}%" title="현재가 ${fmtP(position.current_price)}">현재</div>
-          <div class="pp-marker pp-target"  style="left:${tgtPct}%" title="목표가 ${fmtP(analysis.target_price)}">목표</div>
+  const lv = _posLevels(position, analysis);
+  let gauge = '';
+  if (lv.okT && lv.okS && lv.curP) {
+    const posPct = Math.min(100, Math.max(0, (lv.curP - lv.stp) / ((lv.tgt - lv.stp) || 1) * 100));
+    gauge = `
+      <div class="pv-gauge" role="img" aria-label="손절가 ${fmtP(lv.stp)}, 현재가 ${fmtP(lv.curP)}, 목표가 ${fmtP(lv.tgt)}">
+        <div class="pv-gauge-labels">
+          <div class="pv-gl"><span class="pv-gk">손절가</span><span class="pv-gv">${fmtP(lv.stp)}</span></div>
+          <div class="pv-gl mid"><span class="pv-gk">현재가</span><span class="pv-gv">${fmtP(lv.curP)}</span></div>
+          <div class="pv-gl end"><span class="pv-gk">목표가</span><span class="pv-gv">${fmtP(lv.tgt)}</span></div>
         </div>
+        <div class="pv-track"><div class="pv-fill" style="width:${posPct.toFixed(1)}%"></div><span class="pv-dot" style="left:${posPct.toFixed(1)}%"></span></div>
       </div>`;
   }
 
+  const recTone = rec ? ({ bullish: 'good', bearish: 'danger', neutral: 'caution' }[rec.color] || 'neutral') : '';
+
   el.innerHTML = `
-    <div class="position-holding">
-      <!-- 큰 손익 헤드 -->
-      <div class="position-head pct-${pctClass}">
-        <div class="ph-pct">${pctIcon} ${pctStr === '—' ? '—' : pctStr.replace(/^[+\-]/, '')}</div>
-        <div class="ph-amt">${profitStr}</div>
+    <div class="position-holding pv">
+      <div class="pv-hero ${pctClass}">
+        <div class="pv-hero-l">
+          <div class="pv-pct ${pctClass}">${pctStr}</div>
+          ${profitStr ? `<div class="pv-amt ${pctClass}">${profitStr}</div>` : ''}
+        </div>
+        <div class="pv-hero-r">
+          <div class="pv-qty" title="${_esc(wTitle)}">${qty.toLocaleString('ko-KR')}주${weight}</div>
+          <div class="pv-val">평가 ${value != null ? fmtP(Math.round(value), true) : '—'}</div>
+        </div>
       </div>
-
-      ${progressBar}
-
-      <div class="position-grid">
-        <div class="pg-item"><div class="pg-label">보유</div><div class="pg-val">${position.quantity}주</div></div>
-        <div class="pg-item"><div class="pg-label">매입</div><div class="pg-val">${fmtP(position.purchase_price, true)}</div></div>
-        <div class="pg-item"><div class="pg-label">현재</div><div class="pg-val">${fmtP(position.current_price)}</div></div>
-      </div>
-
-      ${_positionExtra(position, analysis, fmtP)}
-
+      ${gauge}
+      ${_positionExtra(position, analysis, fmtP, !gauge)}
       ${rec ? `
-      <div class="position-rec ${rec.color}">
-        <div class="position-rec-action">${rec.action}</div>
-        <div class="position-rec-reason">${rec.reason}</div>
+      <div class="mc-mood pv-callout tone-${recTone}" role="note">
+        <div class="mc-mood-head"><span class="mc-mood-badge tone-${recTone}">${_esc(rec.action)}</span></div>
+        ${rec.reason ? `<div class="mc-mood-text">${_esc(rec.reason)}</div>` : ''}
       </div>` : ''}
     </div>`;
 
 }
+
+// 내 포지션 · 다가오는 이벤트 선형 아이콘 (16×16, currentColor)
+const _POS_SVG = {
+  lock: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  landmark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10M9.5 21V10M14.5 21V10M19 21V10"/><path d="M2 10 12 3l10 7z"/></svg>',
+  calendar: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/><path d="M8 14h3M8 17h6"/></svg>',
+  coin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M14.8 9.2A3 3 0 0 0 12 8c-1.7 0-3 .9-3 2s1.3 1.6 3 2 3 .9 3 2-1.3 2-3 2a3 3 0 0 1-2.8-1.2"/><path d="M12 6.5V8M12 16v1.5"/></svg>',
+  clock: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+};
 
 function quickSearch(ticker) {
   document.getElementById('tickerInput').value = ticker;
@@ -3987,30 +3998,73 @@ function renderMarketContext(market, isKRW, mood) {
 }
 
 // ── 다가오는 이벤트 ───────────────────────────────────
+// 이벤트 종류 → 선형 아이콘 · 하단 안내 문구 (이모지 e.icon 은 쓰지 않음)
+function _eventKind(e) {
+  const t = String(e.type || ''), l = String(e.label || '');
+  if (/금리|FOMC|CPI|금통위/i.test(l)) return 'landmark';
+  if (t === 'earnings' || /실적/.test(l)) return 'calendar';
+  if (t.indexOf('dividend') === 0 || /배당/.test(l)) return 'coin';
+  return 'clock';
+}
+function _eventHint(e) {
+  const t = String(e.type || ''), l = String(e.label || '');
+  if (/CPI/i.test(l)) return '물가 지표 발표 전후로 시장 전체 변동성이 커질 수 있어요.';
+  if (/금리|FOMC|금통위/.test(l)) return '금리 결정 전후로 시장 전체 변동성이 커질 수 있어요.';
+  if (t === 'earnings' || /실적/.test(l)) return '실적 발표 전후로 주가 변동이 커질 수 있어요. 신규 진입은 발표 뒤 확인하는 편이 안전해요.';
+  if (t === 'dividend' || /배당락/.test(l)) return '배당을 받으려면 배당락일 전 거래일까지 보유해야 해요. 배당락일에는 배당만큼 시세가 조정될 수 있어요.';
+  if (t === 'dividend-pay' || /배당 지급/.test(l)) return '배당금이 지급되는 날이에요.';
+  if (t === 'filing') return '정기 보고서 제출 마감일이에요. 공시 내용에 따라 주가가 움직일 수 있어요.';
+  return '일정 전후로 주가 변동에 유의하세요.';
+}
+function _eventDday(d) { return d === 0 ? 'D-day' : `D-${d}`; }
+function _eventDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
+  return m ? `${Number(m[2])}월 ${Number(m[3])}일` : String(s || '');
+}
+
 function renderUpcomingEvents(events) {
   const card = document.getElementById('eventsCard');
   const list = document.getElementById('eventsList');
   if (!card || !list) return;
+  let sum = document.getElementById('eventsSummary');
+  if (!sum) {   // 예전 템플릿 캐시 대비
+    sum = document.createElement('div');
+    sum.id = 'eventsSummary';
+    card.appendChild(sum);
+  }
 
   if (!events || !events.length) {
     // 빈 상태 표시 (카드는 노출)
     list.innerHTML = `<div class="event-empty">확정된 다가오는 이벤트가 없습니다 (실적·배당)</div>`;
+    sum.className = 'mc-mood hidden';
+    sum.innerHTML = '';
     card.classList.remove('hidden');
     return;
   }
+  const urg = (d) => d <= 7 ? 'urgent' : (d <= 30 ? 'soon' : '');
   const rows = events.map(e => {
-    const urgent = e.days <= 7 ? ' urgent' : (e.days <= 30 ? ' soon' : '');
+    const u = urg(e.days);
     return `
-      <div class="event-row${urgent}">
-        <div class="event-icon">${e.icon || '📌'}</div>
+      <div class="event-row${u ? ' ' + u : ''}">
+        <div class="event-icon" aria-hidden="true">${_POS_SVG[_eventKind(e)]}</div>
         <div class="event-body">
-          <div class="event-label">${e.label}</div>
-          <div class="event-date">${e.date}</div>
+          <div class="event-label">${_esc(e.label)}</div>
+          <div class="event-date">${_esc(e.date)}</div>
         </div>
-        <div class="event-days">D-${e.days}</div>
+        <span class="event-days">${_eventDday(e.days)}</span>
       </div>`;
   }).join('');
   list.innerHTML = rows;
+
+  // 하단 요약 콜아웃: 가장 가까운 일정 (시장 컨텍스트 · 내 포지션 콜아웃과 같은 1px 소프트 틴트)
+  const e0 = events[0];
+  const u0 = urg(e0.days);
+  const tone = u0 === 'urgent' ? 'danger' : u0 === 'soon' ? 'caution' : 'neutral';
+  sum.className = `mc-mood ev-callout tone-${tone}`;
+  sum.setAttribute('role', 'note');
+  sum.innerHTML = `<div class="mc-mood-head"><span class="mc-mood-badge tone-neutral">가장 가까운 일정</span>`
+    + `<span class="mc-mood-badge ev-dday ${u0 || 'later'}">${_eventDday(e0.days)}</span></div>`
+    + `<div class="mc-mood-text"><b class="ev-callout-what">${_esc(_eventDate(e0.date))} ${_esc(e0.label)}</b> ${_esc(_eventHint(e0))}</div>`;
   card.classList.remove('hidden');
 }
 

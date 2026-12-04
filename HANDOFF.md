@@ -5,6 +5,10 @@
 
 ---
 
+## 💼 종목 상세 내 포지션 · 다가오는 이벤트 시안 A (2026-12-04)
+
+- 내 포지션 보유 중 = 손익 히어로(한국식 색 — 예전 `.ph-pct` 초록/빨강 버그 수정 · 1px 손익 틴트 · `N주 · 비중` · `평가`) → 슬림 게이지(손절가 · 현재가 · 목표가, 둘 다 유효할 때만 — `_posLevels`) → 2열 패널(평균 매입가 · 총 매입금액 / 목표가 도달 시 · 손절가 이탈 시) → 하단 `.mc-mood` 재사용 추천 콜아웃. 비로그인 · 미보유 이모지 → 선형 SVG(`_POS_SVG`) · 소프트 배지. 이벤트 = 선형 SVG 아이콘(`_eventKind`: 금리 · FOMC · CPI · 금통위 / 실적 / 배당 / 기타) · 1px 테두리 행 · D-N 소프트 배지 + `#eventsSummary` 가장 가까운 일정 콜아웃(`_eventHint`). PC 3열 하단 콜아웃 같은 선. 구 `.position-head` · `.pp-*` · `.pg-item` · `.pe-*` · `.position-rec` · 이벤트 좌측 3px 막대 제거. `main.js?v=144` · `style.css?v=187` · SW `sa-v165`.
+
 ## 🧭 종목 상세 시장 컨텍스트 요약 박스 시안 A (2026-12-04)
 
 - `renderMarketContext` 가 `mood.macro` 를 `—` 앞(지표 · 구분점 스트립) / 뒤(판정 → 우측 상단 배지, 끝 '구간' 제거, 구분자 없으면 배지 생략)로 나눠 `.mc-mood-head`(분위기 배지 · 판정 배지) → `.mc-mood-text` → `.mc-mood-macro` 3단. 좌측 3px 막대 → 1px 톤 틴트 테두리 카드, 본문 · 지표 `word-break: keep-all`(1글자 줄바꿈 방지). 백엔드 변경 없음. `main.js?v=143` · `style.css?v=186` · SW `sa-v164`.
