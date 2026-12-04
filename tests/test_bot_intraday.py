@@ -5,6 +5,7 @@
   3) 같은 섹터 · 같은 테마 두 번째 장중 진입 차단 (당일 +8% 초과 진입은 35%)
   4) 진입 시간 창이 끝나면 미체결 감시 종목만 하루 1건 SKIPPED_GAP
   5) Track B 주도 섹터 · 테마 모멘텀 후보 선별 (+3~9% · 거래량 1.3배 · 20일 수익률 > -15%) → 진입 evidence track
+     · 시세는 섹터맵 전체 스냅샷: trend_setups 에 없는 급등주도 포착 · run() 통과(당일 누적 거래대금 폴백) · 전일 스냅샷이면 []
      · 조정 후 반등(주도 섹터 · 20일 -7.5% · +5.4% · 1.4배) → 통과 · 비중 0.35 · rebound_entry
      · 20일 -20% 폭락 역배열은 계속 제외 · 당일 +7.5% 는 돌파선 1.03 기준으로 장중 추격 가드 통과
 
@@ -77,6 +78,19 @@ sm = lambda ev: BI.size_mult(SimpleNamespace(evidence_json=json.dumps(ev)))
 check(sm({"entry_source": "intraday_breakout", "size_mult": 0.35}) == 0.35 and sm({"entry_source": "intraday_breakout"}) == 0.5
       and sm({"entry_source": "intraday_breakout", "size_mult": 7}) == 0.5 and sm({"path": "momentum"}) == 1.0,
       "size_mult(sig): evidence_json.size_mult 우선 · 없거나 이상하면 0.5 · 장중 아님 1.0")
+
+
+class NoNet:
+    """소켓 connect 를 막고 시도를 기록 (외부 호출 0 확인용)."""
+    def __enter__(self):
+        import socket
+        self._s = socket
+        self.calls, self._o = [], socket.socket.connect
+        socket.socket.connect = lambda s_, a_, _c=self.calls: (_c.append(a_), (_ for _ in ()).throw(OSError("no net")))[1]
+        return self
+
+    def __exit__(self, *a_):
+        self._s.socket.connect = self._o
 
 
 def cleanup():
@@ -234,6 +248,8 @@ with A.app.app_context():
             "ZZIM5.KS": (None, 6.0, None, 3.0, 1.2),               # 거래량 1.2배 → 제외
             "ZZIM6.KS": ("zz_other", 5.0, 600_000_000, 6.0, 3.0),      # 주도 섹터 · 테마 아님 → 제외
         }
+        # 시세는 섹터맵 스냅샷(전체 유니버스) — trend_setups 는 20일 평균 거래량 · 점수 보강용
+        members = []
         for t, (sec, chg, lv, r20, svr) in spec.items():
             if sec:
                 uni[t] = ("KR", sec)
@@ -241,10 +257,25 @@ with A.app.app_context():
                                 computed_at=comp, live_at=live, live_price=round(100 * (1 + chg / 100), 2), live_change_pct=chg,
                                 live_volume=lv))
             A.db.session.add(SN(ticker=t, name=t, market="KR", price=100.0, ret20=r20, volume_ratio=svr))
+            members.append({"ticker": t, "name": t, "sector": sec or "etc", "price": round(100 * (1 + chg / 100), 2),
+                            "change_pct": chg, "volume": lv, "market_cap": 1e12})
+        # SK하이닉스 역할 시험 종목: 전날 trend_setups 에 없음 · 주도 섹터(반도체 역할) +6.2% · 20일 +5% · 스냅샷 거래량 1.5배
+        HX, HY = "ZZIHX.KS", "ZZIHY.KS"
+        uni[HX] = uni[HY] = ("KR", "zz_semi")
+        A.db.session.add(SN(ticker=HX, name="SK하이닉스(시험)", market="KR", price=100.0, ret20=5.0, volume_ratio=1.5,
+                            fundamental_score=72.0, trend_score=66.0, high52=110.0))
+        A.db.session.add(SN(ticker=HY, name="소형(시험)", market="KR", price=100.0, ret20=5.0, volume_ratio=1.5))
+        members += [{"ticker": HX, "name": "SK하이닉스(시험)", "sector": "zz_semi", "price": 106.2, "change_pct": 6.2,
+                     "volume": 80_000_000, "market_cap": 1e14},
+                    {"ticker": HY, "name": "소형(시험)", "sector": "zz_semi", "price": 106.2, "change_pct": 6.2,
+                     "volume": 1_000, "market_cap": 1e9}]
         A.db.session.commit()
+        SMAP = {"market": "KR", "data_date": str(TODAY), "updated_at": L[0].isoformat() + "Z",
+                "groups": [{"key": "zz", "name": "시험", "members": members}]}
+        SM.get = lambda m: SMAP if m == "KR" else None
         lead = [{"sector": "zz_lead", "name": "주도", "rank": 1, "ret_pct": 4.2, "adv_ratio": 80.0}]
         themes = [{"id": "zz_th", "name": "시험테마", "tickers": ["ZZIM4.KS", "ZZIM5.KS"]}]
-        got = BI.leading_momentum_candidates("KR", lead=lead, themes=themes)
+        got = BI.leading_momentum_candidates("KR", lead=lead, themes=themes, now=NOW)
         ids = [c["ticker"] for c in got]
         check(sorted(ids) == ["ZZIM1.KS", "ZZIM4.KS", "ZZIM7.KS", "ZZIM8.KS"],
               f"Track B 선별: +3~9% · 거래량 1.3배↑ · 20일 > -15% · 주도 섹터/테마 소속만 ({ids})")
@@ -266,13 +297,31 @@ with A.app.app_context():
               f"거래량 배수 출처 · 주도 섹터/테마 표시 ({c1.get('vol_src')}, {c4.get('vol_src')})")
         check(abs(c1["pivot"] - round(100.0 * 1.03, 4)) < 0.01 and c1["pivot_kind"] == "전일 종가 +3%" and abs(c1["prev_close"] - 100.0) < 0.01,
               f"Track B 돌파 기준가 = 전일 종가 × 1.03 ({c1.get('pivot')})")
-        check(sorted(c["ticker"] for c in BI.leading_momentum_candidates("KR", exclude=["ZZIM1.KS"], lead=lead, themes=themes))
+        check(sorted(c["ticker"] for c in BI.leading_momentum_candidates("KR", exclude=["ZZIM1.KS"], lead=lead, themes=themes, now=NOW))
               == ["ZZIM4.KS", "ZZIM7.KS", "ZZIM8.KS"], "Track A 에 이미 있는 종목은 제외")
         lead_weak = [dict(lead[0], adv_ratio=55.0)]
-        check("ZZIM7.KS" not in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes)]
-              and "ZZIM1.KS" in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes)],
+        check("ZZIM7.KS" not in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes, now=NOW)]
+              and "ZZIM1.KS" in [c["ticker"] for c in BI.leading_momentum_candidates("KR", lead=lead_weak, themes=themes, now=NOW)],
               "동반 상승 60% 미만 섹터면 20일 마이너스 반등은 제외 (플러스 종목은 그대로)")
-        check(BI.leading_momentum_candidates("KR", lead=[], themes=[]) == [], "주도 섹터 · 테마가 없으면 Track B 없음")
+        check(BI.leading_momentum_candidates("KR", lead=[], themes=[], now=NOW) == [], "주도 섹터 · 테마가 없으면 Track B 없음")
+        # (a) trend_setups 에 없는 주도 섹터 급등주 → 섹터맵 + 스크리너 스냅샷만으로 포착
+        lead2 = lead + [{"sector": "zz_semi", "name": "반도체(시험)", "rank": 2, "ret_pct": 3.1, "adv_ratio": 90.0}]
+        with NoNet() as nn_b:
+            got2 = BI.leading_momentum_candidates("KR", lead=lead2, themes=themes, now=NOW)
+        chx = next((c for c in got2 if c["ticker"] == HX), {})
+        check(nn_b.calls == [] and TS.query.filter_by(ticker=HX).count() == 0 and chx.get("in_trend_setups") is False
+              and chx.get("change_pct") == 6.2 and chx.get("ret20") == 5.0 and chx.get("vol_ratio") == 1.5 and chx.get("vol_src") == "snapshot"
+              and chx.get("avg_volume20") is None and chx.get("fund_score") == 72.0 and chx.get("total_score") == 66.0
+              and chx.get("name") == "SK하이닉스(시험)" and chx.get("live_at") == L[0] and (chx.get("leading_today") or {}).get("sector") == "zz_semi",
+              f"trend_setups 에 없는 주도 섹터 +6.2% · 20일 +5% · 1.5배 → 섹터맵 + 스냅샷만으로 Track B 포착 (외부 호출 0) ({chx})")
+        check(abs(chx["pivot"] - round(100.0 * 1.03, 4)) < 0.01 and chx.get("day_turnover") == round(80_000_000 * 106.2),
+              "돌파선 = 섹터맵 등락률 기준 전일 종가 × 1.03 · 당일 누적 거래대금")
+        # (b) 섹터맵이 전일 스냅샷이면 [] (전일 값으로 오진입 방지)
+        SMAP_OLD = dict(SMAP, data_date=str(TODAY - timedelta(days=1)))
+        SM.get = lambda m: SMAP_OLD
+        check(BI.leading_momentum_candidates("KR", lead=lead2, themes=themes, now=NOW) == [], "섹터맵 data_date 가 오늘이 아니면 Track B []")
+        SM.get = lambda m: None
+        check(BI.leading_momentum_candidates("KR", lead=lead2, themes=themes, now=NOW) == [], "섹터맵 스냅샷 없음 → Track B []")
         r = run([dict(c1, live_at=L[0])])
         sb = S.query.filter_by(ticker="ZZIM1.KS").first()
         evb = ev_of(sb)
@@ -288,6 +337,14 @@ with A.app.app_context():
         check(r["entered"] == ["ZZIM7.KS"] and ev7.get("size_mult") == 0.35 and ev7.get("rebound_entry") is True
               and BI.size_mult(s7) == 0.35 and "35% 분할 진입" in s7.reason,
               f"반등 초입 Track B 진입 → size_mult 0.35 · rebound_entry ({r['rejected'].get('ZZIM7.KS')}, {ev7.get('size_mult')})")
+        chy = next((c for c in got2 if c["ticker"] == HY), None)
+        r = run([chy, chx] if chy else [chx])          # 소형을 먼저 — 같은 섹터 하루 1종목 규칙보다 거래대금 기각이 먼저 보이게
+        shx = S.query.filter_by(ticker=HX).first()
+        evx = ev_of(shx)
+        check(r["entered"] == [HX] and shx.status == "ACTIVE" and evx.get("track") == "leading_momentum" and evx.get("size_mult") == 0.5,
+              f"trend_setups 없는 Track B 종목도 run() 방어선 통과 → 진입 (20일 평균 없음 → 당일 누적 거래대금) ({r['rejected'].get(HX)})")
+        check(chy is None or "거래대금 부족 (당일 누적" in (r["rejected"].get(HY) or ""),
+              f"당일 누적 거래대금이 하한 미만이면 기각 ({r['rejected'].get(HY)})")
     finally:
         SM.get = saved_get
         MR.themes_for = saved_themes_for

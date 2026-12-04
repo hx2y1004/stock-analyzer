@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import bots.bot_risk as bot_risk
 import market.market_regime as market_regime
@@ -299,15 +299,36 @@ def candidates(market, limit=MAX_CANDIDATES):
     return out[:limit]
 
 
-def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, themes=None):
+def _parse_utc(v):
+    """섹터맵 updated_at('…Z' ISO 문자열) → naive UTC datetime | None. datetime 이면 그대로."""
+    if v is None or isinstance(v, datetime):
+        return v
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d.astimezone(timezone.utc).replace(tzinfo=None) if d.tzinfo else d
+    except Exception:
+        return None
+
+
+def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, themes=None, now=None):
     """Track B: 오늘의 주도 섹터 Top 2 · 강세 테마 Top 2 소속 중 당일 +3 ~ +9% · 거래량 배수 1.3↑ · 20일 수익률 > -15%.
     20일 수익률 0 이하(조정 후 반등 초입)는 동반 상승 60%↑ 주도 섹터 또는 강세 테마 소속일 때만 · 진입 비중 0.35(rebound_entry).
-    trend_setups(실시간값 · 20일 평균 거래량) + screener_snapshots(ret20 · 거래량 배수) — DB · 메모리만, 외부 호출 0.
-    거래량 배수: 장중 누적 거래량 ÷ (20일 평균 × 정규장 경과 비율, 최소 0.1) → 없으면 스냅샷 volume_ratio.
+    시세는 홈 섹터맵 스냅샷(sector_map.get — 전체 유니버스 실시간 price · change_pct · volume)에서 직접 읽는다(전날 trend_setups 에
+    없던 종목도 포착). 스냅샷이 없거나 data_date 가 오늘이 아니면 [] (전일 값으로 오진입 방지).
+    + screener_snapshots(ret20 · volume_ratio · 펀더멘털 · 추세 점수 · 52주 고가) + trend_setups 는 있으면 보강만(avg_volume20 · 점수).
+    DB · 메모리만, 외부 호출 0.
+    거래량 배수: 당일 누적 거래량 ÷ (20일 평균 × 정규장 경과 비율, 최소 0.1) → 20일 평균이 없으면 스냅샷 volume_ratio.
     돌파 기준가: 시가 · 전일 고가가 저장돼 있지 않아 전일 종가 × 1.03 (당일 +8.15% 까지는 돌파선 +5% 가드 안)."""
     be = _be()
     M, Snap = be.D.get("TrendSetup"), be.D.get("ScreenerSnapshot")
-    if M is None:
+    try:
+        import market.sector_map as sector_map
+        snap = sector_map.get(market)
+    except Exception:
+        snap = None
+    tz = be._tz(market)
+    today = (now.astimezone(tz) if now is not None else datetime.now(tz)).date()
+    if not snap or snap.get("data_date") != str(today):
         return []
     lead = _leading_today(market) if lead is None else lead
     if themes is None:
@@ -325,24 +346,32 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
     want -= {x.upper() for x in exclude}
     if not want:
         return []
-    rows = M.query.filter(M.market == market, M.ticker.in_(list(want)), M.live_price.isnot(None), M.live_at.isnot(None)).all()
-    snaps = {}
-    if Snap is not None and rows:
-        snaps = {r.ticker: r for r in Snap.query.filter(Snap.ticker.in_([r.ticker for r in rows])).all()}
+    mem = {}
+    for g in snap.get("groups") or []:
+        for m in g.get("members") or []:
+            t = (m.get("ticker") or "").upper()
+            if t in want and m.get("price") and m.get("change_pct") is not None:
+                mem[t] = m
+    if not mem:
+        return []
+    snaps, tsr = {}, {}
+    if Snap is not None:
+        snaps = {r.ticker.upper(): r for r in Snap.query.filter(Snap.ticker.in_(list(mem))).all()}
+    if M is not None:                                     # 보강용(선택) — 행이 없어도 후보에서 빼지 않는다
+        tsr = {r.ticker.upper(): r for r in M.query.filter(M.market == market, M.ticker.in_(list(mem))).all()}
     import screening.trend_setups as trend_setups
     prog = trend_setups.session_progress(market)
+    live_at = _parse_utc(snap.get("updated_at"))
     out = []
-    for r in rows:
-        if not (r.computed_at and r.live_at >= r.computed_at):
+    for t, m in mem.items():
+        chg = float(m["change_pct"])
+        if not (TB_CHG_MIN <= chg <= TB_CHG_MAX):
             continue
-        chg = r.live_change_pct
-        if chg is None or not (TB_CHG_MIN <= chg <= TB_CHG_MAX):
-            continue
-        sn = snaps.get(r.ticker)
+        sn, r = snaps.get(t), tsr.get(t)
         ret20 = sn.ret20 if sn is not None else None
-        so = market_regime.sector_of(r.ticker)
+        so = market_regime.sector_of(t)
         li = secs.get(so[1]) if (so and so[0] == market) else None
-        th = th_by.get(r.ticker.upper())
+        th = th_by.get(t)
         if ret20 is None or ret20 <= TB_RET20_MIN:
             continue
         if ret20 <= 0:
@@ -350,23 +379,31 @@ def leading_momentum_candidates(market, exclude=(), limit=TB_MAX, lead=None, the
             lead_ok = li is not None and (li.get("adv_ratio") is None or float(li["adv_ratio"]) >= TB_LEAD_ADV_MIN)
             if not (lead_ok or th):
                 continue
+        avg20 = r.avg_volume20 if r is not None else None
+        vol = m.get("volume")
         vr, vsrc = None, None
-        if r.live_volume and r.avg_volume20:
-            vr, vsrc = r.live_volume / (r.avg_volume20 * max(0.1, prog if prog is not None else 1.0)), "intraday"
+        if vol and avg20:
+            vr, vsrc = vol / (avg20 * max(0.1, prog if prog is not None else 1.0)), "intraday"
         elif sn is not None and sn.volume_ratio is not None:
             vr, vsrc = sn.volume_ratio, "snapshot"
         if vr is None or vr < TB_VOL_MIN:
             continue
-        price = float(r.live_price)
-        prev = price / (1 + chg / 100)                       # 섹터맵 등락률과 같은 전일 종가 (한국은 KRX 공식값)
-        base = r.total_score or 0
-        out.append({"ticker": r.ticker, "name": r.name or r.ticker, "prev_close": round(prev, 4), "price": price,
-                    "pivot": round(prev * TB_PIVOT_MULT, 4), "pivot_kind": "전일 종가 +3%", "avg_volume20": r.avg_volume20,
+        price = float(m["price"])
+        prev = price / (1 + chg / 100)                       # 섹터맵 등락률과 같은 전일 종가 (한국은 KRX 공식값 기준 등락률)
+        base = (r.total_score if r is not None and r.total_score is not None
+                else (sn.trend_score if sn is not None and sn.trend_score is not None else 0)) or 0
+        fund = sn.fundamental_score if sn is not None and sn.fundamental_score is not None else (r.fund_score if r is not None else None)
+        mom = r.momentum_score if r is not None and r.momentum_score is not None else (sn.momentum_score if sn is not None else None)
+        hi52 = sn.high52 if sn is not None and sn.high52 is not None else (r.high52 if r is not None else None)
+        out.append({"ticker": t, "name": m.get("name") or (sn.name if sn is not None else None) or t,
+                    "prev_close": round(prev, 4), "price": price,
+                    "pivot": round(prev * TB_PIVOT_MULT, 4), "pivot_kind": "전일 종가 +3%", "avg_volume20": avg20,
+                    "day_volume": vol, "day_turnover": round(vol * price) if vol else None,
                     "total_score": base, "eff_score": base, "leading_today": li,
                     "leading_theme": {"id": th["id"], "name": th["name"]} if th else None,
-                    "live_at": r.live_at, "momentum_score": r.momentum_score, "fund_score": r.fund_score,
-                    "change_pct": chg, "high52": r.high52, "track": TRACK_B, "vol_ratio": round(vr, 2), "vol_src": vsrc,
-                    "ret20": ret20, "rebound_entry": ret20 <= 0, "breakout_at": None})
+                    "live_at": live_at, "momentum_score": mom, "fund_score": fund,
+                    "change_pct": chg, "high52": hi52, "track": TRACK_B, "vol_ratio": round(vr, 2), "vol_src": vsrc,
+                    "ret20": ret20, "rebound_entry": ret20 <= 0, "breakout_at": None, "in_trend_setups": r is not None})
     out.sort(key=lambda c: (-c["vol_ratio"], -c["total_score"]))
     return out[:limit]
 
@@ -601,7 +638,7 @@ def _run(market, now, cands, macro, quotes=None):
     if cands is None:
         cands = candidates(market)
         try:
-            cands = cands + leading_momentum_candidates(market, exclude=[c["ticker"] for c in cands])
+            cands = cands + leading_momentum_candidates(market, exclude=[c["ticker"] for c in cands], now=now)
         except Exception as e:
             be.D["db"].session.rollback()
             be.log(f"[intraday] {market} Track B 후보 조회 실패 → Track A 만: {e}")
@@ -695,8 +732,12 @@ def _run(market, now, cands, macro, quotes=None):
             reject(t, f"같은 테마 오늘 장중 진입 있음 ({dup_th[0]})")
             continue
         turnover = (c.get("prev_close") or 0) * (c.get("avg_volume20") or 0)
+        t_src = "20일 평균"
+        if not c.get("avg_volume20") and c.get("track") == TRACK_B:
+            # trend_setups 에 없는 Track B 종목(20일 평균 거래량 모름) → 섹터맵 당일 누적 거래대금(거래량 × 현재가)
+            turnover, t_src = (c.get("day_turnover") or 0), "당일 누적"
         if not turnover or turnover < floor:
-            reject(t, f"거래대금 부족 ({turnover:,.0f} < {floor:,.0f})")
+            reject(t, f"거래대금 부족 ({t_src} {turnover:,.0f} < {floor:,.0f})")
             continue
         dates = [snap_ed.get(t)] + be._peek_earnings_dates(t)
         bo = bot_risk.earnings_blackout(dates, today)
