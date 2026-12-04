@@ -983,26 +983,26 @@
       const label = e.category === 'contract' && e.sentiment === 'negative' ? '계약 해지' : (D_LABEL[e.category] || e.category);
       const tk = isKR(e.ticker) ? e.ticker.split('.')[0] : e.ticker;
       const logo = window.renderStockLogo ? renderStockLogo(e.ticker, e.name, 'md') : '';
+      // 추세 셋업 · 스크리너와 같은 3단 플랫 카드: ① 로고 · 이름 · 티커·출처 / 소프트 배지 · ★ ② 제목 + 틴트 요약 스트립 ③ 구분선 아래 날짜 · 공시 원문 링크
       return `<article class="card ds-item ds-${tone}" data-t="${esc(e.ticker)}" data-c="${esc(e.category)}">
         <div class="ds-top">${logo}
           <div class="ds-id"><a href="/stock/${encodeURIComponent(e.ticker)}" class="sc-name">${esc(e.name || e.ticker)}</a>
             <span class="ab-muted">${esc(tk)} · ${esc(e.source)}</span></div>
-          <span class="ds-badge ${tone}">${esc(label)}</span>
+          <span class="ds-acts"><span class="ds-badge ${tone}">${esc(label)}</span>
+            <button type="button" class="sc-star" data-t="${esc(e.ticker)}" data-n="${esc(e.name)}" aria-pressed="false" aria-label="${esc(e.name)} 관심종목">${STAR(false)}</button></span>
         </div>
         <div class="ds-title">${esc(e.title)}</div>
         ${e.summary ? `<div class="ds-sum">${esc(e.summary)}</div>` : ''}
         <div class="ds-foot">
           <time datetime="${esc(t.iso || '')}" title="${esc(t.abs || '')}">${esc(t.abs || '')} · ${esc(t.rel || '')}</time>
-          <span class="ds-acts">
-            ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">원문 ↗</a>` : ''}
-            <button type="button" class="sc-star" data-t="${esc(e.ticker)}" data-n="${esc(e.name)}" aria-pressed="false" aria-label="${esc(e.name)} 관심종목">${STAR(false)}</button>
-          </span>
+          ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">공시 원문${DS_EXT}</a>` : ''}
         </div>
       </article>`;
     }).join('');
     $$('.sc-star', list).forEach((b) => b.addEventListener('click', () => toggleStar(b)));
     paintRowButtons();
   }
+  const DS_EXT = '<svg class="ds-ext" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M5 2.5H2.5v7h7V7M7 2.5h2.5V5M9.5 2.5 5.5 6.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // 수집 상태 1줄: 한국 DART · 미국 SEC 각각 — 백필 진행률 / 완료 건수 / 마지막 확인 / 오류 사유
   const D_MK = { KR: '한국 DART', US: '미국 SEC' };
   let _dsPoll = null;
