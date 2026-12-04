@@ -250,7 +250,7 @@ with A.app.app_context():
         BE.D["ai_json"] = lambda sysm, user, **kw: (prompts.__setitem__(kw.get("ticker"), user),
                                                     {"confidence": 80, "verdict": "pass", "catalyst": True, "fatal_risk": False,
                                                      "structural_risk": False, "summary": "s"})[1]
-        cap_key = BI._cap_key(TODAY)
+        cap_key = BI._cap_key("US", TODAY)
         had = AC.query.filter_by(cache_key=cap_key).first()
         had_p = had.payload_json if had else None
         try:
