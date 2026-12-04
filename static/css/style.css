@@ -5895,20 +5895,8 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .mc-sector-name { overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
 .mc-breadth { font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--text2); }
 .mc-breadth .up { color: var(--green); } .mc-breadth .down { color: var(--red); }
-.mc-mood { margin-top: auto; padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--text2); background: var(--bg3); }
 .mc-list + .mc-mood { margin-top: auto; }
 .market-context-card .mc-list { margin-bottom: 12px; }
-.mc-mood-title { font-size: 13px; font-weight: 700; margin-bottom: 3px; }
-.mc-mood-text { font-size: 12px; color: var(--text2); line-height: 1.5; }
-.mc-mood.tone-danger  { border-color: var(--red);   background: rgba(248,81,73,0.10); }
-.mc-mood.tone-danger .mc-mood-title { color: var(--red); }
-.mc-mood.tone-caution { border-color: rgb(255,185,30); background: rgba(255,185,30,0.10); }
-.mc-mood.tone-caution .mc-mood-title { color: rgb(255,185,30); }
-.mc-mood.tone-good    { border-color: var(--green); background: rgba(63,185,80,0.10); }
-.mc-mood.tone-good .mc-mood-title { color: var(--green); }
-.mc-mood.tone-info    { border-color: var(--accent); background: rgba(88,166,255,0.10); }
-.mc-mood.tone-info .mc-mood-title { color: var(--accent); }
-.mc-mood.tone-neutral .mc-mood-title { color: var(--text); }
 .mc-mood.hidden { display: none; }
 
 /* 종목 헤더: 시간외 체결가 반영 안내 (장 상태 줄 옆) */
@@ -6654,9 +6642,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .lead-badge { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 700; line-height: 1; padding: 3px 8px; border-radius: 999px;
   color: #fbbf24; background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.35); white-space: nowrap; flex: none; }
 .lead-badge[hidden] { display: none; }
-.mc-mood-macro { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.07); font-size: 12.5px; font-weight: 600; color: #d1d5db; line-height: 1.5; }
-.mc-mood-macro.rg-risk_off { color: #fca5a5; }
-.mc-mood-macro.rg-risk_on { color: #6ee7b7; }
 @media (max-width: 768px) {
   .md-macro { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
   .md-mac { padding: 2px 12px; }
@@ -8496,3 +8481,28 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .tn-heads { gap: 0; }
 .tn-heads li { padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
 .tn-heads li:last-child { border-bottom: 0; }
+
+/* ══ 종목 상세 > 시장 컨텍스트 요약 박스 = 1px 소프트 틴트 카드 + 상단 듀얼 배지 (시안 A, 2026-12-04) ══ */
+.mc-mood { margin-top: auto; padding: 12px 13px; border-radius: 10px; background: var(--bg3); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mc-mood.hidden { display: none; }
+.mc-mood.tone-caution { border-color: rgba(245, 158, 11, 0.24); }
+.mc-mood.tone-danger  { border-color: rgba(240, 68, 82, 0.28); }
+.mc-mood.tone-good    { border-color: rgba(52, 211, 153, 0.24); }
+.mc-mood.tone-info    { border-color: rgba(59, 130, 246, 0.28); }
+.mc-mood-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.mc-mood-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.mc-mood-badge.tone-caution { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
+.mc-mood-badge.tone-danger  { color: var(--up); background: rgba(240, 68, 82, 0.14); }
+.mc-mood-badge.tone-good    { color: #34d399; background: rgba(52, 211, 153, 0.14); }
+.mc-mood-badge.tone-info    { color: #60a5fa; background: rgba(59, 130, 246, 0.14); }
+.mc-mood-badge.tone-neutral { color: var(--text2); background: rgba(255, 255, 255, 0.06); }
+.mc-mood-badge.rg-risk_off { color: #fca5a5; background: rgba(248, 113, 113, 0.14); }
+.mc-mood-badge.rg-risk_on  { color: #6ee7b7; background: rgba(52, 211, 153, 0.14); }
+.mc-mood-badge.rg-neutral  { color: var(--text2); background: rgba(255, 255, 255, 0.06); }
+/* 어절 단위 줄바꿈 (한 글자씩 끊기던 현상 방지) */
+.mc-mood-text, .mc-mood-macro { word-break: keep-all; overflow-wrap: break-word; text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.mc-mood-text { font-size: 12px; color: var(--text2); line-height: 1.55; }
+.mc-mood-macro { margin-top: 0; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); font-size: 12px; font-weight: 600; color: var(--text);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.mc-mood-sep { color: var(--text3); font-weight: 400; }
