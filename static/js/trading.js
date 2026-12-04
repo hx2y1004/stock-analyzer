@@ -82,7 +82,44 @@ function _pressGroup(btn) {
 function setPosCur(c, btn) { _posCur = c; _pressGroup(btn); if (dashboardData) renderPositions(dashboardData.positions || []); }
 
 // ── 시작 ────────────────────────────────────────────────────────────────────
+// ── 하위 탭 (보유 종목 · AI 코치 · 거래 내역 · 배지): hidden 토글만, 각 카드 DOM · 로직은 그대로 ──
+const TD_TABS = ['holdings', 'coach', 'tx', 'badges'];
+function setTdTab(key, focus) {
+  if (!TD_TABS.includes(key)) key = 'holdings';
+  TD_TABS.forEach((k) => {
+    const on = k === key, b = document.getElementById('tdTab-' + k), p = document.getElementById('tdPanel-' + k);
+    if (b) { b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
+    if (p) p.hidden = !on;
+  });
+  try { localStorage.setItem('tdTab', key); } catch (e) { /* 저장 불가(사생활 모드 등)면 무시 */ }
+  // 숨겨져 있던 자산 차트: 다시 보일 때 크기 · 범위 재계산 (autoSize 가 0 폭을 잡았을 수 있음)
+  if (key === 'holdings' && typeof _ahChart !== 'undefined' && _ahChart) {
+    requestAnimationFrame(() => {
+      const w = document.getElementById('assetHistoryChart');
+      try { if (w && w.clientWidth) _ahChart.resize(w.clientWidth, w.clientHeight || 260); _ahChart.timeScale().fitContent(); } catch (e) { /* 무시 */ }
+    });
+  }
+}
+function setupTdTabs() {
+  const bar = document.getElementById('tdTabs');
+  if (!bar) return;
+  bar.addEventListener('click', (e) => { const b = e.target.closest('.td-tab'); if (b) setTdTab(b.dataset.sub); });
+  bar.addEventListener('keydown', (e) => {
+    const cur = TD_TABS.indexOf((bar.querySelector('.td-tab.active') || {}).dataset?.sub);
+    let n = -1;
+    if (e.key === 'ArrowRight') n = (cur + 1) % TD_TABS.length;
+    else if (e.key === 'ArrowLeft') n = (cur - 1 + TD_TABS.length) % TD_TABS.length;
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = TD_TABS.length - 1;
+    if (n >= 0) { e.preventDefault(); setTdTab(TD_TABS[n], true); }
+  });
+  let saved = null;
+  try { saved = localStorage.getItem('tdTab'); } catch (e) { /* 무시 */ }
+  if (saved && saved !== 'holdings') setTdTab(saved);
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+  setupTdTabs();
   _setupPosSort();
   setupQuickBuyAC();
   setupTradeInputs();
@@ -1059,7 +1096,7 @@ function _badgeHTML(b) {
   const cls = b.earned ? `badge-card badge-earned tier-${b.tier}` : 'badge-card badge-locked';
   return `
     <div class="${cls}" title="${escapeHtml(b.name)} — ${escapeHtml(b.desc)}" onclick="_toggleBadgeDetail(this)">
-      <div class="badge-icon">${b.earned ? b.icon : '🔒'}</div>
+      <div class="badge-icon">${b.earned ? b.icon : '<svg viewBox="0 0 16 16" width="18" height="18" aria-label="잠김" focusable="false"><rect x="3.5" y="7" width="9" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'}</div>
       <div class="badge-name">${escapeHtml(b.name)}</div>
       <div class="badge-tier">${TIER_LABEL[b.tier] || ''}</div>
       <div class="badge-desc">${escapeHtml(b.desc)}</div>
@@ -1082,7 +1119,7 @@ function _showBadgeToasts(keys) {
 function _showBadgeToast(b) {
   const t = document.getElementById('badgeToast');
   if (!t) return;
-  document.getElementById('badgeToastIcon').textContent = b.icon || '🎉';
+  document.getElementById('badgeToastIcon').textContent = b.icon || '';
   document.getElementById('badgeToastName').textContent = `${b.name} — ${b.desc}`;
   t.classList.remove('hidden'); t.classList.add('show');
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.classList.add('hidden'), 350); }, 3000);

@@ -69,15 +69,15 @@
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지(공격형은 위험 국면 50%만)</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(공격형은 국면 점수 -5 이하 극단에서만 신규 보류 · 보유 손절·익절은 그대로)</li>
-            <li><b>📈 중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 펀더멘털 45점↑ 안전망 (부실주 제외 · 우량주 우선) · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
+            <li><b>중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 펀더멘털 45점↑ 안전망 (부실주 제외 · 우량주 우선) · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
             <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
-            <li><b>⚡ 장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파(Track A)와 오늘의 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.3배↑ · 20일 수익률 -15% 초과 — 0% 이하 반등 초입은 동반 상승 60%↑ 주도 섹터 · 강세 테마만 35% 비중, AI 단기 호재 확인 면제) 종목을 50% 비중으로 분할 진입 · 돌파선 +5% · 당일 +12% 초과는 바로 사지 않고 눌림목 감시 → 고점 뒤 눌림 후 다시 오르면 <b>⚡ 눌림 재돌파</b>로 35% 비중 · 타이트 손절 진입(마감까지 못 들어가면 보류 기록) · 당일 +8% 초과 진입도 35% · 같은 섹터 · 테마는 하루 1종목 · 시장별 일일 AI 최대 15회(한국 · 미국 따로, 3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
+            <li><b>장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파(Track A)와 오늘의 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.3배↑ · 20일 수익률 -15% 초과 — 0% 이하 반등 초입은 동반 상승 60%↑ 주도 섹터 · 강세 테마만 35% 비중, AI 단기 호재 확인 면제) 종목을 50% 비중으로 분할 진입 · 돌파선 +5% · 당일 +12% 초과는 바로 사지 않고 눌림목 감시 → 고점 뒤 눌림 후 다시 오르면 <b>눌림 재돌파</b>로 35% 비중 · 타이트 손절 진입(마감까지 못 들어가면 보류 기록) · 당일 +8% 초과 진입도 35% · 같은 섹터 · 테마는 하루 1종목 · 시장별 일일 AI 최대 15회(한국 · 미국 따로, 3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
           </ul></section>
       </div>
       <h3 class="ab-h3">봇별 규칙</h3>
       <div class="ab-log-rules">${OV.bots.map((b) => `
-        <div class="ab-log-rule"><b>${esc(b.emoji)} ${esc(b.name)}</b>
+        <div class="ab-log-rule" style="--bot:${esc(b.color)}"><b>${esc(bname(b.name))}</b>
           <div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>
           <div><span>한도</span>${esc(b.summary.limits)}</div>
           ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
@@ -103,6 +103,8 @@
     conservative_value: ['저평가', '저변동'], baseline_quant: ['순수 정량', 'AI 미적용'],
     trend_long: ['55/20 돈치안', '장기 보유'],
   };
+  // UI 통일 2차: 봇 이름은 이모지 없이 표시 (DB 이름 · emoji 필드는 그대로, 색 막대가 구분 역할)
+  const bname = (v) => String(v == null ? '' : v).replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '');
   const SHORT = { aggressive_momentum: '공격형', balanced_swing: '균형형', conservative_value: '안정형', baseline_quant: '기준선',
                   trend_long: '중장기' };
   const sub2 = (k, v, cls = '') => `<div class="ab-sb"><span>${k}</span><b class="${cls}">${v}</b></div>`;
@@ -116,13 +118,13 @@
       // MDD 킬 스위치 발동 봇만: 카드 위 경고 배너 (+ 소유자에게만 '수동 재가동'). 평소에는 아무것도 추가하지 않음
       const kill = ks && ks.active ? `
         <div class="ab-kill" role="alert" style="--bot:${esc(b.color)}">
-          <span class="ab-kill-t">🛑 MDD 킬 스위치 정지 중 (${ks.dd_pct != null ? Number(ks.dd_pct).toFixed(1) : '—'}%)</span>
+          <span class="ab-kill-t"><svg class="ui-ic" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M5.4 1.8h5.2l3.6 3.6v5.2l-3.6 3.6H5.4l-3.6-3.6V5.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 5v3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11" r=".9" fill="currentColor"/></svg>MDD 킬 스위치 정지 중 (${ks.dd_pct != null ? Number(ks.dd_pct).toFixed(1) : '—'}%)</span>
           ${OV.can_manage ? `<button type="button" class="ab-kill-btn" data-key="${esc(b.key)}">수동 재가동</button>` : ''}
         </div>` : '';
       return `${kill ? `<div class="ab-card-kill">${kill}` : ''}
-      <button type="button" class="ab-card" data-key="${esc(b.key)}" style="--bot:${esc(b.color)}" aria-pressed="false" aria-label="${esc(b.name)} 상세 보기">
+      <button type="button" class="ab-card" data-key="${esc(b.key)}" style="--bot:${esc(b.color)}" aria-pressed="false" aria-label="${esc(bname(b.name))} 상세 보기">
         <div class="ab-card-top">
-          <span class="ab-card-name"><span class="ab-swatch" aria-hidden="true"></span>${esc(b.emoji)} ${esc(b.name)}</span>
+          <span class="ab-card-name"><span class="ab-swatch" aria-hidden="true"></span>${esc(bname(b.name))}</span>
           <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span>
         </div>
         <div class="ab-card-mid">
@@ -174,7 +176,7 @@
       <div class="ab-cmp-head2"><h2 class="card-title" id="abCmpTitle">AI 검증 효과</h2><span class="ab-muted">같은 정량 규칙, AI 필터만 다름</span></div>
       <div class="ab-cmp-strip" role="table" aria-label="AI 검증 효과 비교">
         <div class="ab-cmp-col ab-cmp-lab" role="row"><span role="columnheader"></span>
-          <span role="cell">${esc(c.ai.emoji)} ${esc(c.ai.name)} <em>AI</em></span><span role="cell">${esc(c.baseline.emoji)} ${esc(c.baseline.name)} <em>정량</em></span></div>
+          <span role="cell">${esc(bname(c.ai.name))} <em>AI</em></span><span role="cell">${esc(bname(c.baseline.name))} <em>정량</em></span></div>
         ${rows.map(([k, f, raw]) => { const [ba, bb] = better(raw, c.ai, c.baseline); return `
         <div class="ab-cmp-col" role="row"><span role="columnheader">${k}</span>
           <span role="cell" class="${ba}">${f(c.ai)}</span><span role="cell" class="${bb}">${f(c.baseline)}</span></div>`; }).join('')}
@@ -295,7 +297,7 @@
       if (param && param.seriesData && param.seriesData.get(s)) v = param.seriesData.get(s).value;
       else if (meta.data.length) v = meta.data[meta.data.length - 1].return_pct;
       // 색은 --c 로 넘긴다: 점선(지수)은 border 로 그리므로 background 만 주면 회색(currentColor)이 됐다
-      return `<span class="ab-leg"><i style="--c:${esc(meta.color)}" class="${meta.kind === 'benchmark' ? 'dash' : ''}"></i>${esc(meta.name)} <b>${v == null ? '—' : pct(v)}</b></span>`;
+      return `<span class="ab-leg"><i style="--c:${esc(meta.color)}" class="${meta.kind === 'benchmark' ? 'dash' : ''}"></i>${esc(bname(meta.name))} <b>${v == null ? '—' : pct(v)}</b></span>`;
     }).join('');
   }
 
@@ -308,7 +310,7 @@
       $('#abChartNote').after(det);
     }
     det.innerHTML = `<summary>표로 보기</summary><div class="ab-scroll"><table class="ab-table ab-compact"><thead><tr><th>구분</th><th>시작일</th><th>마지막 날짜</th><th class="num">수익률</th></tr></thead><tbody>
-      ${d.series.map((s) => { const a = s.data[0], z = s.data[s.data.length - 1]; return `<tr><td>${esc(s.name)}</td><td>${a ? esc(a.date) : '—'}</td><td>${z ? esc(z.date) : '—'}</td><td class="num ${dirCls(z && z.return_pct)}">${z ? pct(z.return_pct) : '—'}</td></tr>`; }).join('')}
+      ${d.series.map((s) => { const a = s.data[0], z = s.data[s.data.length - 1]; return `<tr><td>${esc(bname(s.name))}</td><td>${a ? esc(a.date) : '—'}</td><td>${z ? esc(z.date) : '—'}</td><td class="num ${dirCls(z && z.return_pct)}">${z ? pct(z.return_pct) : '—'}</td></tr>`; }).join('')}
     </tbody></table></div>`;
   }
 
@@ -330,11 +332,11 @@
         <div class="ab-mi-name"><a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span>${sub}</span></div>
         <div class="ab-mi-right">${right}</div></div>
       <div class="ab-mi-r2"><div class="ab-mi-meta">${meta}</div>${act ? `<div class="ab-mi-act">${act}</div>` : ''}</div></div>`;
-  // Phase 3: 공격형 ⚡ 장중 돌파 진입 표시
+  // Phase 3: 공격형 장중 돌파 진입 표시 (번개 SVG 아이콘 + 텍스트 배지)
   const ibBadge = (x) => (x && x.entry_source === 'intraday_breakout'
     ? (x.entry_mode === 'intraday_pullback'
-      ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입">⚡ 눌림 재돌파</span>'
-      : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)">⚡ 장중 돌파</span>') : '');
+      ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>눌림 재돌파</span>'
+      : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일${ibBadge(p)}`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
     `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · ${b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`} · 손절 ${pct(p.to_stop_pct)}`,
@@ -443,9 +445,9 @@
     el.innerHTML = `
       <div class="ab-det-head">
         <div class="ab-botchips" role="group" aria-label="봇 선택">${(OV ? OV.bots : []).map((x) =>
-          `<button type="button" class="ab-chipbtn" data-key="${esc(x.key)}" style="--bot:${esc(x.color)}"><i aria-hidden="true"></i>${esc(SHORT[x.key] || x.name)}</button>`).join('')}</div>
+          `<button type="button" class="ab-chipbtn" data-key="${esc(x.key)}" style="--bot:${esc(x.color)}"><i aria-hidden="true"></i>${esc(SHORT[x.key] || bname(x.name))}</button>`).join('')}</div>
       </div>
-      <div class="ab-det-title"><h2 class="card-title">${esc(b.emoji)} ${esc(b.name)} <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span></h2></div>
+      <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span></h2></div>
       <div class="ab-kline">
         <span class="ab-kv"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
         <span class="ab-kv"><span>손익비</span><b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
@@ -743,7 +745,7 @@ async function openWhy(id) {
     // ⚡ 장중 진입 요약: 눌림 재돌파면 '고점 → 눌림(-X.X%) → 재돌파' 한 줄, Track B 면 주도 모멘텀 표시
     const pb = ev.entry_mode === 'intraday_pullback' && ev.pullback ? ev.pullback : null;
     const ibLine = ev.entry_source === 'intraday_breakout'
-      ? statLine(pb ? '⚡ 눌림 재돌파' : '⚡ 장중 진입', pb
+      ? statLine(pb ? '눌림 재돌파' : '장중 진입', pb
         ? `고점 ${px(pb.peak_price, cur)} → 눌림(${Number(pb.pullback_pct).toFixed(1)}%) → 재돌파 ${px(d.fill_price, cur)} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.35) * 100)}%</span>`
         : `${ev.track === 'leading_momentum' ? `주도 모멘텀${ev.leading_theme ? ` · ${esc(ev.leading_theme.name)}` : ''}` : '추세 셋업 돌파'} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.5) * 100)}%</span>`)
       : '';
