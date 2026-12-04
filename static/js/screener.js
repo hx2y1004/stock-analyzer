@@ -293,7 +293,7 @@
     $$('.sc-star', list).forEach((b) => b.addEventListener('click', () => toggleStar(b)));
   }
 
-  // 모바일(≤ 640px) 결과 카드 — 추세 셋업 카드와 같은 3단: ① 로고 · 이름 · 티커·업종 / 펀더 점수 · ★ · + ② 큰 현재가 · 등락률 / 상승여력 ③ RSI | PER | 상승여력 스트립
+  // 모바일(≤ 640px) 결과 카드 — 추세 셋업 카드와 같은 3단: ① 로고 · 이름 · 티커·업종 / 펀더 점수 · ★ · + ② 큰 현재가 · 등락률 ③ RSI | PER | 상승여력 스트립
   function scCard(r, bKind) {
     const t = esc(r.ticker), n = esc(r.name);
     const fs = r.fundamental_score;
@@ -307,7 +307,6 @@
       </div>
       <div class="scm-r2">
         <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>
-        ${r.upside_pct == null ? '' : `<span class="scm-up">상승여력 <b class="${dir(r.upside_pct)}">${pct(r.upside_pct, 1)}</b></span>`}
       </div>
       <div class="scm-strip">
         <div><span>RSI(14)</span><b>${num(r.rsi14, 0)}</b></div>
