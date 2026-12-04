@@ -5,6 +5,7 @@
   2) leading_themes: 유효 4종목↑ · 20일 상승 60%↑ · strength 정렬 · theme_by_ticker · theme_line 문구
   3) combined_bonus: max(주도 섹터 +6, 세부 테마 +4) 1번만 (합산 아님) · 상한 100
   4) get_theme_map: 스냅샷 DB 만 · 30분 캐시 · force 재계산 · 오류 → 이전 값 / [] · leading_theme_for
+     · 섹터맵 실시간 price · change_pct 오버레이(ret20 유지) · 섹터맵 updated_at 바뀌면 즉시 재계산 · 오류 폴백
   5) /api/market/sectormap: themes 추가 · 원본 캐시 비오염 · 실패 → [] · 외부 호출 0
   6) 봇 배치 통합: 테마만 +4 · 섹터+테마 +6(중복 없음) · 기준선 정량 미적용 · 프롬프트 '세부 강세 테마' 줄
 실행:  python tests/test_theme_map.py
@@ -206,6 +207,45 @@ with A.app.app_context():
             del type(Snap).query
         MR.reset_cache()
         check(MR._CACHE["themes"] == {}, "reset_cache 가 테마 캐시도 비움")
+        # 4-b) 섹터맵 실시간 시세 오버레이 · updated_at 동기화
+        saved_mem, saved_get = dict(SM._MEM), SM.get
+        try:
+            Snap.query.filter_by(ticker="ZZA1").update({"change_pct": 4.0, "price": 10.0})
+            A.db.session.commit()
+            SM._MEM["US"] = {"market": "US", "updated_at": "2026-12-04T01:00:00Z",
+                             "groups": [{"key": "semi", "members": [{"ticker": "ZZA1", "price": 12.5, "change_pct": 9.0},
+                                                                    {"ticker": "ZZA2", "price": 21.0, "change_pct": 5.0},
+                                                                    {"ticker": "NOTHEME", "price": 1.0, "change_pct": 1.0}]}]}
+            MR._CACHE["themes"].clear()
+            with NoNet() as nn:
+                gl = MR.get_theme_map("US", now=7000.0)
+            za = next(x for x in gl if x["id"] == "zz_a")
+            zm = {m["ticker"]: m for m in za["members"]}
+            check(nn.calls == [] and zm["ZZA1"]["price"] == 12.5 and zm["ZZA1"]["change_pct"] == 9.0 and zm["ZZA2"]["price"] == 21.0
+                  and zm["ZZA3"]["price"] == 30.0 and zm["ZZA3"]["change_pct"] == 3.0,
+                  f"섹터맵 최신 price · change_pct 우선 (없는 종목은 ScreenerSnapshot 폴백) ({zm['ZZA1']})")
+            check(za["change_pct"] == 5.0 and za["ret20"] == 6.0 and za["adv_count"] == 3,
+                  f"테마 당일 = 실시간 중앙값 [9,5,3] → 5.0 · 20일은 ScreenerSnapshot ret20 유지 6.0 ({za['change_pct']}, {za['ret20']})")
+            SM._MEM["US"]["groups"][0]["members"][0]["change_pct"] = -5.0          # 같은 updated_at → 30분 안 캐시
+            check(next(x for x in MR.get_theme_map("US", now=7060.0) if x["id"] == "zz_a")["members"][0]["change_pct"] == 9.0,
+                  "섹터맵 updated_at 그대로면 30분 안 캐시 유지")
+            SM._MEM["US"] = dict(SM._MEM["US"], updated_at="2026-12-04T01:15:00Z")
+            g2 = MR.get_theme_map("US", now=7120.0)
+            z2 = {m["ticker"]: m for m in next(x for x in g2 if x["id"] == "zz_a")["members"]}
+            check(z2["ZZA1"]["change_pct"] == -5.0 and MR._CACHE["themes"]["US"]["sector_updated_at"] == "2026-12-04T01:15:00Z"
+                  and MR._CACHE["themes"]["US"]["ts"] == 7120.0,
+                  f"섹터맵 updated_at 갱신 → 30분 TTL 안이라도 즉시 새 가격으로 재계산 ({z2['ZZA1']['change_pct']})")
+            SM.get = lambda m: 1 / 0
+            MR._CACHE["themes"].clear()
+            g3 = MR.get_theme_map("US", now=7200.0)
+            z3 = {m["ticker"]: m for m in next(x for x in g3 if x["id"] == "zz_a")["members"]}
+            check(z3["ZZA1"]["price"] == 10.0 and z3["ZZA1"]["change_pct"] == 4.0 and MR._CACHE["themes"]["US"]["sector_updated_at"] is None,
+                  "섹터맵 오류 → ScreenerSnapshot 만으로 폴백")
+        finally:
+            SM.get = saved_get
+            SM._MEM.clear()
+            SM._MEM.update(saved_mem)
+            MR._CACHE["themes"].clear()
     finally:
         MR._THEMES["list"], MR._theme_buzz = saved_list, saved_buzz
         MR._CACHE["themes"].clear()
