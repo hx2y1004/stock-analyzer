@@ -16,13 +16,18 @@
 ::-webkit-scrollbar-corner { background: transparent; }
 
 :root {
-  --bg: #0d1117;
-  --bg2: #161b22;
-  --bg3: #21262d;
-  --border: #30363d;
-  --text: #e6edf3;
-  --text2: #8b949e;
-  --accent: #58a6ff;
+  --bg: #0b0e14;          /* 페이지 배경 */
+  --bg2: #131922;         /* 기본 카드 · 헤더 표면 */
+  --bg3: #1b2330;         /* 중첩 · 호버 · 활성 컨트롤 */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text: #f3f6fb;
+  --text2: #9aa4b2;
+  --text3: #647082;
+  --accent: #3b82f6;
+  --up: #f04452;          /* 한국식 상승 빨강 */
+  --down: #3182f6;        /* 한국식 하락 파랑 */
+  --radius-ctrl: 8px;
   --green: #3fb950;
   --red: #f85149;
   --yellow: #d29922;
@@ -34,7 +39,7 @@
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: 'Segoe UI', -apple-system, sans-serif;
+  font-family: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 14px;
   line-height: 1.6;
   min-height: 100vh;
@@ -4441,10 +4446,9 @@ body.stock-mode #marketDashboard { display: none !important; }
    이 블록은 파일 끝에 두어 앞선 규칙을 덮는다. 모바일 값도 여기서 다시 정한다.
    ════════════════════════════════════════════════════════════════ */
 :root {
-  --border-soft: rgba(240, 246, 252, 0.07);
-  --radius: 16px;
-  --font-ui: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont,
-             'Apple SD Gothic Neo', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --border-soft: var(--border);
+  --radius: 12px;
+  --font-ui: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 body {
   font-family: var(--font-ui);
@@ -4462,7 +4466,7 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 /* 헤더: 선택된 메뉴는 채운 버튼 대신 굵은 흰 글씨 */
-.header { background: rgba(13, 17, 23, 0.85); backdrop-filter: blur(12px); border-bottom-color: var(--border-soft); }
+.header { background: rgba(11, 14, 20, 0.85); backdrop-filter: blur(12px); border-bottom-color: var(--border-soft); }
 .logo { color: var(--text); font-weight: 800; }
 .nav-link { font-weight: 600; padding: 6px 14px; }
 .nav-link.active { background: transparent; color: var(--text); font-weight: 800; }
@@ -5245,7 +5249,7 @@ body.has-basket .sc-main { padding-bottom: 120px; }
 .tr-states button:focus-visible, .tr-sort select:focus-visible, .tr-card2:focus-visible, .tr-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tr-sort { align-self: flex-end; }
 .tr-sort select { height: 30px; padding: 0 26px 0 10px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: transparent; color: var(--text); font-size: 12.5px; cursor: pointer; }
-.tr-sort select option { background: var(--bg2, #161b22); color: var(--text); }
+.tr-sort select option { background: var(--bg2, #131922); color: var(--text); }
 /* 상단 — 외곽 박스 없이 배경 위에 5줄 (타이틀+갱신 · 메타 / 시장+제외 / KPI 카드 / 상태 필 / 펼침 토글+정렬) */
 .tr-head--flat { gap: 10px; padding: 4px 2px 0; margin-bottom: 12px; background: none; border: 0; box-shadow: none; }
 .tr-head--flat .tr-head-top { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
@@ -8044,3 +8048,44 @@ a.pm-title:hover { text-decoration: underline; }
   .pm-tag { padding: 0 5px; font-size: 10.5px; }
 }
 .tn-headcard.pm-mode { padding-top: 10px; padding-bottom: 10px; }
+
+/* ══ UI 통일 1차 (2026-12-04): 다크 핀테크 토큰 · 헤더 로고 · 발굴 플랫 헤더 · 한국식 등락색 ══ */
+/* 숫자 자릿수 정렬 (가격 · 수익률 · KPI · 표) */
+.num, td.num, .tr-pr, .tr-kpi-v, .tr-kpi-s, .tr-strip b, .tn-chg, .tn-chip b, .sc-asof, .tr-n,
+.ab-kpi-v, .tp-val, .lb-val, .pf-return-pct, .pf-return-amt, .ps-val, .ps-return-pct, .mc-chg, .watch-chg,
+.smi-chg, .sm-chg, .ss-chg, .return-value, table td { font-variant-numeric: tabular-nums; }
+
+/* 공통 헤더 로고: 이모지 대신 둥근 사각 안 선형 상승 그래프 아이콘 */
+.logo { gap: 8px; }
+.logo-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  box-sizing: border-box; border-radius: 6px; background: rgba(59, 130, 246, 0.15); border: 1px solid #3b82f6; color: #3b82f6; line-height: 0; }
+.logo-icon svg { width: 14px; height: 14px; display: block; }
+
+/* 메뉴 활성: 파란 알약 대신 표면색 + 하단 2px 인디케이터 */
+.nav-link { border-radius: var(--radius-ctrl); }
+.nav-link.active { background: var(--bg3); color: var(--text); font-weight: 800; box-shadow: inset 0 -2px 0 var(--accent); }
+.nav-link.active:hover { background: var(--bg3); }
+
+/* 발굴: 4개 탭 상단 컨트롤도 추세 셋업과 같은 플랫 헤더 (배경 위 직접 배치, 아래 콘텐츠 카드만 단일 카드).
+   .card 클래스는 JS(closest('.card') 모바일 필터 토글)를 위해 남기고 박스 모양만 지운다 */
+.card.sc-flat { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 4px 2px 0; margin-bottom: 12px; }
+.sc-flat.tr-head { gap: 10px; }
+.sc-flat .tr-head-top { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.sc-flat .tr-title { font-size: 18px; }
+.sc-flat .tr-refresh { align-self: center; height: 32px; padding: 0 12px; font-size: 12.5px; }
+.sc-flat .sc-search input { background: var(--bg2); }
+.sc-flat details.sc-filters { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius-ctrl); }
+@media (max-width: 768px) {
+  .card.sc-flat, .card.sc-flat:not(.m-open) { padding: 2px 0 0; }
+  .sc-flat .tr-head-top { gap: 8px; }
+}
+
+/* 발굴 전체: 주가 등락률 · 수익률 숫자는 한국식 (상승 빨강 · 하락 파랑).
+   추세 상태 배지 · 스트립 배경 · 스파크라인(상승 임박 앰버 · 상승 지속 에메랄드 · 하락 임박 로즈)은 상태 구분용으로 그대로 */
+.sc-main .up, .sc-main .num.up, .sc-main .tr-pr .up, .sc-main .tr-kpi-v.up, .sc-main .tr-strip b.up,
+.sc-main .tn-chg.up, .sc-main .tn-chip b.up, .sc-main .tr-spark-wrap.up { color: var(--up); }
+.sc-main .down, .sc-main .num.down, .sc-main .tr-pr .down, .sc-main .tr-kpi-v.down, .sc-main .tr-strip b.down,
+.sc-main .tn-chg.down, .sc-main .tn-chip b.down, .sc-main .tr-spark-wrap.down { color: var(--down); }
+/* 등락이 아닌 의미 배지(어닝 · 수급 신호, 기사 수 전날 대비, 공시 유형)는 기존 의미색 유지 */
+.sc-main .sc-sig.up { color: var(--green); } .sc-main .sc-sig.down { color: var(--red); }
+.sc-main .tn-b-dod.up { color: var(--sem-up, #34d399); } .sc-main .tn-b-dod.down { color: var(--sem-down, #f87171); }

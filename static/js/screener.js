@@ -812,7 +812,7 @@
     if (!v || v.length < 2) return '<span class="tr-spark2 empty" aria-hidden="true"></span>';
     const w = 120, h = 40, p = 2, st = (w - p * 2) / (v.length - 1);
     const pts = v.map((y, j) => `${(p + j * st).toFixed(1)},${(p + (1 - y) * (h - p * 2)).toFixed(1)}`);
-    const color = TR_SPARK_COLOR[i.trend_state] || (v[v.length - 1] >= v[0] ? '#10b981' : '#f43f5e');
+    const color = TR_SPARK_COLOR[i.trend_state] || (v[v.length - 1] >= v[0] ? '#f04452' : '#3182f6');   // 상태 없음: 한국식 등락색
     const id = `trg${k}`;
     return `<svg class="tr-spark2" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
