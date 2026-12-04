@@ -745,6 +745,7 @@ function openThemeDrill(id) {
     draw(b.dataset.sort);
   });
   draw('up');
+  _smSetMkt(mkt);
   document.getElementById('sectorModal').classList.remove('hidden');
 }
 
@@ -787,7 +788,13 @@ function toggleSectorDrill(key) {
     _renderSectorMembers(g, mkt);
   });
   _renderSectorMembers(g, mkt);
+  _smSetMkt(mkt);
   document.getElementById('sectorModal').classList.remove('hidden');
+}
+// 구성 종목 모달도 지금 열린 지도와 같은 시장 색 (KR 빨강↑ 파랑↓ / US 초록↑ 빨강↓) — CSS #sectorModal[data-mkt]
+function _smSetMkt(mkt) {
+  const m = document.getElementById('sectorModal');
+  if (m) m.dataset.mkt = mkt === 'US' ? 'US' : 'KR';
 }
 
 function _renderSectorMembers(g, mkt) {
