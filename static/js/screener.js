@@ -1093,7 +1093,9 @@
       <path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.2" fill="currentColor"/></svg>`;
   }
-  const TN_MOOD = { '재료 급등': 'up', '악재 주의': 'down', '관심 집중': 'hot' };
+  // '악재 주의' 는 예전 문구(2026-12-04 '약세 주의' 로 변경) — 남아 있는 응답이 와도 같은 하락 배지 · 새 문구로 표시
+  const TN_MOOD = { '재료 급등': 'up', '약세 주의': 'down', '악재 주의': 'down', '관심 집중': 'hot' };
+  const TN_MOOD_LABEL = { '악재 주의': '약세 주의' };
   const tnMk = (t) => (S.nMarket === 'ALL' ? (t.market === 'KR' ? '한국 · ' : '미국 · ') : '');
   function tnRow(t) {
     const open = S.nOpen.has(t.id);
@@ -1102,7 +1104,7 @@
       : t.collecting ? `<span class="tn-b tn-b-wait">수집 중 ${t.history_days}/7일</span>`
       : `<span class="tn-b tn-b-ratio${t.buzz_ratio >= 2 ? ' hot' : ''}">평소 ${Number(t.buzz_ratio).toFixed(1)}배</span>`;
     const dod = t.dod_pct != null ? `<span class="tn-b tn-b-dod ${dir(t.dod_pct)}">전날 ${pct(t.dod_pct, 0)}</span>` : '';
-    const md = t.mood_badge ? `<span class="tn-b tn-m-${TN_MOOD[t.mood_badge] || 'hot'}">${esc(t.mood_badge)}</span>` : '';
+    const md = t.mood_badge ? `<span class="tn-b tn-m-${TN_MOOD[t.mood_badge] || 'hot'}">${esc(TN_MOOD_LABEL[t.mood_badge] || t.mood_badge)}</span>` : '';
     const ch = t.avg_chg != null ? `<span class="tn-chg ${dir(t.avg_chg)}" title="대표주 평균 등락률">대표주 ${pct(t.avg_chg, 1)}</span>` : '';
     const stocks = (t.stocks || []).map((x) => `<a class="tn-chip" href="/stock/${encodeURIComponent(x.ticker)}">
         <span class="tn-chip-n">${esc(x.name || x.ticker)}</span><span class="tn-chip-p">${px(x.price, x.ticker)}</span>

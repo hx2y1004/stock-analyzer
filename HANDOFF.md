@@ -5,6 +5,14 @@
 
 ---
 
+## 🏷️ 테마 뉴스 '악재 주의' → '약세 주의' + 배지 한국식 색 (2026-12-04)
+
+- `analysis/theme_news.py` `mood()` 반환값 · docstring `약세 주의`(대표주 평균 -1.5% 이하 — 뉴스 내용이 아니라 주가 기준이라 '악재'보다 정확). `mood_badge` 는 API 요청마다 DB 로 새로 계산(ai_cache 저장 없음)이라 배포 즉시 바뀌지만, 프론트 `TN_MOOD` 는 구 값 `악재 주의` 도 하락 배지로 받고 `TN_MOOD_LABEL` 로 `약세 주의` 로 정규화해 표시.
+- 배지 색: `.tn-m-up` 재료 급등 `var(--up)` · `.tn-m-down` 약세 주의 `var(--down)` · `.tn-m-hot` 관심 집중 보라 `#a78bfa`(하락 파랑과 구분).
+- 도움말(`screener.html`) · 테스트(`tests/test_theme_news.py`) · README · CLAUDE.md 문구 동기화.
+- 캐시: `screener.js?v=32` · `style.css?v=184` · SW `sa-v162`.
+- 검증: `tests/test_theme_news.py` 52 통과 · 전체 30 통과 · import. 360px 에서 배지 4종(구 문구 포함) 색 · 문구, 도움말 문구 확인, 콘솔 오류 0.
+
 ## 📰 발굴 > 공시·수주 카드 = 3단 플랫 카드 (시안 A, 2026-12-04)
 
 프론트만 (`screener.js` 공시 카드 마크업 · `style.css` 끝 블록). API · 즐겨찾기 · 원문 링크 · 필터 그대로.

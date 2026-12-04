@@ -10,7 +10,7 @@
   이미 줄이 있으면 다시 안 부른다 — 다 채우면 추가 호출 0건 (31테마 × 7일 ≈ 217건, 25초 간격 약 1.5시간).
 저장: theme_news_daily (theme_id, stat_date KST) UPSERT — count_24h · 헤드라인 3건 · 소스.
 지표(DB 만, 외부 호출 0): 평일 7일 평균(오늘 제외 · 월~금 · 최대 7일) · buzz_ratio = count / max(평균, 3.0) ·
-  전날 대비 · 대표주 평균 등락률(screener_snapshots) → 재료 성격(재료 급등 / 악재 주의 / 관심 집중).
+  전날 대비 · 대표주 평균 등락률(screener_snapshots) → 재료 성격(재료 급등 / 약세 주의 / 관심 집중).
 """
 import html
 import json
@@ -314,7 +314,7 @@ def mood(buzz, avg_chg):
     if avg_chg is not None and avg_chg >= MOOD_CHG:
         return "재료 급등"
     if avg_chg is not None and avg_chg <= -MOOD_CHG:
-        return "악재 주의"
+        return "약세 주의"
     return "관심 집중"
 
 
