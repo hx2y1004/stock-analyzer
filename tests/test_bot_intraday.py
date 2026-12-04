@@ -311,7 +311,7 @@ with A.app.app_context():
         chx = next((c for c in got2 if c["ticker"] == HX), {})
         check(nn_b.calls == [] and TS.query.filter_by(ticker=HX).count() == 0 and chx.get("in_trend_setups") is False
               and chx.get("change_pct") == 6.2 and chx.get("ret20") == 5.0 and chx.get("vol_ratio") == 1.5 and chx.get("vol_src") == "snapshot"
-              and chx.get("avg_volume20") is None and chx.get("fund_score") == 72.0 and chx.get("total_score") == 66.0
+              and chx.get("avg_volume20") is None and chx.get("fund_score") == 72.0 and chx.get("total_score") == 72.0
               and chx.get("name") == "SK하이닉스(시험)" and chx.get("live_at") == L[0] and (chx.get("leading_today") or {}).get("sector") == "zz_semi",
               f"trend_setups 에 없는 주도 섹터 +6.2% · 20일 +5% · 1.5배 → 섹터맵 + 스냅샷만으로 Track B 포착 (외부 호출 0) ({chx})")
         check(abs(chx["pivot"] - round(100.0 * 1.03, 4)) < 0.01 and chx.get("day_turnover") == round(80_000_000 * 106.2),
@@ -345,6 +345,68 @@ with A.app.app_context():
               f"trend_setups 없는 Track B 종목도 run() 방어선 통과 → 진입 (20일 평균 없음 → 당일 누적 거래대금) ({r['rejected'].get(HX)})")
         check(chy is None or "거래대금 부족 (당일 누적" in (r["rejected"].get(HY) or ""),
               f"당일 누적 거래대금이 하한 미만이면 기각 ({r['rejected'].get(HY)})")
+
+        def clear_sigs():                                 # 하루 신규 3건 · 같은 섹터 규칙을 피해 다음 확인만 따로
+            ids_ = [x.id for x in S.query.filter(S.ticker.like("ZZI%")).all()]
+            if ids_:
+                P.query.filter(P.signal_id.in_(ids_)).delete(synchronize_session=False)
+                S.query.filter(S.id.in_(ids_)).delete(synchronize_session=False)
+            A.db.session.commit()
+
+        clear_sigs()
+        # ── 6) Track B 점수 바닥 · 재료 면제 · 공격형 Risk-Off 완화 · 진단(last_status) ─────────────
+        BE.D["ai_cache"].put(cap_key, None, "bot_ai_budget", {"n": 0}, None, 3 * 86400, use_mem=False)   # 장중 AI 캡 초기화
+        check(c1.get("total_score") == 71 and c4.get("total_score") == 69 and chx.get("eff_score") == 72,
+              f"Track B 점수: max(원점수, 65) + 주도 섹터 +6 / 강세 테마 +4 ({c1.get('total_score')}, {c4.get('total_score')}, {chx.get('eff_score')})")
+        RB = "ZZIRB.KS"                                   # 반등 초입: 추세 점수 35 · 20일 -5% · 주도 섹터 +5% · 거래량 1.5배
+        uni[RB] = ("KR", "zz_rb")
+        A.db.session.add(SN(ticker=RB, name="반등(시험)", market="KR", price=100.0, ret20=-5.0, volume_ratio=1.5,
+                            fundamental_score=60.0, trend_score=35.0))
+        A.db.session.commit()
+        SMAP["groups"][0]["members"].append({"ticker": RB, "name": "반등(시험)", "sector": "zz_rb", "price": 105.0, "change_pct": 5.0,
+                                            "volume": 80_000_000, "market_cap": 1e12})
+        SM.get = lambda m: SMAP if m == "KR" else None
+        lead_rb = [{"sector": "zz_rb", "name": "반등섹터", "rank": 1, "ret_pct": 2.0, "adv_ratio": 75.0}]
+        crb = next((c for c in BI.leading_momentum_candidates("KR", lead=lead_rb, themes=[], now=NOW) if c["ticker"] == RB), {})
+        check(crb.get("total_score") == 71 and crb.get("rebound_entry") is True,
+              f"추세 점수 35 반등 종목 → Track B 점수 71 (바닥 65 + 주도 +6) ({crb.get('total_score')})")
+        check(round(0.6 * 82 + 0.4 * 35) < 75 <= round(0.6 * 82 + 0.4 * crb["total_score"]),
+              "보정 전 신뢰도 63 (수학적 기각) → 보정 후 78 (커트라인 75 통과)")
+        AI_OUT.update(confidence=82, catalyst=False)
+        try:
+            r = run([dict(crb, live_at=L[0])])
+            srb = S.query.filter_by(ticker=RB).first()
+            check(r["entered"] == [RB] and srb is not None and srb.status == "ACTIVE" and srb.confidence == 78
+                  and ev_of(srb).get("size_mult") == 0.35,
+                  f"Track B · AI 82 · 단기 호재 미확인(catalyst=False) → 재료 하드 컷 면제 · 신뢰도 78 로 체결 ({r['rejected'].get(RB)})")
+            clear_sigs()
+            ca = cand("ZZIKA.KS", 103.0, 100.0, 102.0)
+            ct = cand("ZZIWT.KS", 110.0, 100.0, 103.0)            # 돌파선 +6.8% → 눌림목 감시
+            r = run([ca, ct])
+            check(r["rejected"].get("ZZIKA.KS") == "AI 단기 호재 미확인", f"Track A 는 재료 확인 규칙 그대로 ({r['rejected'].get('ZZIKA.KS')})")
+            stt = BI.last_status("KR")
+            check(stt and stt["candidates"] == 2 and stt["entered"] == [] and "ZZIWT.KS" in stt["watching"]
+                  and {"ticker": "ZZIKA.KS", "reason": "AI 단기 호재 미확인"} in stt["rejected"] and stt["market"] == "KR"
+                  and stt["at"] and {"ai_new", "ai_reused", "ai_capped", "pullback_entered"} <= set(stt),
+                  f"last_status: 마지막 체크 후보 · 감시 · 기각 사유 ({stt})")
+            check("KR" in BI.last_status() and BI.last_status("US") is None, "last_status(): 시장별 사전 · 기록 없는 시장 None")
+        finally:
+            AI_OUT.update(confidence=90, catalyst=True)
+        # 공격형 장중: 경계(-2)는 커트라인 75 그대로 · 극단(-5)만 보류
+        BI._PULLBACK_WATCH.clear()
+        clear_sigs()
+        ck = cand("ZZIKB.KS", 103.0, 100.0, 102.0, total_score=60)
+        AI_OUT.update(confidence=85)                     # 0.6×85 + 0.4×60 = 75 → 기본 75 통과 (예전 Risk-Off 85 였다면 기각)
+        try:
+            r = BI.run("KR", now=NOW, cands=[ck], macro={"regime": "risk_off", "label": "경계", "score": -2, "line": "매크로 경계"})
+            check(r.get("entered") == ["ZZIKB.KS"], f"공격형 · Risk-Off -2: 신뢰도 75 로 장중 진입 (상향 없음) ({r.get('rejected')})")
+            r = BI.run("KR", now=NOW, cands=[cand("ZZIKC.KS", 103.0, 100.0, 102.0)],
+                       macro={"regime": "risk_off", "label": "경계", "score": -5, "line": "매크로 경계"})
+            check(r.get("entered") == [] and "신규 보류" in (r.get("rejected") or {}).get("*", "")
+                  and "신규 보류" in ((BI.last_status("KR") or {}).get("rejected") or [{}])[0].get("reason", ""),
+                  f"공격형 · Risk-Off -5: 장중 신규 보류 유지 · last_status 에도 기록 ({r.get('rejected')})")
+        finally:
+            AI_OUT.update(confidence=90)
     finally:
         SM.get = saved_get
         MR.themes_for = saved_themes_for

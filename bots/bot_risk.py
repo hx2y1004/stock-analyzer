@@ -209,10 +209,15 @@ def regime_level(breadth_state=None, macro_regime=None):
 BULL_CASH_RELIEF = 0.10      # 강세장 완화(market_regime.bull_override): 방어 국면 현금 버퍼 10%p 완화 (공격 20→10 · 균형 30→20 · 안정 40→30)
 
 
+DEFENSIVE_BUFFER_EXEMPT = ("aggressive_momentum",)   # 방어(defensive) 단계 현금 버퍼 미적용 봇
+
+
 def cash_buffer(strategy_key, params, level, bull=False):
     """국면 단계 → 최소 현금 비중 | None. 대조군 · normal 은 None. bull=True 면 방어(defensive) 버퍼만 10%p 낮춘다(위험 단계는 그대로)."""
     if level == "normal" or strategy_key in CONTROL_KEYS:
         return None
+    if level == "defensive" and strategy_key in DEFENSIVE_BUFFER_EXEMPT:
+        return None                                   # 공격형: 일반 경계 국면엔 현금 버퍼 없음 (위험 단계 50% 는 그대로)
     cb = ((params or {}).get("macro") or {}).get("cash_buffer") or CASH_BUFFER_DEFAULTS.get(strategy_key)
     if not cb:
         return None

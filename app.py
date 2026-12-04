@@ -8095,8 +8095,8 @@ def _bot_summary(st, p):
         rule = (f"단기 상승 돌파: 5일선>20일선, 구름대 위, 거래량 평균의 {p['entry']['vol_ratio_min']}배 이상, MACD 상승, "
                 f"RSI {p['entry']['rsi_min']}~{p['entry']['rsi_max']} + AI 단기 호재 확인(신뢰도 {p['ai_conf_min']}↑)")
         if mc:
-            macro_txt = (f"매크로 Risk-Off면 신뢰도 {mc.get('risk_off_conf_min', p['ai_conf_min'])}↑로 강화"
-                         + (f", 국면 점수 {mc['risk_off_block_score']} 이하면 신규 보류" if mc.get("risk_off_block_score") is not None else ""))
+            macro_txt = (f"매크로 Risk-Off(경계)여도 신뢰도 {p['ai_conf_min']} 유지 · 방어 현금 버퍼 없음"
+                         + (f", 국면 점수 {mc['risk_off_block_score']} 이하(극단)면 신규 보류" if mc.get("risk_off_block_score") is not None else ""))
         exit_ = (f"손절 -{ex['stop_pct']:g}% 또는 1.5ATR 중 가까운 쪽 · 목표 +{ex['target_pct_min']:g}~{ex['target_pct_max']:g}% · "
                  f"+{ex['trail_trigger_pct']:g}% 이후 고점 대비 -{ex['trail_pct']:g}% 트레일링 · 최대 {ex['time_stop_days']}거래일")
     elif st.kind == "swing":
@@ -8127,7 +8127,8 @@ def _bot_summary(st, p):
             else "실적 D-3~D+1 신규 보류")
     guard = (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 또는 기대수익 {g['gap_upside_ratio'] * 100:g}% 소진 시 갭 과열 보류 · {earn} · "
              f"동일 섹터 {sec * 100:g}% 상한(지주·기타 제외) · "
-             + (f"현금 버퍼 방어 {cb['defensive'] * 100:g}% / 위험 {cb['danger'] * 100:g}%" if cb else "현금 버퍼 미적용(대조군)"))
+             + ((f"현금 버퍼 방어 {'없음' if st.key in bot_risk.DEFENSIVE_BUFFER_EXEMPT else format(cb['defensive'] * 100, 'g') + '%'}"
+                 f" / 위험 {cb['danger'] * 100:g}%") if cb else "현금 버퍼 미적용(대조군)"))
     data_ = ("AI 검증에 최근 14일 공시·수주·내부자 매수/매도 반영" if st.use_ai
              else "AI·매크로·현금 버퍼 미적용 — 갭 가드·최소 거래대금·섹터 상한은 적용")
     intraday = None
@@ -8147,13 +8148,15 @@ def _bot_summary(st, p):
             lead += " · 20일선 눌림목(종가 > 60일선 · 20일선 -2~+3% · RSI 40~58)도 심사"
         if macro_txt:
             relax = []
-            if bo.get("risk_off_conf_min"):
+            light = st.key in bot_engine.RISK_OFF_LIGHT_KEYS     # 공격형: 경계 강화 자체가 없어 극단 기준만 완화
+            if bo.get("risk_off_conf_min") and not light:
                 relax.append(f"신뢰도 {bo['risk_off_conf_min']}↑")
             if bo.get("risk_off_fund_min"):
                 relax.append(f"펀더멘탈 {bo['risk_off_fund_min']}점↑")
             if bo.get("risk_off_block_score") is not None:
                 relax.append(f"국면 {bo['risk_off_block_score']}(극단)만 보류")
-            relax.append("방어 현금 버퍼 -10%p")
+            if not light:
+                relax.append("방어 현금 버퍼 -10%p")
             macro_txt += f" · 지수 강세(20일선 위 · 5일 상승 · VIX<28)면 {' · '.join(relax)}로 완화"
     return {"rule": rule, "exit": exit_, "limits": lim, "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
             "macro": macro_txt or None, "guard": guard, "data": data_, "intraday": intraday, "lead": lead}
@@ -8182,6 +8185,15 @@ def _bot_account(u, fx=None):
 @app.route("/ai-bots")
 def ai_bots_page():
     return render_template("ai_bots.html")
+
+
+def _intraday_status():
+    """공격형 장중 돌파 마지막 체크 요약 (진단용 · 메모리만)."""
+    try:
+        import bots.bot_intraday as bot_intraday
+        return bot_intraday.last_status()
+    except Exception:
+        return {}
 
 
 @app.route("/api/ai-bots/overview")
@@ -8237,6 +8249,7 @@ def ai_bots_overview():
     return jsonify({"bots": bots, "comparison": cmp_, "next_batch": bot_engine.next_batch_times(),
                     "can_manage": _is_toss_owner(),
                     "roi": roi, "weekly_postmortem": postmortem,
+                    "intraday_status": _intraday_status(),
                     "initial_capital": bot_trader.INITIAL, "recent_runs": runs,
                     "ai_budget_limit": bot_engine.ai_budget_limit(), "kr_earnings_filter": "active",
                     "disclaimer": BOT_DISCLAIMER})

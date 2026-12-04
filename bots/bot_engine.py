@@ -482,6 +482,10 @@ def kr_earnings_date(ticker):
 
 
 # ── 매크로 국면 (6단계 analysis/macro.py) → 신규 진입 기준 (8단계) ─────────────────────────
+# 일반 Risk-Off(경계) 강화를 건너뛰는 봇 — 극단(국면 점수 ≤ risk_off_block_score) 신규 보류만 적용
+RISK_OFF_LIGHT_KEYS = ("aggressive_momentum",)
+
+
 def macro_adjust(st, ctx):
     """→ (유효 파라미터, 변경 메모 | None, 신규 보류 사유 | None). 대조군·AI 미사용·Risk-Off 아님이면 그대로.
     청산(손절·익절·트레일링)은 여기서 건드리지 않는다 — 신규 진입 판정에만 쓴다."""
@@ -497,6 +501,9 @@ def macro_adjust(st, ctx):
     score = ctx.get("score")
     if cfg.get("risk_off_block_score") is not None and score is not None and score <= cfg["risk_off_block_score"]:
         return q, f"Risk-Off 극단(국면 점수 {score})", f"매크로 Risk-Off 극단(국면 점수 {score} ≤ {cfg['risk_off_block_score']}) → 신규 보류"
+    if st["key"] in RISK_OFF_LIGHT_KEYS:
+        # 공격형 모멘텀: 일반 Risk-Off(경계)는 신뢰도 상향 · 방어 현금 버퍼 없이 기본 커트라인 유지 (극단 보류 · MDD 킬 스위치는 그대로)
+        return p, None, None
     if cfg.get("risk_off_conf_min") and cfg["risk_off_conf_min"] > q["ai_conf_min"]:
         notes.append(f"신뢰도 {q['ai_conf_min']}→{cfg['risk_off_conf_min']}")
         q["ai_conf_min"] = cfg["risk_off_conf_min"]
