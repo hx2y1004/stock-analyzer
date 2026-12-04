@@ -1100,12 +1100,15 @@
   function tnRow(t) {
     const open = S.nOpen.has(t.id);
     const cnt = t.count_24h == null ? '—' : `${t.capped ? '100+' : t.count_24h}건`;
-    const ratio = t.waiting ? '<span class="tn-b tn-b-wait">첫 수집 대기</span>'
-      : t.collecting ? `<span class="tn-b tn-b-wait">수집 중 ${t.history_days}/7일</span>`
-      : `<span class="tn-b tn-b-ratio${t.buzz_ratio >= 2 ? ' hot' : ''}">평소 ${Number(t.buzz_ratio).toFixed(1)}배</span>`;
-    const dod = t.dod_pct != null ? `<span class="tn-b tn-b-dod ${dir(t.dod_pct)}">전날 ${pct(t.dod_pct, 0)}</span>` : '';
+    // 1줄 메타 (시안 B): 상태 배지 1개 → 평소 N배(급증은 앰버 글자) → · 전날 ±N%(뉴스량 증감이라 등락색 없음) → · 대표주 ±N%(한국식 등락색)
+    const hot = !t.waiting && !t.collecting && t.buzz_ratio >= 2;
+    const DOT = '<span class="tn-dot" aria-hidden="true">·</span>';
     const md = t.mood_badge ? `<span class="tn-b tn-m-${TN_MOOD[t.mood_badge] || 'hot'}">${esc(TN_MOOD_LABEL[t.mood_badge] || t.mood_badge)}</span>` : '';
-    const ch = t.avg_chg != null ? `<span class="tn-chg ${dir(t.avg_chg)}" title="대표주 평균 등락률">대표주 ${pct(t.avg_chg, 1)}</span>` : '';
+    const ratio = t.waiting ? '<span class="tn-meta-wait">첫 수집 대기</span>'
+      : t.collecting ? `<span class="tn-meta-wait">수집 중 ${t.history_days}/7일</span>`
+      : `<span class="tn-meta-ratio${hot ? ' hot' : ''}">평소 ${Number(t.buzz_ratio).toFixed(1)}배</span>`;
+    const dod = t.dod_pct != null ? `${DOT}<span class="tn-meta-dod">전날 ${pct(t.dod_pct, 0)}</span>` : '';
+    const ch = t.avg_chg != null ? `${DOT}<span class="tn-chg ${dir(t.avg_chg)}" title="대표주 평균 등락률">대표주 ${pct(t.avg_chg, 1)}</span>` : '';
     const stocks = (t.stocks || []).map((x) => `<a class="tn-chip" href="/stock/${encodeURIComponent(x.ticker)}">
         <span class="tn-chip-n">${esc(x.name || x.ticker)}</span><span class="tn-chip-p">${px(x.price, x.ticker)}</span>
         <b class="${dir(x.change_pct)}">${pct(x.change_pct, 1)}</b></a>`).join('');
@@ -1113,11 +1116,11 @@
       ? `<ul class="tn-heads">${t.headlines.map((h) => `<li><a href="${esc(h.link)}" target="_blank" rel="noopener noreferrer">${esc(h.title)}</a>${h.pub ? `<span class="tn-pub">${esc(String(h.pub).slice(5, 16).replace('T', ' '))}</span>` : ''}</li>`).join('')}</ul>`
       : '<p class="ab-muted tn-none">최근 24시간 헤드라인이 아직 없어요.</p>';
     return `
-      <article class="tn-row${open ? ' open' : ''}" data-id="${esc(t.id)}">
+      <article class="tn-row${open ? ' open' : ''}${hot ? ' is-hot' : ''}" data-id="${esc(t.id)}">
         <button type="button" class="tn-head" aria-expanded="${open}" aria-controls="tnBody-${esc(t.id)}">
           <span class="tn-l">
             <span class="tn-name">${esc(t.name)}<span class="tn-sec">${tnMk(t)}${esc(t.sector)}</span></span>
-            <span class="tn-badges">${ratio}${dod}${md}${ch}</span>
+            <span class="tn-badges tn-meta">${md}${ratio}${dod}${ch}</span>
           </span>
           <span class="tn-r"><b class="tn-cnt">${cnt}</b>${tnSpark(t.sparkline)}</span>
           <svg class="tn-caret" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
