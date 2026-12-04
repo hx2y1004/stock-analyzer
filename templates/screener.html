@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=171" />
+  <link rel="stylesheet" href="/static/css/style.css?v=172" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -102,7 +102,7 @@
             <h2 class="tr-title">추세 셋업</h2>
             <p class="tr-asof" id="trAsof">패턴: 장 마감 확정 · 시세: 불러오는 중</p>
           </div>
-          <button type="button" class="tr-refresh" id="trRefresh" title="돌파 후보와 화면 상위 셋업(최대 200종목)의 현재가를 토스 실시간 시세로 다시 받습니다 (15초 간격)">🔄 현시점 갱신</button>
+          <button type="button" class="tr-refresh" id="trRefresh" title="돌파 후보와 화면 상위 셋업(최대 200종목)의 현재가를 토스 실시간 시세로 다시 받습니다 (15초 간격)">현시점 갱신</button>
         </div>
         <div class="sc-row">
           <div class="sc-seg" role="group" aria-label="시장" id="trMarket">
@@ -114,11 +114,11 @@
           <span class="sc-asof" id="trCount"></span>
         </div>
         <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
-          <p class="tr-kpi-cap">추세 시작 후 수익률 <span>진행 중 추세 · 익일 시가 기준</span></p>
+          <p class="tr-kpi-cap">추세 시작 후 수익률 <span>(진행 중 추세 · 익일 시가 기준)</span></p>
           <div class="tr-kpi-grid">
-            <div class="tr-kpi-card"><span class="tr-kpi-l">평균 수익</span><strong class="tr-kpi-v" id="trKpiRet">-</strong></div>
-            <div class="tr-kpi-card"><span class="tr-kpi-l" id="trKpiWinL">승률</span><strong class="tr-kpi-v" id="trKpiWin">-</strong></div>
-            <div class="tr-kpi-card"><span class="tr-kpi-l">평균 최고수익</span><strong class="tr-kpi-v" id="trKpiMfe">-</strong></div>
+            <div class="tr-kpi-cell"><span class="tr-kpi-l">평균 수익</span><strong class="tr-kpi-v" id="trKpiRet">-</strong></div>
+            <div class="tr-kpi-cell"><span class="tr-kpi-l">승률</span><strong class="tr-kpi-v" id="trKpiWin">-</strong><span class="tr-kpi-s" id="trKpiN">0건</span></div>
+            <div class="tr-kpi-cell"><span class="tr-kpi-l">평균 최고수익</span><strong class="tr-kpi-v" id="trKpiMfe">-</strong></div>
           </div>
         </section>
         <div class="tr-statebar">
@@ -130,19 +130,22 @@
           </div>
           <label class="tr-sort"><span class="sr-only">정렬</span>
             <select id="trSort" aria-label="정렬">
-              <option value="score">점수순</option>
               <option value="early">추세 초입순</option>
               <option value="return">수익률순</option>
+              <option value="score">점수순</option>
             </select>
           </label>
         </div>
-        <div class="tr-patterns" id="trPatterns" role="group" aria-label="패턴">
-          <button type="button" data-p="all" class="active" aria-pressed="true">전체</button>
-          <button type="button" data-p="perfect" aria-pressed="false">🔥 Perfect Setup</button>
-          <button type="button" data-p="breakout" aria-pressed="false">⚡ 장중 돌파</button>
-          <button type="button" data-p="stage2" aria-pressed="false">Stage2</button>
-          <button type="button" data-p="high52" aria-pressed="false">52주 신고가</button>
-        </div>
+        <details class="tr-more" id="trMore">
+          <summary>세부 패턴</summary>
+          <div class="tr-patterns" id="trPatterns" role="group" aria-label="세부 패턴">
+            <button type="button" data-p="all" class="active" aria-pressed="true">전체</button>
+            <button type="button" data-p="perfect" aria-pressed="false">Perfect Setup</button>
+            <button type="button" data-p="breakout" aria-pressed="false">장중 돌파</button>
+            <button type="button" data-p="stage2" aria-pressed="false">Stage2</button>
+            <button type="button" data-p="high52" aria-pressed="false">52주 신고가</button>
+          </div>
+        </details>
         <details class="sc-filters tr-criteria">
           <summary>점수 기준</summary>
           <p><strong>기술 35</strong> Stage2(5단계) · BB 수축/상단 돌파 · OBV · 베이스 돌파 ·
@@ -292,6 +295,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=10"></script>
-  <script src="/static/js/screener.js?v=24"></script>
+  <script src="/static/js/screener.js?v=25"></script>
 </body>
 </html>
