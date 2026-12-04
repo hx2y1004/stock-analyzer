@@ -3910,9 +3910,27 @@ function renderMarketContext(market, isKRW, mood) {
   if (moodEl) {
     const tones = { danger: 1, caution: 1, good: 1, info: 1, neutral: 1 };
     if (mood && mood.title) {
-      moodEl.className = `mc-mood tone-${tones[mood.tone] ? mood.tone : 'neutral'}`;
-      moodEl.innerHTML = `<div class="mc-mood-title">${_esc(mood.title)}</div>${mood.text ? `<div class="mc-mood-text">${_esc(mood.text)}</div>` : ''}`
-        + (mood.macro ? `<div class="mc-mood-macro rg-${mood.macro_regime || 'neutral'}">${_esc(mood.macro)}</div>` : '');
+      const tone = tones[mood.tone] ? mood.tone : 'neutral';
+      // 시안 A: 상단 듀얼 배지(분위기 · 매크로 판정) → 설명 → 매크로 지표 1줄 스트립
+      // mood.macro = '국채 금리 5.03%(-0.05%p) · 금 약세 · 달러 약세 — 안전자산 선호 구간' → 앞 = 지표, 뒤 = 판정 배지('구간' 제거)
+      let macroVals = '', regimeBadge = '';
+      if (mood.macro) {
+        const m = String(mood.macro).split(/\s*[—–]\s*/);
+        if (m.length > 1 && m[0].trim() && m.slice(1).join(' ').trim()) {
+          macroVals = m[0].trim();
+          regimeBadge = m.slice(1).join(' ').trim().replace(/\s*구간$/, '');
+        } else {
+          macroVals = String(mood.macro).trim();
+        }
+      }
+      const regime = { risk_on: 1, risk_off: 1, neutral: 1 }[mood.macro_regime] ? mood.macro_regime : 'neutral';
+      const SEP = '<span class="mc-mood-sep" aria-hidden="true">·</span>';
+      const macroHtml = macroVals ? macroVals.split(/\s+·\s+/).map((v) => `<span>${_esc(v)}</span>`).join(SEP) : '';
+      moodEl.className = `mc-mood tone-${tone}`;
+      moodEl.innerHTML = `<div class="mc-mood-head"><span class="mc-mood-badge tone-${tone}">${_esc(mood.title)}</span>`
+        + (regimeBadge ? `<span class="mc-mood-badge rg-${regime}">${_esc(regimeBadge)}</span>` : '') + '</div>'
+        + (mood.text ? `<div class="mc-mood-text">${_esc(mood.text)}</div>` : '')
+        + (macroHtml ? `<div class="mc-mood-macro">${macroHtml}</div>` : '');
     } else {
       moodEl.className = 'mc-mood hidden';
       moodEl.innerHTML = '';
