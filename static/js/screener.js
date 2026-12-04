@@ -41,7 +41,7 @@
     if (S.tab === 'disclosures' && D_CATS.includes(q.get('cat'))) S.dCat = q.get('cat');
     if (S.tab === 'disclosures') { S.dQ = (q.get('q') || '').trim().slice(0, 50); S.dMine = q.get('mine') === '1'; }
     if (S.tab === 'trends' && ['all', 'perfect', 'breakout', 'stage2', 'high52'].includes(q.get('pattern'))) S.tPattern = q.get('pattern');
-    if (S.tab === 'trends' && S.tPattern !== 'all') { const mo = document.getElementById('trMore'); if (mo) mo.open = true; }   // 세부 패턴이 걸린 링크면 펼친 채로
+    S.tMoreOpen = S.tab === 'trends' && S.tPattern !== 'all';   // 세부 패턴이 걸린 링크면 펼친 채로
     if (S.tab === 'trends' && q.get('ex') === '1') S.tExclude = true;
     if (S.tab === 'trends' && TR_STATES.includes(q.get('state'))) S.tState = q.get('state');
     if (S.tab === 'trends' && ['score', 'early', 'return'].includes(q.get('sort'))) S.tSort = q.get('sort');
@@ -637,13 +637,12 @@
     const metas = markets.map((m) => [m, d.meta[m]]).filter(([, x]) => x);
     const bases = [...new Set(metas.map(([, x]) => x.base_date).filter(Boolean))];
     let base = '';
-    if (bases.length === 1) base = ` (${md(bases[0])})`;
-    else if (bases.length > 1) base = ` (${metas.filter(([, x]) => x.base_date).map(([m, x]) => `${MK[m]} ${md(x.base_date)}`).join(' · ')})`;
+    if (bases.length === 1) base = `${md(bases[0])} 마감`;
+    else if (bases.length > 1) base = metas.filter(([, x]) => x.base_date).map(([m, x]) => `${MK[m]} ${md(x.base_date)}`).join(' · ') + ' 마감';
     const lives = metas.map(([, x]) => x.live_at).filter(Boolean).sort();
     const anyOpen = metas.some(([, x]) => x.session_open);
-    const live = lives.length ? `시세: ${hm(lives[lives.length - 1])} 현시점 반영`
-      : anyOpen ? '시세: 장 마감 종가 (장중 갱신 대기)' : '시세: 장 마감 종가';
-    return `패턴: 장 마감 확정${base} · ${live}`;
+    const live = lives.length ? `${hm(lives[lives.length - 1])} 시세 반영` : anyOpen ? '장중 갱신 대기' : '마감 종가';
+    return [base || '장 마감 확정', live].join(' · ');
   }
 
   function renderTrends() {
@@ -669,11 +668,11 @@
       if (!c) { c = document.createElement('span'); c.className = 'tr-n'; b.appendChild(c); }
       c.textContent = n;
     });
-    $('#trAsof').textContent = trendAsof(d, markets);
     const uni = markets.reduce((a, m) => a + ((d.meta[m] || {}).universe || 0), 0);
     const hits = markets.reduce((a, m) => a + ((d.meta[m] || {}).hits || 0), 0);
-    $('#trCount').textContent = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개`;
-    $('#trCount').title = `선행지표 가산 후 총점 ${d.min_score}점↑ · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
+    const asof = $('#trAsof');
+    asof.textContent = `${trendAsof(d, markets)} · 유효 ${hits.toLocaleString('ko-KR')}개`;
+    asof.title = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개 — 선행지표 가산 후 총점 ${d.min_score}점↑ · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
     renderTrendState(d, markets);
     const stOk = (i) => S.tState === 'all' || i.trend_state === S.tState;
     const items = trSort(inMarket.filter(PATTERNS[S.tPattern]).filter(stOk));
@@ -804,7 +803,7 @@
     const warn = i.intraday_drop || i.earnings_dday != null || i.caution || i.overheated;
     return `<a class="card tr-card2 ${TR_STATE_CLS[s] || 'st-none'}${warn ? ' has-warn' : ''}" href="/stock/${encodeURIComponent(i.ticker)}" title="${esc(trTip(i))}" aria-label="${rank}위 ${esc(i.name || i.ticker)}">
       <div class="tr-r1">
-        <div class="tr-nm"><strong>${esc(i.name || i.ticker)}</strong><span>${esc(tk)}</span></div>
+        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong>${esc(i.name || i.ticker)}</strong><span>${esc(tk)}</span></div></div>
         <div class="tr-st">${trStatePill(i)}${i.breakout ? '<span class="tr-brk2">장중 돌파</span>' : ''}</div>
       </div>
       <div class="tr-r2">
@@ -815,6 +814,17 @@
     </a>`;
   }
 
+  function trToggle(btn, open) {
+    const panel = document.getElementById(btn.getAttribute('aria-controls'));
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (panel) panel.hidden = !open;
+  }
+  const trTgs = $$('#scPanel-trends .tr-tg');
+  trTgs.forEach((b) => b.addEventListener('click', () => {
+    const open = b.getAttribute('aria-expanded') !== 'true';
+    trTgs.forEach((o) => trToggle(o, o === b && open));
+  }));
+  S._trOpenMore = () => { if (S.tMoreOpen) trToggle($('#trMoreBtn'), true); };
   $$('#trMarket button').forEach((b) => b.addEventListener('click', () => { S.tMarket = b.dataset.m; b.blur(); writeUrl(); renderTrends(); }));
   $$('#trPatterns button').forEach((b) => b.addEventListener('click', () => { S.tPattern = b.dataset.p; b.blur(); writeUrl(); renderTrends(); }));
   $('#trExclude').addEventListener('change', (e) => { S.tExclude = e.target.checked; writeUrl(); renderTrends(); });
@@ -1188,6 +1198,7 @@
   // ── 시작 ───────────────────────────────────────────────────────────────
   (async function init() {
     readUrl();
+    if (S._trOpenMore) S._trOpenMore();
     if (S._tnPaint) S._tnPaint();
     paintNewsView();
     if (S.tab === 'trends' || S.tab === 'disclosures' || S.tab === 'theme-news') { selectTab(S.tab); }   // 메타를 기다리지 않고 바로 표시
