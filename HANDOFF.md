@@ -5,6 +5,10 @@
 
 ---
 
+## 🧾 AI 봇 상세 3탭 시안 A (2026-12-06)
+
+- `/ai-bots` 상세 탭 바는 정렬 슬롯 없는 순수 1줄 언더라인(모바일 3탭 `flex: 1`), 각 패널 맨 위 `.ab-panel-bar`(보유 `보유 N종목` + `#abSortPos` / 매매 이력 필터 + `#abTradeSum` + 단일 `#abSortTr`(`#abSortTrM` 제거) / 신호 `#abGapToggle` + 칩 `US 14일 갭 X/Y (Z%)`(`.ab-gap-chip`, 50%↑ `.hot` 앰버, 상세는 title)). 결과 · 구분 배지는 6px 소프트 틴트(익절 · 트레일링 · 매수 `--up` / 손절 · 매도 `--down` / 진행 중 에메랄드 / 대기 · 취소 슬레이트 / 갭 과열 보류 앰버 `ab-b-gap`), `근거` bg3 소프트 버튼 · `따라사기` 소프트 블루. 모바일 3탭은 `.ab-mtbl-hd` 헤더 + `.ab-mrow` 2줄 행(31px 들여쓰기, 신호 행 하단 `gapPrev`), `mMore` 는 `.ab-mrow` 기준. 정렬 · 필터 · 토글 · 근거 모달 · 매매 로직 불변. `ai_bots.js?v=39` · `style.css?v=190` · SW `sa-v168`.
+
 ## 🌒 미국 23시간 2단계: 체결 대기 신호 갭 프리뷰 (2026-12-06)
 
 - `bot_engine.compute_pending_gap_preview`(읽기 전용 · `_try_fill` 과 같은 순서: 손절가 이하 `below_stop` → `bot_risk.gap_check`(갭 상한 · 기대수익 35% 초과) `gap_guard` → `rr_min` 미달 `low_rr` → `ok`, 돈치안 · 목표가 없음은 `est_rr` None) · `/api/ai-bots/<key>` 미국 야간장 · 프리마켓일 때만 US PENDING 에 `gap_preview`(`_fetch_current_price` 60초 캐시, 대기 신호 없으면 호출 0) · `us_gap_stats_14d`(DB 집계, 봇별 · 신호일 기준) · 화면 `.ab-gap-prev` 스트립 / `갭 취소 경계` 배지 · `#abGapToggle` 옆 14일 통계. 실제 진입 · 체결 · 청산 로직 불변. `ai_bots.js?v=38` · `style.css?v=189` · SW `sa-v167`.

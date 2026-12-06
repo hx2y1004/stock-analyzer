@@ -19,7 +19,7 @@
     PENDING: ['체결 대기', 'wait'], ACTIVE: ['진행 중', 'live'], TARGET_HIT: ['익절', 'win'],
     STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링', 'trail'], TIME_STOP: ['기간만료', 'time'],
     TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
-    SKIPPED_GAP: ['갭 과열 보류', 'off'],
+    SKIPPED_GAP: ['갭 과열 보류', 'gap'],
   };
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];
@@ -327,19 +327,22 @@
   }
 
   // ── 모바일(≤767px) 세 탭 공통 2줄 리스트 카드: [로고 · 이름/티커 · 오른쪽 핵심 수치] / [보조 정보 · 액션] ──
-  const mItem = (t, n, sub, right, meta, act) => `<div class="ab-mi">
-      <div class="ab-mi-r1">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}
-        <div class="ab-mi-name"><a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span>${sub}</span></div>
-        <div class="ab-mi-right">${right}</div></div>
-      <div class="ab-mi-r2"><div class="ab-mi-meta">${meta}</div>${act ? `<div class="ab-mi-act">${act}</div>` : ''}</div></div>`;
+  // 시안 A (2026-12-06): PC 표와 같은 리듬의 2줄 행 — 1줄 [24px 로고 · 종목명 · 꼬리(일수/배지)] | 수치, 2줄(31px 들여쓰기) 보조 정보 | 액션
+  const mItem = (t, n, tail, right, meta, act, extra = '') => `<div class="ab-mrow">
+      <div class="ab-mr1">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}
+        <div class="ab-mr-name"><a href="/stock/${encodeURIComponent(t)}" title="${esc(t)}">${esc(n || t)}</a>${tail ? `<span class="ab-mr-tail">${tail}</span>` : ''}</div>
+        <div class="ab-mr-val">${right}</div></div>
+      <div class="ab-mr2"><div class="ab-mr-meta">${meta}</div>${act ? `<div class="ab-mr-act">${act}</div>` : ''}</div>${extra}</div>`;
+  const nw = (h) => `<span class="ab-nw">${h}</span>`;   // 2줄 보조 정보: 조각 단위로만 줄바꿈
+  const mHead = (l, r) => `<div class="ab-mtbl-hd" aria-hidden="true"><span>${l}</span><span>${r}</span></div>`;
   // Phase 3: 공격형 장중 돌파 진입 표시 (번개 SVG 아이콘 + 텍스트 배지)
   const ibBadge = (x) => (x && x.entry_source === 'intraday_breakout'
     ? (x.entry_mode === 'intraday_pullback'
       ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>눌림 재돌파</span>'
       : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
-  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `${esc(p.ticker)} · ${p.quantity}주 · ${p.holding_days ?? 0}일${ibBadge(p)}`,
-    `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
-    `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · ${b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`} · 손절 ${pct(p.to_stop_pct)}`,
+  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `· ${p.holding_days ?? 0}일`,
+    `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b>`,
+    `${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
@@ -359,11 +362,12 @@
   };
   const sigItems = (list, b) => list.map((x) => {
     const cur = x.market === 'KR' ? 'KRW' : 'USD';
-    return mItem(x.ticker, x.name, `${esc(x.ticker)} · ${esc(mmdd(x.signal_date))}${x.account && x.account.status === 'SKIPPED' ? ' · 계좌 미체결' : ''}${ibBadge(x)}`,
-      x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
-      `${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'} · <span class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</span>`,
-      whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''))
-      .replace(/<\/div>$/, gapPrev(x) + '</div>');
+    return mItem(x.ticker, x.name, x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
+      `<b class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</b>`,
+      `${esc(mmdd(x.signal_date))} · ${nw(`${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'}`)}`
+        + `${x.account && x.account.status === 'SKIPPED' ? ` · <span class="ab-nw" title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : ''}${ibBadge(x)}`,
+      whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''),
+      gapPrev(x));
   }).join('');
   const whyBtn = (x) => `<button type="button" class="ab-why" data-id="${x.id}" title="${x.has_ai ? 'AI 검증 근거' : '정량 근거'}${x.confidence != null ? ` · 신뢰도 ${x.confidence}` : ''}">근거${x.confidence != null ? ` <b>${esc(x.confidence)}</b>` : ''}</button>`;
 
@@ -372,7 +376,7 @@
   const M_LIMIT = 5;
   function mMore(list, total, open) {
     if (!list) return;
-    const n = list.querySelectorAll('.ab-mi').length;
+    const n = list.querySelectorAll('.ab-mrow').length;
     total = Math.max(total ?? n, n);
     let btn = list.nextElementSibling;
     if (!btn || !btn.classList.contains('ab-mmore')) btn = null;
@@ -460,7 +464,7 @@
     const gapN = b.signals_gap_total ?? b.signals.filter((x) => x.status === 'SKIPPED_GAP').length;
     // 최근 14일 미국 신호 중 갭 과열 보류 · 취소 (23/5 도입 전후 추이)
     const usGapMeta = (g) => (g && g.total > 0)
-      ? `<span class="ab-gap-meta" title="신호일 ${esc(g.since || '')} 이후 미국 신호 ${g.total}건 중 갭 과열 보류 ${g.skipped_gap}건 · 취소 ${g.cancelled}건">최근 14일 US 갭 보류·취소 ${g.skipped_gap + g.cancelled}/${g.total}건 (${g.unfilled_pct != null ? Number(g.unfilled_pct).toFixed(0) : 0}%)</span>` : '';
+      ? `<span class="ab-gap-chip${(g.unfilled_pct || 0) >= 50 ? ' hot' : ''}" title="최근 14일 US 갭 보류·취소 · 신호일 ${esc(g.since || '')} 이후 미국 신호 ${g.total}건 중 갭 과열 보류 ${g.skipped_gap}건 · 취소 ${g.cancelled}건">US 14일 갭 ${g.skipped_gap + g.cancelled}/${g.total} (${g.unfilled_pct != null ? Number(g.unfilled_pct).toFixed(0) : 0}%)</span>` : '';
     const sigAll = b.signals_total ?? b.signals.length;
     const sigReal = Math.max(0, sigAll - gapN);
     el.innerHTML = `
@@ -490,35 +494,42 @@
           <button type="button" role="tab" class="ab-tab" id="abTab-trades" data-tab="trades" aria-controls="abPanel-trades">매매 이력 <span class="ab-count" id="abTradeCount">${b.trades_total ?? 0}</span></button>
           <button type="button" role="tab" class="ab-tab" id="abTab-sig" data-tab="sig" aria-controls="abPanel-sig">신호 사후 검증 <span class="ab-count" id="abSigCount">${sigReal}</span></button>
         </div>
-        <div class="ab-sortslot" data-for="pos">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
-        <div class="ab-sortslot" data-for="trades">${sortSel('abSortTr', [['new', '최신순'], ['ret', '수익률순']])}</div>
-        <div class="ab-sortslot ab-sortslot-sig" data-for="sig">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}${usGapMeta(b.us_gap_stats_14d)}${gapN > 0
-          ? `<button type="button" class="ab-gap-toggle" id="abGapToggle" aria-pressed="${SHOW_GAP}" title="시가 갭 과열로 매수를 보류한 신호(SKIPPED_GAP)도 함께 보기"><i aria-hidden="true"></i>보류 포함 <span class="ab-gap-n">(${gapN})</span></button>` : ''}</div>
       </div>
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
+        <div class="ab-panel-bar">
+          <div class="ab-pb-l"><span class="ab-pb-sum">보유 <b>${b.positions.length}</b>종목</span></div>
+          <div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
+        </div>
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
         <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">보유</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
-        <tbody id="abPosBody"></tbody></table></div><div class="ab-mlist" id="abPosList"></div>`
+        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률')}<div class="ab-mlist" id="abPosList"></div>`
         : '<p class="ab-empty">지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.</p>'}
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-trades" aria-labelledby="abTab-trades">
-        <div class="ab-trade-top">
-          <div class="ah-period-tabs ab-filter" role="group" aria-label="매매 구분">
-            <button type="button" class="ah-period-btn ab-fbtn active" data-side="all" aria-pressed="true">전체</button>
-            <button type="button" class="ah-period-btn ab-fbtn" data-side="buy" aria-pressed="false">매수</button>
-            <button type="button" class="ah-period-btn ab-fbtn" data-side="sell" aria-pressed="false">매도</button>
+        <div class="ab-panel-bar">
+          <div class="ab-pb-l">
+            <div class="ah-period-tabs ab-filter" role="group" aria-label="매매 구분">
+              <button type="button" class="ah-period-btn ab-fbtn active" data-side="all" aria-pressed="true">전체</button>
+              <button type="button" class="ah-period-btn ab-fbtn" data-side="buy" aria-pressed="false">매수</button>
+              <button type="button" class="ah-period-btn ab-fbtn" data-side="sell" aria-pressed="false">매도</button>
+            </div>
+            <span class="ab-muted ab-trade-sum" id="abTradeSum" aria-live="polite"></span>
           </div>
-          <span class="ab-muted ab-trade-sum" id="abTradeSum" aria-live="polite"></span>
-          <div class="ab-sort-m">${sortSel('abSortTrM', [['new', '최신순'], ['ret', '수익률순']])}</div>
+          <div class="ab-pb-r">${sortSel('abSortTr', [['new', '최신순'], ['ret', '수익률순']])}</div>
         </div>
         <div id="abTrades"><div class="ab-muted">불러오는 중...</div></div>
         <div class="ab-panel-foot" id="abTradeFoot"></div>
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-sig" aria-labelledby="abTab-sig">
+        <div class="ab-panel-bar">
+          <div class="ab-pb-l">${gapN > 0
+            ? `<button type="button" class="ab-gap-toggle" id="abGapToggle" aria-pressed="${SHOW_GAP}" title="시가 갭 과열로 매수를 보류한 신호(SKIPPED_GAP)도 함께 보기"><i aria-hidden="true"></i>보류 포함 <span class="ab-gap-n">(${gapN})</span></button>` : ''}${usGapMeta(b.us_gap_stats_14d)}</div>
+          <div class="ab-pb-r">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}</div>
+        </div>
       ${b.signals.length ? `<div class="ab-sig-wrap" id="abSigWrap"><div class="ab-scroll"><table class="ab-table ab-compact ab-log ab-sig">
         <thead><tr><th>신호일</th><th>종목</th><th>결과</th><th class="num">진입 → 청산</th><th class="num">수익률</th><th>근거 · 신뢰도</th></tr></thead>
-        <tbody id="abSigBody"></tbody></table></div><div class="ab-mlist ab-sig-m" id="abSigList"></div></div>
+        <tbody id="abSigBody"></tbody></table></div>${mHead('종목 · 결과', '수익률')}<div class="ab-mlist ab-sig-m" id="abSigList"></div></div>
         <p class="ab-empty" id="abSigEmpty" hidden>실제 진입 신호가 아직 없습니다. 갭 과열 보류 ${gapN}건은 '보류 포함'을 켜면 볼 수 있습니다.</p>
         <div class="ab-panel-foot" id="abSigFoot" hidden><p class="ab-muted ab-sig-note" id="abSigNote"></p></div>`
         : `<p class="ab-empty">아직 이 봇의 신호가 없습니다. 다음 장 마감 배치에서 조건에 맞는 종목이 있으면 신호가 생깁니다.</p>`}
@@ -577,7 +588,6 @@
         $('#abPanel-' + x.dataset.tab, el).hidden = !on;
         if (on && focus) x.focus();
       });
-      el.querySelectorAll('.ab-sortslot').forEach((sl) => { sl.hidden = sl.dataset.for !== t; });
       mReset(el);                                       // 탭을 바꾸면 펼침 상태 초기화
       const pn = $('#abPanels', el); if (pn) pn.scrollTop = 0;
     };
@@ -597,12 +607,10 @@
       Object.assign(T, { side: f.dataset.side, page: 1, items: [] });
       loadTrades(T);
     }));
-    const trSorts = [$('#abSortTr', el), $('#abSortTrM', el)];
-    trSorts.forEach((sel) => sel.addEventListener('change', (e) => {
+    $('#abSortTr', el).addEventListener('change', (e) => {   // PC · 모바일 단일 정렬
       T.sort = e.target.value; T.mAll = false;          // 정렬을 바꾸면 5개로
-      trSorts.forEach((o) => { if (o !== e.target) o.value = T.sort; });
       loadTrades(T, true);
-    }));
+    });
     loadTrades(T);
     // 세로로만 이동 (scrollIntoView 는 가로로도 밀어 표 왼쪽이 잘렸다)
     if (scroll) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 70), left: 0, behavior: 'smooth' });
@@ -613,6 +621,7 @@
     TARGET_HIT: ['목표가 익절', 'win'], STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링 스탑', 'trail'],
     TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
   };
+  const fmtShort = (iso) => { if (!iso) return '—'; const d = new Date(iso); if (isNaN(d)) return '—'; const z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}.${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
 
   async function loadTrades(T, resortOnly) {
@@ -686,17 +695,15 @@
             <td class="num" data-label="실현 손익">${sell ? `<span class="${dirCls(t.realized_pnl_krw)}">${t.realized_pnl_krw > 0 ? '+' : ''}${Math.round(t.realized_pnl_krw).toLocaleString('ko-KR')}원</span><div class="${dirCls(t.pnl_pct)}">${pct(t.pnl_pct)}</div>` : '<span class="ab-muted">—</span>'}</td>
             <td data-label="사유 / 근거">${reason}</td></tr>`;
         }).join('')}</tbody></table></div>
-      <div class="ab-mlist">${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
+      ${mHead('종목 · 구분', '실현 수익률')}<div class="ab-mlist">${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
         const sell = t.side === 'sell';
         const ex = EXIT[t.exit_status];
         const act = sell
           ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT' || t.exit_status === 'LOW20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
           : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">근거</button>` : '');
-        const right = `<span class="ab-mi-row">${sell ? `<b class="${dirCls(t.pnl_pct)}">${pct(t.pnl_pct)}</b>` : ''}`
-          + `<span class="ab-side ${sell ? 'ab-side-sell' : 'ab-side-buy'}">${sell ? '매도' : '매수'}</span></span>`;
-        const meta = `${Number(t.quantity).toLocaleString('ko-KR')}주 × ${px(t.price, t.currency)} · ${krw(t.amount_krw)}`
-          + (sell ? ` · <span class="${dirCls(t.realized_pnl_krw)}">${t.realized_pnl_krw > 0 ? '+' : ''}${krw(t.realized_pnl_krw)}</span>` : '');
-        return mItem(t.ticker, t.name, `${esc(t.ticker)} · ${esc(fmtTime(t.time))}`, right, meta, act);
+        const right = sell ? `<b class="${dirCls(t.pnl_pct)}" title="실현 손익 ${t.realized_pnl_krw > 0 ? '+' : ''}${esc(krw(t.realized_pnl_krw))}">${pct(t.pnl_pct)}</b>` : '<span class="ab-muted">—</span>';
+        const meta = `<span title="${esc(fmtTime(t.time))}">${esc(fmtShort(t.time))}</span> · ${px(t.price, t.currency)} · ${Number(t.quantity).toLocaleString('ko-KR')}주`;
+        return mItem(t.ticker, t.name, `<span class="ab-side ${sell ? 'ab-side-sell' : 'ab-side-buy'}">${sell ? '매도' : '매수'}</span>`, right, meta, act);
       }).join('')}</div>
 `;
     if (foot) foot.innerHTML = `${d.has_more ? '<button type="button" class="ab-more" id="abMore">더보기</button>' : ''}
