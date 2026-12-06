@@ -1751,6 +1751,10 @@ async function analyze() {
       return;
     }
 
+    if (data.stock && 'us_session' in data) {   // 응답 최상위의 '지금' 세션이 캐시된 본문 값보다 우선
+      data.stock.us_session = data.us_session;
+      data.stock.us_session_kst = data.us_session_kst;
+    }
     currentAnalysisTicker = data.stock.ticker;
     _showInputName(data.stock.ticker, data.stock.name);
     chartData = data.chart;
@@ -1986,41 +1990,14 @@ function renderStockInfo(stock) {
     changeEl.className = 'price-change ' + (stock.price_change >= 0 ? 'up' : 'down');
   }
 
-  // ── 가격 신선도 표시: LIVE 뱃지 / 장 마감 / 데이터 시각 ──
+  // ── 가격 신선도 (시안 C 초압축 인라인): 소프트 배지 1개 + '·' 구분 1줄 메타 ──
   const freshEl = document.getElementById('priceFreshness');
   if (freshEl) {
-    const srcLabel = stock.realtime_source === 'toss'
-      ? '토스 실시간'
-      : stock.realtime_source === 'naver'
-        ? '네이버 ~1분'
-        : stock.realtime_source === 'yfinance'
-          ? 'Yahoo 15~20분'
-          : '';
-    if (stock.is_realtime) {
-      freshEl.innerHTML =
-        `<span class="live-dot"></span> <span class="live-label">LIVE</span>` +
-        (srcLabel ? ` · <span class="src-tag">${srcLabel}</span>` : '');
-      freshEl.className = 'price-freshness live';
-    } else if (stock.is_market_open) {
-      freshEl.innerHTML = `🕐 장중 (지연 시세)` + (srcLabel ? ` · ${srcLabel}` : '');
-      freshEl.className = 'price-freshness delayed';
-    } else {
-      const tsLabel = _formatBarTimestamp(stock.data_timestamp);
-      freshEl.innerHTML = `🔒 장 마감 · ${tsLabel} 기준`;
-      freshEl.className = 'price-freshness closed';
-    }
-    // 시간외(프리·애프터마켓) 체결가가 반영돼 일봉 정규장 종가와 다를 때만: '시간외 포함' 배지 + 정규장 종가
-    if (stock.is_extended_hours_price && stock.regular_close) {
-      const rc = stock.currency === 'KRW'
-        ? Math.round(stock.regular_close).toLocaleString('ko-KR') + '원'
-        : '$' + Number(stock.regular_close).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      freshEl.insertAdjacentHTML('beforeend',
-        `<span class="ext-hours" title="현재가는 정규장 이후(또는 이전) 시간외 체결가를 반영했습니다. 차트 일봉은 정규장 종가 기준이라 다를 수 있어요.">` +
-        `<span class="ext-badge">시간외 포함</span><span class="ext-close">정규장 종가 ${rc}</span></span>`);
-    }
+    freshEl.innerHTML = _freshnessHtml(stock);
+    freshEl.className = 'price-freshness fx';
   }
 
-  // 장중이면 현재가·등락을 1초마다 실시간 갱신
+  // 정규장 1초 · 미국 시간외(야간 · 프리 · 애프터) 10초 저주기 갱신, 점검 · 휴장은 중지
   startStockPricePolling(stock);
 }
 
@@ -2030,14 +2007,73 @@ let _stockPrevClose = null;
 function stopStockPricePolling() {
   if (_stockPriceTimer) { clearInterval(_stockPriceTimer); _stockPriceTimer = null; }
 }
+// 미국 23시간 세션: 시간외(야간 · 프리 · 애프터)는 10초 저주기, 점검 · 휴장은 갱신 없음
+const _US_EXT_SESSIONS = { overnight: 1, premarket: 1, afterhours: 1 };
+function _stockPollMs(stock) {
+  if (!stock) return 0;
+  if (stock.is_market_open) return 1000;                          // 정규장: 기존 1초
+  if (_US_EXT_SESSIONS[stock.us_session]) return 10000;           // 미국 시간외: 10초
+  return 0;                                                       // 장 마감 · 점검 · 휴장
+}
+// 시안 C: 세션 배지 + 1줄 인라인 메타 (이모지 없음)
+const _US_SESSION_LABEL = { overnight: '야간장', premarket: '프리마켓', regular: '정규장 LIVE', afterhours: '애프터마켓', maintenance: '휴장 · 점검', closed: '휴장' };
+function _freshnessHtml(stock) {
+  const SEP = '<span class="fx-sep" aria-hidden="true">·</span>';
+  const meta = [];
+  const srcLabel = stock.realtime_source === 'toss' ? '토스 실시간'
+    : stock.realtime_source === 'naver' ? '네이버 ~1분'
+    : stock.realtime_source === 'yfinance' ? 'Yahoo 15~20분' : '';
+  const rcTxt = () => {
+    if (!(stock.is_extended_hours_price && stock.regular_close)) return '';
+    return stock.currency === 'KRW'
+      ? Math.round(stock.regular_close).toLocaleString('ko-KR') + '원'
+      : '$' + Number(stock.regular_close).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+  const extTitle = '현재가는 정규장 이후(또는 이전) 시간외 체결가를 반영했습니다. 차트 일봉은 정규장 종가 기준이라 다를 수 있어요.';
+  let badge;
+  const ses = stock.us_session;
+  if (ses && _US_SESSION_LABEL[ses]) {
+    // 미국: 세션 배지(컬러 도트) · 현재 구간 KST · (시간외 체결가면) 정규장 종가 · 갱신 주기
+    const k = (ses === 'maintenance' || ses === 'closed') ? 'off' : ses;
+    badge = `<span class="s-badge fx-ses ses-${k}"><span class="s-dot" aria-hidden="true"></span>${_US_SESSION_LABEL[ses]}</span>`;
+    if (stock.us_session_kst) meta.push(`<span title="현재 구간 (한국 시간 · 서머타임 자동 반영)">KST ${_esc(stock.us_session_kst)}</span>`);
+    else if (k === 'off') meta.push(`<span>${_formatBarTimestamp(stock.data_timestamp)} 기준</span>`);
+    if (ses === 'regular' && srcLabel && !stock.is_realtime) meta.push(`<span>${srcLabel}</span>`);
+    const rc = rcTxt();
+    if (rc) meta.push(`<span title="${extTitle}">정규장 종가 ${rc}</span>`);
+    const ms = _stockPollMs(stock);
+    meta.push(`<span class="fx-rate">${ms === 1000 ? '1초 갱신' : ms === 10000 ? '10초 갱신' : '갱신 대기'}</span>`);
+  } else {
+    // 한국(또는 세션 정보 없는 응답): LIVE / 장중 지연 / 장 마감 · M/D 기준 + 시간외 포함
+    if (stock.is_realtime) {
+      badge = '<span class="s-badge fx-ses ses-regular"><span class="s-dot" aria-hidden="true"></span>LIVE</span>';
+      if (srcLabel) meta.push(`<span>${srcLabel}</span>`);
+    } else if (stock.is_market_open) {
+      badge = '<span class="s-badge fx-ses ses-premarket">장중 · 지연 시세</span>';
+      if (srcLabel) meta.push(`<span>${srcLabel}</span>`);
+    } else {
+      badge = '<span class="s-badge fx-ses ses-off">장 마감</span>';
+      meta.push(`<span>${_formatBarTimestamp(stock.data_timestamp)} 기준</span>`);
+    }
+    const rc = rcTxt();
+    if (rc) {
+      badge += `<span class="s-badge fx-ext" title="${extTitle}">시간외 포함</span>`;
+      meta.push(`<span title="${extTitle}">정규장 종가 ${rc}</span>`);
+    }
+  }
+  return badge + (meta.length ? `<span class="fx-meta">${meta.join(SEP)}</span>` : '');
+}
+
 function startStockPricePolling(stock) {
   stopStockPricePolling();
-  if (!stock || !stock.ticker || !stock.is_market_open) return;  // 장 마감 종목은 갱신 불필요
+  const ms = _stockPollMs(stock);
+  if (!stock || !stock.ticker || !ms) return;  // 장 마감 · 점검 · 휴장 종목은 갱신 불필요
   const cur = stock.currency;
   // 전일 종가 baseline (등락 재계산용) = 분석 시점 현재가 − 등락
   _stockPrevClose = (stock.current_price != null && stock.price_change != null)
     ? stock.current_price - stock.price_change : null;
   const apply = async () => {
+    if (ms > 1000 && document.hidden) return;   // 시간외 저주기: 탭이 안 보이면 요청 생략 (1GB VM 부하 방지)
     try {
       const r = await fetch(`/api/realtime-price?ticker=${encodeURIComponent(stock.ticker)}`);
       const d = await r.json();
@@ -2058,7 +2094,7 @@ function startStockPricePolling(stock) {
     } catch (e) { /* 무시 */ }
   };
   apply();
-  _stockPriceTimer = setInterval(apply, 1000);
+  _stockPriceTimer = setInterval(apply, ms);
 }
 
 // 봉 timestamp(ISO)를 "5/21 (수)" 또는 "2026-05-21" 형식으로

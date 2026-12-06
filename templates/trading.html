@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=187" />
+  <link rel="stylesheet" href="/static/css/style.css?v=188" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -284,6 +284,7 @@
         <div class="tt-price-top"><span class="tt-price-label">체결 예정가</span><span class="tt-state" id="buyPriceState">불러오는 중</span></div>
         <div class="tt-price-val" id="buyPriceView">—</div>
         <div class="tt-price-sub">매수 순간의 시세로 체결됩니다 (직접 입력 불가)</div>
+        <div class="tt-night" id="buyNightNote" role="note" hidden>야간장은 정규장 대비 호가가 얇아 스프레드가 넓어요. 실전 매매 시 지정가 주문을 권장합니다.</div>
       </div>
       <div class="add-field">
         <div class="tt-qty-label"><label for="buyQty">수량</label><span class="tt-max" id="buyMaxHint"></span></div>
@@ -367,6 +368,7 @@
         <div class="tt-price-top"><span class="tt-price-label">체결 예정가</span><span class="tt-state" id="sellPriceState">불러오는 중</span></div>
         <div class="tt-price-val" id="sellPriceView">—</div>
         <div class="tt-price-sub">매도 순간의 시세로 체결됩니다 (직접 입력 불가)</div>
+        <div class="tt-night" id="sellNightNote" role="note" hidden>야간장은 정규장 대비 호가가 얇아 스프레드가 넓어요. 실전 매매 시 지정가 주문을 권장합니다.</div>
       </div>
       <div class="add-field">
         <div class="tt-qty-label"><label for="sellQty">수량</label><span class="tt-max">최대 <span id="sellMaxQty">0</span>주</span></div>
@@ -396,6 +398,6 @@
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=12"></script>
   <script src="/static/js/hsort.js?v=1"></script>
-  <script src="/static/js/trading.js?v=71"></script>
+  <script src="/static/js/trading.js?v=72"></script>
 </body>
 </html>

@@ -613,7 +613,7 @@ function startPricePolling(kind, ticker) {
     try {
       const r = await fetch(`/api/realtime-price?ticker=${encodeURIComponent(ticker)}`);
       const d = await r.json();
-      if (d && d.price) _setTradePrice(kind, d.price, d.market_open);
+      if (d && d.price) _setTradePrice(kind, d.price, d.market_open, d.us_session);
     } catch (e) { /* 무시 */ }
   };
   apply();
@@ -621,13 +621,19 @@ function startPricePolling(kind, ticker) {
 }
 function stopPricePolling() { if (_pricePollTimer) { clearInterval(_pricePollTimer); _pricePollTimer = null; } }
 
-function _setTradePrice(kind, price, marketOpen) {
+// 미국 23시간 세션 시간외 라벨 (정규장이 아닐 때만 '장 마감 종가' 대신)
+const TT_EXT_LABEL = { overnight: '야간장 현재가', premarket: '프리마켓 현재가', afterhours: '애프터마켓 현재가' };
+function _setTradePrice(kind, price, marketOpen, usSession) {
   const cur = document.getElementById(kind + 'Currency').value;
   document.getElementById(kind + 'Price').value = price || '';
   document.getElementById(kind + 'PriceView').textContent = price ? fmtNative(price, cur) : '—';
   const st = document.getElementById(kind + 'PriceState');
-  st.className = 'tt-state ' + (marketOpen === true ? 'live' : marketOpen === false ? 'closed' : '');
-  st.textContent = !price ? '불러오는 중' : marketOpen === true ? '실시간' : marketOpen === false ? '장 마감 종가' : '현재가';
+  const ext = marketOpen !== true && TT_EXT_LABEL[usSession] ? usSession : '';
+  st.className = 'tt-state ' + (ext ? `ext ses-${ext}` : marketOpen === true ? 'live' : marketOpen === false ? 'closed' : '');
+  st.textContent = !price ? '불러오는 중' : ext ? TT_EXT_LABEL[ext] : marketOpen === true ? '실시간' : marketOpen === false ? '장 마감 종가' : '현재가';
+  // 야간장 안내 1줄 (호가가 얇아 스프레드가 넓음)
+  const night = document.getElementById(kind + 'NightNote');
+  if (night) night.hidden = !(price && ext === 'overnight');
   if (kind === 'buy') updateBuySummary(); else updateSellSummary();
 }
 
