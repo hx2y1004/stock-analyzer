@@ -5,6 +5,7 @@
   2) us_session_window: 현재 구간 KST (동절기 · 서머타임)
   3) regular_session_close: 일 21:30 ET · 월 21:30 ET · 월 02:00 ET 에 일봉 끝에 다음 거래일 미완성 봉이 미리 붙어도
      직전 '끝난' 정규장 종가만 반환
+  4) compute_pending_gap_preview (2단계, 읽기 전용): ok · 갭 과열(기대수익 35% 소진) · 손절가 이탈 · 손익비 미달 · 목표가 없는 추세 봇
 실행:  python tests/test_us_23h_session.py      (저장소 루트에서 · pytest 도 가능)
 """
 import os
@@ -115,6 +116,62 @@ def test_us_session_fields():
     assert A._us_session_fields("005930.KS") == {"us_session": None, "us_session_kst": None}
     f = A._us_session_fields("AAPL")
     assert f["us_session"] in MH.US_SESSIONS
+
+
+
+# ── 2단계: 체결 대기(PENDING) 미국 신호 야간 · 프리마켓 갭 프리뷰 (읽기 전용) ──────────────────────
+import bots.bot_engine as BE  # noqa: E402
+
+def _cfg(key):
+    """시드 전략 params (DB 없이) — 공격형 rr_min 1.8 · 갭 상한 6% · 기대수익 35%."""
+    for s_ in BE.DEFAULT_STRATEGIES:
+        if s_.get("key") == key:
+            return s_["params"]
+    raise AssertionError(f"시드 전략 {key} 없음")
+
+
+def _sig(**kw):
+    d = {"strategy": "aggressive_momentum", "status": "PENDING", "market": "US", "price_at_signal": 100.0,
+         "entry_price": 100.0, "target_price": 110.0, "stop_price": 96.0, "rr": 2.5}
+    d.update(kw)
+    return d
+
+
+def test_gap_preview_ok():
+    g = BE.compute_pending_gap_preview(_sig(), 101.0, "overnight", _cfg("aggressive_momentum"))
+    assert g["risk_flag"] == "ok" and g["label"] == "체결 조건 충족", g
+    assert g["gap_pct"] == 1.0 and g["est_rr"] == 1.8 and g["session"] == "overnight", g     # (110-101)/(101-96)=1.8
+
+
+def test_gap_preview_gap_guard_35pct():
+    # 기대수익 10% 중 3.6% 를 갭으로 소진 (> 35%) — 상한 6% 안이어도 SKIPPED_GAP 경계
+    g = BE.compute_pending_gap_preview(_sig(), 103.6, "premarket", _cfg("aggressive_momentum"))
+    assert g["risk_flag"] == "gap_guard" and "35%" in (g["reason"] or ""), g
+    # 같은 날 실제 체결 가드와 같은 판정인지 (bot_risk.gap_check 동일 기준)
+    ok, _, _ = BE.bot_risk.gap_check(103.6, 100.0, 110.0, BE.bot_risk.entry_guard("aggressive_momentum", _cfg("aggressive_momentum")))
+    assert ok is False
+
+
+def test_gap_preview_below_stop():
+    g = BE.compute_pending_gap_preview(_sig(), 95.5, "overnight", _cfg("aggressive_momentum"))
+    assert g["risk_flag"] == "below_stop" and g["label"] == "손절가 이탈 경계" and g["est_rr"] is None, g
+
+
+def test_gap_preview_low_rr():
+    # 목표 106 · 손절 96: 시가 102 → 손익비 (106-102)/(102-96)=0.67 < 1.8, 갭 2% 는 기대수익 6% 의 35%(2.1%) 미만
+    g = BE.compute_pending_gap_preview(_sig(target_price=106.0), 102.0, "overnight", _cfg("aggressive_momentum"))
+    assert g["risk_flag"] == "low_rr" and g["est_rr"] == 0.67, g
+
+
+def test_gap_preview_trend_long_no_target():
+    # 📈 중장기 추세: 목표가 없음 → 예상 손익비 없음 · 손익비 취소도 없음 (갭 상한 6% 만)
+    sig = _sig(strategy="trend_long", target_price=None, stop_price=93.0, rr=None)
+    g = BE.compute_pending_gap_preview(sig, 104.0, "overnight", _cfg("trend_long"))
+    assert g["risk_flag"] == "ok" and g["est_rr"] is None, g
+    g = BE.compute_pending_gap_preview(sig, 107.0, "premarket", _cfg("trend_long"))
+    assert g["risk_flag"] == "gap_guard", g
+    # 입력이 없으면 None (외부 호출 · 예외 없음)
+    assert BE.compute_pending_gap_preview(sig, None, "overnight", _cfg("trend_long")) is None
 
 
 if __name__ == "__main__":

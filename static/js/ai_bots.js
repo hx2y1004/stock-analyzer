@@ -341,12 +341,29 @@
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b><small>${krw(p.value_krw)}</small>`,
     `${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} · ${b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`} · 손절 ${pct(p.to_stop_pct)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
+  // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
+  const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
+  const GP_WHY = { gap_guard: '정규장 시가까지 유지 시 갭 과열 보류 가능', low_rr: '정규장 시가까지 유지 시 손익비 미달로 취소 가능',
+    below_stop: '정규장 시가까지 유지 시 손절가 이하로 취소 가능' };
+  const gapPrev = (x) => {
+    const g = x && x.status === 'PENDING' ? x.gap_preview : null;
+    if (!g) return '';
+    const ses = GP_SES[g.session] || '시간외';
+    const gp = `${g.gap_pct > 0 ? '+' : ''}${Number(g.gap_pct).toFixed(2)}%`;
+    const tip = `신호 종가 ${px(g.base, 'USD')} 대비 · 실제 체결은 다음 정규장 시가 기준${g.reason ? ' · ' + g.reason : ''}`;
+    if (g.risk_flag === 'ok') {
+      return `<div class="ab-gap-prev" title="${esc(tip)}">${ses} ${px(g.ext_price, 'USD')} (${gp})${g.est_rr != null ? ` · 예상 손익비 ${Number(g.est_rr).toFixed(2)}x` : ''} · ${esc(g.label)}</div>`;
+    }
+    return `<div class="ab-gap-prev warn" title="${esc(tip)}"><span class="ab-gp-badge">갭 취소 경계</span>`
+      + `<span class="ab-gp-text">${ses} ${gp} — ${esc(GP_WHY[g.risk_flag] || g.label)}</span></div>`;
+  };
   const sigItems = (list, b) => list.map((x) => {
     const cur = x.market === 'KR' ? 'KRW' : 'USD';
     return mItem(x.ticker, x.name, `${esc(x.ticker)} · ${esc(mmdd(x.signal_date))}${x.account && x.account.status === 'SKIPPED' ? ' · 계좌 미체결' : ''}${ibBadge(x)}`,
       x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
       `${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'} · <span class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</span>`,
-      whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''));
+      whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''))
+      .replace(/<\/div>$/, gapPrev(x) + '</div>');
   }).join('');
   const whyBtn = (x) => `<button type="button" class="ab-why" data-id="${x.id}" title="${x.has_ai ? 'AI 검증 근거' : '정량 근거'}${x.confidence != null ? ` · 신뢰도 ${x.confidence}` : ''}">근거${x.confidence != null ? ` <b>${esc(x.confidence)}</b>` : ''}</button>`;
 
@@ -418,7 +435,8 @@
       <td class="num">${px(x.fill_price || x.entry_price, cur)}<div class="ab-muted">→ ${x.exit_price ? px(x.exit_price, cur) : '—'}</div></td>
       <td class="num ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</td>
       <td class="ab-acts-td"><div class="signal-actions">${whyBtn(x)}
-        ${x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''}</div></td></tr>`;
+        ${x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''}</div></td></tr>`
+        + (gapPrev(x) ? `<tr class="ab-gp-tr"><td colspan="6">${gapPrev(x)}</td></tr>` : '');
     }).join('');
   }
 
@@ -440,6 +458,9 @@
     el.style.setProperty('--bot', b.color);
     // 갭 과열 보류(SKIPPED_GAP)는 기본 목록·탭 숫자에서 뺀다 — '보류 포함 (N)' 토글로 함께 보기
     const gapN = b.signals_gap_total ?? b.signals.filter((x) => x.status === 'SKIPPED_GAP').length;
+    // 최근 14일 미국 신호 중 갭 과열 보류 · 취소 (23/5 도입 전후 추이)
+    const usGapMeta = (g) => (g && g.total > 0)
+      ? `<span class="ab-gap-meta" title="신호일 ${esc(g.since || '')} 이후 미국 신호 ${g.total}건 중 갭 과열 보류 ${g.skipped_gap}건 · 취소 ${g.cancelled}건">최근 14일 US 갭 보류·취소 ${g.skipped_gap + g.cancelled}/${g.total}건 (${g.unfilled_pct != null ? Number(g.unfilled_pct).toFixed(0) : 0}%)</span>` : '';
     const sigAll = b.signals_total ?? b.signals.length;
     const sigReal = Math.max(0, sigAll - gapN);
     el.innerHTML = `
@@ -471,7 +492,7 @@
         </div>
         <div class="ab-sortslot" data-for="pos">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
         <div class="ab-sortslot" data-for="trades">${sortSel('abSortTr', [['new', '최신순'], ['ret', '수익률순']])}</div>
-        <div class="ab-sortslot ab-sortslot-sig" data-for="sig">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}${gapN > 0
+        <div class="ab-sortslot ab-sortslot-sig" data-for="sig">${sortSel('abSortSig', [['new', '최신순'], ['ret', '수익률순']])}${usGapMeta(b.us_gap_stats_14d)}${gapN > 0
           ? `<button type="button" class="ab-gap-toggle" id="abGapToggle" aria-pressed="${SHOW_GAP}" title="시가 갭 과열로 매수를 보류한 신호(SKIPPED_GAP)도 함께 보기"><i aria-hidden="true"></i>보류 포함 <span class="ab-gap-n">(${gapN})</span></button>` : ''}</div>
       </div>
       <div class="ab-panels" id="abPanels">

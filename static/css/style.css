@@ -8474,3 +8474,16 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .tt-night { margin-top: 10px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; color: var(--text2);
   background: rgba(129, 140, 248, 0.08); border: 1px solid rgba(129, 140, 248, 0.22); word-break: keep-all; overflow-wrap: break-word; }
 .tt-night[hidden] { display: none; }
+
+/* ══ AI 봇 · 미국 23시간 2단계: 체결 대기 신호 야간 · 프리마켓 갭 프리뷰 + 14일 갭 보류 · 취소 메타 (2026-12-06) ══ */
+.ab-gap-prev { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; padding: 7px 10px; border-radius: 8px;
+  background: var(--bg3); border: 1px solid var(--border); font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--text2);
+  font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: break-word; }
+.ab-gap-prev.warn { border-color: rgba(245, 158, 11, 0.28); }
+.ab-gp-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
+  white-space: nowrap; color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
+.ab-gp-text { min-width: 0; }
+.ab-gp-tr td { padding-top: 0 !important; border-top: 0 !important; }
+.ab-gp-tr .ab-gap-prev { margin-top: 0; }
+.ab-gap-meta { font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 640px) { .ab-gap-meta { white-space: normal; word-break: keep-all; } }
