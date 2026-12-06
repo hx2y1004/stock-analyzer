@@ -5,6 +5,10 @@
 
 ---
 
+## 🌒 미국 23시간 2단계: 체결 대기 신호 갭 프리뷰 (2026-12-06)
+
+- `bot_engine.compute_pending_gap_preview`(읽기 전용 · `_try_fill` 과 같은 순서: 손절가 이하 `below_stop` → `bot_risk.gap_check`(갭 상한 · 기대수익 35% 초과) `gap_guard` → `rr_min` 미달 `low_rr` → `ok`, 돈치안 · 목표가 없음은 `est_rr` None) · `/api/ai-bots/<key>` 미국 야간장 · 프리마켓일 때만 US PENDING 에 `gap_preview`(`_fetch_current_price` 60초 캐시, 대기 신호 없으면 호출 0) · `us_gap_stats_14d`(DB 집계, 봇별 · 신호일 기준) · 화면 `.ab-gap-prev` 스트립 / `갭 취소 경계` 배지 · `#abGapToggle` 옆 14일 통계. 실제 진입 · 체결 · 청산 로직 불변. `ai_bots.js?v=38` · `style.css?v=189` · SW `sa-v167`.
+
 ## 🌙 미국 23시간(23/5) 세션 대응 1단계 (2026-12-06)
 
 - 나스닥 · NYSE Arca 23/5 시행(2026-12-06)에 맞춰 `market_hours.us_session`(야간 21:00~04:00 · 프리 04:00~ · 정규 09:30~16:00(조기폐장 13:00) · 애프터 ~20:00 · 점검 20:00~21:00 월~목 · 금 20:00~일 21:00 · 미국 휴장일(전날 밤 포함) 휴장, ET · 서머타임 자동) · `us_session_window`(현재 구간 KST) → `app.us_market_session` · `_us_session_fields`. `/api/analyze` 는 5분 캐시 본문과 별개로 응답 최상위에 `us_session` · `us_session_kst` 를 매번 새로 붙이고(`stock` 안에도), `/api/realtime-price` 에 `us_session`. 종목 상세 `#priceFreshness` 시안 C(소프트 배지 `.s-badge` + 1줄 메타, 이모지 제거), 폴링 정규장 1초 · 미국 시간외 10초(탭 숨김이면 생략) · 점검/휴장 중지. 모의투자 주문 박스 `야간장/프리마켓/애프터마켓 현재가` 배지 + 야간장 안내 1줄. AI 봇 · 일봉 지표 · 청산 · `is_market_open` · `regular_session_close` 는 정규장 기준 그대로. 테스트 `tests/test_us_23h_session.py`. `main.js?v=145` · `trading.js?v=72` · `style.css?v=188` · SW `sa-v166`.

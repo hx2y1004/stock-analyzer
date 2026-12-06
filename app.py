@@ -8367,6 +8367,62 @@ def ai_bots_chart():
                     "points": max((len(s["data"]) for s in series if s["kind"] == "bot"), default=0)})
 
 
+# ── 미국 23시간 2단계: 체결 대기(PENDING) 신호 야간 · 프리마켓 갭 프리뷰 (읽기 전용 — 체결 · 청산 로직 불변) ──
+_GAP_PREV_PX = {}            # ticker → (ts, price)  — 기존 _fetch_current_price 결과를 60초만 재사용
+_GAP_PREV_TTL = 60
+
+
+def _gap_preview_price(ticker):
+    now = time.time()
+    hit = _GAP_PREV_PX.get(ticker)
+    if hit and now - hit[0] < _GAP_PREV_TTL:
+        return hit[1]
+    try:
+        px = _fetch_current_price(ticker)
+    except Exception:
+        px = None
+    px = float(px) if px else None
+    _GAP_PREV_PX[ticker] = (now, px)
+    if len(_GAP_PREV_PX) > 300:                                   # 오래된 것부터 정리 (메모리 상한)
+        for k, _ in sorted(_GAP_PREV_PX.items(), key=lambda kv: kv[1][0])[:100]:
+            _GAP_PREV_PX.pop(k, None)
+    return px
+
+
+def _attach_gap_previews(log, params):
+    """미국 야간장 · 프리마켓일 때만, PENDING 미국 신호 dict 에 gap_preview 를 붙인다 (대기 신호가 없으면 외부 호출 0)."""
+    try:
+        ses = us_market_session()
+    except Exception:
+        return
+    if ses not in ("overnight", "premarket"):
+        return
+    for d in log:
+        if d.get("status") != "PENDING" or d.get("market") != "US":
+            continue
+        px = _gap_preview_price(d.get("ticker"))
+        try:
+            d["gap_preview"] = bot_engine.compute_pending_gap_preview(d, px, ses, params) if px else None
+        except Exception as e:
+            app.logger.debug(f"[gap_preview] {d.get('ticker')}: {e}")
+            d["gap_preview"] = None
+
+
+def _us_gap_stats_14d(key):
+    """최근 14일(신호일 기준) 이 봇의 미국 신호 중 갭 과열 보류 · 취소 비율 — DB 집계만 (23/5 도입 전후 추이 확인용)."""
+    from datetime import timedelta as _td
+    since = (datetime.now(market_hours.TZ["US"]) - _td(days=14)).date()
+    from sqlalchemy import func as _f
+    rows = (db.session.query(AiSignal.status, _f.count(AiSignal.id))
+            .filter(AiSignal.strategy_key == key, AiSignal.market == "US", AiSignal.signal_date >= since)
+            .group_by(AiSignal.status).all())
+    cnt = {st_: n for st_, n in rows}
+    total = sum(cnt.values())
+    sk, ca = cnt.get("SKIPPED_GAP", 0), cnt.get("CANCELLED", 0)
+    return {"total": total, "skipped_gap": sk, "cancelled": ca,
+            "unfilled_pct": round((sk + ca) / total * 100, 1) if total else None, "since": since.isoformat()}
+
+
 @app.route("/api/ai-bots/<key>")
 def ai_bots_detail(key):
     st = BotStrategy.query.filter_by(key=key).first_or_404()
@@ -8411,13 +8467,20 @@ def ai_bots_detail(key):
                          "realized_pnl_krw": a.realized_pnl_krw, "pnl_pct": a.pnl_pct} if a else None)
         d["has_ai"] = bool(s_.assessment_id)
         log.append(d)
+    _attach_gap_previews(log, p)
+    try:
+        gap_stats = _us_gap_stats_14d(key)
+    except Exception as e:
+        app.logger.debug(f"[gap_stats] {key}: {e}")
+        gap_stats = None
     return jsonify({"key": st.key, "name": st.name, "emoji": st.emoji, "kind": st.kind, "use_ai": st.use_ai,
                     "signals_total": AiSignal.query.filter_by(strategy_key=key).count(),          # 보류 포함 전체 (하위 호환)
                     "signals_gap_total": _sq.filter(_gap).count(),                              # 갭 과열 보류 건수
                     "trades_total": Transaction.query.filter_by(user_id=u.id).count() if u else 0,
                     "color": BOT_COLORS.get(st.key), "summary": _bot_summary(st, p),
                     "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(key),
-                    "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER})
+                    "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER,
+                    "us_gap_stats_14d": gap_stats})
 
 
 

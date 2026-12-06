@@ -221,6 +221,52 @@ def donchian_mode(ex):
     return (ex or {}).get("mode") == "donchian"
 
 
+# ── 미국 23시간(23/5) 2단계: 체결 대기 신호의 야간 · 프리마켓 예상 갭 프리뷰 (읽기 전용, 체결 로직 불변) ──────────
+GAP_PREVIEW_LABELS = {"below_stop": "손절가 이탈 경계", "gap_guard": "갭 과열 보류 경계",
+                      "low_rr": "손익비 미달 경계", "ok": "체결 조건 충족"}
+
+
+def compute_pending_gap_preview(sig, ext_price, session, bot_cfg):
+    """PENDING 미국 신호를 '지금 시간외가로 다음 장 시가가 열린다면' 가정해 _try_fill 과 같은 순서로 판정한다 (순수 계산).
+    sig: AiSignal 또는 _signal_dict 형태 dict · ext_price: 현재 시간외가 · session: 'overnight' | 'premarket'
+    bot_cfg: 전략 params(dict — exit · entry_guard). DB · 신호 상태는 절대 바꾸지 않는다.
+    판정(실제 _try_fill · bot_risk.gap_check 와 동일): ① 시가 ≤ 손절가 → below_stop(실제 CANCELLED)
+      ② 갭 > 성향별 상한(entry_guard.max_gap_pct) 또는 기대수익의 35% 초과 소진 → gap_guard(실제 SKIPPED_GAP)
+      ③ 목표가가 있는 봇(돈치안 trend_long 제외)에서 (목표 − 시가) ÷ (시가 − 손절) < exit.rr_min → low_rr(실제 CANCELLED)
+      ④ 그 외 ok.  → {session, ext_price, base, gap_pct, est_rr, risk_flag, label, reason} | None"""
+    def g(k):
+        return sig.get(k) if isinstance(sig, dict) else getattr(sig, k, None)
+    try:
+        ext = float(ext_price)
+    except (TypeError, ValueError):
+        return None
+    base = g("price_at_signal") or g("entry_price")
+    if not base or base <= 0 or not (ext > 0):
+        return None
+    base = float(base)
+    cfg = bot_cfg or {}
+    ex = cfg.get("exit") or {}
+    tgt, stp = g("target_price"), g("stop_price")
+    key = g("strategy_key") or g("strategy")
+    est_rr = None
+    if not donchian_mode(ex) and tgt is not None and stp is not None and ext > stp:
+        est_rr = round((tgt - ext) / (ext - stp), 2) if ext < tgt else 0.0     # _try_fill 과 같은 식 (시가 ≥ 목표면 0)
+    reason = None
+    if stp is not None and ext <= stp:
+        flag, reason = "below_stop", f"시간외가 {ext:,.2f}가 손절가 {stp:,.2f} 이하"
+    else:
+        ok, why, _info = bot_risk.gap_check(ext, base, tgt, bot_risk.entry_guard(key, cfg))
+        if not ok:
+            flag, reason = "gap_guard", why
+        elif est_rr is not None and est_rr < float(ex.get("rr_min") or 0):
+            flag, reason = "low_rr", f"예상 손익비 {est_rr:.2f} < 기준 {ex.get('rr_min')}"
+        else:
+            flag = "ok"
+    return {"session": session, "ext_price": round(ext, 4), "base": round(base, 4),
+            "gap_pct": round((ext - base) / base * 100, 2), "est_rr": est_rr,
+            "risk_flag": flag, "label": GAP_PREVIEW_LABELS[flag], "reason": reason}
+
+
 def trend_feats(df, n_high=55, n_low=20):
     """돈치안 진입 판단값 (이미 받은 일봉만): 직전 n_high 거래일 고가 · 직전 n_low 거래일 저가 (오늘 봉 제외)."""
     try:
