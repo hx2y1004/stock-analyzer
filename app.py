@@ -3795,6 +3795,24 @@ def _generate_company_overview(ticker, name, info, revenue_quarters, currency):
     return sections if sections else {"기업소개": text}
 
 
+def us_market_session(now=None):
+    """미국 23시간(23/5) 세션 — 'overnight'|'premarket'|'regular'|'afterhours'|'maintenance'|'closed'.
+    외부 호출 없는 순수 함수(market_hours.us_session, America/New_York · 서머타임 자동 · 미국 휴장일 반영).
+    표시(배지 · 화면 폴링 주기)용이며, is_market_open · regular_session_close · AI 봇 · 일봉 지표 · 청산은 정규장 기준 그대로."""
+    return market_hours.us_session(now)
+
+
+def _us_session_fields(ticker):
+    """미국 종목이면 {us_session, us_session_kst(현재 구간 KST 'HH:MM~HH:MM' | None)}, 한국 종목은 둘 다 None."""
+    t = (ticker or "").upper()
+    if not t or t.endswith((".KS", ".KQ")):
+        return {"us_session": None, "us_session_kst": None}
+    try:
+        return {"us_session": us_market_session(), "us_session_kst": market_hours.us_session_window()}
+    except Exception:
+        return {"us_session": None, "us_session_kst": None}
+
+
 def _is_market_open(ticker: str) -> bool:
     """정규장 개장 여부 (market_hours: 주말·거래소 휴장일·미국 조기폐장 13:00 ET·한국 연초/수능일 개장 시각 반영)."""
     try:
@@ -3924,8 +3942,11 @@ def _analyze_cache_put(key, body, ctx, ts=None):
             _ANALYZE_CACHE.pop(k, None)
 
 
-def _analyze_response(base_body, position_data):
-    body = base_body[:-1] + ', "position": ' + json.dumps(position_data, cls=NumpyEncoder, ensure_ascii=False) + "}"
+def _analyze_response(base_body, position_data, ticker=None):
+    # 분석 본문은 5분 캐시라, 미국 세션(야간 · 프리 · 정규 · 애프터 · 점검 · 휴장)은 응답 때마다 새로 계산해 최상위에 붙인다
+    sess = json.dumps(_us_session_fields(ticker), ensure_ascii=False)[1:-1]
+    body = (base_body[:-1] + ', "position": ' + json.dumps(position_data, cls=NumpyEncoder, ensure_ascii=False)
+            + (", " + sess if ticker else "") + "}")
     return app.response_class(response=body, status=200, mimetype="application/json")
 
 
@@ -4462,7 +4483,7 @@ def analyze():
             pos = _position_for(ticker, ctx["stock_data"], ctx["current_price"], ctx["ai_result"])
         except Exception:
             pos = None
-        return _analyze_response(cached[1], pos)
+        return _analyze_response(cached[1], pos, ticker)
 
     try:
         stock = yf.Ticker(ticker)
@@ -5021,6 +5042,7 @@ def analyze():
             "price_change_pct": price_change_pct,
             "is_realtime": is_realtime,
             "is_market_open": is_market_open_now,
+            **_us_session_fields(ticker),        # 미국 23시간 세션 (한국 종목은 None) — 응답 최상위에도 새로 붙음
             "data_timestamp": data_timestamp,
             "fetched_at": datetime.utcnow().isoformat() + "Z",
             "realtime_source": realtime_source,  # "toss" | "naver" | "yfinance" | null
@@ -5189,7 +5211,7 @@ def analyze():
                             _packed, None, _ANALYZE_TTL, False, True)
         except Exception as e:
             app.logger.warning(f"[analyze] ticker={ticker} 맥락 저장 실패: {e}")
-        return _analyze_response(base_body, position_data)
+        return _analyze_response(base_body, position_data, ticker)
 
     except Exception as e:
         import traceback
@@ -6294,6 +6316,7 @@ def realtime_price():
         "price": round(float(price), 6) if price else None,
         "currency": currency,
         "market_open": market_open,
+        "us_session": _us_session_fields(ticker)["us_session"],   # 미국 23시간 세션 (한국 종목은 None)
     })
 
 

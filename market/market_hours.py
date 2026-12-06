@@ -9,6 +9,7 @@
   ※ KR_YEARLY 에 없는 해(2029~)는 설날·추석·부처님오신날을 모르므로 표를 추가해야 한다 (has_kr_calendar 로 확인).
 
 함수: holiday_name · session_window · is_trading_day · is_market_open · market_status · next_trading_day · prev_trading_day
+      · us_session · us_session_window (미국 23시간 세션 — 표시용)
 """
 from __future__ import annotations
 
@@ -255,3 +256,58 @@ def prev_trading_day(market, d, include=False):
             return d
         d -= timedelta(days=1)
     return d
+
+
+# ── 미국 23시간(23/5) 세션 — 나스닥 · NYSE Arca 2026-12-06(일) 시행 ─────────────────────
+# 야간 21:00~04:00 ET(다음 거래일 소속) · 프리 04:00~정규장 · 정규 09:30~16:00(조기폐장 13:00) · 애프터 ~20:00 · 점검 20:00~21:00(월~목).
+# 금 20:00 ~ 일 21:00 은 휴장. 미국 휴장일 전날 밤(야간)과 휴장일 당일은 휴장. 나스닥 야간 세션은 실제로 03:55 에 끝나지만 화면용이라 04:00 으로 본다.
+# 판정은 표시용(배지 · 화면 폴링 주기)만 — AI 봇 · 일봉 지표 · 청산은 계속 정규장 기준.
+US_SESSIONS = ("overnight", "premarket", "regular", "afterhours", "maintenance", "closed")
+US_PRE_OPEN, US_POST_END, US_NIGHT_OPEN = (4, 0), (20, 0), (21, 0)
+
+
+def us_session(now=None):
+    """→ 'overnight' | 'premarket' | 'regular' | 'afterhours' | 'maintenance' | 'closed' (America/New_York, 서머타임 자동)."""
+    now = _local("US", now)
+    d, hm = now.date(), (now.hour, now.minute)
+    if hm >= US_NIGHT_OPEN:                                   # 21:00~24:00 → 다음 날 거래일 소속 야간장
+        return "overnight" if is_trading_day("US", d + timedelta(days=1)) else "closed"
+    if hm < US_PRE_OPEN:                                      # 00:00~04:00 → 오늘 거래일 소속 야간장
+        return "overnight" if is_trading_day("US", d) else "closed"
+    w = session_window("US", d)
+    if not w:
+        return "closed"
+    if hm < w[0]:
+        return "premarket"
+    if hm < w[1]:
+        return "regular"
+    if hm < US_POST_END:
+        return "afterhours"
+    return "maintenance" if is_trading_day("US", d + timedelta(days=1)) else "closed"   # 금요일 · 휴장 전날은 휴장
+
+
+def us_session_window(now=None, tz="Asia/Seoul"):
+    """현재 미국 세션 구간을 tz(기본 KST) 로 바꾼 'HH:MM~HH:MM'. 휴장이면 None."""
+    now = _local("US", now)
+    s = us_session(now)
+    d, hm = now.date(), (now.hour, now.minute)
+    w = session_window("US", d)
+
+    def at(day, t):
+        return datetime(day.year, day.month, day.day, t[0], t[1], tzinfo=TZ["US"])
+
+    if s == "overnight":
+        day0 = d if hm >= US_NIGHT_OPEN else d - timedelta(days=1)
+        a, b = at(day0, US_NIGHT_OPEN), at(day0 + timedelta(days=1), US_PRE_OPEN)
+    elif s == "premarket":
+        a, b = at(d, US_PRE_OPEN), at(d, w[0])
+    elif s == "regular":
+        a, b = at(d, w[0]), at(d, w[1])
+    elif s == "afterhours":
+        a, b = at(d, w[1]), at(d, US_POST_END)
+    elif s == "maintenance":
+        a, b = at(d, US_POST_END), at(d, US_NIGHT_OPEN)
+    else:
+        return None
+    z = ZoneInfo(tz)
+    return f"{a.astimezone(z):%H:%M}~{b.astimezone(z):%H:%M}"

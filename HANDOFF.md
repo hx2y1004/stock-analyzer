@@ -5,6 +5,10 @@
 
 ---
 
+## 🌙 미국 23시간(23/5) 세션 대응 1단계 (2026-12-06)
+
+- 나스닥 · NYSE Arca 23/5 시행(2026-12-06)에 맞춰 `market_hours.us_session`(야간 21:00~04:00 · 프리 04:00~ · 정규 09:30~16:00(조기폐장 13:00) · 애프터 ~20:00 · 점검 20:00~21:00 월~목 · 금 20:00~일 21:00 · 미국 휴장일(전날 밤 포함) 휴장, ET · 서머타임 자동) · `us_session_window`(현재 구간 KST) → `app.us_market_session` · `_us_session_fields`. `/api/analyze` 는 5분 캐시 본문과 별개로 응답 최상위에 `us_session` · `us_session_kst` 를 매번 새로 붙이고(`stock` 안에도), `/api/realtime-price` 에 `us_session`. 종목 상세 `#priceFreshness` 시안 C(소프트 배지 `.s-badge` + 1줄 메타, 이모지 제거), 폴링 정규장 1초 · 미국 시간외 10초(탭 숨김이면 생략) · 점검/휴장 중지. 모의투자 주문 박스 `야간장/프리마켓/애프터마켓 현재가` 배지 + 야간장 안내 1줄. AI 봇 · 일봉 지표 · 청산 · `is_market_open` · `regular_session_close` 는 정규장 기준 그대로. 테스트 `tests/test_us_23h_session.py`. `main.js?v=145` · `trading.js?v=72` · `style.css?v=188` · SW `sa-v166`.
+
 ## 💼 종목 상세 내 포지션 · 다가오는 이벤트 시안 A (2026-12-04)
 
 - 내 포지션 보유 중 = 손익 히어로(한국식 색 — 예전 `.ph-pct` 초록/빨강 버그 수정 · 1px 손익 틴트 · `N주 · 비중` · `평가`) → 슬림 게이지(손절가 · 현재가 · 목표가, 둘 다 유효할 때만 — `_posLevels`) → 2열 패널(평균 매입가 · 총 매입금액 / 목표가 도달 시 · 손절가 이탈 시) → 하단 `.mc-mood` 재사용 추천 콜아웃. 비로그인 · 미보유 이모지 → 선형 SVG(`_POS_SVG`) · 소프트 배지. 이벤트 = 선형 SVG 아이콘(`_eventKind`: 금리 · FOMC · CPI · 금통위 / 실적 / 배당 / 기타) · 1px 테두리 행 · D-N 소프트 배지 + `#eventsSummary` 가장 가까운 일정 콜아웃(`_eventHint`). PC 3열 하단 콜아웃 같은 선. 구 `.position-head` · `.pp-*` · `.pg-item` · `.pe-*` · `.position-rec` · 이벤트 좌측 3px 막대 제거. `main.js?v=144` · `style.css?v=187` · SW `sa-v165`.

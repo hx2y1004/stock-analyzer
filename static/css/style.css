@@ -727,23 +727,6 @@ body {
   justify-content: flex-end;
   gap: 5px;
 }
-.price-freshness.live   { color: var(--red); font-weight: 600; }
-.price-freshness.delayed { color: #d8a657; }
-.price-freshness.closed { color: var(--text2); }
-.live-dot {
-  display: inline-block;
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  background: var(--red);
-  box-shadow: 0 0 0 0 rgba(248,81,73,0.7);
-  animation: live-pulse 1.6s ease-out infinite;
-}
-.live-label { letter-spacing: 0.5px; }
-.src-tag {
-  font-size: 11px;
-  color: var(--text2);
-  font-weight: 400;
-}
 
 /* ── 섹터/테마 강도 리스트 ── */
 .sectors-list {
@@ -5792,13 +5775,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 
 /* 종목 헤더: 시간외 체결가 반영 안내 (장 상태 줄 옆) */
 .price-freshness { flex-wrap: wrap; }
-.ext-hours { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; white-space: nowrap; cursor: help; }
-.ext-badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: var(--text2);
-  background: var(--bg3); border: 1px solid var(--border); line-height: 1.5; }
-.ext-close { font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) {
-  .ext-hours { margin-left: 0; flex-basis: 100%; margin-top: 2px; }
-}
 
 /* 추세 셋업: 장중 급락(-5% 이하) 경고 — 정렬은 맨 뒤 그룹, 카드는 붉은 테두리 + 배지, Perfect Setup 은 흐리게 */
 .tr-card.is-drop { border-color: rgba(248,81,73,.55); box-shadow: inset 0 0 0 1px rgba(248,81,73,.2); }
@@ -8468,3 +8444,33 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 #eventsCard .event-row.soon .event-days, #eventsCard .ev-dday.soon { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
 #eventsCard .event-empty { border: 1px solid var(--border); border-radius: 10px; }
 .ev-callout-what { color: var(--text); font-weight: 700; }
+
+/* ══ 미국 23시간(23/5) 세션 · 종목 상세 가격 신선도 = 시안 C 초압축 인라인 (2026-12-06) ══ */
+/* 사이트 공용 소프트 배지 */
+.s-badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap; color: var(--text2); background: rgba(255, 255, 255, 0.06); }
+.s-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.s-badge.ses-overnight  { color: #818cf8; background: rgba(129, 140, 248, 0.14); }
+.s-badge.ses-premarket  { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
+.s-badge.ses-regular    { color: #34d399; background: rgba(52, 211, 153, 0.14); }
+.s-badge.ses-afterhours { color: #60a5fa; background: rgba(59, 130, 246, 0.14); }
+.s-badge.ses-off        { color: var(--text2); background: rgba(255, 255, 255, 0.06); }
+.s-badge.ses-regular .s-dot { animation: tt-blink 1.4s ease-in-out infinite; }
+/* 배지 옆 1줄 메타 (· 구분, 숫자 고정폭) — 좁으면 배지 아래로 */
+.price-freshness.fx { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; font-weight: 400; color: var(--text2); }
+.fx-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 12px; font-weight: 600; color: var(--text2);
+  font-variant-numeric: tabular-nums; min-width: 0; }
+.fx-meta > span { white-space: nowrap; }
+.fx-sep { color: var(--text3); font-weight: 400; }
+.fx-rate { color: var(--text3); }
+.s-badge.fx-ext { cursor: help; }
+@media (prefers-reduced-motion: reduce) { .s-badge.ses-regular .s-dot { animation: none; } }
+
+/* 모의투자 주문 박스: 미국 시간외 현재가 라벨 + 야간장 안내 1줄 */
+.tt-state.ext { border-radius: 6px; height: 22px; padding: 0 8px; display: inline-flex; align-items: center; }
+.tt-state.ses-overnight  { color: #818cf8; background: rgba(129, 140, 248, 0.14); }
+.tt-state.ses-premarket  { color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
+.tt-state.ses-afterhours { color: #60a5fa; background: rgba(59, 130, 246, 0.14); }
+.tt-night { margin-top: 10px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5; color: var(--text2);
+  background: rgba(129, 140, 248, 0.08); border: 1px solid rgba(129, 140, 248, 0.22); word-break: keep-all; overflow-wrap: break-word; }
+.tt-night[hidden] { display: none; }
