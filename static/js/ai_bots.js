@@ -687,7 +687,9 @@
     rb.addEventListener('click', () => { const open = rb.getAttribute('aria-expanded') !== 'true'; rb.setAttribute('aria-expanded', open ? 'true' : 'false'); $('#abRules', el).hidden = !open; });
     // 정렬
     const by = {
-      ret: (x) => (x.unrealized_pnl_pct ?? x.return_pct ?? x.pnl_pct ?? -Infinity),   // 보유는 화면 % (원화 기준) 순 value: (x) => (x.value_krw ?? -Infinity), days: (x) => (x.holding_days ?? -Infinity),
+      ret: (x) => (x.unrealized_pnl_pct ?? x.return_pct ?? x.pnl_pct ?? -Infinity),   // 보유는 화면 % (원화 기준) 순
+      value: (x) => (x.value_krw ?? -Infinity),
+      days: (x) => (x.holding_days ?? -Infinity),
     };
     const sorted = (list, k, dateKey) => k === 'new' ? [...list].sort((p, q) => String(q[dateKey] || '').localeCompare(String(p[dateKey] || '')))
       : [...list].sort((p, q) => by[k](q) - by[k](p));
