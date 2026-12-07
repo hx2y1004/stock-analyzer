@@ -267,89 +267,132 @@
     if (bell) { bell.setAttribute('aria-expanded', 'false'); if (focusBell) bell.focus({ preventScroll: true }); }
   }
 
-  // ── 알림 설정 모달 ───────────────────────────────────────────────────────
+  // ── 알림 설정 모달 (시안 A: 고정 헤더 · 스크롤 본문 · 고정 푸터, 모바일은 바텀시트) ─────────
+  // 봇 색은 /ai-bots 와 같은 값(app.BOT_COLORS) — API 에 color 가 오면 그것을 우선
+  const SUB_BOT_COLOR = { aggressive_momentum: '#f59e0b', balanced_swing: '#3b82f6', intraday_scalp: '#14b8a6',
+    trend_long: '#38bdf8', baseline_quant: '#94a3b8' };
+  const SUB_SCOPE_SHORT = { all: '전체 종목', portfolio: '보유 종목', watchlist: '관심종목' };
+  const SUB_PRESETS = [50, 65, 70, 80, 95];
+  const ICON_BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+  const subTag = (s) => s.use_ai ? '<span class="sub-badge ai">AI 검증</span>'
+    : s.kind === 'scalp' ? '<span class="sub-badge scalp">정량 단타</span>' : '<span class="sub-badge">정량</span>';
+  const subSwitch = (id, on, label) => `<span class="sub-tg"><input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label)}" /><span class="sub-tg-ui" aria-hidden="true"></span></span>`;
   let modal;
   async function openSettings() {
     if (!modal) {
       modal = document.createElement('div');
-      modal.className = 'modal-overlay hidden';
+      modal.className = 'modal-overlay sub-overlay hidden';
       modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.classList.add('hidden'); });
       document.body.appendChild(modal);
     }
     modal.innerHTML = `<div class="modal-box sub-modal" role="dialog" aria-modal="true" aria-labelledby="subTitle">
-      <button class="modal-close" aria-label="닫기" data-act="close">${ICON_X}</button>
-      <h2 id="subTitle" class="modal-title">AI 봇 신호 알림</h2>
-      <div class="sub-body"><div class="notify-empty">불러오는 중...</div></div></div>`;
+      <div class="sub-grab" aria-hidden="true"></div>
+      <div class="sub-head">
+        <span class="sub-head-ic">${ICON_BELL}</span>
+        <div class="sub-head-t"><h2 id="subTitle">알림 설정</h2><p>AI 봇 신호 · 핵심 공시 · 기기 푸시</p></div>
+        <button type="button" class="sub-x" aria-label="닫기" data-act="close">${ICON_X}</button>
+      </div>
+      <div class="sub-body"><div class="notify-empty">불러오는 중...</div></div>
+      <div class="sub-foot" hidden>
+        <div class="sub-msg" id="subMsg" role="status"></div>
+        <div class="sub-foot-btns">
+          <button type="button" class="sub-btn" data-act="close2">닫기</button>
+          <button type="button" class="sub-btn primary" id="subSave">저장</button>
+        </div>
+      </div></div>`;
     modal.classList.remove('hidden');
     const closeModal = () => modal.classList.add('hidden');
-    modal.querySelector('[data-act="close"]').onclick = closeModal;
+    modal.querySelectorAll('[data-act="close"], [data-act="close2"]').forEach((b) => { b.onclick = closeModal; });
     if (!modal._escBound) {
       modal._escBound = true;
       document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modal.classList.contains('hidden')) closeModal(); });
     }
+    const root = modal.querySelector('.sub-modal');
     const box = modal.querySelector('.sub-body');
     let d;
     try { d = await api('/api/signal-subscription'); }
     catch (e) { box.innerHTML = `<div class="notify-empty">${e.code === 401 ? '로그인이 필요합니다' : '불러오지 못했습니다'}</div>`; return; }
     const sub = d.subscription;
+    const nBots = d.strategies.length;
     box.innerHTML = `
-      <label class="sub-switch">
-        <input type="checkbox" id="subEnabled" ${sub.enabled ? 'checked' : ''} />
-        <span>신호 알림 받기</span>
-      </label>
-      <fieldset class="sub-group">
-        <legend>받을 봇 (여러 개 선택)</legend>
-        ${d.strategies.map((s) => `
-          <label class="sub-opt">
-            <input type="checkbox" name="subBot" value="${esc(s.key)}" ${sub.strategies.includes(s.key) ? 'checked' : ''} />
-            <span>${esc(s.emoji || '')} ${esc(s.name)}</span>
-            <span class="sub-tag">${s.use_ai ? 'AI 검증' : '정량만'}</span>
+      <div class="sub-card sub-master">
+        <div class="sub-row">
+          <label class="sub-row-t" for="subEnabled"><b>AI 봇 신호 알림 받기</b><span>고른 봇이 조건에 맞는 신호를 내면 바로 알려 드려요</span></label>
+          ${subSwitch('subEnabled', sub.enabled, 'AI 봇 신호 알림 받기')}
+        </div>
+      </div>
+      <div class="sub-card sub-dep" role="group" aria-labelledby="subBotsT">
+        <div class="sub-card-h"><span id="subBotsT">받을 봇</span><span class="sub-meta" id="subBotCnt"></span></div>
+        <div class="sub-bots">
+          ${d.strategies.map((s) => `
+          <label class="sub-bot">
+            <i class="sub-bar" style="--c:${esc(s.color || SUB_BOT_COLOR[s.key] || '#94a3b8')}" aria-hidden="true"></i>
+            <span class="sub-bot-n">${esc(s.name)}</span>
+            ${subTag(s)}
+            <span class="sub-ck"><input type="checkbox" name="subBot" value="${esc(s.key)}" ${sub.strategies.includes(s.key) ? 'checked' : ''} /><span class="sub-ck-ui" aria-hidden="true"></span></span>
           </label>`).join('')}
-      </fieldset>
-      <fieldset class="sub-group">
-        <legend>종목 범위</legend>
-        ${d.scopes.map((sc) => `
-          <label class="sub-opt">
+        </div>
+      </div>
+      <div class="sub-card sub-dep" role="radiogroup" aria-labelledby="subScopeT">
+        <div class="sub-card-h"><span id="subScopeT">종목 범위</span><span class="sub-meta" id="subScopeMeta"></span></div>
+        <div class="sub-seg">
+          ${d.scopes.map((sc) => `
+          <label class="sub-seg-i" title="${esc(sc.label)}">
             <input type="radio" name="subScope" value="${esc(sc.key)}" ${sub.scope === sc.key ? 'checked' : ''} />
-            <span>${esc(sc.label)}</span>
+            <span>${esc(SUB_SCOPE_SHORT[sc.key] || sc.label)}</span>
           </label>`).join('')}
-      </fieldset>
-      <div class="sub-group">
-        <label for="subConf" class="sub-legend">최소 신뢰도 <strong id="subConfVal">${sub.min_confidence}</strong></label>
-        <input type="range" id="subConf" min="50" max="95" step="5" value="${sub.min_confidence}" />
+        </div>
+      </div>
+      <div class="sub-card sub-dep">
+        <div class="sub-card-h"><label for="subConf">최소 신뢰도</label><span class="sub-chip"><strong id="subConfVal">${sub.min_confidence}</strong>점 이상</span></div>
+        <input type="range" class="sub-range" id="subConf" min="50" max="95" step="5" value="${sub.min_confidence}" />
+        <div class="sub-ticks">${SUB_PRESETS.map((v) => `<button type="button" class="sub-tick" data-v="${v}" style="--p:${((v - 50) / 45 * 100).toFixed(2)}%">${v}</button>`).join('')}</div>
         <div class="sub-hint">AI 봇은 AI 확신도와 정량 점수를 합친 값, 기준선 봇은 정량 점수입니다.</div>
       </div>
-      <div class="sub-group sub-disc">
-        <label class="sub-switch">
-          <input type="checkbox" id="subDisc" ${sub.disclosure_alerts ? 'checked' : ''} />
-          <span>보유·관심종목 핵심 공시·수주·내부자 매수 알림</span>
-        </label>
-        <div class="sub-hint">보유(실제·모의투자)·관심종목에 한국 DART 공급계약·자사주·유상증자, 미국 SEC Form 4 장내 매수·8-K 핵심 공시가 올라오면 바로 알려 드려요. 봇 신호 알림과 따로 켜고 끕니다.</div>
-      </div>
-      <div class="sub-group push-box" id="pushBox">
-        <div class="sub-legend">모바일/브라우저 푸시 알림</div>
-        <div class="push-row">
-          <span class="push-state" id="pushState">확인 중...</span>
-          <button type="button" class="push-toggle" id="pushToggle" hidden>이 기기에서 푸시 받기</button>
-          <button type="button" class="push-test" id="pushTest" hidden>테스트 푸시 보내기</button>
+      <div class="sub-card">
+        <div class="sub-row">
+          <label class="sub-row-t" for="subDisc"><b>핵심 공시 · 수주 · 내부자 매수</b><span>보유(실제·모의투자) · 관심종목에 한국 DART 공급계약·자사주·유상증자, 미국 SEC Form 4 장내 매수·8-K 가 올라오면 알려 드려요. 봇 신호 알림과 따로 켜고 끕니다.</span></label>
+          ${subSwitch('subDisc', sub.disclosure_alerts, '핵심 공시 · 수주 · 내부자 매수 알림')}
         </div>
-        <div class="sub-hint" id="pushHint">앱을 닫아 두어도 이 기기로 신호 알림이 옵니다. 위에서 고른 봇·범위·신뢰도 조건을 따릅니다.</div>
+      </div>
+      <div class="sub-card sub-push" id="pushBox">
+        <div class="sub-card-h"><span>이 기기 푸시 알림</span><span class="push-state" id="pushState">확인 중...</span></div>
+        <div class="sub-push-row">
+          <div class="sub-hint" id="pushHint">앱을 닫아 두어도 이 기기로 알림이 옵니다. 위에서 고른 봇 · 범위 · 신뢰도 조건을 따릅니다.</div>
+          <div class="sub-push-btns">
+            <button type="button" class="sub-btn sm push-test" id="pushTest" hidden>테스트 발송</button>
+            <button type="button" class="sub-btn sm push-toggle" id="pushToggle" hidden>푸시 켜기</button>
+          </div>
+        </div>
         <div class="sub-msg" id="pushMsg" role="status"></div>
       </div>
-      <div class="sub-msg" id="subMsg" role="status"></div>
-      <div class="sub-actions">
-        <button type="button" class="sub-cancel" data-act="close2">닫기</button>
-        <button type="button" class="sub-save" id="subSave">저장</button>
-      </div>
       <p class="sub-disclaimer">장 마감 후 하루 한 번 만들어지는 가상 신호입니다. 알고리즘 검증용 모의 데이터이며 실제 투자 권유가 아닙니다.</p>`;
-    box.querySelector('[data-act="close2"]').onclick = closeModal;
+    root.querySelector('.sub-foot').hidden = false;
     initPush(box);
+    // 마스터 스위치 → 하위 3개 카드 dim (inert 로 키보드 초점도 막음)
+    const en = box.querySelector('#subEnabled');
+    const paintEnabled = () => box.querySelectorAll('.sub-dep').forEach((c) => { c.classList.toggle('is-off', !en.checked); c.inert = !en.checked; });
+    en.onchange = paintEnabled; paintEnabled();
+    // 봇 선택 카운터
+    const paintBots = () => { box.querySelector('#subBotCnt').textContent = `${box.querySelectorAll('input[name="subBot"]:checked').length} / ${nBots} 선택`; };
+    box.querySelectorAll('input[name="subBot"]').forEach((i) => { i.onchange = paintBots; }); paintBots();
+    // 범위 세그먼트 · 보유 종목이면 메타
+    const paintScope = () => { const c = box.querySelector('input[name="subScope"]:checked');
+      box.querySelector('#subScopeMeta').textContent = c && c.value === 'portfolio' ? '실제 + 모의투자 포함' : ''; };
+    box.querySelectorAll('input[name="subScope"]').forEach((i) => { i.onchange = paintScope; }); paintScope();
+    // 신뢰도 슬라이더 · 프리셋
     const conf = box.querySelector('#subConf');
-    conf.oninput = () => { box.querySelector('#subConfVal').textContent = conf.value; };
-    box.querySelector('#subSave').onclick = async () => {
-      const msg = box.querySelector('#subMsg');
+    const paintConf = () => {
+      box.querySelector('#subConfVal').textContent = conf.value;
+      conf.style.setProperty('--fill', `${(conf.value - conf.min) / (conf.max - conf.min) * 100}%`);
+      box.querySelectorAll('.sub-tick').forEach((t) => t.classList.toggle('on', t.dataset.v === conf.value));
+    };
+    conf.oninput = paintConf; paintConf();
+    box.querySelectorAll('.sub-tick').forEach((t) => { t.onclick = () => { conf.value = t.dataset.v; paintConf(); }; });
+    root.querySelector('#subSave').onclick = async () => {
+      const msg = root.querySelector('#subMsg');
       const bots = [...box.querySelectorAll('input[name="subBot"]:checked')].map((i) => i.value);
-      const enabled = box.querySelector('#subEnabled').checked;
+      const enabled = en.checked;
       if (enabled && !bots.length) { msg.textContent = '받을 봇을 하나 이상 골라 주세요.'; msg.className = 'sub-msg err'; return; }
       const scopeEl = box.querySelector('input[name="subScope"]:checked');
       const disc = box.querySelector('#subDisc').checked;
@@ -415,7 +458,7 @@
         : !!sub;
       const on = !!sub && keyOk;
       paint(on ? 'on' : 'off', on ? '켜짐' : '꺼짐');
-      tg.hidden = false; tg.textContent = on ? '이 기기 푸시 끄기' : '이 기기에서 푸시 받기';
+      tg.hidden = false; tg.textContent = on ? '푸시 끄기' : '푸시 켜기';
       tg.setAttribute('aria-pressed', on ? 'true' : 'false');
       tb.hidden = !on;
     };
@@ -433,7 +476,7 @@
           if (sub) { try { await sub.unsubscribe(); } catch (e) {} }        // 예전 키로 만든 구독 정리
           sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.public_key) });
           const r = await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
-          await refresh(); say(`켜졌습니다 (${r.device || '이 기기'}). '테스트 푸시 보내기'로 확인해 보세요.`, 'ok');
+          await refresh(); say(`켜졌습니다 (${r.device || '이 기기'}). '테스트 발송'으로 확인해 보세요.`, 'ok');
         }
       } catch (e) {
         say(e.code === 401 ? '로그인이 필요합니다.' : `푸시를 켜지 못했습니다: ${e.message || e}`, 'err');
