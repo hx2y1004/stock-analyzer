@@ -12,15 +12,12 @@
     if (a >= 1e4) return sign + Math.round(a / 1e4).toLocaleString('ko-KR') + '만원';
     return sign + Math.round(a).toLocaleString('ko-KR') + '원';
   }
-  // 손익 금액: 부호 + 만원 소수 1자리 (+3.7만원 · -128.0만원), 1억 이상은 억원 2자리, 1만원 미만은 원
+  // 손익 금액: 부호 + 천 단위 콤마 원화 (+14,230원 · -1,280,399원), 0원은 부호 없음 — 자산 규모(총 자산 · 현금 · 평가금)는 krw() 축약 유지
   function won(n) {
     if (n == null || !isFinite(n)) return '—';
     const r = Math.round(n);
     if (r === 0) return '0원';
-    const a = Math.abs(r), sign = r > 0 ? '+' : '-';
-    if (a >= 1e8) return sign + (a / 1e8).toFixed(2) + '억원';
-    if (a >= 1e4) return sign + (a / 1e4).toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '만원';
-    return sign + a.toLocaleString('ko-KR') + '원';
+    return (r > 0 ? '+' : '-') + Math.abs(r).toLocaleString('ko-KR') + '원';
   }
   const px = (v, cur) => v == null ? '—' : cur === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원'
     : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });

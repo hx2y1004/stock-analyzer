@@ -5,6 +5,13 @@
 
 ---
 
+## 🔢 /ai-bots 손익 금액 콤마 원화 통일 (2026-12-07)
+
+- `ai_bots.js` `won()`(손익 전용)을 `만원` 축약 → **`±#,###원`**(`Math.round(v).toLocaleString('ko-KR') + '원'`, `0원` 은 부호 없음): 요약 바 평가손익 · 실현손익, 보유/매매 이력 탭 배너, 보유 행 평가손익, 매도 행 실현손익. 예 `+14,230원` · `-1,280,399원`.
+- 자산 규모(`총 자산` · `현금` · `보유 평가금` · 보유 메타 `평가 N만원` · 매수 체결 금액)는 `krw()` 축약 그대로(`1.00억원` · `9,114만원`).
+- 360px 요약 바 2×2 칸에서 큰 손익(`-1,266,169원 -12.17%`)이면 % 가 칸 밖으로 잘려 `.ab-sb2` 를 모바일에서만 `flex-wrap` → % 는 금액 아래 줄. 금액 자체는 줄바꿈 없음. PC 1280 은 1줄 유지.
+- 버전 `ai_bots.js?v=44` · `style.css?v=199` · SW `sa-v177`. 확인: 5개 봇 × 360 · 1280(평가손익 -1,266,169원 · 실현손익 -3,518,969원 · 매도 +1,234,567원 가짜 응답) 가로 넘침 0 · 금액 줄바꿈 0 · 요약 바/배너 잘림 0 · 콘솔 오류 0, 단타 상태 바 · 한국|미국 토글 회귀 통과.
+
 ## 💰 /ai-bots 평가손익 · 실현손익 원화 표시 (시안 C, 2026-12-07)
 
 - API(기존 필드 · 매매 로직 · DB 무변경, 추가만): `/api/ai-bots/<key>` 보유 항목에 `cost_krw` · `unrealized_pnl_krw` · `unrealized_pnl_pct`, `account` 에 `unrealized_pnl_krw` · `unrealized_pnl_pct`(보유 없으면 0 · 0.0) · `cost_krw`. 원가 = `bot_trader.position_cost_krw`(진입가 × 수량 × 진입 환율 × (1 + 매수 수수료), 단타는 `bot_scalp.fee_rate`) — 청산 때 `realized_pnl_krw` 계산과 같은 식이라 평가손익이 그대로 실현손익으로 이어짐(그래서 `unrealized_pnl_pct` 는 가격만 본 `return_pct` 와 수수료만큼 다름). `/api/ai-bots/<key>/trades` 매도는 기존대로 수수료 반영 `realized_pnl_krw`(pnl_basis net), 매수는 `realized_pnl_krw: null` 추가.
