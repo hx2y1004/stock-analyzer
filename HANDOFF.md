@@ -5,6 +5,10 @@
 
 ---
 
+## 🛑 /ai-bots 킬 스위치 카드 경고 겹침 수정 (2026-12-07)
+
+- PC 5열 · 2×2(768px↑) 킬 스위치 카드: `.ab-card-kill > .ab-card::before` 62px 여백을 뒤쪽 `.pg-aibots .ab-card::before`(왼쪽 3px 색 띠, `position: absolute`)가 덮어써 경고 · '수동 재가동'이 이름 · 배지 · 수익률 위에 겹치던 문제 → 배너 absolute 겹침을 없애고 카드 머리에 붙인 흐름 배치(배너 위 모서리만 둥글게 · 카드 위 모서리 0, 색 띠 그대로), 같은 행 카드는 그리드 stretch 로 높이 일치. 768~1099px 5번째(홀수 마지막) 킬 카드는 풀폭 + 경고 한 줄. 모바일(≤767px) 리스트는 그대로. Playwright 모의 overview(`killswitch.active` · `dd_pct -15.3`)로 360 · 820 · 1099 · 1100 · 1280 × 2번째/4번째/5번째 봇에서 배너 하단 < `.ab-card-top` 상단 확인. `style.css?v=203` · SW `sa-v184`.
+
 ## 🕘 종목 상세 분·시간봉 한국 시간 표시 (2026-12-07)
 
 - `chart.js` 분·시간봉(5분 · 10분 · 1시간)은 미국 종목도 X축 · 크로스헤어 · 상단 범례를 한국 시간(`DISPLAY_TZ='Asia/Seoul'`, 라벨 `YYYY-MM-DD HH:MM KST`)으로 표시. `render` 가 `dates`(KST 표시용) · `_exDates`(거래소 현지 시계 `S.tz`, 한국이면 같은 배열) · `_unix`(원본) 를 나눠 두고, VWAP · ORB(`scalpLevels`)의 정규장 · 거래일 · 개장 20분 판정과 `1D/3D/5D`(`applyRange`) 거래일 계산은 `_exDates`, 선 time 은 `dates` — 미국 정규장이 KST 자정을 넘어도 하루로 계산. 한국 종목 · 일/주/월봉은 동작 그대로(크로스헤어 라벨에 ' KST' 만 추가). 캐시 `chart.js?v=8` · SW `sa-v183`.
