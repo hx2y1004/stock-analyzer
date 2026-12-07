@@ -5,6 +5,10 @@
 
 ---
 
+## 🔔 알림 설정 모달 리디자인 (시안 A · 토스형 슬림 시트, 2026-12-07)
+
+- `notify.js` `openSettings()` · CSS `.sub-modal` 블록(프론트만 — `/api/signal-subscription` · `initPush` 절차 · DB 무변경, 기존 id · name 유지): 고정 헤더(종 아이콘 칩 · `알림 설정` · 부제 · 닫기) / 스크롤 `.sub-body` / 고정 `.sub-foot`(`#subMsg` · 닫기 · `#subSave`). PC 460px 중앙 모달 · 모바일 바텀시트(`.sub-overlay` 하단 정렬 · 핸들 · 20px 모서리, 끌어서 닫기는 없음). 카드 `--bg3`: 마스터 필 스위치(OFF 면 하위 3카드 opacity .42 · pointer-events none · `inert`), 받을 봇(이모지 제거 · `/ai-bots` 와 같은 3×16 컬러 바 — 단타는 `app.BOT_COLORS` 의 `#14b8a6` · 배지 AI 검증/정량 단타/정량 · 커스텀 체크 · `N / 5 선택`), 종목 범위 3칸 세그먼트(보유 종목이면 `실제 + 모의투자 포함`), 최소 신뢰도 칩 · 다크 슬라이더 · 프리셋 50/65/70/80/95, 공시 필 스위치(마스터와 독립), 이 기기 푸시(상태 점 + 텍스트, 버튼 문구 `테스트 발송` · `푸시 켜기/끄기`). 공용 `.sub-save` · `.sub-cancel` · `.sub-actions` · `.push-*`(다른 화면 사용) 규칙은 그대로. `notify.js?v=13` · `style.css?v=201` · SW `sa-v181`.
+
 ## 📱 /ai-bots 누적 수익률 차트 모바일 터치 가로채기 수정 (2026-12-07)
 
 - `#abChart`(`ai_bots.js` `loadChart`)에 `handleScroll: false` · `handleScale: false`(드래그 · 핀치 · 휠 · 축 드래그로 그래프 이동/확대 없음, 기간은 `7D/30D/90D/전체` 버튼 + `fitContent()` 로만) · `trackingMode.exitMode = TrackingModeExitMode.OnTouchEnd`(4.1.3 에서 값 0 — 1 은 OnNextTap, enum 없으면 생략) · CSS `#abChart, #abChart canvas { touch-action: pan-y }`. 크로스헤어 · 범례 갱신은 그대로. `ai_bots.js?v=47` · `style.css?v=200` · SW `sa-v180`. 360px 터치 드래그(중앙 · Y축)로 페이지 스크롤 · 그래프 불변 확인(수정 전에는 스크롤 0px · Y축 확대 재현).
