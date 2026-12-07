@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import bots.intraday_bars as IB
 
@@ -577,24 +577,52 @@ def _watchlist(market, session, S):
     return watch
 
 
-def market_status(D, market, now=None):
-    """시장 하나의 실시간 상태 (DB + 메모리만, 외부 호출 0). 세션이 닫혀 있으면 감시 목록은 비운다."""
+def market_daily(D, market, now=None):
+    """시장 하나의 오늘(단타 하루 기준) 손익 · 한도 요약 (DB 신호 2회 조회 + 메모리, 외부 호출 0).
+    market_status 와 /api/ai-bots/overview 의 scalp_status 가 같은 값을 쓴다."""
     n = _now(market, now)
     session = IB.session_of(market, n)
     day = IB.scalp_day(market, n)
     S = _STATE.get(market) or {}
     trades_n, dpnl, open_n = account_today(D, market, day)
-    eod = IB.eod_at(market, day)
     return {
-        "market": market, "session": session, "session_label": IB.SESSION_LABEL.get(session, session),
-        "session_type": IB.session_type(session),
+        "market": market, "day": day.isoformat(), "session": session, "session_label": IB.SESSION_LABEL.get(session, session),
         "trades_today": trades_n, "max_trades": MAX_TRADES, "open_positions": open_n, "max_positions": MAX_POSITIONS,
         "daily_pnl_pct": dpnl, "kill_switch_pct": KILL_PCT,
         "kill_switch_active": bool(dpnl <= KILL_PCT or S.get("kill") == day.isoformat()),
+    }
+
+
+def market_status(D, market, now=None):
+    """시장 하나의 실시간 상태 (DB + 메모리만, 외부 호출 0). 세션이 닫혀 있으면 감시 목록은 비운다."""
+    base = market_daily(D, market, now)
+    session, day = base.pop("session"), date.fromisoformat(base.pop("day"))
+    S = _STATE.get(market) or {}
+    eod = IB.eod_at(market, day)
+    return {
+        "market": market, "session": session, "session_label": base.pop("session_label"),
+        "session_type": IB.session_type(session), **{k: v for k, v in base.items() if k != "market"},
         "eod_time_kst": eod.astimezone(IB.KST).strftime("%H:%M"), "eod_time_local": eod.strftime("%H:%M"),
         "watchlist": _watchlist(market, session, S) if session != "closed" else [],
         "watch_built_at": S.get("built_at"), "last_tick": S.get("last_tick"),
     }
+
+
+def daily_summary(D=None, now=None):
+    """/api/ai-bots/overview 용 가벼운 scalp_status: 시장별 일일 손익 · 한도만 (감시 목록 · 통계 없음).
+    최상위 = 대표 시장(status 와 같은 규칙), `markets` = {KR, US}. 한 시장이 실패해도 나머지는 살린다."""
+    D = D or _be().D
+    mk = {}
+    for m in ("KR", "US"):
+        try:
+            mk[m] = market_daily(D, m, now)
+        except Exception as e:
+            D["db"].session.rollback()
+            _be().log(f"[scalp] {m} daily_summary 실패: {e}")
+    if not mk:
+        return None
+    top = mk.get(primary_market(now)) or next(iter(mk.values()))
+    return {**top, "markets": mk}
 
 
 def status(D=None, now=None):
