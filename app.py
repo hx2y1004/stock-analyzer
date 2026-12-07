@@ -8159,7 +8159,7 @@ def _bot_summary(st, p):
                          f"{bot_scalp.TIME_LIMIT['regular']}분(시간외 {bot_scalp.TIME_LIMIT['extended']}분) 보합권이면 시간 손절 · "
                          "마감 청산(한국 19:50 KST · 미국 애프터 종료 15분 전) — 오버나잇 없음"),
                 "limits": (f"최대 {bot_scalp.MAX_POSITIONS}종목 · 종목당 {int(bot_scalp.BASE_WEIGHT * 100)}%(시간외 {int(bot_scalp.BASE_WEIGHT * 50)}%) · "
-                           f"하루 {bot_scalp.MAX_TRADES}회 · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · 일일 손익 {bot_scalp.KILL_PCT}%면 그날 신규 중단"),
+                           f"정규장 {bot_scalp.REG_MAX_TRADES}회 + 시간외 {bot_scalp.EXT_MAX_TRADES}회 (시장별 최대 {bot_scalp.MAX_TRADES}회) · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · 일일 손익 {bot_scalp.KILL_PCT}%면 그날 신규 중단"),
                 "fee": "왕복 비용 국내 0.30% · 미국 0.20% (시간외 진입 +0.05%p 슬리피지)",
                 "macro": None,
                 "guard": ("후보: 20일 평균 거래대금 국내 50억 · 미국 $10M↑(시간외는 300억 · $100M↑ 대형주만) · "
