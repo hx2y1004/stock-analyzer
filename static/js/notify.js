@@ -148,7 +148,7 @@
       panel.setAttribute('aria-labelledby', 'ndTitle');
       document.body.appendChild(panel);
       document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !panel.classList.contains('hidden')) closePanel(true); });
-      bindSheetDrag();
+      panelDrag = attachSheetDrag(panel, dim, '.nd-handle, .notify-head', () => closePanel());
     }
     panel.innerHTML = `
       <div class="nd-handle" aria-hidden="true"></div>
@@ -202,38 +202,46 @@
     }
   }
 
-  // ── 모바일 바텀시트: 핸들 · 헤더를 아래로 끌어 닫기 (PC 드로어에서는 무시, 목록 스크롤은 건드리지 않음) ──
+  // ── 모바일 바텀시트 공용: 핸들 · 헤더를 아래로 끌어 닫기 (PC 에서는 무시, 본문 스크롤은 건드리지 않음) ──
+  // 알림 드로어(panel · dim)와 알림 설정 모달(.sub-modal · 오버레이)이 함께 쓴다.
+  // dimEl 이 시트를 감싸는 오버레이면(모달) opacity 를 낮추면 시트까지 흐려지므로 배경색만 옅게 한다.
   const SHEET_MQ = window.matchMedia ? window.matchMedia('(max-width: 767px)') : { matches: false };
   const DRAG_START = 6, DRAG_CLOSE = 80, DRAG_VEL = 0.4;   // px · px · px/ms
-  let sheetClosing = false;
-  function resetSheetStyle() {
-    if (panel) { panel.style.transform = ''; panel.style.transition = ''; }
-    if (dim) { dim.style.opacity = ''; dim.style.transition = ''; }
-  }
-  function bindSheetDrag() {
+  function attachSheetDrag(sheetEl, dimEl, handleSelector, onClose) {
     let st = null;   // { y0, dy, dragging, samples: [[t, y]] }
-    let swallowClick = false;
-    panel.addEventListener('touchstart', (e) => {
-      if (!SHEET_MQ.matches || sheetClosing || e.touches.length !== 1) { st = null; return; }
-      if (!e.target.closest('.nd-handle, .notify-head')) { st = null; return; }
+    let swallowClick = false, closing = false;
+    const wraps = !!(dimEl && dimEl.contains(sheetEl));
+    const setDim = (k) => {   // k: 1 = 원래 · 0 = 투명, null = 인라인 해제
+      if (!dimEl) return;
+      if (wraps) dimEl.style.backgroundColor = k == null ? '' : `rgba(0, 0, 0, ${(0.6 * k).toFixed(3)})`;
+      else dimEl.style.opacity = k == null ? '' : String(k);
+    };
+    const setTrans = (v) => {
+      sheetEl.style.transition = v ? 'transform 0.2s ease' : (v === null ? '' : 'none');
+      if (dimEl) dimEl.style.transition = v ? (wraps ? 'background-color 0.2s ease' : 'opacity 0.2s ease') : (v === null ? '' : 'none');
+    };
+    const reset = () => { st = null; closing = false; sheetEl.style.transform = ''; sheetEl.style.opacity = ''; setTrans(null); setDim(null); };
+    sheetEl.addEventListener('touchstart', (e) => {
+      if (!SHEET_MQ.matches || closing || e.touches.length !== 1) { st = null; return; }
+      if (!e.target.closest(handleSelector)) { st = null; return; }
       const y = e.touches[0].clientY;
       st = { y0: y, dy: 0, dragging: false, samples: [[e.timeStamp, y]] };
     }, { passive: true });
-    panel.addEventListener('touchmove', (e) => {
+    sheetEl.addEventListener('touchmove', (e) => {
       if (!st) return;
       const y = e.touches[0].clientY, dy = y - st.y0;
       if (!st.dragging) {
         if (dy <= DRAG_START) { if (dy < -DRAG_START) st = null; return; }   // 위로 끌면 드래그 아님
         st.dragging = true;
-        panel.style.transition = 'none'; dim.style.transition = 'none';
+        setTrans(false);
       }
       e.preventDefault();   // 당겨서 새로고침 · 페이지 스크롤 방지
       st.dy = Math.max(0, dy);
       st.samples.push([e.timeStamp, y]);
       while (st.samples.length > 2 && e.timeStamp - st.samples[0][0] > 100) st.samples.shift();
-      panel.style.transform = `translateY(${st.dy}px)`;
-      const h = panel.offsetHeight || 1;
-      dim.style.opacity = String(1 - Math.min(st.dy / h, 1) * 0.6);
+      sheetEl.style.transform = `translateY(${st.dy}px)`;
+      const h = sheetEl.offsetHeight || 1;
+      setDim(1 - Math.min(st.dy / h, 1) * 0.6);
     }, { passive: false });
     const end = (e) => {
       if (!st) return;
@@ -241,23 +249,25 @@
       if (!s0.dragging) return;
       swallowClick = true; setTimeout(() => { swallowClick = false; }, 350);   // 끌기 뒤 버튼 click 오작동 방지
       const [t0, y0] = s0.samples[0], last = s0.samples[s0.samples.length - 1];
-      const dt = (e && e.type === 'touchend' ? e.timeStamp : last[0]) - t0;
-      const v = dt > 0 ? (last[1] - y0) / dt : 0;
+      const dt = last[0] - t0, held = e && e.type === 'touchend' ? e.timeStamp - last[0] : 0;
+      const v = dt > 0 && held <= 100 ? (last[1] - y0) / dt : 0;   // 멈췄다 떼면(100ms↑) 플릭 아님
+      setTrans(true);
       if (e && e.type === 'touchend' && (s0.dy >= DRAG_CLOSE || v >= DRAG_VEL)) {
-        sheetClosing = true;
-        panel.style.transition = 'transform 0.2s ease'; dim.style.transition = 'opacity 0.2s ease';
-        panel.style.transform = 'translateY(100%)'; dim.style.opacity = '0';
-        setTimeout(() => { sheetClosing = false; closePanel(); }, 200);
+        closing = true;
+        sheetEl.style.transform = 'translateY(100%)'; setDim(0);
+        setTimeout(() => { closing = false; onClose(); }, 200);
       } else {
-        panel.style.transition = 'transform 0.2s ease'; dim.style.transition = 'opacity 0.2s ease';
-        panel.style.transform = 'translateY(0)'; dim.style.opacity = '';
-        setTimeout(() => { if (!sheetClosing && !st) resetSheetStyle(); }, 220);
+        sheetEl.style.transform = 'translateY(0)'; setDim(null);
+        setTimeout(() => { if (!closing && !st) reset(); }, 220);
       }
     };
-    panel.addEventListener('touchend', end);
-    panel.addEventListener('touchcancel', end);
-    panel.addEventListener('click', (e) => { if (swallowClick) { e.preventDefault(); e.stopPropagation(); } }, true);
+    sheetEl.addEventListener('touchend', end);
+    sheetEl.addEventListener('touchcancel', end);
+    sheetEl.addEventListener('click', (e) => { if (swallowClick) { e.preventDefault(); e.stopPropagation(); } }, true);
+    return { reset };
   }
+  let panelDrag = null;
+  function resetSheetStyle() { if (panelDrag) panelDrag.reset(); }
 
   function closePanel(focusBell) {
     resetSheetStyle();
@@ -277,12 +287,18 @@
   const subTag = (s) => s.use_ai ? '<span class="sub-badge ai">AI 검증</span>'
     : s.kind === 'scalp' ? '<span class="sub-badge scalp">정량 단타</span>' : '<span class="sub-badge">정량</span>';
   const subSwitch = (id, on, label) => `<span class="sub-tg"><input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label)}" /><span class="sub-tg-ui" aria-hidden="true"></span></span>`;
-  let modal;
+  let modal, subDrag = null;
+  function closeModal() {
+    if (!modal) return;
+    if (subDrag) subDrag.reset();   // 시트 transform · 오버레이 배경 인라인 스타일 정리
+    modal.style.backgroundColor = ''; modal.style.transition = '';
+    modal.classList.add('hidden');
+  }
   async function openSettings() {
     if (!modal) {
       modal = document.createElement('div');
       modal.className = 'modal-overlay sub-overlay hidden';
-      modal.addEventListener('click', (ev) => { if (ev.target === modal) modal.classList.add('hidden'); });
+      modal.addEventListener('click', (ev) => { if (ev.target === modal) closeModal(); });
       document.body.appendChild(modal);
     }
     modal.innerHTML = `<div class="modal-box sub-modal" role="dialog" aria-modal="true" aria-labelledby="subTitle">
@@ -300,14 +316,16 @@
           <button type="button" class="sub-btn primary" id="subSave">저장</button>
         </div>
       </div></div>`;
+    const root = modal.querySelector('.sub-modal');
+    // 시트는 열 때마다 새로 그리므로 끌어 닫기도 새로 연결 (예전 시트는 리스너와 함께 버려짐)
+    subDrag = attachSheetDrag(root, modal, '.sub-grab, .sub-head', () => closeModal());
+    modal.style.backgroundColor = ''; modal.style.transition = '';
     modal.classList.remove('hidden');
-    const closeModal = () => modal.classList.add('hidden');
     modal.querySelectorAll('[data-act="close"], [data-act="close2"]').forEach((b) => { b.onclick = closeModal; });
     if (!modal._escBound) {
       modal._escBound = true;
       document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !modal.classList.contains('hidden')) closeModal(); });
     }
-    const root = modal.querySelector('.sub-modal');
     const box = modal.querySelector('.sub-body');
     let d;
     try { d = await api('/api/signal-subscription'); }

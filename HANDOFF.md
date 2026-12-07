@@ -5,6 +5,10 @@
 
 ---
 
+## 🔔 알림 설정 바텀시트 끌어 닫기 (2026-12-07)
+
+- `notify.js` 드로어 전용 `bindSheetDrag` → 공용 `attachSheetDrag(sheetEl, dimEl, handleSelector, onClose)` (모바일 767px↓만, 6px 시작 · 80px 또는 0.4px/ms 플릭이면 닫힘 · 아니면 원위치, 끌기 직후 click 삼킴). 속도는 실제 move 표본 구간으로 계산, 손을 100ms↑ 멈췄다 떼면 플릭 아님. 드로어 `panel`/`dim`/`.nd-handle, .notify-head`, 설정 시트 `.sub-modal`/`.sub-overlay`/`.sub-grab, .sub-head`(열 때마다 다시 연결, `closeModal` 이 인라인 스타일 정리). 오버레이가 시트를 감싸므로 끄는 동안은 오버레이 opacity 대신 `background-color` 알파를 낮춤. CSS 모바일 `.sub-grab, .sub-head { touch-action: none }` · 핸들 터치 영역 패딩 10px 48px. 캐시 `notify.js?v=14` · `style.css?v=202` · SW `sa-v182`.
+
 ## 🔔 알림 설정 모달 리디자인 (시안 A · 토스형 슬림 시트, 2026-12-07)
 
 - `notify.js` `openSettings()` · CSS `.sub-modal` 블록(프론트만 — `/api/signal-subscription` · `initPush` 절차 · DB 무변경, 기존 id · name 유지): 고정 헤더(종 아이콘 칩 · `알림 설정` · 부제 · 닫기) / 스크롤 `.sub-body` / 고정 `.sub-foot`(`#subMsg` · 닫기 · `#subSave`). PC 460px 중앙 모달 · 모바일 바텀시트(`.sub-overlay` 하단 정렬 · 핸들 · 20px 모서리, 끌어서 닫기는 없음). 카드 `--bg3`: 마스터 필 스위치(OFF 면 하위 3카드 opacity .42 · pointer-events none · `inert`), 받을 봇(이모지 제거 · `/ai-bots` 와 같은 3×16 컬러 바 — 단타는 `app.BOT_COLORS` 의 `#14b8a6` · 배지 AI 검증/정량 단타/정량 · 커스텀 체크 · `N / 5 선택`), 종목 범위 3칸 세그먼트(보유 종목이면 `실제 + 모의투자 포함`), 최소 신뢰도 칩 · 다크 슬라이더 · 프리셋 50/65/70/80/95, 공시 필 스위치(마스터와 독립), 이 기기 푸시(상태 점 + 텍스트, 버튼 문구 `테스트 발송` · `푸시 켜기/끄기`). 공용 `.sub-save` · `.sub-cancel` · `.sub-actions` · `.push-*`(다른 화면 사용) 규칙은 그대로. `notify.js?v=13` · `style.css?v=201` · SW `sa-v181`.
