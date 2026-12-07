@@ -5,6 +5,10 @@
 
 ---
 
+## 📊 홈 급등락 모바일 접기 제거 (2026-12-07)
+
+- 모바일 TOP 5 · `#mdMoversMore` 전체 보기/접기 제거 → PC · 모바일 모두 전체 종목 바로 노출. `main.js` `renderMovers()` 에서 `MOVERS_TOP` · `_moversOpen` · `_moversMkt` · 버튼 제어 삭제, CSS `.md-movers:not(.open)` 숨김 · `.md-movers-more` 삭제(둥근 서브 카드 2열 유지). `main.js?v=149` · `style.css?v=194` · SW `sa-v172`.
+
 ## 💼 내 자산 분리 · 랭킹 흡수 (2026-12-07)
 
 - 상단 네비 5축 통일(전 페이지): 홈 · 발굴 · AI 봇 · 모의투자 · **내 자산(`/portfolio`)**. `/leaderboard` 는 `/trading?tab=ranking` 302(템플릿 `leaderboard.html` 삭제). 홈 옛 링크 `/?tab=alerts|watch` · `#portfolioSection` 은 `main.js` 가 `/portfolio?tab=…` 로 `location.replace`. 알림 테스트 · 종목 알림 푸시 url `/portfolio?tab=alerts`, 액면분할 알림 `/portfolio`.

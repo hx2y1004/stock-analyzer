@@ -8582,17 +8582,10 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .md-mover:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .md-mover-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .12s; }
 .md-mover-chg { flex: none; text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
-.md-movers-more { display: none; }
 @media (max-width: 767px) {
   .md-movers { gap: 8px; }
   .md-movers-col { padding: 9px 10px; }
   .md-mover { font-size: 12px; padding: 7px 0; }
-  .md-movers:not(.open) .md-mover:nth-child(n+6) { display: none; }
-  .md-movers:not(.open) .md-mover:nth-child(5) { border-bottom: 0; padding-bottom: 0; }
-  .md-movers-more:not([hidden]) { display: block; width: 100%; height: 34px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--border);
-    background: transparent; color: var(--text2); font-size: 12.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
-  .md-movers-more:hover { background: var(--bg3); color: var(--text); }
-  .md-movers-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
 /* ══ 발굴 5탭 슬라이드 전환 + 모바일 스와이프 (2026-12-07) — 홈 시장 현황과 같은 손맛 ══ */
