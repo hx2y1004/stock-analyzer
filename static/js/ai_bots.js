@@ -349,7 +349,7 @@
         <div class="ab-mr-val">${right}</div></div>
       <div class="ab-mr2"><div class="ab-mr-meta">${meta}</div>${act ? `<div class="ab-mr-act">${act}</div>` : ''}</div>${extra}</div>`;
   const nw = (h) => `<span class="ab-nw">${h}</span>`;   // 2줄 보조 정보: 조각 단위로만 줄바꿈
-  const mHead = (l, r) => `<div class="ab-mtbl-hd" aria-hidden="true"><span>${l}</span><span>${r}</span></div>`;
+  const mHead = (l, r, tip = '') => `<div class="ab-mtbl-hd" aria-hidden="true"><span>${l}</span><span${tip ? ` title="${tip}"` : ''}>${r}</span></div>`;
   // Phase 3: 공격형 장중 돌파 진입 표시 (번개 SVG 아이콘 + 텍스트 배지)
   const ibBadge = (x) => (x && x.entry_source === 'intraday_breakout'
     ? (x.entry_mode === 'intraday_pullback'
@@ -357,7 +357,7 @@
       : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
   const pnl2 = (p, v) => `<b class="${dirCls(p)}">${pct(p)}</b><span class="ab-pnl2 ${dirCls(v)}">${won(v)}</span>`;   // 수익률 + 손익 금액 2줄
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
-    pnl2(p.return_pct, p.unrealized_pnl_krw),
+    pnl2(p.unrealized_pnl_pct ?? p.return_pct, p.unrealized_pnl_krw),   // % 도 원화 기준 — 금액과 부호 · 색 일치
     `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`평가 ${krw(p.value_krw)}`)} · ${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
@@ -427,7 +427,7 @@
     return list.map((p) => `<tr>
       <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '', `평가 ${krw(p.value_krw)}`)}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
-      <td class="num ab-pnlcell">${pnl2(p.return_pct, p.unrealized_pnl_krw)}</td>
+      <td class="num ab-pnlcell">${pnl2(p.unrealized_pnl_pct ?? p.return_pct, p.unrealized_pnl_krw)}</td>
       ${b.kind === 'trend'
         ? `<td class="num">${pct(p.to_low20_pct)}<div class="ab-muted">${px(p.low20, p.currency)}</div></td>`
         : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
@@ -641,8 +641,8 @@
           <div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
         </div>
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
-        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num" title="수익률 · 평가손익">수익률<span class="ab-th2">손익</span></th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">${scalp ? '경과' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
-        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률 · 평가손익')}<div class="ab-mlist" id="abPosList"></div>`
+        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num" title="원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)">수익률<span class="ab-th2">손익</span></th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">${scalp ? '경과' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
+        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률 · 평가손익', '원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)')}<div class="ab-mlist" id="abPosList"></div>`
         : `<p class="ab-empty">${scalp ? '지금 보유 중인 종목이 없습니다. 감시 종목이 진입 조건을 채우면 1분 안에 매수하고, 마감 전에 모두 청산합니다.'
           : '지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.'}</p>`}
       </div>
@@ -687,7 +687,7 @@
     rb.addEventListener('click', () => { const open = rb.getAttribute('aria-expanded') !== 'true'; rb.setAttribute('aria-expanded', open ? 'true' : 'false'); $('#abRules', el).hidden = !open; });
     // 정렬
     const by = {
-      ret: (x) => (x.return_pct ?? x.pnl_pct ?? -Infinity), value: (x) => (x.value_krw ?? -Infinity), days: (x) => (x.holding_days ?? -Infinity),
+      ret: (x) => (x.unrealized_pnl_pct ?? x.return_pct ?? x.pnl_pct ?? -Infinity),   // 보유는 화면 % (원화 기준) 순 value: (x) => (x.value_krw ?? -Infinity), days: (x) => (x.holding_days ?? -Infinity),
     };
     const sorted = (list, k, dateKey) => k === 'new' ? [...list].sort((p, q) => String(q[dateKey] || '').localeCompare(String(p[dateKey] || '')))
       : [...list].sort((p, q) => by[k](q) - by[k](p));
