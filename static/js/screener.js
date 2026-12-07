@@ -262,13 +262,11 @@
       if (r.pullback) b.push(B('20일선 눌림목', 'hot'));
       else if (r.ma20_gap != null) b.push(B(`20일선 ${pct(r.ma20_gap, 1)}`));
       if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
-    } else if (kind === 'trend') {                     // 📈 55일 돌파 (마지막 장 마감 종가 기준 · 중장기 추세 봇과 같은 식)
-      const c = r.dc || {};
-      if (c.state === 'breakout') b.push(B('55일 돌파', 'good'));
-      else if (c.state === 'near') b.push(B(`돌파 임박 (${pct(c.dist_high55_pct, 1)})`, 'hot'));
-      if (c.dist_low20_pct != null) b.push(B(`20일 저점 ${pct(c.dist_low20_pct, 1)}`));
-      if (r.volume_ratio != null) b.push(B(`거래량 ${r.volume_ratio.toFixed(1)}배`, r.volume_ratio >= 1.2 ? 'good' : ''));
-      if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
+    } else if (kind === 'trend') {                     // 📈 20일 돌파 + RS (v2 B4 기준 · 마지막 장 마감 배치)
+      const c = r.rs20 || {};
+      b.push(B(c.dist_high20_pct != null ? `20일 돌파 ${pct(c.dist_high20_pct, 1)}` : '20일 돌파', 'good'));
+      if (c.rs_pct != null) b.push(B(`RS 상위 ${Number(c.rs_pct).toFixed(c.rs_pct < 10 ? 1 : 0)}%`, c.rs_pct <= 5 ? 'hot' : 'good'));
+      if (c.rs_rank != null) b.push(B(`RS ${c.rs_rank}위`));
     } else if (kind === 'short') {
       if (isKR(r.ticker)) {
         if (g.short_bal_pct != null) b.push(B(`잔고 ${g.short_bal_pct.toFixed(2)}%`, g.short_bal_pct >= 2 ? 'hot' : ''));
@@ -298,7 +296,7 @@
   function renderResults(d) {
     const c = d.meta || {};
     const sigKind = d.preset && d.preset.signal;
-    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 55일 돌파
+    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 20일 돌파 + RS
     if (d.market && d.market !== S.market) { setMarket(d.market); writeUrl(); }    // 서버가 한국 전용 프리셋으로 시장을 맞춘 경우
     const cov = sigKind ? sigCoverage(d) : null;
     $('#scAsof').textContent = coverageNote(c) + (cov && cov.need && cov.have < cov.need ? ` · 선행지표 수집 중 ${cov.have}/${cov.need}` : '');
@@ -311,11 +309,13 @@
     }
     const pk = d.preset && d.preset.key;
     if (!d.items.length && (pk === 'trend_long' || pk === 'leading_sector')) {
-      // 새 지표(55일 고가 · 60일선)는 서버가 일봉을 받아 채운다 — 비어 있으면 '수집 중'으로 안내
-      const have = pk === 'trend_long' ? (c.with_dc || 0) : (c.with_ma60 || 0), need = c.with_price || 0;
-      const label = pk === 'trend_long' ? '55일 지표' : '60일선 지표';
+      // 60일선은 서버가 일봉을 받아 채운다 — 비어 있으면 '수집 중'으로 안내 / 20일 돌파 + RS 는 장 마감 RS 순위가 없으면 안내
+      const have = c.with_ma60 || 0, need = c.with_price || 0;
+      const label = '60일선 지표';
       let msg = '지금은 조건에 맞는 종목이 없어요. 시장을 바꾸거나 다른 프리셋을 눌러 보세요.';
-      if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
+      if (pk === 'trend_long') {
+        if (!((d.rs_meta || {}).ranked)) msg = 'RS 순위가 아직 없어요. 장 마감 배치가 추세 셋업 RS 순위를 확정하면 채워집니다.';
+      } else if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
       else if (pk === 'leading_sector' && !(d.leading || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
       list.innerHTML = `<p class="ab-empty">${msg}</p>`;
       return;

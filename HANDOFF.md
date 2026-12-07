@@ -5,6 +5,10 @@
 
 ---
 
+## 🧹 StockAnalyzer v2 마무리 정리 패치 (2026-12-07, `sa-v192`)
+
+- v1 잔여 3건 정리(레이아웃 · 5개 봇 계좌 · 포지션 무변경): ① 앱 기동 때 `bot_report.clean_v1_postmortem` 이 v1 주간 손절 오답노트 캐시(`bot_weekly_postmortem`)를 1회 삭제(표시 `bot_v2_clean_postmortem`, 같은 커밋 · 멱등, 주차 표시 `bot_pm_done:*` 는 유지 → 다음 주 토요일 배치가 새로 생성) ② 스크리너 9번째 프리셋 `📈 55일 돌파` → `📈 20일 돌파 + RS`(키 `trend_long` 유지 · `screener.rs20_map`: TrendSetup 종가 > `high20` · `rs_pct` ≤ 15, `rs_score` 내림차순, 배지 `20일 돌파` · `RS 상위 N%`, `dc55_high` 컬럼 유지) ③ `/ai-bots` 부제 '왕복 거래비용 반영'. 캐시 `screener.js?v=36` · SW `sa-v192`. 테스트 `tests/test_trend_fund_gate.py` [3][5].
+
 ## 🔁 StockAnalyzer v2 — PR 3 나머지 4개 봇 교체 · AI 대조군 변경 · 1억 1회 리셋 (2026-12-07, `sa-v191`)
 
 - 한 줄 요약: `intraday_scalp` 를 뺀 4개 봇을 v2 규칙으로 교체 — `aggressive_momentum` → **공격형 모멘텀 (AI)**(B4) · `baseline_quant` → **기준선 정량**(B4, 공격형과 파라미터 100% 동일 · AI 만 없음) · `trend_long` → **중장기 주도주**(B2) · `balanced_swing` → **코어-위성 안정형**(B5). AI 검증 효과 비교는 공격형(AI) vs 기준선. 앱 시작 때 4개 봇 1억 1회 리셋.

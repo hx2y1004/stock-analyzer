@@ -105,7 +105,7 @@ with A.app.app_context():
         check(len(ps) == 10 and ps[-1]["key"] == "leading_sector" and ps[-1]["emoji"] == "🧭" and ps[-1]["badges"] == "lead",
               f"프리셋 10개 · 10번째 🧭 주도 섹터 ({len(ps)})")
         check(len(set(emo)) == len(emo) and next(p for p in ps if p["key"] == "earnings_beat")["emoji"] == "🎯"
-              and next(p for p in ps if p["key"] == "trend_long")["emoji"] == "📈", f"이모지 중복 없음 (어닝 Beat 🎯 · 55일 돌파 📈) {emo}")
+              and next(p for p in ps if p["key"] == "trend_long")["emoji"] == "📈", f"이모지 중복 없음 (어닝 Beat 🎯 · 20일 돌파 + RS 📈) {emo}")
     finally:
         A.db.session.rollback()
         M.query.filter(M.ticker.like("ZZL%")).delete(synchronize_session=False)

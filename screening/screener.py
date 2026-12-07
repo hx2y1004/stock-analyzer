@@ -523,10 +523,10 @@ PRESETS = [
     {"key": "short_squeeze", "emoji": "🩳", "name": "공매도 스퀴즈/커버링", "signal": "short",
      "desc": "미국: 공매도 비율 5% 이상 또는 청산 3일 이상 + 상승·거래량 활성 / 한국: 잔고 1% 이상이면서 5일 감소(커버링) 또는 잔고 2% 이상",
      "sort": "squeeze"},
-    # ── 📈 중장기 추세 봇과 같은 돈치안 55/20 기준 (봇 배치 일봉으로 채운 dc55_high · dc20_low · dc_close, 외부 호출 0) ──
-    {"key": "trend_long", "emoji": "📈", "name": "55일 돌파", "badges": "trend",
-     "desc": "중장기 추세 기준: 종가가 직전 55일 고가를 거래량 1.2배와 함께 돌파했거나, 55일 고점 3% 이내에서 20일 저점 위를 지키는 종목 "
-             "· 펀더멘털 45점 미만 부실주 제외(점수 없는 종목은 뒤로) · 마지막 장 마감 일봉 기준", "sort": "trend_long"},
+    # ── 📈 v2 B4 기준 (추세 셋업 TrendSetup: 장 마감 종가 · 직전 20일 고가 · RS 순위, 외부 호출 0). 키는 URL 호환으로 trend_long 유지 ──
+    {"key": "trend_long", "emoji": "📈", "name": "20일 돌파 + RS", "badges": "trend",
+     "desc": "v2 B4 기준: 장 마감 종가가 직전 20거래일 고가를 넘었고(20일 돌파) RS 상위 15%(0.6×60일 + 0.4×20일 수익률, "
+             "거래대금 하한 통과 종목 중)인 종목 · RS 점수 높은 순 · 마지막 장 마감 배치 기준", "sort": "trend_long"},
     # ── 🧭 AI 봇과 같은 주도 섹터 Top 2 (market_regime 30분 캐시 · 스냅샷 DB 만, 외부 호출 0) ──
     {"key": "leading_sector", "emoji": "🧭", "name": "주도 섹터", "badges": "lead",
      "desc": "시장별 20일 수익률 시총가중 상위 2개 섹터(지주·기타 제외) 소속 · 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) "
@@ -534,7 +534,36 @@ PRESETS = [
 ]
 LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
 LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
-TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # bot_engine trend_long · ai_analysis.trend_long_plan 과 같은 값
+TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # (v1 돈치안 55/20 — dc 근거 계산 · 종목 상세 호환용으로만 유지)
+RS20_PCT_MAX = 15.0                                   # 📈 20일 돌파 + RS: RS 상위 15% (bot_engine B4_PARAMS entry.rs_pct_max 와 같은 값)
+
+
+def rs20_map(market="ALL"):
+    """📈 20일 돌파 + RS 후보: TrendSetup 에서 장 마감 종가(price) > 직전 20일 고가(high20) · rs_pct ≤ 15 인 종목
+    → {ticker: {rs_rank, rs_pct, rs_score, high20, close, dist_high20_pct}} (DB 1회, 외부 호출 0). TrendSetup 모델이 없으면 {}."""
+    T = D.get("TrendSetup")
+    if T is None:
+        return {}
+    q = T.query.with_entities(T.ticker, T.rs_rank, T.rs_pct, T.rs_score, T.high20, T.price).filter(
+        T.rs_pct.isnot(None), T.rs_pct <= RS20_PCT_MAX, T.high20.isnot(None), T.high20 > 0, T.price.isnot(None), T.price > T.high20)
+    if market in ("KR", "US"):
+        q = q.filter(T.market == market)
+    return {t: {"rs_rank": rk, "rs_pct": pc, "rs_score": sc, "high20": h, "close": c, "dist_high20_pct": round((c / h - 1) * 100, 2)}
+            for t, rk, pc, sc, h, c in q.all()}
+
+
+
+def rs_ranked_count(market="ALL"):
+    """RS 순위가 채워진 추세 셋업 종목 수 (빈 결과 안내용 — 0 이면 아직 장 마감 배치 전)."""
+    T = D.get("TrendSetup")
+    if T is None:
+        return 0
+    q = T.query.filter(T.rs_rank.isnot(None))
+    if market in ("KR", "US"):
+        q = q.filter(T.market == market)
+    return q.count()
+
+
 EARN_MIN_STREAK, EARN_MIN_BEATS = 3, 3
 SQ_US_PCT, SQ_US_DAYS, SQ_KR_COVER, SQ_KR_HIGH = 5.0, 3.0, 1.0, 2.0
 SORTS = {"fundamental": "fundamental_score", "change_pct": "change_pct", "upside_pct": "upside_pct",
@@ -581,11 +610,8 @@ def query(args):
     elif preset == "flow_double":
         q = q.filter(S.flow_foreign_5d > 0, S.flow_inst_5d > 0)
     elif preset == "trend_long":
-        from sqlalchemy import and_, or_
-        brk = and_(M.dc_close >= M.dc55_high, M.volume_ratio >= TL_VOL_MIN)
-        near = and_(M.dc_close < M.dc55_high, M.dc_close >= M.dc55_high * (1 - TL_NEAR_PCT / 100), M.dc_close > M.dc20_low)
-        q = q.filter(M.dc55_high.isnot(None), M.dc55_high > 0, M.dc_close.isnot(None), or_(brk, near),
-                     or_(M.fundamental_score.is_(None), M.fundamental_score >= TL_FUND_MIN))
+        rs20 = rs20_map(market)
+        q = q.filter(M.ticker.in_(list(rs20) or ["__none__"]))
     elif preset == "leading_sector":
         from sqlalchemy import and_, or_
         lead_map = leading_map(market)
@@ -619,6 +645,11 @@ def query(args):
     sort_key = args.get("sort_by") or (pdef or {}).get("sort") or "market_cap"
     asc = (args.get("order") or "desc").lower() == "asc"
     special = _signal_sort(sort_key, M, S)
+    if sort_key == "trend_long":                     # 📈 20일 돌파 + RS: RS 점수 높은 순 (TrendSetup 값으로 정렬)
+        from sqlalchemy import case
+        rmap = rs20 if preset == "trend_long" else rs20_map(market)
+        order = sorted(rmap, key=lambda t: (-(rmap[t]["rs_score"] or -1e9), t))
+        special = [case(*[(M.ticker == t, i) for i, t in enumerate(order)], else_=len(order))] if order else []
     if sort_key == "leading":
         special = leading_order(M, lead_map if preset == "leading_sector" else leading_map(market))
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
@@ -641,9 +672,14 @@ def query(args):
     if preset == "leading_sector":
         for d, (r, _s) in zip(items, rows):
             d.update(lead_badge(r, lead_map))
+    rs_meta = None
+    if preset == "trend_long":
+        for d in items:
+            d["rs20"] = rs20.get(d["ticker"])
+        rs_meta = {"ranked": rs_ranked_count(market), "rs_pct_max": RS20_PCT_MAX}
     return {"total": total, "items": items,
             "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
-            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
+            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta, "rs_meta": rs_meta}
 
 
 def leading_map(market="ALL"):
@@ -685,11 +721,6 @@ def _signal_sort(key, M, S):
     if key == "flow":
         tot = func.coalesce(S.flow_foreign_5d, 0) + func.coalesce(S.flow_inst_5d, 0)
         return [tot.desc()]
-    if key == "trend_long":
-        # 돌파 완료 → 돌파 임박, 점수 없는 종목은 뒤, 55일 고점 근접도(1% 구간) → 펀더멘털 높은 순
-        brk = case(((M.dc_close >= M.dc55_high) & (M.volume_ratio >= TL_VOL_MIN), 0), else_=1)
-        gap = func.abs(M.dc_close / M.dc55_high - 1) * 100
-        return [brk, M.fundamental_score.is_(None), func.round(gap), M.fundamental_score.desc()]
     if key == "squeeze":
         # 단위가 다른 미국(유동주식 대비 %)·한국(상장주식 대비 잔고 %)을 각 기준선의 배수로 맞춰 한 줄로 정렬
         mult = case((M.market == "US", func.coalesce(S.short_pct, 0) / SQ_US_PCT), else_=func.coalesce(S.short_bal_pct, 0) / SQ_KR_COVER)
