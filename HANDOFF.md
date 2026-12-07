@@ -5,6 +5,10 @@
 
 ---
 
+## ⚡ overview 에 장중 단타 일일 손익 scalp_status (2026-12-07)
+
+- `/api/ai-bots/overview` 의 `intraday_scalp` 항목에만 가벼운 `scalp_status` 추가: `bot_scalp.daily_summary()` → 최상위 = 대표 시장 + `markets: {KR, US}` 각 `day · session · session_label · trades_today · max_trades · open_positions · max_positions · daily_pnl_pct · kill_switch_pct(-2.5) · kill_switch_active`(감시 목록 · 통계 없음, 시장당 DB 조회 2회, 실패 시 None). 계산은 `market_daily()` 하나를 `market_status` 와 공유(상세 응답 값과 동일). 화면 '시장 국면 & 리스크' 장중 단타 게이지가 `장중 단타 (일일)` = 한·미 중 손실 큰 쪽 vs -2.5% 로 바뀜, 모바일 요약 '최대 MDD' 는 각 봇 `stats.mdd_pct` 만. 캐시 `ai_bots.js?v=50` · SW `sa-v187`. 테스트 `tests/test_bot_scalp.py` 4건 추가.
+
 ## 📊 /ai-bots 매매 이력 0px 잘림 수정 + 시장 국면 & 리스크 (2026-12-07)
 
 - `#abDetail` 을 `.ab-duo` 밖 아래 풀폭으로 이동, 우측 슬롯은 `#abRegime`(`renderRegimeRisk(OV)` — overview 응답만: `recent_runs` 시장별 최근 비휴장 배치의 국면 배지(`bull_override.applied && label` 우선, risk_on 초록 · 지수 강세 완화 노랑 · risk_off 빨강 · 중립 회색) · 사유 · 주도 섹터 2개 + 4봇 손실 한도 게이지(중장기 · 공격형 · 균형형 = MDD vs `killswitch.threshold`, 장중 단타 = overview 에 일일 손익이 없어 MDD vs -2.5%, 60%↑ 주황 · 발동 빨강 + 배지, 기준선 정량 제외)). 높이 잠금(`.ab-duo > .ab-detail { contain: size }` · `:has(#abRules)` · 패널 `flex: 1 1 0; min-height: 0`) 제거 → 표는 `max-height: 560px` + sticky 머리글. `.ab-duo` PC 1.45:1 · 768~1099 1.32:1(컴팩트) · 모바일 1단 + 접이식 요약 바(`.ab-regime-acc` · `.is-open`, ≤419px 은 제목 / 요약 칩 2줄). 캐시 `ai_bots.js?v=49` · `style.css?v=205` · SW `sa-v186`.

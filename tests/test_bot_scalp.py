@@ -288,6 +288,22 @@ with A.app.app_context():
         sg = next((x for x in d["signals"] if x["ticker"] == "ZZS1.KS"), None)
         check(sg and sg["scalp"]["track_label"] == "ORB+수급" and sg["scalp"]["limit_minutes"] == 60, "신호 행 scalp 메타(트랙 배지 · 제한 분)")
         check(cl.get("/api/ai-bots/aggressive_momentum").get_json().get("scalp_status") is None, "다른 봇 응답엔 scalp_status 없음")
+        # overview: 장중 단타 항목에만 가벼운 scalp_status (일일 손익 · 한도, 감시 목록 · 통계 없음) — 상세 status 와 같은 값
+        ov = cl.get("/api/ai-bots/overview").get_json()
+        ob = {b["key"]: b for b in ov.get("bots") or []}
+        oss = (ob.get("intraday_scalp") or {}).get("scalp_status") or {}
+        dfields = {"market", "day", "session", "session_label", "trades_today", "max_trades", "open_positions", "daily_pnl_pct",
+                   "kill_switch_pct", "kill_switch_active"}
+        omk = oss.get("markets") or {}
+        check(set(omk) == {"KR", "US"} and all(dfields <= set(omk[m]) for m in omk) and dfields <= set(oss)
+              and oss["kill_switch_pct"] == -2.5, f"overview scalp_status 시장별 일일 필드 {[sorted(dfields - set(omk.get(m, {}))) for m in ('KR', 'US')]}")
+        check(not any(x in oss or any(x in v for v in omk.values()) for x in ("watchlist", "session_stats", "catalyst_stats")),
+              "overview scalp_status 는 가벼운 요약 (감시 목록 · 통계 없음)")
+        check(all("scalp_status" not in b for k_, b in ob.items() if k_ != "intraday_scalp"), "overview 다른 봇엔 scalp_status 없음")
+        full = (d.get("scalp_status") or {}).get("markets") or {}
+        same = all(omk[m][f] == full[m][f] for m in ("KR", "US") if m in full
+                   for f in ("daily_pnl_pct", "trades_today", "open_positions", "kill_switch_active", "session"))
+        check(same and set(full) == set(omk), "overview 일일 손익 = 상세 scalp_status.markets 와 같은 값")
         # 레이더 항목: 정규장 과매도 회귀 라벨 + 최신 틱 기준 근접도 (status 는 DB · 메모리만)
         n_ = datetime(2026, 12, 7, 11, 0, tzinfo=IB.KST)
         SC._STATE["KR"] = {"items": [{"ticker": "ZZSR.KS", "name": "R", "kind": "reversion", "near": "REG_VWAP_SURGE",

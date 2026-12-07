@@ -174,7 +174,7 @@
   let REG_OPEN = false;
   const REG_ORDER = ['trend_long', 'aggressive_momentum', 'balanced_swing', 'intraday_scalp'];
   const SCALP_DAY_LIMIT = -2.5;
-  const fix2 = (v) => `${Number(v).toFixed(2)}%`;
+  const fix2 = (v) => `${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(2)}%`;
   function regTone(x) {
     const bo = x.bull_override || {};
     if (x.macro === 'risk_on') return 'pill-on';
@@ -225,13 +225,13 @@
       const use = v != null && v < 0 && limit ? Math.abs(v / limit) * 100 : 0;
       const w = use > 0 ? Math.max(4, Math.min(100, use)) : 0;
       const color = active ? '#f04452' : use > 60 ? '#f59e0b' : 'var(--bot)';
-      return { v, html: `<div class="ab-mdd-row${active ? ' is-kill' : ''}" style="--bot:${esc(b.color)}" title="${esc(tip)}">
+      return { v, mdd: s.mdd_pct == null || !isFinite(s.mdd_pct) ? null : Number(s.mdd_pct), html: `<div class="ab-mdd-row${active ? ' is-kill' : ''}" style="--bot:${esc(b.color)}" title="${esc(tip)}">
         <div class="ab-mdd-lab"><span class="ab-mdd-dot" aria-hidden="true"></span><span class="ab-mdd-name">${esc(name)}</span>${active ? '<span class="ab-mdd-badge">발동</span>' : ''}</div>
         <div class="ab-mdd-val"><b class="${v != null && v < 0 ? 'down' : ''}">${v == null ? '—' : fix2(v)}</b><small> / ${fix2(limit)}</small></div>
         <div class="ab-mdd-track" role="meter" aria-label="${esc(name)} 손실 한도 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(100, use))}"><div class="ab-mdd-fill" style="width:${w.toFixed(1)}%;background:${color}"></div></div>
       </div>` };
     });
-    const vs = gauges.map((g) => g.v).filter((v) => v != null);
+    const vs = gauges.map((g) => g.mdd).filter((v) => v != null);   // '최대 MDD' 는 MDD 만 (장중 단타 일일 손익은 섞지 않음)
     const worst = vs.length ? Math.min(...vs) : null;
     const chev = '<svg class="ab-racc-chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     el.classList.toggle('is-open', REG_OPEN);

@@ -8305,6 +8305,7 @@ def ai_bots_overview():
             "nickname": u.nickname if u else None, "summary": _bot_summary(st, p),
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
             "killswitch": _killswitch_info(st.key, p),
+            **({"scalp_status": _scalp_daily()} if st.key == "intraday_scalp" else {}),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
                         "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0),
                         "skipped_gap": sig_counts.get("SKIPPED_GAP", 0)},
@@ -8539,6 +8540,17 @@ def ai_bots_detail(key):
                     "account": account, "stats": bot_trader.stats(key),
                     "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER,
                     "us_gap_stats_14d": gap_stats, **({"scalp_status": _scalp_status()} if is_scalp else {})})
+
+
+def _scalp_daily():
+    """overview 용 ⚡ 장중 단타 일일 손익 · 한도 요약 (DB · 메모리만, 감시 목록 없음). 실패하면 None."""
+    try:
+        import bots.bot_scalp as bot_scalp
+        return bot_scalp.daily_summary()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[SCALP] daily: {e}")
+        return None
 
 
 def _scalp_status():
