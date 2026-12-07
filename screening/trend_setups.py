@@ -941,6 +941,17 @@ def trend_state_map(market):
     return {t: (s, d) for t, s, d in rows}
 
 
+def rs_map(market):
+    """v2 봇(B2 주도주 · B5 위성 · B4 쌍)용: {ticker: {rs_rank, rs_pct, rs_score, high20, ma20}} — RS 순위가 있는 종목만
+    (DB 1회, 외부 호출 0). 장 마감 배치 on_batch 가 방금 저장한 순위를 그대로 읽는다."""
+    M = D.get("Model")
+    if M is None:
+        return {}
+    rows = (M.query.with_entities(M.ticker, M.rs_rank, M.rs_pct, M.rs_score, M.high20, M.ma20)
+            .filter(M.market == market, M.rs_rank.isnot(None)).all())
+    return {t: {"rs_rank": r, "rs_pct": p, "rs_score": s, "high20": h, "ma20": m} for t, r, p, s, h, m in rows}
+
+
 def update_signal_logs(market, data, results):
     """장 마감 배치 말미(on_batch): 이미 받은 일봉(data)으로 기존 기록 체결 · 갱신 · 청산 → 이번 결과에서 신규 신호 기록.
     같은 (종목, 신호 종류)의 pending · open 기록이 있으면 새로 만들지 않는다 (연속 포착 중복 방지). 외부 호출 0건."""

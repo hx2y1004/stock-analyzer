@@ -69,7 +69,7 @@
   const noEmoji = (s) => String(s == null ? '' : s).replace(/[\p{Extended_Pictographic}️‍]/gu, '').replace(/\s{2,}/g, ' ').trim();
   // 수익률(+X.XX% / -X.XX%)만 한국식 색 강조 — esc 뒤에 감싼다
   const pctHi = (s) => esc(s).replace(/([+\-−]\d+(?:[.,]\d+)?%)/g, (m) => `<b class="ni-pct ${m[0] === '+' ? 'up' : 'down'}">${m}</b>`);
-  const EXIT_LABELS = ['20일 저점 이탈 청산', '20일선 이탈 청산', '보유 기간 만료', '트레일링 스탑', '목표가 도달', '추세 이탈', 'AI 악재 감지', '손절'];
+  const EXIT_LABELS = ['RS 순위 이탈 청산', '지수 120일선 이탈 청산', '20일 저점 이탈 청산', '20일선 이탈 청산', '보유 기간 만료', '트레일링 스탑', '목표가 도달', '추세 이탈', 'AI 악재 감지', '손절'];
   const NF_TABS = [['all', '전체'], ['bot', 'AI 봇'], ['disc', '공시·수주']];
   // 종류 → 시맨틱 배지(tone: up 빨강 · down 파랑 · amber 앰버 · slate 중립) + 필터 분류 + 정제된 제목 · 본문
   function classify(n) {

@@ -5,6 +5,19 @@
 
 ---
 
+## 🔁 StockAnalyzer v2 — PR 3 나머지 4개 봇 교체 · AI 대조군 변경 · 1억 1회 리셋 (2026-12-07, `sa-v191`)
+
+- 한 줄 요약: `intraday_scalp` 를 뺀 4개 봇을 v2 규칙으로 교체 — `aggressive_momentum` → **공격형 모멘텀 (AI)**(B4) · `baseline_quant` → **기준선 정량**(B4, 공격형과 파라미터 100% 동일 · AI 만 없음) · `trend_long` → **중장기 주도주**(B2) · `balanced_swing` → **코어-위성 안정형**(B5). AI 검증 효과 비교는 공격형(AI) vs 기준선. 앱 시작 때 4개 봇 1억 1회 리셋.
+- `bots/bot_engine.py`: `B4_PARAMS`(20일 고가 돌파 + RS 상위 15% · AI 신뢰도 75 · 갭 6% · 손절 -7% · +15% 뒤 고점 -10% 트레일링 · 종가 < MA20 청산 · 6종목 × 16% · 하루 신규 3 · 섹터 35%, time_stop 없음 · 목표가 없음), `strategy_params(key)`(기준선 = 공격형 복사), kind `b4` · `leader` · `core`(`V2_KINDS`, `ROTATION_KINDS`). B4: `b4_pass`(배치 일봉 `high20_of` + RS), `plan_levels` 손절만, `_bar_exit` b4 분기(손절/트레일링), MA20 종가 청산은 `ma20_close_exit`. B4 두 봇 모두 매크로 조정 · 주도 섹터/테마 가산 · 추세 정책 · `AI_RISK_EXIT` · 현금 버퍼 · 하루 손실 한도 없음, 실적 블랙아웃은 한국 · 미국 둘 다(기준선 한국 예외 제거).
+- 회전형(B2 · B5, AI 호출 0): `rotation_signals` — 지수 종가 > 120일선(`trend_setups.regime_of` → `D["regime"]`)일 때만 RS 순위(`trend_setups.rs_map` → `D["rs_map"]`, 장 마감 `on_features` 가 방금 저장한 TrendSetup 순위 · 없으면 배치 일봉 `local_rs`)로 시장 슬롯 채움. B2 = RS 6위 안 · 17% · 시장별 3(합 6). B5 = 코어 ETF(미국 QQQ · 한국 069500.KS, 각 25%, 일봉 없으면 자리만 비움) + 위성 RS 4위 안 12.5%(시장별 2, 합 4). 목표/손절 NULL, 비중은 evidence `weight` → `bot_trader.signal_weight`. `rotation_exits`(체결 당일 제외 · 그날 종가): 120일선 아래면 코어 포함 전부 `REGIME_EXIT`, 위성 · 주도주는 RS 15위 밖/순위 밖이면 `RS_EXIT`(RS 자료 10종목 미만이면 생략). 갭 가드 · 실적 블랙아웃 · 섹터 상한 미적용.
+- 장중 돌파(`bot_intraday.run`) 스케줄러 호출 제거 + `_run` 에 v2 kind 가드(모듈 · 코드는 남김). `bot_risk.KILL_KEYS` 에 기준선 추가(5개 봇 모두 누적 MDD -15%), `CASH_BUFFER_DEFAULTS` · `TREND_POLICY` · `PULLBACK_BOTS` 는 은퇴한 안정형만.
+- 리셋 `bot_engine.reset_v2_pr3`(앱 시작, ai_cache `bot_v2_reset_pr3_4bots` 같은 커밋): 4개 봇 이름 · 이모지 · kind · use_ai · params 강제 동기화 · 신호/포지션/보유/거래/스냅샷 삭제 · 알림은 남기고 `signal_id` NULL · 현금/시작 자본 1억 · 킬 스위치 해제. 표시가 있으면 이름 · kind · use_ai 만 다시 맞춤(튜닝 params 존중). 초단기 모멘텀 · 은퇴 전략 무변경.
+- API: overview `ai_comparison`(= `comparison` 별칭, 공격형(AI) vs 기준선 + `label`) · `ma120_regime`{US, KR}. 상세 보유에 `rs_rank` · `role` · `to_ma20_pct`, `to_stop_pct` 는 손절가 없으면 null. `_bot_summary` 에 b4 · leader · core 문구. 상태 `RS_EXIT` · `REGIME_EXIT`(notifier · ai_bots.js · notify.js · main.js 라벨).
+- 화면(`/ai-bots`, 레이아웃 · CSS 불변): 칩 · 짧은 이름 교체, 배지 `정량 RS 주도주` · `정량 코어-위성`, `#abRegime` 시장 행에 `S&P 500 / KOSPI 120일선 위·아래 ±x.x%` 필, 손실 한도 게이지에 기준선 추가, 비교 카드 부제 '동일 B4 정량 규칙에서 AI 검증 유무 비교', 보유 표 칸 `RS 순위`(주도주 · 코어-위성) / `20일선까지`(B4), 실행 로그 규칙 목록 교체, `NO_AI_STRATEGIES` 4개. ROI 실증 ② 는 AI 봇 = 공격형(AI)(+ 은퇴 안정형 기록).
+- 테스트: 신규 `tests/test_bot_v2_pr3.py` 46(B4 쌍 동일 · 경계 · 손절/트레일링, B2 진입 · 슬롯 · 국면, B5 코어/위성 비중, RS/REGIME 청산 · 체결 당일 제외, 격리 메모리 DB 리셋 멱등 · 초단기 무변경, overview 비교 쌍). 폐기된 동작 테스트 6개 삭제(`test_balanced_ma20_exit` · `test_bot_trend_integration` · `test_bot_intraday` · `test_bot_intraday_gap` · `test_bot_intraday_leading` · `test_bot_phase3`), 6개 수정(`test_bot_trend_long` 은 종목 상세 부분만, `test_trend_fund_gate` 봇 배치 절 제거, `test_leading_sector_and_bull_override` · `test_theme_map` · `test_bot_phase1/2/4` · `test_bot_killswitch_and_freshness` · `test_us_23h_session` v2 기준). 전체 pytest 37 통과.
+- 캐시: `ai_bots.js?v=53` · `notify.js?v=16`(5개 템플릿) · `main.js?v=152` · SW `sa-v191`(CSS 변경 없음).
+- 미검증: 운영 첫 장 마감 배치(실제 RS · 120일선 자료)와 실제 체결은 확인 못 함. 069500.KS · QQQ 는 유니버스 밖이라 배치 때 1회 추가 다운로드(실패하면 코어 자리 비움).
+
 ## ⚡ StockAnalyzer v2 — PR 2 초단기 모멘텀 (A5+A1) 교체 · 1억 리셋 (2026-12-07, `sa-v190`)
 
 - 한 줄 요약: `intraday_scalp`(장중 단타 5트랙 · 당일 청산)를 **초단기 모멘텀**(A1 오전 갭 15분 ORB + A5 오후 HOD 재돌파, 4×25% 슬롯, 최대 5거래일 보유 + 트레일링, 누적 MDD -15%)으로 인플레이스 교체. 키 · kind `scalp` · 스케줄러 1분 슬롯 `run_tick` 은 그대로, 새 스레드 · 외부 유료 API 없음. 나머지 4봇 로직 · 이름 · AI 검증 효과 비교 쌍은 그대로(PR 3 범위).

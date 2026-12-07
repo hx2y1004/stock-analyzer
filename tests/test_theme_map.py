@@ -320,12 +320,10 @@ with A.app.app_context():
                                 macro={"regime": "neutral", "label": "중립", "score": 0, "line": ""},
                                 leading=lead_us, bull={"on": False})
         check(nn.calls == [], "배치(세부 테마 포함): 외부 호출 0")
-        check(blog and all(b - a_ == (6 if li_ else 4) or b == 100 for a_, b, li_, ti_ in blog),
-              f"가산: 섹터+테마 +6 (중복 없음) · 테마만 +4 → {sorted(set((li_, ti_, b - a_) for a_, b, li_, ti_ in blog))}")
-        check({(li_, ti_) for _, _, li_, ti_ in blog} == {(True, True), (False, True)}, "섹터+테마(ZZTB) · 테마만(ZZTH) 두 경우 모두 가산 경로 통과")
-        check(res["theme_hits"] and "baseline_quant" not in res["theme_hits"] and "baseline_quant" not in res["leading_hits"],
-              f"기준선 정량(대조군)은 테마 · 섹터 가산 모두 미적용 → theme_hits {res['theme_hits']}")
-        check(res["candidates"].get("baseline_quant") == 3, f"기준선 정량 후보 수는 그대로 3 → {res['candidates']}")
+        # v2 PR 3: 활성 봇(B4 두 봇 · 주도주 · 코어-위성)은 주도 섹터 · 세부 테마 가산을 쓰지 않는다 (은퇴한 안정형만 남은 경로)
+        check(blog == [] and not any(k in (res.get("theme_hits") or {}) for k in BE.V2_RESET_KEYS)
+              and not any(k in (res.get("leading_hits") or {}) for k in BE.V2_RESET_KEYS),
+              f"v2 활성 봇: 섹터 · 테마 가산 미적용 → theme_hits {res.get('theme_hits')} · leading_hits {res.get('leading_hits')}")
         check(res["leading_themes"] == [{k: lead_th[0][k] for k in ("rank", "id", "name", "ret20", "adv20_ratio")}],
               "실행 로그(summary)에 세부 강세 테마 Top 2 기록")
         tbt = MR.theme_by_ticker(lead_th)

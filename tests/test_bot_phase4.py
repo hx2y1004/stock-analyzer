@@ -130,18 +130,19 @@ with A.app.app_context():
             if not AC.query.filter_by(cache_key=k).first():
                 made_keys.add(k)
                 BE.D["ai_cache"].put(k, None, "bot_run", {"macro": {"regime": regime}}, None, 86400, use_mem=False)
-        for key, pnl in (("aggressive_momentum", 5), ("balanced_swing", 3), ("conservative_value", 4)):
-            A.db.session.add(closed(key, f"ZZTO{key[:3]}.KS", pnl, sd=d_on))
+        # v2 PR 3: AI 봇 = 공격형 모멘텀 (AI) (+ 은퇴한 안정형 예전 기록). 코어-위성(balanced_swing)은 순수 정량이라 집계 밖
+        for i, (key, pnl) in enumerate((("aggressive_momentum", 5), ("aggressive_momentum", 3), ("conservative_value", 4), ("balanced_swing", 50))):
+            A.db.session.add(closed(key, f"ZZTOA{i}.KS", pnl, sd=d_on))
         for i, pnl in enumerate((1, 2, 0)):
             A.db.session.add(closed("baseline_quant", f"ZZTOB{i}.KS", pnl, sd=d_on))
-        A.db.session.add(closed("balanced_swing", "ZZTF1.KS", -2, sd=d_off))
+        A.db.session.add(closed("aggressive_momentum", "ZZTF1.KS", -2, sd=d_off))
         A.db.session.add(closed("aggressive_momentum", "ZZTI1.KS", 6, sd=TODAY - timedelta(days=10),
                                 evidence={"entry_source": "intraday_breakout", "macro": {"regime": "neutral"}}))
         A.db.session.commit()
         rows = {r["regime"]: r for r in BR.build_snapshot()["regime"]["rows"]}
         on = rows["risk_on"]
         check(on["ai"]["n"] == 3 and on["ai"]["avg"] == 4.0 and on["control"]["n"] == 3 and on["control"]["avg"] == 1.0 and on["excess_pp"] == 3.0,
-              f"Risk-On: AI 3종 평균 +4 vs 대조군 +1 → 초과 +3%p")
+              f"Risk-On: AI 봇 평균 +4 (코어-위성 +50 제외) vs 대조군 +1 → 초과 +3%p")
         check(rows["risk_off"]["excess_pp"] is None and rows["risk_off"]["status"] == "표본 수집 중 (1건)", "Risk-Off 표본 1건 → 수집 중")
         check(rows["neutral"]["ai"]["n"] == 1, "장중 돌파 신호는 evidence 의 국면으로 분류")
         cleanup()
