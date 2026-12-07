@@ -150,7 +150,9 @@
           ${sub2('청산', `${s.trades || 0}회`)}
         </div>
         <div class="ab-chips">${(CHIPS[b.key] || []).map((c) => `<span class="ab-chip">${esc(c)}</span>`).join('')}</div>
-        <div class="ab-card-mini">보유 ${s.open || 0} · MDD ${s.mdd_pct == null ? '—' : pct(s.mdd_pct)}</div>
+        <div class="ab-card-mini"><span class="ab-mini-in">
+          <span>승률 <b>${s.win_rate == null ? '—' : s.win_rate + '%'}</b></span><span>보유 <b>${s.open || 0}</b></span><span>청산 <b>${s.trades || 0}</b></span><span>MDD <b class="${s.mdd_pct < 0 ? 'down' : ''}">${s.mdd_pct == null ? '—' : pct(s.mdd_pct)}</b></span>
+        </span></div>
       </button>${kill ? '</div>' : ''}`;
     }).join('');
     el.querySelectorAll('.ab-kill-btn').forEach((btn) => btn.addEventListener('click', async (e) => {

@@ -5,6 +5,10 @@
 
 ---
 
+## 🧩 /ai-bots 요약 카드 3단계 반응형 (2026-12-07)
+
+- 모바일(≤767px) 5줄 리스트 보조 줄 `.ab-card-mini` → `승률 · 보유 · 청산 · MDD` 4개(`.ab-mini-in` flex-wrap · tabular-nums, 줄 맨 앞 구분점은 margin-left 음수 + overflow 로 숨김, MDD 음수 하락 색). 폴드 · 태블릿(768~1099px) 2열에서 풀폭으로 남는 5번째 카드(`.ab-cards.n5 > .ab-card:last-child:nth-child(odd)`, 킬 스위치 래퍼 포함)는 가로 슬림 배너: 좌측 이름 · 배지 / 수익률 · 자산, 우측 `.ab-sbs` 1줄 4칸, 태그 숨김, 대조군 그라데이션. 킬 스위치 발동 시 배너 위 경고는 한 줄 + `padding-top: 58px`. PC 5열 · 모바일 리스트 구조 불변. 캐시 `ai_bots.js?v=48` · `style.css?v=203` · SW `sa-v184`. (참고: PC · 2×2 카드의 킬 스위치 경고는 `.pg-aibots .ab-card::before` 왼쪽 색 띠가 62px 여백 `::before` 를 덮어써 카드 윗부분과 겹치는 기존 문제가 있음 — 이번 범위 밖)
+
 ## 🕘 종목 상세 분·시간봉 한국 시간 표시 (2026-12-07)
 
 - `chart.js` 분·시간봉(5분 · 10분 · 1시간)은 미국 종목도 X축 · 크로스헤어 · 상단 범례를 한국 시간(`DISPLAY_TZ='Asia/Seoul'`, 라벨 `YYYY-MM-DD HH:MM KST`)으로 표시. `render` 가 `dates`(KST 표시용) · `_exDates`(거래소 현지 시계 `S.tz`, 한국이면 같은 배열) · `_unix`(원본) 를 나눠 두고, VWAP · ORB(`scalpLevels`)의 정규장 · 거래일 · 개장 20분 판정과 `1D/3D/5D`(`applyRange`) 거래일 계산은 `_exDates`, 선 time 은 `dates` — 미국 정규장이 KST 자정을 넘어도 하루로 계산. 한국 종목 · 일/주/월봉은 동작 그대로(크로스헤어 라벨에 ' KST' 만 추가). 캐시 `chart.js?v=8` · SW `sa-v183`.
