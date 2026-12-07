@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=204" />
+  <link rel="stylesheet" href="/static/css/style.css?v=205" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -83,8 +83,10 @@
         <div id="abChartNote" class="ab-note"></div>
       </section>
 
-      <section class="card ab-detail" id="abDetail" aria-live="polite"><div class="ab-muted">불러오는 중...</div></section>
+      <section class="card ab-regime-card" id="abRegime" aria-labelledby="abRegimeTitle"></section>
     </div>
+
+    <section class="card ab-detail" id="abDetail" aria-live="polite"><div class="ab-muted">불러오는 중...</div></section>
 
     <section class="card ab-compare" id="abCompare" aria-labelledby="abCmpTitle"></section>
     <section class="card ab-roi" id="abRoi" aria-labelledby="abRoiTitle" hidden></section>
@@ -105,6 +107,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=14"></script>
-  <script src="/static/js/ai_bots.js?v=48"></script>
+  <script src="/static/js/ai_bots.js?v=49"></script>
 </body>
 </html>

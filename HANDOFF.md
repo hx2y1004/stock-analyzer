@@ -5,6 +5,10 @@
 
 ---
 
+## 📊 /ai-bots 매매 이력 0px 잘림 수정 + 시장 국면 & 리스크 (2026-12-07)
+
+- `#abDetail` 을 `.ab-duo` 밖 아래 풀폭으로 이동, 우측 슬롯은 `#abRegime`(`renderRegimeRisk(OV)` — overview 응답만: `recent_runs` 시장별 최근 비휴장 배치의 국면 배지(`bull_override.applied && label` 우선, risk_on 초록 · 지수 강세 완화 노랑 · risk_off 빨강 · 중립 회색) · 사유 · 주도 섹터 2개 + 4봇 손실 한도 게이지(중장기 · 공격형 · 균형형 = MDD vs `killswitch.threshold`, 장중 단타 = overview 에 일일 손익이 없어 MDD vs -2.5%, 60%↑ 주황 · 발동 빨강 + 배지, 기준선 정량 제외)). 높이 잠금(`.ab-duo > .ab-detail { contain: size }` · `:has(#abRules)` · 패널 `flex: 1 1 0; min-height: 0`) 제거 → 표는 `max-height: 560px` + sticky 머리글. `.ab-duo` PC 1.45:1 · 768~1099 1.32:1(컴팩트) · 모바일 1단 + 접이식 요약 바(`.ab-regime-acc` · `.is-open`, ≤419px 은 제목 / 요약 칩 2줄). 캐시 `ai_bots.js?v=49` · `style.css?v=205` · SW `sa-v186`.
+
 ## 🛑 /ai-bots 킬 스위치 카드 경고 겹침 수정 (2026-12-07)
 
 - PC 5열 · 2×2(768px↑) 킬 스위치 카드: `.ab-card-kill > .ab-card::before` 62px 여백을 뒤쪽 `.pg-aibots .ab-card::before`(왼쪽 3px 색 띠, `position: absolute`)가 덮어써 경고 · '수동 재가동'이 이름 · 배지 · 수익률 위에 겹치던 문제 → 배너 absolute 겹침을 없애고 카드 머리에 붙인 흐름 배치(배너 위 모서리만 둥글게 · 카드 위 모서리 0, 색 띠 그대로), 같은 행 카드는 그리드 stretch 로 높이 일치. 768~1099px 5번째 가로 배너(PR #207)의 경고 한 줄은 유지하고 `padding-top: 58px` 겹침 여백만 제거(흐름 배치라 불필요). 모바일(≤767px) 리스트는 그대로. Playwright 모의 overview(`killswitch.active` · `dd_pct -15.3`)로 360 · 820 · 1099 · 1100 · 1280 × 2번째/4번째/5번째 봇에서 배너 하단 < `.ab-card-top` 상단 확인. `style.css?v=204` · SW `sa-v185`.
