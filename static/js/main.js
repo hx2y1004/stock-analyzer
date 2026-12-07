@@ -54,6 +54,13 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('backToHome')?.classList.remove('hidden');
     const inp = document.getElementById('tickerInput');
     if (inp) inp.value = PAGE_TICKER;
+    // ?chart=5m|10m|1h|1wk|1mo — 처음부터 그 봉으로 (?overlay=scalp 만 있으면 5분봉, 오버레이는 chart.js 가 켬)
+    const _qp = new URLSearchParams(location.search);
+    const _iv = _qp.get('chart') || (_qp.get('overlay') === 'scalp' ? '5m' : null);
+    if (['5m', '10m', '1h', '1wk', '1mo'].includes(_iv)) {
+      currentInterval = _iv;
+      document.querySelectorAll('.interval-btn').forEach(b => b.classList.toggle('active', b.dataset.interval === _iv));
+    }
     analyze();
   } else {
     // 홈 모드: 검색 → 시장 현황 → 섹터맵 → 오늘의 급등락 (포트폴리오는 /portfolio)
@@ -1272,8 +1279,8 @@ function quickSearch(ticker) {
   analyze();
 }
 
-// 종합 분석(/api/analyze)은 일·주·월봉 기준. 10분·1시간봉은 차트(/api/chart)만 바꾼다
-function _isIntradayInterval(iv) { return iv === '10m' || iv === '1h'; }
+// 종합 분석(/api/analyze)은 일·주·월봉 기준. 5분·10분·1시간봉은 차트(/api/chart)만 바꾼다
+function _isIntradayInterval(iv) { return iv === '5m' || iv === '10m' || iv === '1h'; }
 function _analyzeInterval() { return _isIntradayInterval(currentInterval) ? '1d' : currentInterval; }
 
 let _chartReqSeq = 0;

@@ -320,8 +320,11 @@
   }
 
   // ── 봇 상세 ───────────────────────────────────────────────────────────
-  const logoId = (t, n, extra = '', below = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
-    + `<a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
+  // 장중 단타 종목은 5분봉 + VWAP · ORB 오버레이가 켜진 종목 상세로 바로 연결
+  const SCALP_Q = '?chart=5m&overlay=scalp';
+  const stockHref = (t, scalp) => `/stock/${encodeURIComponent(t)}${scalp ? SCALP_Q : ''}`;
+  const logoId = (t, n, extra = '', below = '', href = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
+    + `<a href="${href || stockHref(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
   const sortSel = (id, opts) => `<label class="ab-sort"><span class="sr-only">정렬</span><select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
   let CUR = null;                                   // 지금 열린 봇 key (빠른 전환 시 늦게 온 응답 무시)
   let SHOW_GAP = false;                             // '신호 사후 검증' 보류 포함 토글 (기본 OFF, 봇을 바꿔도 유지)
@@ -333,9 +336,9 @@
 
   // ── 모바일(≤767px) 세 탭 공통 2줄 리스트 카드: [로고 · 이름/티커 · 오른쪽 핵심 수치] / [보조 정보 · 액션] ──
   // 시안 A (2026-12-06): PC 표와 같은 리듬의 2줄 행 — 1줄 [24px 로고 · 종목명 · 꼬리(일수/배지)] | 수치, 2줄(31px 들여쓰기) 보조 정보 | 액션
-  const mItem = (t, n, tail, right, meta, act, extra = '') => `<div class="ab-mrow">
+  const mItem = (t, n, tail, right, meta, act, extra = '', href = '') => `<div class="ab-mrow">
       <div class="ab-mr1">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}
-        <div class="ab-mr-name"><a href="/stock/${encodeURIComponent(t)}" title="${esc(t)}">${esc(n || t)}</a>${tail ? `<span class="ab-mr-tail">${tail}</span>` : ''}</div>
+        <div class="ab-mr-name"><a href="${href || stockHref(t)}" title="${esc(t)}">${esc(n || t)}</a>${tail ? `<span class="ab-mr-tail">${tail}</span>` : ''}</div>
         <div class="ab-mr-val">${right}</div></div>
       <div class="ab-mr2"><div class="ab-mr-meta">${meta}</div>${act ? `<div class="ab-mr-act">${act}</div>` : ''}</div>${extra}</div>`;
   const nw = (h) => `<span class="ab-nw">${h}</span>`;   // 2줄 보조 정보: 조각 단위로만 줄바꿈
@@ -348,7 +351,7 @@
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b>`,
     `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
-    followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
+    followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
   const GP_WHY = { gap_guard: '정규장 시가까지 유지 시 갭 과열 보류 가능', low_rr: '정규장 시가까지 유지 시 손익비 미달로 취소 가능',
@@ -414,7 +417,7 @@
 
   function posRows(list, b) {
     return list.map((p) => `<tr>
-      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim())}</td>
+      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '')}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
       <td class="num ${dirCls(p.return_pct)}"><b>${pct(p.return_pct)}</b><div class="ab-muted">${krw(p.value_krw)}</div></td>
       ${b.kind === 'trend'
@@ -479,12 +482,13 @@
       </div>
       <div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
         const cur = ss.market === 'KR' ? 'KRW' : 'USD';
-        return `<a class="ab-rd" href="/stock/${encodeURIComponent(x.ticker)}" title="${esc(x.why || '')}">
+        return `<a class="ab-rd" href="${stockHref(x.ticker, true)}" title="${esc((x.why ? x.why + ' · ' : '') + '5분봉 VWAP · ORB 차트로 보기')}">
           <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name">${esc(x.name || x.ticker)}</span>
             <b class="${dirCls(x.change_pct)}">${pct(x.change_pct)}</b></div>
           <div class="ab-rd-2"><span class="ab-sc-track">${esc(x.track_label || '—')}</span><span>점수 <b>${x.score != null ? Math.round(x.score) : '—'}</b></span>
             <span>RVOL ${x.rvol5 != null ? Number(x.rvol5).toFixed(1) + '배' : (x.vol_ratio != null ? Number(x.vol_ratio).toFixed(1) + '배' : '—')}</span>
-            ${x.catalyst ? `<span class="ab-sc-cat">${esc(x.catalyst)}</span>` : (x.theme ? `<span class="ab-sc-cat">${esc(x.theme)}</span>` : '')}</div></a>`;
+            ${x.catalyst ? `<span class="ab-sc-cat">${esc(x.catalyst)}</span>` : (x.theme ? `<span class="ab-sc-cat">${esc(x.theme)}</span>` : '')}</div>
+          ${x.near ? `<div class="ab-rd-3">${esc(x.near)}</div>` : ''}</a>`;
       }).join('')}</div>`;
   }
   function bindScalp(el) {

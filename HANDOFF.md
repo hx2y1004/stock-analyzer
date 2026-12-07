@@ -5,6 +5,15 @@
 
 ---
 
+## 📈 장중 단타 2단계: 분봉 VWAP · ORB 오버레이 · 레이더 연결 (2026-12-07)
+
+- 종목 상세 차트에 **5분봉** 추가(`5분 · 10분 · 1시간 · 일봉 · 주봉 · 월봉`): `INTRADAY_INTERVALS`·`_INTRA_TTL`(60초)·`build_chart_data` 에 `5m`, 토스 1분봉 → 5분 리샘플(`toss_api.get_intraday_df`), 폴백 yfinance 5분봉 1개월(리샘플 없음). 5분봉 기간 버튼 `1D · 3D · 5D · 전체`(기본 최근 100봉).
+- `VWAP · ORB` 오버레이(`chart.js`, **추가 API 호출 0** — 받은 분봉 OHLCV 로 브라우저 계산): 마지막 정규장 봉이 있는 날(장 전 · 휴장일엔 직전 거래일)의 정규장(한국 09:00~15:30 봉 · 미국 09:30~15:59 봉, 거래소 현지 벽시계)만 — VWAP = 누적 Σ(((H+L+C)/3)×V)/ΣV, 청록 `#14b8a6` 2px + 오른쪽 라벨 `VWAP` / ORB = 개장 20분 봉(봉 시작 < 개장+20분)의 최고 · 최저, `rgba(245,158,11,.55)` 1px 점선 `ORB 상단`·`ORB 하단`(20분이 아직 안 지났으면 '(형성 중)'), 선은 당일 봉 구간에만. 토글 칩 `VWAP · ORB` 는 **5분 · 10분봉에서만** 보임(1시간 · 일 · 주 · 월봉은 숨김 + 선 제거), 기본 OFF · 누르면 localStorage `sa_chart_scalp_ov` 저장, 켜면 5분봉 기본 기간 `1D`. URL `?chart=5m|10m|1h|1wk|1mo`(처음부터 그 봉) · `?overlay=scalp`(이번 화면만 ON, chart 없으면 5분봉). 모바일에서 켠 채 들어오면 지표 줄 가로 스크롤을 토글이 보이게 한 번 옮김. `SAChart.scalpLevels()`·`state.lv` 로 계산값 확인 가능.
+- 같이 고친 차트 버그: ① 분봉 버튼이 선택된 상태에서 종합 분석이 일봉을 먼저 그릴 때 기간 계산이 'BARS' 로 들어가 `Invalid time value`(→ 일봉 데이터면 `S.interval='1d'`) ② 분봉 첫 렌더 직후 RSI · MACD 보조 차트의 늦은 초기 범위 이벤트가 기간 버튼 강조를 지우던 문제(그린 뒤 400ms 는 무시). 360~400px 봉 단위 줄이 6개 버튼 + 확대까지 한 줄에 들어가게 패딩 조정(320px 는 줄 안 가로 스크롤).
+- `/ai-bots` 장중 단타: 레이더 카드 · 보유 종목(PC 표 · 모바일 행) 링크 → `/stock/<t>?chart=5m&overlay=scalp`(다른 봇 링크는 그대로). 레이더 라벨: 정규장 `kind=reversion` 은 `과매도 회귀`(`bot_scalp.watch_label`, 트랙 키 · 매매 판정 불변). 레이더 3번째 줄 · 툴팁 `why` = 현재가 기준 근접도(`bot_scalp.proximity`, `status()` 가 최신 틱(1분 링버퍼) · 5분 shortlist 지표로 계산, 외부 호출 0): 정규장 돌파형 개장 90분 안 `ORB 고가 -0.3% · 5m 2.6x`(ORB · 프리 고가 중 높은 값) / 그 밖 · 과매도 회귀 `VWAP +0.4% · 5m 2.0x` / 개장 20분 안 `ORB 형성 중(개장 20분)` / 프리 · 야간 `15분 고가 -0.2%`(반등형 `15분 저가 +0.6%`) / 애프터 `정규 종가 +1.2%`. API watchlist 항목에 `near` 추가.
+- 무변경: 단타 매매 · 청산 로직, 1분 체크 주기, DB 스키마, 다른 4개 봇. 테스트 `tests/test_bot_scalp.py` 78항목(라벨 · 근접도 · status 레이더). 버전 `chart.js?v=7` · `main.js?v=150` · `ai_bots.js?v=41` · `style.css?v=196` · SW `sa-v174`.
+- 확인 못 한 것: 실제 토스 분봉에서 한국 15:30 동시호가 봉 · 미국 시간외 봉이 들어오는 모양(정규장 시간 필터로 제외되도록 했지만 운영 데이터로는 미확인), yfinance 5분봉 폴백의 실제 응답(이 환경은 외부 시세 접근 불가 — 합성 분봉으로만 검증).
+
 ## ⚡ 안정형 가치 → 장중 단타 봇 교체 · /ai-bots 시안 A (2026-12-07)
 
 - 3번째 봇 `conservative_value`(안정형 가치) 은퇴 → `intraday_scalp`(장중 단타, `kind="scalp"` · `use_ai=False` · 색 `#14b8a6`). `bot_engine.RETIRED_KEYS` · `RETIRED_STRATEGIES`(기본값 보관): `seed_strategies` 가 남은 DB 행을 `enabled=False` 로만 바꾸고(행 · 계좌 · 기록 유지), `load_strategies(include_retired=True)` 로 남은 진행 중 신호는 장 마감 추적 · 추가 청산 · 5분 체크에서 기존 규칙대로 끝까지 처리. 신규 진입 · 화면 목록(overview · chart · 전략 목록 · 종목별 봇 · 랭킹)에서 제외, `/api/ai-bots/conservative_value` 404. 화면 순서는 `strategy_order`(DEFAULT_STRATEGIES 순, 단타 3번째).

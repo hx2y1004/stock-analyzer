@@ -539,9 +539,9 @@ def resample_minutes(df, minutes, market):
 
 
 def get_intraday_df(ticker, interval):
-    """토스 1분봉을 받아 10m / 1h 로 리샘플. Returns (df, n_minute) — 실패 시 (None, 0).
+    """토스 1분봉을 받아 5m / 10m / 1h 로 리샘플. Returns (df, n_minute) — 실패 시 (None, 0).
     가장 오래된 날은 1분봉이 중간부터 잘려 있을 수 있어(페이지 한도) 그날은 버리고 완전한 날부터 쓴다."""
-    if interval not in ("10m", "1h"):
+    if interval not in ("5m", "10m", "1h"):
         return None, 0
     m1 = get_minute_df(ticker)
     if m1 is None or m1.empty:
@@ -550,7 +550,7 @@ def get_intraday_df(ticker, interval):
     if days.nunique() > 1:
         m1 = m1[days > days.min()]
     market = market_of(ticker)
-    out = resample_minutes(m1, 10 if interval == "10m" else 60, market)
+    out = resample_minutes(m1, {"5m": 5, "10m": 10}.get(interval, 60), market)
     return out, len(m1)
 
 

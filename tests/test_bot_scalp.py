@@ -165,6 +165,26 @@ def cleanup():
     A.db.session.commit()
 
 
+# ── 감시 레이더 표시 (2단계: 과매도 회귀 라벨 · 근접도 문구, 매매 판정 무관) ──
+ind0 = {"vwap": 100.0, "orb_high": 102.0, "pre_high": None, "rvol5": 2.04, "last": 101.0}
+check(SC.watch_label({"kind": "reversion"}, "regular", "REG_VWAP_SURGE") == "과매도 회귀", "정규장 reversion → '과매도 회귀'")
+check(SC.watch_label({"kind": "momentum"}, "regular", "REG_VWAP_SURGE") == "VWAP 반등", "정규장 모멘텀은 기존 라벨")
+check(SC.watch_label({"kind": "reversion"}, "premarket", "EXT_REVERSION") == "시간외 반등", "시간외 reversion 은 기존 라벨")
+check(SC.proximity({"ind": ind0, "mins_open": 45, "kind": "momentum"}, "regular", 101.7) == "ORB 고가 -0.3% · 5m 2.0x",
+      "정규장 90분 안 돌파형 → ORB 고가 대비")
+check(SC.proximity({"ind": ind0, "mins_open": 120, "kind": "momentum"}, "regular", 100.4) == "VWAP +0.4% · 5m 2.0x",
+      "정규장 90분 뒤 → VWAP 대비 + 5분 RVOL")
+check(SC.proximity({"ind": ind0, "mins_open": 45, "kind": "reversion"}, "regular", 99.5).startswith("VWAP -0.5%"),
+      "과매도 회귀는 ORB 대신 VWAP 대비")
+check(SC.proximity({"ind": ind0, "mins_open": 10}, "regular", 101.0) == "ORB 형성 중(개장 20분)", "개장 20분 안 → ORB 형성 중")
+check(SC.proximity({"ind": {"vwap": 100.0}, "mins_open": 120}, "regular", 100.0) == "VWAP +0.0%", "RVOL 없으면 꼬리 생략")
+check(SC.proximity({"kind": "momentum"}, "premarket", 99.8, {"hi15": 100.0, "lo15": 98.0, "last": 99.8}) == "15분 고가 -0.2%",
+      "시간외 → 15분 고가 대비")
+check(SC.proximity({"kind": "reversion"}, "overnight", 98.6, {"hi15": 100.0, "lo15": 98.0}) == "15분 저가 +0.6%",
+      "시간외 반등형 → 15분 저가 대비")
+check(SC.proximity({"reg_close": 100.0}, "afterhours", 101.2, {"hi15": 102.0}) == "정규 종가 +1.2%", "애프터 → 정규 종가 대비")
+check(SC.proximity({}, "regular", None) is None and SC.proximity({}, "premarket", None, None) is None, "값 없으면 None")
+
 with A.app.app_context():
     A.db.create_all()
     BE.seed_strategies()
@@ -268,6 +288,14 @@ with A.app.app_context():
         sg = next((x for x in d["signals"] if x["ticker"] == "ZZS1.KS"), None)
         check(sg and sg["scalp"]["track_label"] == "ORB+수급" and sg["scalp"]["limit_minutes"] == 60, "신호 행 scalp 메타(트랙 배지 · 제한 분)")
         check(cl.get("/api/ai-bots/aggressive_momentum").get_json().get("scalp_status") is None, "다른 봇 응답엔 scalp_status 없음")
+        # 레이더 항목: 정규장 과매도 회귀 라벨 + 최신 틱 기준 근접도 (status 는 DB · 메모리만)
+        n_ = datetime(2026, 12, 7, 11, 0, tzinfo=IB.KST)
+        SC._STATE["KR"] = {"items": [{"ticker": "ZZSR.KS", "name": "R", "kind": "reversion", "near": "REG_VWAP_SURGE",
+                                      "mins_open": 120, "ind": {"vwap": 100.0, "rvol5": 2.0, "last": 99.0}}]}
+        IB.push_tick("KR", "ZZSR.KS", 100.4, 10, ts=n_.timestamp())
+        w = (SC.status(now=n_)["watchlist"] or [{}])[0]
+        check(w.get("track_label") == "과매도 회귀" and w.get("track") == "REG_VWAP_SURGE", f"레이더 라벨 과매도 회귀 · 트랙 키 유지 {w}")
+        check(w.get("near") == "VWAP +0.4% · 5m 2.0x" and w.get("why") == w.get("near"), f"레이더 근접도 = 최신 틱 기준 {w.get('near')}")
     finally:
         BT.sync = saved_sync
         SC._STATE.clear()
