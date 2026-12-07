@@ -5,6 +5,10 @@
 
 ---
 
+## 🕘 종목 상세 분·시간봉 한국 시간 표시 (2026-12-07)
+
+- `chart.js` 분·시간봉(5분 · 10분 · 1시간)은 미국 종목도 X축 · 크로스헤어 · 상단 범례를 한국 시간(`DISPLAY_TZ='Asia/Seoul'`, 라벨 `YYYY-MM-DD HH:MM KST`)으로 표시. `render` 가 `dates`(KST 표시용) · `_exDates`(거래소 현지 시계 `S.tz`, 한국이면 같은 배열) · `_unix`(원본) 를 나눠 두고, VWAP · ORB(`scalpLevels`)의 정규장 · 거래일 · 개장 20분 판정과 `1D/3D/5D`(`applyRange`) 거래일 계산은 `_exDates`, 선 time 은 `dates` — 미국 정규장이 KST 자정을 넘어도 하루로 계산. 한국 종목 · 일/주/월봉은 동작 그대로(크로스헤어 라벨에 ' KST' 만 추가). 캐시 `chart.js?v=8` · SW `sa-v183`.
+
 ## 🔔 알림 설정 바텀시트 끌어 닫기 (2026-12-07)
 
 - `notify.js` 드로어 전용 `bindSheetDrag` → 공용 `attachSheetDrag(sheetEl, dimEl, handleSelector, onClose)` (모바일 767px↓만, 6px 시작 · 80px 또는 0.4px/ms 플릭이면 닫힘 · 아니면 원위치, 끌기 직후 click 삼킴). 속도는 실제 move 표본 구간으로 계산, 손을 100ms↑ 멈췄다 떼면 플릭 아님. 드로어 `panel`/`dim`/`.nd-handle, .notify-head`, 설정 시트 `.sub-modal`/`.sub-overlay`/`.sub-grab, .sub-head`(열 때마다 다시 연결, `closeModal` 이 인라인 스타일 정리). 오버레이가 시트를 감싸므로 끄는 동안은 오버레이 opacity 대신 `background-color` 알파를 낮춤. CSS 모바일 `.sub-grab, .sub-head { touch-action: none }` · 핸들 터치 영역 패딩 10px 48px. 캐시 `notify.js?v=14` · `style.css?v=202` · SW `sa-v182`.

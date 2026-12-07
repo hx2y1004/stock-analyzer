@@ -30,6 +30,8 @@
   const VWAP_COLOR = '#14b8a6', ORB_COLOR = 'rgba(245, 158, 11, 0.55)';
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
+  // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
+  const DISPLAY_TZ = 'Asia/Seoul';
   const COLORS = {
     us: { up: '#3fb950', down: '#f85149' },          // 초록 상승 / 빨강 하락
     kr: { up: '#f04452', down: '#3182f6' },          // 빨강 상승 / 파랑 하락
@@ -64,8 +66,8 @@
   const palette = () => COLORS[scheme()];
 
   // ── 분·시간봉 시간 ─────────────────────────────────────────────────────────
-  // LWC 는 Unix 초를 UTC 시계로 그린다 → 거래소 현지 시계(한국 KST, 미국 ET)로 보이도록
-  // '현지 벽시계 시각을 UTC 로 본 값'으로 옮겨 그린다 (서머타임도 봉마다 Intl 로 계산). 범례도 같은 값을 쓴다.
+  // LWC 는 Unix 초를 UTC 시계로 그린다 → 'tz 벽시계 시각을 UTC 로 본 값'으로 옮겨 그린다 (서머타임도 봉마다 Intl 로 계산).
+  // 화면(dates)은 한국 시간(DISPLAY_TZ), 정규장 · 거래일 판정(_exDates)은 거래소 현지 시계(S.tz).
   const _dtf = {};
   function tzShift(ts, tz) {
     if (!tz) return ts;
@@ -78,7 +80,7 @@
   function barLabel(i) {
     const t = S.data.dates[i];
     if (!S.intra) return t;
-    return isoOf(t).slice(0, 16).replace('T', ' ') + (TZ_LABEL[S.tz] ? ' ' + TZ_LABEL[S.tz] : '');
+    return isoOf(t).slice(0, 16).replace('T', ' ') + ' ' + TZ_LABEL[DISPLAY_TZ];
   }
 
   // ── 숫자 형식 ────────────────────────────────────────────────────────────
@@ -155,7 +157,7 @@
       width: el.clientWidth || el.parentElement.clientWidth || 600,
       height,
       localization: Object.assign({ locale: 'ko-KR', priceFormatter: fmtNum },
-        S.intra ? { timeFormatter: (t) => isoOf(t).slice(0, 16).replace('T', ' ') } : {}),   // 크로스헤어 시간 라벨 YYYY-MM-DD HH:MM
+        S.intra ? { timeFormatter: (t) => isoOf(t).slice(0, 16).replace('T', ' ') + ' ' + TZ_LABEL[DISPLAY_TZ] } : {}),   // 크로스헤어 시간 라벨 YYYY-MM-DD HH:MM KST
       layout: { background: { color: '#161b22' }, textColor: '#8b949e', fontSize: isMobile() ? 11 : 12 },
       grid: { vertLines: { color: '#21262d' }, horzLines: { color: 'rgba(33,38,45,.6)' } },
       crosshair: { mode: LWC.CrosshairMode.Normal },
@@ -295,12 +297,13 @@
   const ovOn = () => S.ov && ovAvail();
   const wallMin = (t) => { const x = new Date(t * 1000); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
 
-  // data.dates 는 이미 현지 벽시계 값. 마지막 정규장 봉이 있는 날 = '당일' (장 전 · 휴장일엔 직전 거래일)
+  // 판정은 거래소 현지 벽시계(ex = _exDates), 그리는 time 은 화면용 d.dates(KST). 마지막 정규장 봉이 있는 날 = '당일' (장 전 · 휴장일엔 직전 거래일)
   function scalpLevels(d) {
     const reg = REG_SESSION[S.tz];
     if (!reg || !d || !d.dates || !d.dates.length) return null;
-    const inReg = (i) => { const m = wallMin(d.dates[i]); return m >= reg[0] && m <= reg[1] && d.close[i] != null; };
-    const dayOf = (i) => isoOf(d.dates[i]).slice(0, 10);
+    const ex = d._exDates || d.dates;
+    const inReg = (i) => { const m = wallMin(ex[i]); return m >= reg[0] && m <= reg[1] && d.close[i] != null; };
+    const dayOf = (i) => isoOf(ex[i]).slice(0, 10);
     let last = -1;
     for (let i = d.dates.length - 1; i >= 0; i--) if (inReg(i)) { last = i; break; }
     if (last < 0) return null;
@@ -313,7 +316,7 @@
       const h = d.high[i], l = d.low[i], c = d.close[i], v = d.volume ? d.volume[i] : null;
       if (v != null && v > 0 && h != null && l != null) { pv += ((h + l + c) / 3) * v; vv += v; }
       if (vv > 0) vwap.push({ time: d.dates[i], value: pv / vv });
-      if (wallMin(d.dates[i]) < reg[0] + ORB_MIN) {
+      if (wallMin(ex[i]) < reg[0] + ORB_MIN) {
         if (h != null) hi = Math.max(hi, h);
         if (l != null) lo = Math.min(lo, l);
         orbN++;
@@ -486,7 +489,8 @@
     const n = d.dates.length;
     let from = 0;
     if (S.intra && key !== 'ALL') {
-      const day = (i) => isoOf(d.dates[i]).slice(0, 10);
+      const ex = d._exDates || d.dates;   // 거래일은 거래소 현지 날짜 (미국 장이 KST 자정에서 둘로 쪼개지지 않게)
+      const day = (i) => isoOf(ex[i]).slice(0, 10);
       if (key === 'BARS') from = n - INTRA_BARS;
       else if (TRADING_DAYS[key]) {
         // 최근 N 거래일 (주말·휴장일은 봉이 없으니 날짜가 바뀌는 지점을 센다)
@@ -550,9 +554,11 @@
     // 일봉 데이터인데 분봉 버튼이 선택된 순간(종합 분석이 일봉으로 먼저 그린 뒤 분봉을 다시 받는 사이)은 일봉으로 본다
     S.interval = S.intra ? (INTRA_IVS.includes(curInterval()) ? curInterval() : '10m')
       : (INTRA_IVS.includes(curInterval()) ? '1d' : curInterval());
-    // 분·시간봉: Unix 초 → 거래소 현지 시계 기준 값 (같은 배열을 세 차트·범례·기간 계산이 함께 쓴다)
+    // 분·시간봉: Unix 초 → 화면용 한국 시계 값 dates(세 차트 · 범례 · 크로스헤어 공용) + 거래소 현지 시계 값 _exDates(세션 · 거래일 판정)
     if (S.intra && !data._shifted) {
-      data = Object.assign({}, data, { dates: data.dates.map((t) => tzShift(t, S.tz)), _unix: data.dates, _shifted: true });
+      const dates = data.dates.map((t) => tzShift(t, DISPLAY_TZ));
+      const _exDates = S.tz && S.tz !== DISPLAY_TZ ? data.dates.map((t) => tzShift(t, S.tz)) : dates;
+      data = Object.assign({}, data, { dates, _exDates, _unix: data.dates, _shifted: true });
     }
     S.data = data;
     S._quietUntil = performance.now() + 400;
