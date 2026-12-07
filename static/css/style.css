@@ -8919,6 +8919,9 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .sub-modal { width: 100%; max-width: 100vw; max-height: 90vh; max-height: 90dvh; border-radius: 20px 20px 0 0; border-width: 1px 0 0;
     box-shadow: 0 -18px 48px rgba(0, 0, 0, 0.45); animation: ndSlideY .24s cubic-bezier(.2, .8, .2, 1); }
   .sub-modal .sub-grab { display: block; flex: 0 0 auto; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
+  /* 끌어서 닫기: 핸들 터치 영역을 위아래 · 좌우로 넓힘(알림 드로어 .nd-handle 과 같은 방식) + 당겨서 새로고침 차단. 본문(.sub-body)은 그대로 스크롤 */
+  .sub-modal .sub-grab { box-sizing: content-box; padding: 10px 48px; margin: 0 auto -8px; background-clip: content-box; }
+  .sub-grab, .sub-head { touch-action: none; }
   .sub-head { padding: 10px 8px 12px 16px; }
   .sub-modal .sub-body { padding: 14px 14px; }
   .sub-foot { padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); }
