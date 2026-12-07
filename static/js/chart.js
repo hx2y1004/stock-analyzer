@@ -7,7 +7,8 @@
  * - 설정(지표 on/off, 보조 차트, 색상, 기간)은 localStorage 에 저장
  *
  * - 분봉(5·10분) 'VWAP · ORB' 오버레이: 이미 받은 분봉 OHLCV 로 브라우저에서 계산 (추가 API 호출 0)
- *   당일(마지막 정규장 봉이 있는 날) 정규장 VWAP + 개장 20분 ORB 상단 · 하단. 켜기/끄기는 localStorage sa_chart_scalp_ov,
+ *   당일(마지막 정규장 봉이 있는 날) 정규장 VWAP + 개장 15분 ORB 상단 · 하단(A1, 10분봉은 첫 2봉) + 당일 고점 HOD(A5).
+ *   켜기/끄기는 localStorage sa_chart_scalp_ov,
  *   URL ?overlay=scalp 면 이번 화면에서 켠 상태로 시작
  *
  * main.js 가 renderCharts(data) · setChartType · setChartInterval 을 부른다. data 는 /api/chart 의 chart 객체.
@@ -21,13 +22,13 @@
   const RANGE_KEYS = { '5m': ['1D', '3D', '5D', 'ALL'], '10m': ['1D', '3D', '5D', '1M', 'ALL'], '1h': ['5D', '1M', '3M', 'ALL'], day: ['1M', '3M', '6M', '1Y', 'ALL'] };
   const DEFAULT_RANGE = { '5m': 'BARS', '10m': 'BARS', '1h': 'BARS', '1d': '6M', '1wk': '1Y', '1mo': 'ALL' };
   const INTRA_IVS = ['5m', '10m', '1h'];
-  // VWAP · ORB 오버레이: 개장 20분 레인지를 봉으로 나눌 수 있는 분봉만 (1시간봉 · 일봉 이상 제외)
+  // VWAP · ORB 오버레이: 개장 15분 레인지를 봉으로 나눌 수 있는 분봉만 (5분봉 정확 · 10분봉은 첫 2봉 근사, 1시간봉 · 일봉 이상 제외)
   const OV_IVS = ['5m', '10m'];
   const OV_KEY = 'sa_chart_scalp_ov';
-  const ORB_MIN = 20;
+  const ORB_MIN = 15;                 // v2 A1: 개장 15분 ORB
   // 정규장 (거래소 현지 분, 봉 시작 시각 기준). 한국 15:30 은 장 마감 동시호가 체결 봉까지 포함
   const REG_SESSION = { 'Asia/Seoul': [540, 930], 'America/New_York': [570, 959] };
-  const VWAP_COLOR = '#14b8a6', ORB_COLOR = 'rgba(245, 158, 11, 0.55)';
+  const VWAP_COLOR = '#14b8a6', ORB_COLOR = 'rgba(245, 158, 11, 0.55)', HOD_COLOR = 'rgba(240, 68, 82, 0.6)';
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
@@ -272,10 +273,18 @@
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.4)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_mid));
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_lower));
     }
-    if (S.ind.donchian && data.dc55_high && data.dc55_high.length) {
-      // 돈치안 (📈 중장기 추세): 직전 55일 고가 = 돌파선, 직전 20일 저가 = 추세 청산선 (계단형)
-      chart.addLineSeries({ ...ind, color: '#22d3ee', lineWidth: 2, lineType: 1, title: '55일 고가' }).setData(withGaps(dates, data.dc55_high));
-      chart.addLineSeries({ ...ind, color: '#f59e0b', lineWidth: 2, lineType: 1, lineStyle: 2, title: '20일 저가' }).setData(withGaps(dates, data.dc20_low));
+    if (S.ind.donchian && data.high && data.high.length > 20) {
+      // v2 추세 기준선: 직전 20봉 고가(오늘 제외) = 돌파선(계단형), 20일선 = 추세 청산선. 받은 봉으로 계산 (추가 호출 0)
+      const h20 = data.high.map((_, i) => {
+        if (i < 20) return null;
+        let m = -Infinity;
+        for (let k = i - 20; k < i; k++) if (data.high[k] != null && data.high[k] > m) m = data.high[k];
+        return isFinite(m) ? m : null;
+      });
+      chart.addLineSeries({ ...ind, color: '#22d3ee', lineWidth: 2, lineType: 1, title: '20일 고가' }).setData(withGaps(dates, h20));
+      if (data.ma20 && data.ma20.length) {
+        chart.addLineSeries({ ...ind, color: '#f59e0b', lineWidth: 2, lineStyle: 2, title: '20일선' }).setData(withGaps(dates, data.ma20));
+      }
     }
     if (S.ind.ma) {
       [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
@@ -310,12 +319,13 @@
     const day = dayOf(last);
     const idx = [];
     for (let i = last; i >= 0 && dayOf(i) === day; i--) if (inReg(i)) idx.unshift(i);
-    let pv = 0, vv = 0, hi = -Infinity, lo = Infinity, orbN = 0, done = false;
+    let pv = 0, vv = 0, hi = -Infinity, lo = Infinity, orbN = 0, done = false, hod = -Infinity;
     const vwap = [];
     idx.forEach((i) => {
       const h = d.high[i], l = d.low[i], c = d.close[i], v = d.volume ? d.volume[i] : null;
       if (v != null && v > 0 && h != null && l != null) { pv += ((h + l + c) / 3) * v; vv += v; }
       if (vv > 0) vwap.push({ time: d.dates[i], value: pv / vv });
+      if (h != null && h > hod) hod = h;
       if (wallMin(ex[i]) < reg[0] + ORB_MIN) {
         if (h != null) hi = Math.max(hi, h);
         if (l != null) lo = Math.min(lo, l);
@@ -324,6 +334,7 @@
     });
     const orb = orbN && isFinite(hi) && isFinite(lo) ? { high: hi, low: lo, done } : null;
     return { day, from: idx[0], to: idx[idx.length - 1], times: idx.map((i) => d.dates[i]), vwap, orb,
+      hod: isFinite(hod) ? hod : null,
       vwapLast: vwap.length ? vwap[vwap.length - 1].value : null };
   }
 
@@ -335,6 +346,10 @@
         chart.addLineSeries({ ...base, color: ORB_COLOR, lineWidth: 1, lineStyle: 1, title: t + tag })
           .setData(lv.times.map((time) => ({ time, value: lv.orb[k] })));
       });
+    }
+    if (lv.hod != null && lv.orb && lv.orb.done) {   // A5: 당일 고점(HOD) — ORB 형성 뒤에만
+      chart.addLineSeries({ ...base, color: HOD_COLOR, lineWidth: 1, lineStyle: 2, title: 'HOD' })
+        .setData(lv.times.map((time) => ({ time, value: lv.hod })));
     }
     if (lv.vwap.length) chart.addLineSeries({ ...base, color: VWAP_COLOR, lineWidth: 2, title: 'VWAP' }).setData(lv.vwap);
   }

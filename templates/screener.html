@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=206" />
+  <link rel="stylesheet" href="/static/css/style.css?v=207" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -99,7 +99,7 @@
     <section role="tabpanel" id="scPanel-trends" class="sc-panel" aria-labelledby="scTab-trends"{% if init_tab != 'trends' %} hidden{% endif %}>
       <div class="tr-head tr-head--flat">
         <div class="tr-head-top">
-          <h2 class="tr-title">추세 셋업</h2>
+          <div class="tr-title-row"><h2 class="tr-title">추세 셋업</h2><span class="tr-regime" id="trRegimeChip" role="status" hidden></span></div>
           <button type="button" class="tr-refresh" id="trRefresh" title="돌파 후보와 화면 상위 셋업(최대 200종목)의 현재가를 토스 실시간 시세로 다시 받습니다 (15초 간격)">현시점 갱신</button>
         </div>
         <p class="tr-asof" id="trAsof">불러오는 중</p>
@@ -141,6 +141,7 @@
           </div>
           <label class="tr-sort"><span class="sr-only">정렬</span>
             <select id="trSort" aria-label="정렬">
+              <option value="rs">RS 주도주순</option>
               <option value="early">추세 초입순</option>
               <option value="return">수익률순</option>
               <option value="score">점수순</option>
@@ -154,6 +155,8 @@
             <button type="button" data-p="breakout" aria-pressed="false">장중 돌파</button>
             <button type="button" data-p="stage2" aria-pressed="false">Stage2</button>
             <button type="button" data-p="high52" aria-pressed="false">52주 신고가</button>
+            <button type="button" data-p="b2" aria-pressed="false" title="시장별 RS 순위 6위 이내">주도주 Top 6 (B2)</button>
+            <button type="button" data-p="b4" aria-pressed="false" title="현재가가 직전 20일 고가 위 · RS 상위 15% 이내">20일 돌파 · RS 15% (B4)</button>
           </div>
         </div>
         <div class="tr-panel tr-criteria" id="trCriteria" hidden>
@@ -167,11 +170,16 @@
           <p>변동성(ATR 5% 초과) 감점 · 약세장(지수 200일선 아래) -15%, 핵심 신호 3개 이상이면 Perfect Setup 가산(20일선 이격 +10% 이상 과열은 배지 제외).
             패턴은 하루 한 번 장 마감 뒤 확정하고, 장중에는 섹터맵 15분 시세로 <strong>전날 BB 수축 또는 52주 고점 -3% 이내</strong> 종목이
             돌파 기준가를 넘는지만 봅니다.</p>
-          <p><strong>추세 상태</strong> 상승 지속 = 종가 &gt; 20일선 &gt; 60일선 · 20일선이 5거래일 전보다 높음.
-            하락 임박 = 최근 5거래일 안 상승 지속이었는데 20일선 이탈(한국은 2일 연속 또는 거래량 1.3배 음봉) + 20일 고점 대비 -6%(미국 -7%) 또는 RSI 50 미만 + 종가 ≥ 60일선 -3%.
-            상승 임박 = 종가 ≥ 20일선 -2.5% · 20일선 ≥ 60일선 -5% 또는 BB 폭 수축(최근 120일 하위 25%) · 최근 10일 저점이 그 전 20일 저점보다 높음.
-            추세 시작일은 종가 &gt; 20일선 &gt; 60일선이 처음 성립한 날(1~2일 20일선 이탈은 60일선 위면 같은 추세), 수익률은 그 다음 거래일 시가 기준이에요.
+          <p><strong>RS 점수</strong> 0.6 × 60일 수익률 + 0.4 × 20일 수익률. 시장별로 최근 20일 평균 거래대금 하한을 넘는 종목만 줄 세워 순위 · 상위 백분위를 매겨요.</p>
+          <p><strong>추세 상태 (v2)</strong> 상승 지속 = 종가 &gt; 20일선이면서 <strong>B2 주도주</strong>(RS 6위 안 진입 · 15위까지 유지) 또는
+            <strong>B4 모멘텀</strong>(RS 상위 15% · 최근 20거래일 안 직전 20일 고가 돌파).
+            상승 임박 = RS 상위 20%(또는 15위 안) · 종가 ≥ 20일선 · 직전 20일 고가 -3% 이내로 다가선 돌파 전 종목.
+            하락 임박 = 최근 5거래일 안 상승 지속이었는데 20일선 이탈(한국은 2일 연속 또는 거래량 1.3배 음봉, 미국 1일) ·
+            +15% 도달 뒤 고점 대비 -10% · RS 15위 밖으로 밀려남 중 하나.
+            추세 시작일은 20일선 위로 이어진 구간의 첫 20일 고가 돌파일(돌파 없는 주도주는 20일선 위 첫날), 수익률은 그 다음 거래일 시가 기준이에요.
             상태 목록은 최근 20일 평균 거래대금 하한만 통과하면 포함하고, 상태별 상위 40개까지 보여 줍니다.</p>
+          <p><strong>국면 필터</strong> 지수(한국 KOSPI · 미국 S&amp;P 500) 종가가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로).
+            <strong>청산 기준</strong> 종가 &lt; 20일선 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 — 누적 검증 기록도 같은 규칙이에요.</p>
         </div>
       </div>
       <div id="trList" class="tr-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
@@ -306,6 +314,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=14"></script>
-  <script src="/static/js/screener.js?v=34"></script>
+  <script src="/static/js/screener.js?v=35"></script>
 </body>
 </html>

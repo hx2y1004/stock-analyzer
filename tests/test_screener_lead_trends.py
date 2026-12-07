@@ -122,7 +122,8 @@ df_ = TSC.defense_fields(dfx)
 check(abs(df_["ma20"] - c[-20:].mean()) < 1e-9 and abs(df_["ma60"] - c[-60:].mean()) < 1e-9
       and abs(df_["low20"] - (c[-21:-1] * 0.99).min()) < 1e-9 and abs(df_["turnover20"] - (c[-20:] * 1e5).mean()) < 1e-6,
       "방어선 값: 20·60일선(마지막 봉 포함) · 직전 20일 저가(마지막 봉 제외) · 20일 평균 거래대금")
-check(TSC.defense_fields(dfx.iloc[:15]) == {"ma20": None, "ma60": None, "low20": None, "turnover20": None}, "봉이 모자라면 None")
+check(TSC.defense_fields(dfx.iloc[:15]) == {"ma20": None, "ma60": None, "low20": None, "turnover20": None, "high20": None, "rs_score": None},
+      "봉이 모자라면 None (v2 high20 · rs_score 포함)")
 R = lambda **k: SimpleNamespace(**{"total_score": 70, "price": 100.0, "avg_volume20": 1e5, "turnover20": 6e6, "ma60": 90.0, **k})
 FL = 5e6
 check(TS.valid_setup(R(), FL) and not TS.valid_setup(R(total_score=59), FL) and not TS.valid_setup(R(turnover20=4e6), FL)

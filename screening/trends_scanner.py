@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 NEAR_HIGH = 0.97        # 52주 고점 -3% 이내 → 장중 돌파 후보
 BEAR_FACTOR = 0.85      # 시장(지수)이 200일선 아래면 기술 · 모멘텀 · 펀더멘탈 점수 × 0.85 (-15%)
-SCORE_VERSION = 2       # 점수 식이 바뀌면 올린다 → trend_setups 가 시작 때 시장별 1회 전체 재확정 (v2: 약세장 -30% → -15%)
+SCORE_VERSION = 3       # 점수 식이 바뀌면 올린다 → trend_setups 가 시작 때 시장별 1회 전체 재확정 (v2: 약세장 -30% → -15% · v3: RS 순위 · 20일 고가 돌파 추세 3상태)
 PIVOT_LOOKBACK = 20     # BB 수축 후보의 돌파 기준 = 최근 20거래일 고가
 
 
@@ -56,15 +56,24 @@ def _f(v):
 
 # ── 시장 환경 ────────────────────────────────────────────
 def market_context_from_df(df) -> dict:
-    """지수 1년 일봉 → {above_ma200, market_return_3m}. 데이터가 모자라면 {}."""
+    """지수 1년 일봉 → {above_ma200, market_return_3m, above_ma120, ma120_dist_pct}. 데이터가 모자라면 그 항목은 빠진다
+    (200일 미만이면 ma200 · 3개월 수익률 없음, 120일 미만이면 {}). v2 국면 필터 = 지수 종가 > 120일선."""
     try:
-        if df is None or df.empty or len(df) < 200:
+        if df is None or df.empty:
             return {}
         c = df["Close"].dropna()
+        if len(c) < 120:
+            return {}
         curr = float(c.iloc[-1])
-        ma200 = float(c.iloc[-200:].mean())
-        ret_3m = (curr / float(c.iloc[-63]) - 1) * 100 if len(c) >= 63 and c.iloc[-63] > 0 else 0.0
-        return {"above_ma200": curr > ma200, "market_return_3m": round(ret_3m, 2)}
+        out = {}
+        if len(c) >= 200:
+            ma200 = float(c.iloc[-200:].mean())
+            ret_3m = (curr / float(c.iloc[-63]) - 1) * 100 if c.iloc[-63] > 0 else 0.0
+            out.update(above_ma200=curr > ma200, market_return_3m=round(ret_3m, 2))
+        ma120 = float(c.iloc[-120:].mean())
+        if ma120 > 0:
+            out.update(above_ma120=curr > ma120, ma120_dist_pct=round((curr / ma120 - 1) * 100, 2))
+        return out
     except Exception as e:
         log.warning(f"market context: {e}")
         return {}
@@ -87,12 +96,29 @@ def fetch_market_context(download=None) -> dict:
 
 
 # ── 단일 종목 점수 ───────────────────────────────────────
+RS_W60, RS_W20 = 0.6, 0.4      # v2 RS = 0.6 × 60일 수익률 + 0.4 × 20일 수익률 (%)
+
+
+def rs_score_of(close):
+    """종가 시리즈 → RS 점수 (0.6 × ret60 + 0.4 × ret20, %). 61봉 미만이면 None."""
+    try:
+        c = close.dropna() if hasattr(close, "dropna") else close
+        if len(c) < 61:
+            return None
+        last, c60, c20 = float(c.iloc[-1]), float(c.iloc[-61]), float(c.iloc[-21])
+        if c60 <= 0 or c20 <= 0:
+            return None
+        return round(RS_W60 * (last / c60 - 1) * 100 + RS_W20 * (last / c20 - 1) * 100, 2)
+    except Exception:
+        return None
+
+
 def defense_fields(df_d) -> dict:
     """추세 셋업 유효성 · 방어선 값 (이미 받은 일봉만): 20·60일 이동평균(마지막 봉 포함, indicators 와 같은 rolling 식),
     직전 20거래일 저가(마지막 봉 제외 — 중장기 추세 청산선과 같은 식), 최근 20거래일 평균 거래대금(종가×거래량, bot_risk 와 같은 식)."""
-    out = {"ma20": None, "ma60": None, "low20": None, "turnover20": None}
+    out = {"ma20": None, "ma60": None, "low20": None, "turnover20": None, "high20": None, "rs_score": None}
     try:
-        c, lo, v = df_d["Close"], df_d["Low"], df_d["Volume"]
+        c, lo, v, hi = df_d["Close"], df_d["Low"], df_d["Volume"], df_d["High"]
         if len(c) >= 20:
             out["ma20"] = _f(c.rolling(20).mean().iloc[-1])
             out["turnover20"] = _f((c * v).iloc[-20:].mean())
@@ -100,22 +126,27 @@ def defense_fields(df_d) -> dict:
             out["ma60"] = _f(c.rolling(60).mean().iloc[-1])
         if len(lo) >= 21:
             out["low20"] = _f(lo.iloc[-21:-1].min())
+            out["high20"] = _f(hi.iloc[-21:-1].max())        # v2: 직전 20거래일 고가 (마지막 봉 제외) — B4 돌파 기준가
+        out["rs_score"] = rs_score_of(c)
     except Exception:
         pass
     return out
 
 
-# ── 추세 3상태 (상승 임박 · 상승 지속 · 하락 임박) + 추세 시작일 · 수익률 역산 ─────────────────────────
+# ── 추세 3상태 v2 (상승 임박 · 상승 지속 · 하락 임박) + 추세 시작일 · 수익률 역산 ─────────────────────────
+# 3년 1분봉 백테스트로 고른 공통 규칙: B2 주도주(RS 순위 Top 6 진입 · 15위 버퍼 유지) · B4 모멘텀(RS 상위 15% + 20일 고가 돌파),
+# 청산은 20일선 이탈 또는 +15% 도달 후 고점 대비 -10% 트레일링. RS 순위 · 백분위는 trend_setups 가 시장 전체로 매겨 넘긴다.
 TREND_STATES = ("turning_up", "uptrend", "turning_down")
 TD_LOOKBACK = 5            # 하락 임박: 직전 5거래일 안에 상승 지속이었던 종목만
-TD_DD = {"KR": -6.0, "US": -7.0}   # 하락 임박 ②: 20일 고점 대비 낙폭 (%)
 TD_VOL_MULT = 1.3          # 하락 임박 ①(한국): 20일선 아래 음봉 + 거래량 20일 평균 × 1.3 이상
-TD_MA60_FLOOR = 0.97       # 하락 임박 ③: 종가 ≥ 60일선 × 0.97 (완전 붕괴 전 경고 구간)
-TU_MA20_NEAR = 0.975       # 상승 임박 ①: 종가 ≥ 20일선 × 0.975
-TU_MA_CONV = 0.95          # 상승 임박 ②: 20일선 ≥ 60일선 × 0.95 (또는 BB 수축)
-BB_SQUEEZE_LOOKBACK = 120  # 상승 임박 ②: BB(20) 폭이 최근 120거래일 중 하위 25% 면 '수축'
-BB_SQUEEZE_PCT = 0.25
-TREND_GAP_MAX = 2          # 추세 시작일 역산: 20일선을 1~2일 깼어도 종가 ≥ 60일선이면 같은 추세로 연속 인정
+RS_TOP = 6                 # B2 진입: RS 순위 Top 6
+RS_BUFFER = 15             # B2 유지: 15위까지 (7~15위 버퍼)
+RS_PCT_B4 = 15.0           # B4: RS 상위 15% 이내 + 최근 20거래일 안 20일 고가 돌파
+RS_PCT_TU = 20.0           # 상승 임박: RS 상위 20% (또는 15위 이내)
+BREAKOUT_LOOKBACK = 20     # B4 돌파 이력 · 20일 고가 기간
+TU_NEAR = 0.97             # 상승 임박: 직전 20일 고가 -3% 이내 (아직 돌파 전)
+TRAIL_TRIGGER = 15.0       # 트레일링 발동: 시작 이후 MFE +15% 이상
+TRAIL_STOP = 10.0          # 발동 뒤 고점 대비 -10% 이하 종가면 이탈
 TREND_EMPTY = {"trend_state": None, "trend_since": None, "trend_days": None, "trend_entry_price": None,
                "trend_ret_pct": None, "trend_mfe_pct": None, "trend_note": None}
 
@@ -129,100 +160,91 @@ def _rsi14(close):
     return rsi.where(loss != 0, np.where(gain > 0, 100.0, 50.0)).where(gain.notna() & loss.notna())
 
 
-def trend_start(close, ma20, ma60, anchor):
-    """anchor(상승 조건이 성립한 마지막 봉 위치)부터 거꾸로: 종가 > 20일선 > 60일선 이 처음 성립한 봉 위치.
-    중간에 1~2일 20일선을 깼어도 그동안 종가 ≥ 60일선이고 그 앞이 다시 상승 조건이면 같은 추세로 잇는다."""
-    def cond(i):
-        return bool(close[i] > ma20[i] > ma60[i]) if not (np.isnan(ma20[i]) or np.isnan(ma60[i])) else False
-    start = anchor
-    i = anchor - 1
-    while i >= 0:
-        if cond(i):
-            start = i
-            i -= 1
-            continue
-        # 20일선 이탈 구간: 최대 TREND_GAP_MAX 일, 그동안 종가 ≥ 60일선 → 그 앞이 상승 조건이면 연속
-        j, gap = i, 0
-        while j >= 0 and gap < TREND_GAP_MAX and not cond(j) and not np.isnan(ma60[j]) and close[j] >= ma60[j]:
-            j -= 1
-            gap += 1
-        if gap and j >= 0 and cond(j):
-            start = j
-            i = j - 1
-            continue
-        break
-    return start
+def trend_start(close, ma20, high20s, anchor):
+    """anchor(상승 조건이 성립한 마지막 봉 위치)부터 거꾸로 종가 ≥ 20일선이 끊기지 않은 구간을 찾고,
+    그 구간 안의 첫 20일 고가 돌파 봉(종가 > 직전 20일 고가)을 시작으로 잡는다. 돌파가 없으면(B2 주도주) 구간의 첫 봉.
+    각 봉의 값(20일선 · 직전 20일 고가)은 그날까지의 일봉만으로 계산된 것이라 미래 정보가 섞이지 않는다."""
+    j = anchor
+    while j - 1 >= 0 and not np.isnan(ma20[j - 1]) and close[j - 1] >= ma20[j - 1]:
+        j -= 1
+    for i in range(j, anchor + 1):
+        if not np.isnan(high20s[i]) and close[i] > high20s[i]:
+            return i
+    return j
 
 
-def trend_fields(df_d, market: str) -> dict:
-    """1년 일봉(Open · High · Low · Close · Volume) → 추세 상태 · 시작일 · 진입가(시작 다음 날 시가) · 수익률 · MFE · 근거.
-    네트워크 없음. 데이터가 모자라면 전부 None."""
+def trend_fields(df_d, market: str, rs_rank=None, rs_pct=None, prev_rs_rank=None) -> dict:
+    """1년 일봉(Open · High · Low · Close · Volume) + 시장별 RS 순위 · 백분위 → 추세 상태 · 시작일 · 진입가(시작 다음 날 시가)
+    · 수익률 · MFE · 근거. 네트워크 없음. RS 를 모르면(단일 호출) B2 · B4 · 상승 임박이 성립하지 않아 대부분 None.
+    prev_rs_rank = 직전 확정 때 순위 (15위 버퍼 이탈 판정)."""
     out = dict(TREND_EMPTY)
     try:
         df = df_d[["Open", "High", "Low", "Close", "Volume"]].dropna()
         n = len(df)
-        if n < 66:
+        if n < 45:
             return out
         c = df["Close"].to_numpy(dtype=float)
         o = df["Open"].to_numpy(dtype=float)
         h = df["High"].to_numpy(dtype=float)
-        lo = df["Low"].to_numpy(dtype=float)
         v = df["Volume"].to_numpy(dtype=float)
-        cs = df["Close"]
-        ma20 = cs.rolling(20).mean().to_numpy()
-        ma60 = cs.rolling(60).mean().to_numpy()
+        ma20 = df["Close"].rolling(20).mean().to_numpy()
+        h20 = df["High"].rolling(BREAKOUT_LOOKBACK).max().shift(1).to_numpy()      # 직전 20거래일 고가 (그날 제외)
         L = n - 1
+        bo = np.where(np.isnan(h20), False, c > np.nan_to_num(h20, nan=np.inf))
+        rank_ok = rs_rank is not None and rs_rank <= RS_BUFFER
+        pct_b4 = rs_pct is not None and rs_pct <= RS_PCT_B4
 
-        def up(i):
-            return (not np.isnan(ma60[i]) and i >= 5 and not np.isnan(ma20[i - 5])
-                    and c[i] > ma20[i] > ma60[i] and ma20[i] > ma20[i - 5])
+        def up_at(i, rk_ok):
+            if np.isnan(ma20[i]) or not c[i] > ma20[i]:
+                return False
+            return rk_ok or (pct_b4 and bool(bo[max(0, i - BREAKOUT_LOOKBACK + 1):i + 1].any()))
 
-        state, note, anchor = None, None, None
-        if up(L):
-            state, anchor = "uptrend", L
-            note = f"20일선 {(c[L] / ma20[L] - 1) * 100:+.1f}% · 정배열 · 20일선 상승"
-        else:
-            recent = [i for i in range(L - TD_LOOKBACK, L) if up(i)]
+        def trail(anchor):
+            st = trend_start(c, ma20, h20, anchor)
+            entry = o[st + 1] if st + 1 <= L and o[st + 1] > 0 else c[st]
+            peak = float(np.max(h[st + 1:L + 1])) if st + 1 <= L else float(c[st])
+            mfe = (peak / entry - 1) * 100 if entry > 0 else 0.0
+            return st, entry, peak, mfe, (mfe >= TRAIL_TRIGGER and c[L] <= peak * (1 - TRAIL_STOP / 100))
+
+        state = note = anchor = None
+        if up_at(L, rank_ok):
+            st_, _, _, _, hit = trail(L)
+            if not hit:
+                state, anchor = "uptrend", L
+                g = (c[L] / ma20[L] - 1) * 100
+                note = (f"주도주 #{rs_rank} (B2) · 20일선 {g:+.1f}%" if rank_ok
+                        else f"20일 돌파 유지 (B4) · RS 상위 {rs_pct:.0f}%")
+        if state is None:
+            prev_ok = (prev_rs_rank <= RS_BUFFER) if prev_rs_rank is not None else rank_ok
+            recent = [i for i in range(max(BREAKOUT_LOOKBACK, L - TD_LOOKBACK), L + 1) if up_at(i, prev_ok or rank_ok)]
+            recent = [i for i in recent if i < L] or ([L] if recent else [])
             if recent:
-                below = c[L] < ma20[L]
-                avg_v = float(np.nanmean(v[L - 20:L])) if L >= 20 else float("nan")
+                why = []
+                below = not np.isnan(ma20[L]) and c[L] < ma20[L]
                 if market == "KR":
+                    avg_v = float(np.nanmean(v[L - 20:L]))
                     two = below and c[L - 1] < ma20[L - 1]
-                    vol_red = below and c[L] < o[L] and not np.isnan(avg_v) and avg_v > 0 and v[L] >= avg_v * TD_VOL_MULT
-                    c1, c1_txt = (two or vol_red), ("2일 연속 20일선 이탈" if two else "20일선 이탈 · 거래량 음봉")
-                else:
-                    c1, c1_txt = below, "20일선 이탈"
-                dd = (c[L] / float(np.max(h[L - 19:L + 1])) - 1) * 100
-                rsi = _f(_rsi14(cs).iloc[-1])
-                dd_ok = dd <= TD_DD.get(market, -6.0)
-                rsi_ok = rsi is not None and rsi < 50
-                if c1 and (dd_ok or rsi_ok) and c[L] >= ma60[L] * TD_MA60_FLOOR:
-                    state, anchor = "turning_down", recent[-1]
-                    note = c1_txt + (f" · 고점 {dd:.1f}%" if dd_ok else "") + (f" · RSI {rsi:.0f}" if rsi_ok and not dd_ok else "")
-            if state is None:
-                near = c[L] >= ma20[L] * TU_MA20_NEAR
-                std20 = cs.rolling(20).std().to_numpy()
-                bbw = 4 * std20 / ma20
-                hist = bbw[max(0, L - BB_SQUEEZE_LOOKBACK + 1):L + 1]
-                hist = hist[~np.isnan(hist)]
-                squeeze = len(hist) >= 40 and bbw[L] <= np.quantile(hist, BB_SQUEEZE_PCT)
-                conv = ma20[L] >= ma60[L] * TU_MA_CONV
-                higher_low = float(np.min(lo[L - 9:L + 1])) > float(np.min(lo[L - 29:L - 9]))
-                if near and (conv or squeeze) and higher_low:
-                    state = "turning_up"
-                    g = (c[L] / ma20[L] - 1) * 100
-                    parts = [f"20일선 {g:+.1f}% 근접" if g < 0 else f"20일선 위 {g:+.1f}%"]
-                    if squeeze:
-                        parts.append("BB 수축")
-                    elif conv:
-                        parts.append("정배열" if ma20[L] >= ma60[L] else "60일선 수렴")
-                    parts.append("저점 상승")
-                    note = " · ".join(parts)
+                    vol_red = below and c[L] < o[L] and avg_v > 0 and v[L] >= avg_v * TD_VOL_MULT
+                    if two or vol_red:
+                        why.append("2일 연속 20일선 이탈" if two else "20일선 이탈 · 거래량 음봉")
+                elif below:
+                    why.append("20일선 이탈")
+                _, _, _, mfe, hit = trail(recent[-1])
+                if hit:
+                    why.append(f"+{TRAIL_TRIGGER:.0f}% 후 고점 -{TRAIL_STOP:.0f}% 이탈 (최고 +{mfe:.0f}%)")
+                if prev_rs_rank is not None and prev_rs_rank <= RS_BUFFER and not rank_ok and not up_at(L, False):
+                    why.append(f"RS 15위 밖 (#{prev_rs_rank}→" + (f"#{rs_rank})" if rs_rank else "순위 없음)"))
+                if why:
+                    state, anchor, note = "turning_down", recent[-1], " · ".join(why)
+        if state is None and (rank_ok or (rs_pct is not None and rs_pct <= RS_PCT_TU)):
+            hi20 = h20[L]
+            if not np.isnan(hi20) and not np.isnan(ma20[L]) and c[L] >= ma20[L] and hi20 * TU_NEAR <= c[L] < hi20:
+                state = "turning_up"
+                dist = (c[L] / hi20 - 1) * 100
+                note = (f"RS 상위 {rs_pct:.0f}%" if rs_pct is not None else f"RS #{rs_rank}") + f" · 20일 고가 {dist:+.1f}% 근접"
         out["trend_state"], out["trend_note"] = state, (note or None) and note[:160]
         if state in ("uptrend", "turning_down"):
-            st = trend_start(c, ma20, ma60, anchor)
-            entry = o[st + 1] if st + 1 <= L and o[st + 1] > 0 else c[st]
-            peak = float(np.max(h[st + 1:L + 1])) if st + 1 <= L else c[st]
+            st, entry, peak, _, _ = trail(anchor)
             out.update(trend_since=df.index[st].date(), trend_days=int(L - st), trend_entry_price=round(float(entry), 4),
                        trend_ret_pct=round(float((c[L] / entry - 1) * 100), 2),
                        trend_mfe_pct=round(float(max(0.0, (peak / entry - 1) * 100)), 2))
@@ -232,8 +254,9 @@ def trend_fields(df_d, market: str) -> dict:
     return out
 
 
-def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict = None) -> Optional[dict]:
-    """1년 일봉 → 점수·태그·셋업 플래그·돌파 기준가. 데이터가 모자라면 None."""
+def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict = None, trend: bool = True) -> Optional[dict]:
+    """1년 일봉 → 점수·태그·셋업 플래그·돌파 기준가. 데이터가 모자라면 None.
+    trend=False 면 추세 3상태는 빈 값(TREND_EMPTY) — trend_setups 2-Pass 가 시장 RS 순위를 매긴 뒤 trend_fields 로 채운다."""
     try:
         if df_d is None or df_d.empty or len(df_d) < 60:
             return None
@@ -466,7 +489,7 @@ def score_df(symbol: str, name: str, df_d, market_ctx: dict = None, fund: dict =
             "pivot": round(pivot, 4) if pivot else None, "pivot_kind": kind, "high52": high52,
             "avg_volume20": _f(vol.iloc[-20:].mean()), "base_date": df_d.index[-1].date(),
             **defense_fields(df_d),
-            **trend_fields(df_d, "KR" if _is_korean(symbol) else "US"),
+            **(trend_fields(df_d, "KR" if _is_korean(symbol) else "US") if trend else dict(TREND_EMPTY)),
         }
     except Exception as e:
         log.debug(f"score_df({symbol}) failed: {e}")

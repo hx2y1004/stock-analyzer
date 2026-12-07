@@ -63,7 +63,7 @@ from flask import Flask, jsonify, render_template, request, redirect
 from flask_cors import CORS
 from flask_login import LoginManager, login_required, current_user
 
-from analysis.ai_analysis import analyze_signals, tl_entry_ready
+from analysis.ai_analysis import analyze_signals, tl_entry_ready, trend_long_plan as _tl_plan, TL_V2_KEYS
 from analysis.indicators import add_all_indicators
 from analysis.valuation import compute_dcf, ttm_from_quarters
 from analysis import macro as macro_mod
@@ -317,7 +317,9 @@ with app.app_context():
         for _cn, _ct in (("ma20", _flt6), ("ma60", _flt6), ("low20", _flt6), ("turnover20", _flt6),
                          ("trend_state", "VARCHAR(20)"), ("trend_since", "DATE"), ("trend_days", "INTEGER"),
                          ("trend_entry_price", _flt6), ("trend_ret_pct", _flt6), ("trend_mfe_pct", _flt6),
-                         ("trend_note", "VARCHAR(160)")):
+                         ("trend_note", "VARCHAR(160)"),
+                         # v2 공통 엔진 (2026-12, sa-v189): RS 점수 · 시장별 순위 · 상위 백분위 · 직전 20일 고가
+                         ("rs_score", _flt6), ("rs_rank", "INTEGER"), ("rs_pct", _flt6), ("high20", _flt6)):
             if _cn not in _cols6:
                 with db.engine.begin() as _ce:
                     _ce.execute(_text_t(f"ALTER TABLE trend_setups ADD COLUMN {_cn} {_ct}"))
@@ -1724,7 +1726,7 @@ def _trends_args():
 @app.route("/api/screener/trend-setups")
 def api_trends_setups():
     """장 마감 확정 셋업 + 추세 3상태(상승 임박 · 상승 지속 · 하락 임박) + 장중 돌파 덮어쓰기. DB 조회만 (즉시 응답).
-    state=all|turning_up|uptrend|turning_down · sort=score|early|return → state_counts · summary 포함."""
+    state=all|turning_up|uptrend|turning_down · sort=score|early|return|rs → state_counts · summary 포함."""
     return _no_store(jsonify(trend_setups.payload(_trends_market(), **_trends_args())))
 
 
@@ -3926,7 +3928,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx)
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v15"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v16"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -4585,6 +4587,25 @@ def analyze():
                 _tp["entry_ready"] = tl_entry_ready(_tp["signal_state"], _tp.get("vol_ok"), _tp["index_above_ma20"], _tp.get("fund_ok"))
             except Exception:
                 pass
+            # v2: 저장된 RS 순위 · 백분위 · 점수(trend_setups DB) + 지수 120일선 국면(메모리 · ai_cache) — 외부 호출 0
+            try:
+                _tp = ai_result["trend_long_plan"]
+                _v2 = {k: _tp.get(k) for k in TL_V2_KEYS}
+                _mk = "KR" if is_korean else "US"
+                _row = (TrendSetup.query.filter_by(market=_mk, ticker=ticker)
+                        .with_entities(TrendSetup.rs_rank, TrendSetup.rs_pct, TrendSetup.rs_score).first())
+                if _row and _row[0] is not None:
+                    _v2.update(rs_rank=_row[0], rs_pct=_row[1], rs_score=_row[2] if _row[2] is not None else _v2.get("rs_score"))
+                _rg = trend_setups.regime_of(_mk) or {}
+                _v2.update(index_above_ma120=_rg.get("above_ma120"), ma120_dist_pct=_rg.get("ma120_dist_pct"),
+                           index_name=_rg.get("index") or _v2.get("index_name"))
+                _new = _tl_plan(_tp["price"], _tp.get("high55"), _tp.get("low20"), _tp.get("vol_ratio"),
+                                _tp.get("index_above_ma20"), _tp.get("currency"), _tp.get("vol_prev_day"),
+                                fund_score=_tp.get("fund_score"), **_v2)
+                if _new:
+                    ai_result["trend_long_plan"] = _new
+            except Exception as _e:
+                app.logger.debug(f"[analyze] trend v2 주입 실패 {ticker}: {_e}")
 
         # 차트용 데이터
         chart_df = df.tail(chart_bars).copy()
@@ -7605,6 +7626,9 @@ trend_setups.init({
     # 점수 식 버전 표시 (trends_scanner.SCORE_VERSION) — 바뀐 뒤 첫 시작 때 시장별 1회 전체 재확정
     "flag_get": lambda k: ai_cache.get(k, use_mem=False),
     "flag_put": lambda k: ai_cache.put(k, None, "warm_flag", {"done": 1}, ttl_seconds=180 * 86400),
+    # v2 국면(지수 120일선) — 시장 환경을 새로 받을 때 저장, 화면 · 종목 상세는 이 값만 읽는다 (외부 호출 0)
+    "kv_get": lambda k: (ai_cache.get(k) or (None,))[0],
+    "kv_put": lambda k, v: ai_cache.put(k, None, "trend_regime", v, ttl_seconds=7 * 86400),
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
 })

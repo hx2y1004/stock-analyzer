@@ -5,6 +5,18 @@
 
 ---
 
+## 📈 StockAnalyzer v2 — PR 1 공통 엔진 인플레이스 (2026-12-07, `sa-v189`)
+
+- 한 줄 요약: 추세 셋업 · 종목 상세 추세/단기 탭을 v2 공통 엔진(RS 주도주 · 20일 고가 돌파 · 20일선/트레일링 청산 · 지수 120일선 국면 · A5+A1 단기 체크)으로 교체. **`bots/` 엔진은 변경 없음**(PR 2 · 3 범위), `trend_state_map` 인터페이스 그대로.
+- DB: `TrendSetup` 4컬럼 `rs_score` · `rs_rank` · `rs_pct` · `high20` (app.py 자동 ALTER).
+- `screening/trends_scanner.py`: `SCORE_VERSION=3`(시작 때 시장별 1회 재확정), RS = 0.6×60일 + 0.4×20일 수익률(`rs_score_of`), `market_context_from_df` 에 `above_ma120` · `ma120_dist_pct`, `defense_fields` 에 `high20` · `rs_score`. 상태 v2: `turning_up` = (RS 상위 20% 또는 15위↓) · 종가 ≥ MA20 · 20일 고가 -3% 이내 미돌파 / `uptrend` = 종가 > MA20 · (B2 RS ≤ 15위 또는 B4 상위 15% + 최근 20일 돌파) / `turning_down` = 5일 안 uptrend + (20일선 이탈 한국 2일·거래량 음봉 · 미국 1일, 또는 +15% 후 고점 -10%, 또는 RS 15위 밖으로). B2 는 명세 그대로 `rank ≤ 15` 로 판정(Top 6 은 화면 배지 · 진입 구간 표시). 과거 uptrend 판정은 직전 저장 순위(`prev_rs_rank`)를 근사로 씀.
+- `screening/trend_setups.py`: 2-Pass(1차 점수 → 거래대금 하한 통과 종목 RS 순위 `assign_rs` → `finalize`), 청크 `rebuild` 는 결과 · 꼬리 160봉을 모았다가 마지막에 한 번 저장. API 항목 `rs_*` · `high20` · `breakout20` · `high20_pct`, `sort=rs`(기본), `meta[시장].regime` + 최상위 `regime`(`regime_of`: 메모리 → ai_cache `trend_regime:{시장}`, 외부 호출 0). 전진 검증 청산 v2 = `ma20_break`(종가 < MA20) · `trail_10pct`(+15% 뒤 고점 -10%), 60일 만기 · -7% 손절 제거, 이미 closed 기록은 건드리지 않음.
+- `/screener?tab=trends`: 제목 옆 `#trRegimeChip`(120일선 위 초록 / 아래 장미색 '진입 보류', 한국 = KOSPI · 미국 = S&P 500), 정렬 `RS 주도주순`(기본), 세부 패턴 B2 · B4, 카드 티커 옆 `.tr-rs-chip` · 스트립 오른쪽 `RS +XX.X`(줄이 늘면 그 카드만 숨김 `fitRsTails`), 점수 기준 · 누적 검증 툴팁 v2. 구조(5탭 · KPI 2모드 · 상태 필 4 · `.tr-card2` 3단 높이) 불변.
+- 종목 상세: `ai_analysis.trend_long_plan(..., **v2)` 에 `high20` · `ma20` · `dist_*` · `breakout20` · `rs_score/rank/pct` · `ret60/20` · `index_above_ma120` · `ma120_dist_pct` · `index_name` · `trail_trigger_pct 15` · `trail_stop_pct 10` · `v2_state`(`tl_v2_state` 배너 우선순위), `high55` · `low20` · `signal_state` · `entry_ready` 는 호환 유지. `/api/analyze` 가 DB `TrendSetup` RS 값 + `regime_of` 로 다시 만듦(외부 호출 0), `apply_live_price` 가 실시간가로 20일 고가 · 20일선 거리 재계산. `_ANALYZE_VER` v16. 화면 `#tlBanner` 4단계 · 3칸(돌파 기준가 20일 고가 / 추세 청산선 20일선 / RS 순위 · 트레일링, 칸 높이 이전과 동일 확인) · `#tlMeta` · 매매 전략 탭 v2(구간 맵 · 4행 · 신규/보유 카드) · `#trendGuide` A5+A1 체크 줄. 차트 돈치안 칩 = 20일 고가 · 20일선(받은 봉으로 계산), `VWAP · ORB` = 개장 15분 ORB(10분봉은 첫 2봉 근사) + HOD 선.
+- 지수 표기는 데이터가 `^GSPC` 라 'SPY' 대신 'S&P 500'. RS 순위는 서버에서 첫 재확정(SCORE_VERSION 3) 또는 장 마감 배치 뒤부터 채워짐 — 그 전엔 화면이 '상위 -'.
+- 캐시: `style.css?v=207`(5개 템플릿) · `screener.js?v=35` · `main.js?v=151` · `chart.js?v=9` · SW `sa-v189`.
+- 테스트: `test_trend_states` 58 · `test_trend_signal_logs` 42 · `test_screener_lead_trends` 28 · `test_bot_trend_long` 74(v2 plan · 경계 · apply_live_price) · 나머지 추세 3종 통과, 전체 pytest 42 통과.
+
 ## ⚡ 장중 단타 하루 진입 한도 상향: 정규장 20 + 시간외 10 (2026-12-07)
 
 - 한 줄 요약: `intraday_scalp` 시장별 하루 진입 한도를 6회 → **정규장 20회 + 시간외 10회(서로 독립, 합계 30회)** 로 올렸다. 시간외 10회를 다 써도 정규장 20회는 그대로 남는다.

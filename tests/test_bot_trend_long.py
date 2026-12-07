@@ -307,8 +307,40 @@ check(vb and vb["prev_day"] is True and vb["volume"] == 260e6 and abs(vb["avg"] 
 vb2 = AA.volume_bar(vol2)
 check(vb2 and vb2["prev_day"] is False and vb2["volume"] == 2e6, "정상 봉이면 마지막 봉 그대로")
 check(AA.volume_bar(vol3) is None, "직전 거래일도 비면 None (화면 '—')")
+
+# ── 5) v2 trend_long_plan 필드 · 배너 상태 · apply_live_price 재계산 ─────────────────
+v2p = AA.trend_long_plan(100, 110, 90, 1.5, True, "KRW", high20=98, ma20=95, rs_score=22.4, rs_rank=4, rs_pct=1.2,
+                         ret60=30, ret20=10, index_above_ma120=True, ma120_dist_pct=5.5, index_name="KOSPI")
+check(v2p["high20"] == 98 and v2p["ma20"] == 95 and v2p["rs_rank"] == 4 and v2p["rs_pct"] == 1.2 and v2p["rs_score"] == 22.4,
+      "v2 필드: high20 · ma20 · rs_rank · rs_pct · rs_score")
+check(v2p["trail_trigger_pct"] == 15.0 and v2p["trail_stop_pct"] == 10.0, "v2 트레일링 +15% 후 -10%")
+check(v2p["index_above_ma120"] is True and v2p["ma120_dist_pct"] == 5.5 and v2p["index_name"] == "KOSPI", "v2 국면 120일선")
+check(v2p["dist_high20_pct"] == -2.0 and v2p["dist_ma20_pct"] == -5.0 and v2p["breakout20"] is True, "v2 거리 % · breakout20")
+check(v2p["high55"] == 110 and v2p["low20"] == 90 and v2p["signal_state"] == "holding", "호환: high55 · low20 · signal_state 유지")
+check(v2p["v2_state"] == "b2_top", "rank 4 → b2_top")
+S = AA.tl_v2_state
+check(S(100, 98, 95, 4, 1, False) == "regime_off", "지수 120일선 아래 → regime_off (최우선)")
+check(S(94, 98, 95, 4, 1, True) == "below_ma20", "종가 < 20일선 → below_ma20")
+check(S(100, 98, 95, 6, 1, True) == "b2_top" and S(100, 98, 95, 7, 1, True) == "b2_buffer", "경계: 6위 b2_top · 7위 b2_buffer")
+check(S(100, 98, 95, 15, 1, True) == "b2_buffer" and S(100, 98, 95, 16, 15.0, True) == "b4", "경계: 15위 버퍼 · 16위 + 돌파 + 15% → b4")
+check(S(100, 98, 95, 16, 15.1, True) == "none" and S(98, 98, 95, None, 1, True) == "near", "RS 15.1% → none · 돌파 전(=고가) → near")
+check(S(100, 98, 95, None, None, None) == "none", "RS · 국면 모름 → none (차단 안 함)")
+r5 = {"trend_long_plan": v2p}
+AA.apply_live_price(r5, 90.0)
+t5 = r5["trend_long_plan"]
+check(t5["price"] == 90.0 and t5["dist_high20_pct"] == round((98 / 90 - 1) * 100, 2) and t5["dist_ma20_pct"] == round((95 / 90 - 1) * 100, 2)
+      and t5["breakout20"] is False and t5["v2_state"] == "below_ma20" and t5["rs_rank"] == 4 and t5["index_above_ma120"] is True,
+      "apply_live_price: 실시간가로 20일 고가 · 20일선 거리 재계산, RS · 국면 유지")
+check(AA.trend_long_plan(100, None, None, 1.5, high20=98, ma20=95) is not None, "55/20 없어도 20일 고가 · 20일선만으로 계산")
+vi = AA.tl_v2_inputs(make_df(breakout=True))
+check(vi.get("high20") and vi.get("ma20") and vi.get("rs_score") is not None, f"tl_v2_inputs: 일봉 → high20 · ma20 · rs_score {vi}")
+import screening.trends_scanner as _TS
+_cl = make_df(breakout=True)["Close"]
+check(abs(vi["rs_score"] - _TS.rs_score_of(_cl)) < 0.05, "RS 점수 식 = 스캐너 rs_score_of (0.6×60일 + 0.4×20일)")
+tpa = res.get("trend_long_plan") or {}
+check("high20" in tpa and "rs_score" in tpa and "v2_state" in tpa, "analyze_signals 응답에 v2 필드")
 import app as _A2
-check(int(_A2._ANALYZE_VER[1:]) >= 15, f"분석 캐시 버전 {_A2._ANALYZE_VER} ≥ v15 (옛 0.0배 · 펀더멘털 없는 응답 재사용 안 함)")
+check(int(_A2._ANALYZE_VER[1:]) >= 16, f"분석 캐시 버전 {_A2._ANALYZE_VER} ≥ v16 (v2 필드 없는 옛 응답 재사용 안 함)")
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

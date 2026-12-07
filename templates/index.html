@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=206" />
+  <link rel="stylesheet" href="/static/css/style.css?v=207" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -226,10 +226,10 @@
                 <button type="button" class="ind-chip" data-ind="ma" aria-pressed="true">MA</button>
                 <button type="button" class="ind-chip" data-ind="bb" aria-pressed="false">BB</button>
                 <button type="button" class="ind-chip" data-ind="ichimoku" aria-pressed="false">일목</button>
-                <button type="button" class="ind-chip" data-ind="donchian" aria-pressed="false" title="돈치안: 55일 고가(돌파선) · 20일 저가(청산선)">돈치안</button>
+                <button type="button" class="ind-chip" data-ind="donchian" aria-pressed="false" title="20일 고가(돌파) · 20일선(청산)">돈치안</button>
               </div>
               <span class="ct-sep" aria-hidden="true" hidden></span>
-              <button type="button" class="ind-chip ct-scalp" id="chartScalpBtn" data-ov="scalp" aria-pressed="false" hidden title="장중 단타 기준선: 당일 VWAP(청록) · 개장 20분 ORB 상단·하단(주황 점선). 5분 · 10분봉에서만">VWAP · ORB</button>
+              <button type="button" class="ind-chip ct-scalp" id="chartScalpBtn" data-ov="scalp" aria-pressed="false" hidden title="개장 15분 ORB (A1) · 당일 고점 HOD (A5)">VWAP · ORB</button>
               <span class="ct-sep" aria-hidden="true"></span>
               <div class="ct-group" role="group" aria-label="보조 지표">
                 <button type="button" class="ind-chip" data-sub="rsi" aria-pressed="false">RSI</button>
@@ -280,9 +280,9 @@
           <div id="trendPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmTrend" hidden>
             <div id="tlBanner" class="trade-rec-banner"></div>
             <div class="price-targets tl-targets">
-              <div class="target-item"><div class="target-label">돌파 기준가 (55일)</div><div id="tlHigh" class="target-value tl-break"></div><div id="tlHighDist" class="target-dist up"></div></div>
-              <div class="target-item"><div class="target-label">추세 청산선 (20일 저점)</div><div id="tlLow" class="target-value tl-exit"></div><div id="tlLowDist" class="target-dist down"></div></div>
-              <div class="target-item"><div class="target-label">최대 손절 (-7%)</div><div id="tlStop" class="target-value stop"></div><div id="tlStopDist" class="target-dist down"></div></div>
+              <div class="target-item"><div class="target-label">돌파 기준가 (20일 고가)</div><div id="tlHigh" class="target-value tl-break"></div><div id="tlHighDist" class="target-dist up"></div></div>
+              <div class="target-item"><div class="target-label">추세 청산선 (20일선)</div><div id="tlLow" class="target-value tl-exit"></div><div id="tlLowDist" class="target-dist down"></div></div>
+              <div class="target-item"><div class="target-label">RS 순위 · 트레일링</div><div id="tlStop" class="target-value tl-rs"></div><div id="tlStopDist" class="target-dist"></div></div>
             </div>
             <div id="tlMeta" class="trade-meta-row"></div>
           </div>
@@ -499,11 +499,11 @@
   </div>
 
   {% include "_footer.html" %}
-  <script src="/static/js/chart.js?v=8"></script>
+  <script src="/static/js/chart.js?v=9"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=14"></script>
   <script src="/static/js/alerts.js?v=2"></script>
-  <script src="/static/js/main.js?v=150"></script>
+  <script src="/static/js/main.js?v=151"></script>
 </body>
 </html>
