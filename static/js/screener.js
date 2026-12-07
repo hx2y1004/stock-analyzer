@@ -64,14 +64,28 @@
   }
 
   // ── 탭 ─────────────────────────────────────────────────────────────────
-  function selectTab(t, focus) {
+  // dir: 1 다음 탭(오른쪽에서 들어옴) · -1 이전 탭(왼쪽에서) · 0 모션 없음. 클릭은 인덱스 차이로 자동 계산
+  const RM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function selectTab(t, focus, dir = 0) {
+    const prev = S.tab;
     S.tab = t;
     $$('.sc-tab').forEach((b) => {
       const on = b.dataset.tab === t;
       b.classList.toggle('active', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
       if (on && focus) b.focus();
     });
-    TABS.forEach((x) => { $('#scPanel-' + x).hidden = t !== x; });
+    TABS.forEach((x) => {
+      const p = $('#scPanel-' + x);
+      p.hidden = t !== x;
+      p.classList.remove('sc-slide-l', 'sc-slide-r', 'sc-drag', 'sc-snap');
+      p.style.removeProperty('--sc-dx');
+    });
+    if (dir && prev !== t && !(RM && RM.matches)) {
+      const p = $('#scPanel-' + t);
+      void p.offsetWidth;                               // 애니메이션 다시 시작
+      p.classList.add(dir > 0 ? 'sc-slide-r' : 'sc-slide-l');
+      p.addEventListener('animationend', () => p.classList.remove('sc-slide-l', 'sc-slide-r'), { once: true });
+    }
     renderBasket();
     writeUrl();
     if (t === 'compare') loadCompare();
@@ -83,12 +97,65 @@
     }
   }
   $$('.sc-tab').forEach((b, i, all) => {
-    b.addEventListener('click', () => selectTab(b.dataset.tab));
+    b.addEventListener('click', () => selectTab(b.dataset.tab, false, Math.sign(TABS.indexOf(b.dataset.tab) - TABS.indexOf(S.tab))));
     b.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-      selectTab(all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length].dataset.tab, true);
+      const n = all[(i + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length].dataset.tab;
+      selectTab(n, true, Math.sign(TABS.indexOf(n) - TABS.indexOf(S.tab)));
     });
   });
+
+  // 모바일(≤767px) 본문 좌우 스와이프 — 홈 시장 현황과 같은 손맛: 8px 데드존 후 |dx|>|dy| 일 때만 수평 잠금(세로 스크롤은 그대로)
+  (function bindSwipe() {
+    const main = $('.sc-main');
+    if (!main || !window.matchMedia) return;
+    const mq = matchMedia('(max-width: 767px)');
+    const SKIP = '.sc-tabs, .sc-seg, .sc-chips, .cmp-wrap, table, input, select, textarea, .modal, [role="dialog"]';
+    const hScroll = (el) => {                           // 실제로 가로 스크롤 가능한 조상이 있으면 그쪽 제스처 우선
+      for (let n = el; n && n !== main; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 2) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') return true; }
+      }
+      return false;
+    };
+    let sx = 0, sy = 0, st = 0, mode = null, panel = null;   // mode: null(판정 전) | 'h' | 'v'(무시)
+    const idx = () => TABS.indexOf(S.tab);
+    main.addEventListener('touchstart', (e) => {
+      mode = null; panel = null;
+      if (!mq.matches || e.touches.length !== 1 || e.target.closest(SKIP) || hScroll(e.target)) { mode = 'v'; return; }
+      panel = $('#scPanel-' + S.tab);
+      if (!panel || !panel.contains(e.target)) { mode = 'v'; return; }
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+    }, { passive: true });
+    main.addEventListener('touchmove', (e) => {
+      if (mode === 'v' || !panel) return;
+      const dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+      if (mode === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        mode = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+        if (mode === 'v') return;
+        panel.classList.remove('sc-snap', 'sc-slide-l', 'sc-slide-r');
+        panel.classList.add('sc-drag');
+      }
+      const ok = dx < 0 ? idx() < TABS.length - 1 : idx() > 0;   // 끝 탭 바깥쪽은 약한 저항감만
+      panel.style.setProperty('--sc-dx', `${Math.round(ok ? dx * 0.6 : dx * 0.15)}px`);
+    }, { passive: true });
+    const end = (e) => {
+      if (mode !== 'h' || !panel) { mode = null; return; }
+      mode = null;
+      const p = panel; panel = null;
+      const t = e.changedTouches && e.changedTouches[0];
+      const dx = t ? t.clientX - sx : 0;
+      const fast = Math.abs(dx) > 30 && Date.now() - st < 250;
+      const d = dx < 0 ? 1 : -1, n = idx() + d;
+      if ((Math.abs(dx) > 48 || fast) && n >= 0 && n < TABS.length) { selectTab(TABS[n], false, d); return; }
+      p.classList.remove('sc-drag');                    // 제자리로 (transition 후 transform 해제 — 안쪽 sticky · fixed 영향 없음)
+      p.classList.add('sc-snap');
+      p.style.setProperty('--sc-dx', '0px');
+      setTimeout(() => { p.classList.remove('sc-snap'); p.style.removeProperty('--sc-dx'); }, 240);
+    };
+    main.addEventListener('touchend', end, { passive: true });
+    main.addEventListener('touchcancel', end, { passive: true });
+  })();
 
   // ── 스크리너 ───────────────────────────────────────────────────────────
   async function loadMeta() {

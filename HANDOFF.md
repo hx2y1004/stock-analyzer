@@ -5,6 +5,10 @@
 
 ---
 
+## 📊 홈 급등락 시안 B · 발굴 5탭 스와이프 (2026-12-07)
+
+- 홈 `오늘의 급등락`: PC · 모바일 공통 좌우 2열(`#mdMovers`, 가운데 1px 구분선), 행 = 순위 · 종목명(말줄임) · 등락률(tabular-nums), 열 최대 |등락률| 대비 은은한 강도 바(`--mv-w`, `mv-up`/`mv-down` 틴트 — 페이지 공용 `.up` 색과 충돌 피함), 열 제목은 색 점 + 텍스트(`상대 강세/약세` 전환 · title 유지). 모바일 열마다 TOP 5 + `#mdMoversMore` 전체 보기/접기(시장 전환 시 TOP 5 로 초기화, PC 는 전체 · 버튼 숨김). 발굴 `selectTab(t, focus, dir)` — 클릭 · 화살표 키는 인덱스 차이로 방향, 220ms 슬라이드 인(reduced-motion 생략), 모바일 `.sc-main` 터치 스와이프(8px 데드존 · |dx|>|dy| 잠금 · 48px 또는 빠른 플릭 · 끝 탭 저항 · 탭 바/세그먼트/표/입력/가로 스크롤 컨테이너 위는 무시, 드래그 · 복귀 중에만 transform). `main.js?v=146` · `screener.js?v=34` · `style.css?v=191` · SW `sa-v169`.
+
 ## 🧾 AI 봇 상세 3탭 시안 A (2026-12-06)
 
 - `/ai-bots` 상세 탭 바는 정렬 슬롯 없는 순수 1줄 언더라인(모바일 3탭 `flex: 1`), 각 패널 맨 위 `.ab-panel-bar`(보유 `보유 N종목` + `#abSortPos` / 매매 이력 필터 + `#abTradeSum` + 단일 `#abSortTr`(`#abSortTrM` 제거) / 신호 `#abGapToggle` + 칩 `US 14일 갭 X/Y (Z%)`(`.ab-gap-chip`, 50%↑ `.hot` 앰버, 상세는 title)). 결과 · 구분 배지는 6px 소프트 틴트(익절 · 트레일링 · 매수 `--up` / 손절 · 매도 `--down` / 진행 중 에메랄드 / 대기 · 취소 슬레이트 / 갭 과열 보류 앰버 `ab-b-gap`), `근거` bg3 소프트 버튼 · `따라사기` 소프트 블루. 모바일 3탭은 `.ab-mtbl-hd` 헤더 + `.ab-mrow` 2줄 행(31px 들여쓰기, 신호 행 하단 `gapPrev`), `mMore` 는 `.ab-mrow` 기준. 정렬 · 필터 · 토글 · 근거 모달 · 매매 로직 불변. `ai_bots.js?v=39` · `style.css?v=190` · SW `sa-v168`.
