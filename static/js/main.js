@@ -837,26 +837,54 @@ async function loadMovers() {
   } catch (e) { /* 무시 */ }
 }
 
+// 시안 B: 급등 · 급락 좌우 2열 동시 비교 (모바일도 2열) — [순위 · 종목명 · 등락률] + 열 최대 |등락률| 대비 은은한 강도 바.
+// 모바일은 열마다 TOP 5, 한쪽이라도 5개 초과면 '전체 보기 / 접기' (시장 전환 시 TOP 5 로 초기화)
+const MOVERS_TOP = 5;
+let _moversOpen = false, _moversMkt = null;
 function renderMovers() {
   if (!_moversData) return;
   const d = _moversData[_dashMarket];
   if (!d) return;
-  const row = (s) => {
-    const cls = s.change_pct > 0 ? 'up' : s.change_pct < 0 ? 'down' : '';
-    return `<button class="md-mover" onclick="gotoStock('${s.ticker}')">
+  if (_moversMkt !== _dashMarket) { _moversMkt = _dashMarket; _moversOpen = false; }
+  const gs = d.gainers || [], ls = d.losers || [];
+  const maxAbs = (arr) => Math.max(0.01, ...arr.map(s => Math.abs(Number(s.change_pct) || 0)));
+  const rows = (arr) => {
+    const mx = maxAbs(arr);
+    return arr.map((s, i) => {
+      const cls = s.change_pct > 0 ? 'up' : s.change_pct < 0 ? 'down' : '';
+      const w = Math.max(4, Math.round(Math.abs(Number(s.change_pct) || 0) / mx * 100));
+      return `<button type="button" class="md-mover${cls ? ' mv-' + cls : ''}" style="--mv-w:${w}%" onclick="gotoStock('${s.ticker}')" title="${escapeHtmlMain(s.name)} (${escapeHtmlMain(s.ticker)})">
+        <span class="md-mover-rk">${i + 1}</span>
         <span class="md-mover-name">${escapeHtmlMain(s.name)}</span>
         <span class="md-mover-chg ${cls}">${fmtPct(s.change_pct)}</span>
       </button>`;
+    }).join('');
   };
   const g = document.getElementById('mdGainers');
   const l = document.getElementById('mdLosers');
-  if (g) g.innerHTML = (d.gainers || []).map(row).join('') || '<div class="empty-state">—</div>';
-  if (l) l.innerHTML = (d.losers || []).map(row).join('') || '<div class="empty-state">—</div>';
+  if (g) g.innerHTML = rows(gs) || '<div class="empty-state">—</div>';
+  if (l) l.innerHTML = rows(ls) || '<div class="empty-state">—</div>';
   // 하락장에서 '급등' 열에 마이너스 종목이 섞이면 '상대 강세'로 (반대로 '급락' 열에 플러스가 섞이면 '상대 약세')
   const gt = document.getElementById('mdGainTitle'), lt = document.getElementById('mdLoseTitle');
-  const gRel = (d.gainers || []).some(s => s.change_pct <= 0), lRel = (d.losers || []).some(s => s.change_pct >= 0);
+  const gRel = gs.some(s => s.change_pct <= 0), lRel = ls.some(s => s.change_pct >= 0);
   if (gt) { gt.textContent = gRel ? '상대 강세' : '급등'; gt.classList.toggle('rel', gRel); gt.title = gRel ? '오늘 오른 종목이 적어 덜 내린 순서로 보여 줍니다' : ''; }
   if (lt) { lt.textContent = lRel ? '상대 약세' : '급락'; lt.classList.toggle('rel', lRel); lt.title = lRel ? '오늘 내린 종목이 적어 덜 오른 순서로 보여 줍니다' : ''; }
+  const box = document.getElementById('mdMovers'), more = document.getElementById('mdMoversMore');
+  const cut = gs.length > MOVERS_TOP || ls.length > MOVERS_TOP;
+  if (box) box.classList.toggle('open', _moversOpen);
+  if (more) {
+    more.hidden = !cut;
+    more.textContent = _moversOpen ? '접기' : '전체 보기';
+    more.setAttribute('aria-expanded', _moversOpen ? 'true' : 'false');
+    if (!more._bound) {
+      more._bound = true;
+      more.addEventListener('click', () => {
+        _moversOpen = !_moversOpen;
+        renderMovers();
+        if (!_moversOpen) box?.closest('.md-card')?.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  }
 }
 
 async function checkAuth() {
