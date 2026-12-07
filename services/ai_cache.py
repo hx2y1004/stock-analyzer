@@ -54,6 +54,12 @@ def _mem_put(key, payload, model, exp_ts):
             _MEM.popitem(last=False)
 
 
+def invalidate(key):
+    """메모리 캐시에서 key 만 지운다 (DB 행 삭제는 호출한 쪽에서)."""
+    with _MEM_LOCK:
+        _MEM.pop(key, None)
+
+
 def get(key, use_mem=True):
     """(payload, model) 또는 None. use_mem=False 면 큰 값이라 메모리 LRU 에 올리지 않는다."""
     hit = _mem_get(key) if use_mem else None

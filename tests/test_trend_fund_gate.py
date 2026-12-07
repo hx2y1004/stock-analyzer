@@ -2,8 +2,8 @@
 
   1) 순수 함수: 점수 출처(배치 펀더멘탈 → 스냅샷) · 45점 판정(None 통과) · 우선순위 정렬 · 종목 상세 tl_fund_ok / entry_ready
   2) (v2 PR 3 에서 제거 — 봇은 중장기 주도주 B2 로 교체)
-  3) 스크리너 trend_long 프리셋: 돌파 완료(종가 ≥ 55일 고가 · 거래량 1.2배) · 돌파 임박(-3%~0% · 20일 저점 위) ·
-     45점 미만 제외 · 점수 없으면 뒤로 · 정렬(돌파 → 근접도 → 펀더멘털) · 근거 배지 값 · donchian_fields = 봇 trend_feats
+  3) 스크리너 trend_long 프리셋 (sa-v192 부터 '20일 돌파 + RS'): TrendSetup 종가 > 20일 고가 · rs_pct ≤ 15 · rs_score 순
+  5) v1 주간 오답노트 캐시 1회 정리(bot_v2_clean_postmortem) 멱등
   4) 종목 상세 trend_long_plan 재무 주의 분기
 로컬 DB 에 'ZZF' 시험 신호 · 스냅샷을 넣으면 끝나고 지운다.
 실행:  python tests/test_trend_fund_gate.py      (저장소 루트에서 · pytest 도 가능)
@@ -88,50 +88,79 @@ check(all(k in SC.tech_fields({"close": 125.0}, dfi) for k in ("dc55_high", "dc2
 
 # (2) 봇 배치 검사는 v2 PR 3 에서 trend_long 봇이 '중장기 주도주'(B2, RS 순위)로 바뀌어 제거 — tests/test_bot_v2_pr3.py
 
-# ── 3) 스크리너 trend_long 프리셋 ────────────────────────────────────────────────────
-M = A.ScreenerSnapshot
-#        ticker   dc_close dc55   dc20   vol   fund   → 기대
-ROWS = [("ZZFS1", 106.0, 100.0, 90.0, 2.0, 70.0),    # 돌파 · 70
-        ("ZZFS2", 104.0, 100.0, 90.0, 1.5, 40.0),    # 돌파지만 40 → 제외
-        ("ZZFS3", 101.0, 100.0, 90.0, 1.1, 80.0),    # 종가 ≥ 고가지만 거래량 1.1 → 돌파 아님 · 임박도 아님 → 제외
-        ("ZZFS4", 98.5, 100.0, 90.0, 0.8, 50.0),     # 임박 -1.5% · 50
-        ("ZZFS5", 99.2, 100.0, 90.0, 0.8, None),     # 임박 -0.8% · 점수 없음 → 임박 그룹 맨 뒤
-        ("ZZFS6", 97.5, 100.0, 98.0, 0.8, 90.0),     # 임박 범위지만 종가 ≤ 20일 저점 → 제외
-        ("ZZFS7", 95.0, 100.0, 90.0, 2.0, 90.0),     # -5% → 제외
-        ("ZZFS8", 98.8, 100.0, 90.0, 0.9, 65.0),     # 임박 -1.2% · 65 (-1.5% 와 같은 1% 구간 → 펀더멘털 순)
-        ("ZZFS9", 110.0, 100.0, 90.0, 1.3, 45.0)]    # 돌파 · 45 (경계 통과)
+# ── 3) 스크리너 trend_long 프리셋 → v2 '20일 돌파 + RS' (sa-v192) ─────────────────────────
+M, T = A.ScreenerSnapshot, A.TrendSetup
+#        ticker   close  high20  rs_pct rs_rank rs_score → 기대
+ROWS = [("ZZFS1", 106.0, 100.0, 3.0, 2, 40.0),     # 돌파 · 상위 3% · 점수 40
+        ("ZZFS2", 104.0, 100.0, 15.0, 9, 25.0),    # 돌파 · 상위 15% (경계 포함) · 25
+        ("ZZFS3", 99.0, 100.0, 2.0, 1, 50.0),      # 20일 고가 미돌파 → 제외
+        ("ZZFS4", 110.0, 100.0, 16.0, 10, 22.0),   # 돌파지만 RS 16% → 제외
+        ("ZZFS5", 101.0, 100.0, 8.0, 5, 33.0),     # 돌파 · 8% · 33
+        ("ZZFS6", 120.0, 100.0, None, None, None),  # RS 없음 → 제외
+        ("ZZFS7", 100.0, 100.0, 1.0, 1, 60.0)]     # 종가 = 고가 (초과 아님) → 제외
 with A.app.app_context():
-    M.query.filter(M.ticker.like("ZZFS%")).delete(synchronize_session=False)
+    for X in (M, T):
+        X.query.filter(X.ticker.like("ZZFS%")).delete(synchronize_session=False)
     A.db.session.commit()
     try:
-        for t, cl_, h, lo, vr, fs in ROWS:
-            A.db.session.add(M(ticker=t, name=t, market="US", price=cl_, change_pct=0.5, market_cap=1e9, volume_ratio=vr,
-                               fundamental_score=fs, dc55_high=h, dc20_low=lo, dc_close=cl_, updated_at=datetime.utcnow()))
+        for t, c, h, pc, rk, sc in ROWS:
+            A.db.session.add(M(ticker=t, name=t, market="US", price=c, change_pct=0.5, market_cap=1e9, volume_ratio=1.0,
+                               fundamental_score=50.0, dc55_high=200.0, updated_at=datetime.utcnow()))
+            A.db.session.add(T(ticker=t, name=t, market="US", price=c, high20=h, rs_pct=pc, rs_rank=rk, rs_score=sc,
+                               computed_at=datetime.utcnow()))
         A.db.session.commit()
+        rmap = SC.rs20_map("US")
+        check({k for k in rmap if k.startswith("ZZFS")} == {"ZZFS1", "ZZFS2", "ZZFS5"},
+              f"rs20_map: 종가 > 20일 고가 · rs_pct ≤ 15 만 → {sorted(k for k in rmap if k.startswith('ZZFS'))}")
         out = SC.query({"preset": "trend_long", "market": "US", "limit": 200})
         items = [x for x in out["items"] if x["ticker"].startswith("ZZFS")]
         got = [x["ticker"] for x in items]
-        check(set(got) == {"ZZFS1", "ZZFS9", "ZZFS4", "ZZFS5", "ZZFS8"},
-              f"포함: 돌파(거래량 1.2↑) · 임박(-3%~0% · 20일 저점 위) · 45점 이상 또는 점수 없음 → {sorted(got)}")
-        check(got[:2] == ["ZZFS1", "ZZFS9"] or got[:2] == ["ZZFS9", "ZZFS1"], f"돌파 완료가 먼저 → {got}")
-        check(got.index("ZZFS5") == len(got) - 1, f"점수 없는 종목은 같은 그룹 맨 뒤 → {got}")
-        check(got.index("ZZFS8") < got.index("ZZFS4"), "같은 근접 구간(1~2%)이면 펀더멘털 높은 순 (65 > 50)")
-        d1 = next(x for x in items if x["ticker"] == "ZZFS1")["dc"]
-        d4 = next(x for x in items if x["ticker"] == "ZZFS4")["dc"]
-        check(d1["state"] == "breakout" and d1["dist_high55_pct"] == 6.0 and d1["dist_low20_pct"] == round((90 / 106 - 1) * 100, 2),
-              f"근거 배지 값: 55일 돌파 · 20일 저점 거리 {d1}")
-        check(d4["state"] == "near" and d4["dist_high55_pct"] == -1.5, f"근거 배지 값: 돌파 임박 (-1.5%) {d4}")
-        check(out["preset"]["badges"] == "trend" and out["preset"]["name"] == "55일 돌파" and out["preset"]["emoji"] == "📈",
-              "프리셋 메타: 📈 55일 돌파 · 근거 배지 종류 trend")
+        check(got == ["ZZFS1", "ZZFS5", "ZZFS2"], f"포함 · rs_score 내림차순 (40 > 33 > 25) → {got}")
+        r1 = items[0]["rs20"]
+        check(r1["rs_pct"] == 3.0 and r1["rs_rank"] == 2 and r1["dist_high20_pct"] == 6.0,
+              f"근거 배지 값: 20일 돌파 +6% · RS 상위 3% · 2위 {r1}")
+        check(out["preset"]["badges"] == "trend" and out["preset"]["name"] == "20일 돌파 + RS" and out["preset"]["emoji"] == "📈",
+              "프리셋 메타: 📈 20일 돌파 + RS · 근거 배지 종류 trend")
+        check((out.get("rs_meta") or {}).get("rs_pct_max") == 15 and out["rs_meta"]["ranked"] >= 5, f"rs_meta {out.get('rs_meta')}")
+        check(SC.query({"preset": "earnings_beat", "market": "US", "limit": 5}).get("rs_meta") is None, "다른 프리셋은 rs_meta 없음")
         with A.app.test_client() as cl:
             meta = cl.get("/api/screener/meta").get_json()
             j = cl.get("/api/screener?preset=trend_long&market=US&limit=200").get_json()
-        check(len(meta["presets"]) >= 9 and meta["presets"][8]["key"] == "trend_long", f"9번째 프리셋 55일 돌파 (전체 {len(meta['presets'])}개)")
+        check(len(meta["presets"]) >= 9 and meta["presets"][8]["key"] == "trend_long" and meta["presets"][8]["name"] == "20일 돌파 + RS",
+              f"9번째 프리셋 20일 돌파 + RS (키 trend_long 유지, 전체 {len(meta['presets'])}개)")
         check([x["ticker"] for x in j["items"] if x["ticker"].startswith("ZZFS")] == got, "/api/screener 같은 결과")
     finally:
         A.db.session.rollback()
-        M.query.filter(M.ticker.like("ZZFS%")).delete(synchronize_session=False)
+        for X in (M, T):
+            X.query.filter(X.ticker.like("ZZFS%")).delete(synchronize_session=False)
         A.db.session.commit()
+
+# ── 5) v1 주간 오답노트 캐시 1회 정리 (bot_v2_clean_postmortem, sa-v192) ─────────────────
+import bots.bot_report as BR
+with A.app.app_context():
+    AC = A.AiCache
+    saved = [(r.cache_key, r.ticker, r.cache_type, r.payload_json, r.expires_at)
+             for r in AC.query.filter(AC.cache_key.in_([BR.PM_KEY, BR.PM_CLEAN_FLAG])).all()]
+    try:
+        AC.query.filter(AC.cache_key.in_([BR.PM_KEY, BR.PM_CLEAN_FLAG])).delete(synchronize_session=False)
+        A.db.session.commit()
+        A.ai_cache.put(BR.PM_KEY, None, "bot_report", {"week": "2026-W49", "items": [{"bot": "중장기 추세 · 55일 신고가 돌파"}]}, ttl_seconds=86400 * 30)
+        check(BR.latest_postmortem() is not None, "정리 전: v1 오답노트 캐시 있음")
+        r1 = BR.clean_v1_postmortem()
+        check(r1 == "done" and BR.latest_postmortem() is None and A.ai_cache.get(BR.PM_KEY) is None,
+              f"1회차: 캐시 삭제(DB · 메모리) → {r1}")
+        check(AC.query.filter_by(cache_key=BR.PM_CLEAN_FLAG).count() == 1, "표시 행 bot_v2_clean_postmortem 저장")
+        A.ai_cache.put(BR.PM_KEY, None, "bot_report", {"week": "2026-W50", "items": []}, ttl_seconds=86400 * 30)
+        r2 = BR.clean_v1_postmortem()
+        check(r2 == "skipped" and BR.latest_postmortem() is not None and AC.query.filter_by(cache_key=BR.PM_CLEAN_FLAG).count() == 1,
+              f"2회차: 멱등 — v2 로 새로 만든 오답노트는 지우지 않음 → {r2}")
+    finally:
+        A.db.session.rollback()
+        AC.query.filter(AC.cache_key.in_([BR.PM_KEY, BR.PM_CLEAN_FLAG])).delete(synchronize_session=False)
+        for k, tk, ct, pj, ex in saved:
+            A.db.session.add(AC(cache_key=k, ticker=tk, cache_type=ct, payload_json=pj, expires_at=ex))
+        A.db.session.commit()
+        A.ai_cache.invalidate(BR.PM_KEY)
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

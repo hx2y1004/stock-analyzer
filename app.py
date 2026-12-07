@@ -7504,7 +7504,14 @@ def _latest_prices(tickers):
 
 
 bot_report.init({"app": app, "db": db, "ai_cache": ai_cache, "AiStockAssessment": AiStockAssessment, "AiSignal": AiSignal,
+                 "AiCache": AiCache,
                  "notify_user": notifier.notify_user, "owner_ids": _owner_user_ids, "latest_prices": _latest_prices})
+with app.app_context():
+    try:   # v2 마무리(sa-v192): PR 3 이전 v1 주간 손절 오답노트 캐시 1회 정리 (ai_cache bot_v2_clean_postmortem 으로 멱등)
+        bot_report.clean_v1_postmortem()
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[BOTREPORT] v1 오답노트 정리 실패: {e}")
 bot_engine.D["roi_batch"] = bot_report.on_batch
 bot_engine.D["weekly_tick"] = bot_report.weekly_tick
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
@@ -7626,6 +7633,7 @@ screener.init({
     "theme_tick": theme_news.tick,
     "app": app, "db": db, "Model": ScreenerSnapshot, "AiSignal": AiSignal, "universe": sector_map.universe,
     "Signal": ScreenerSignal, "signals": screener_signals,
+    "TrendSetup": TrendSetup,                      # 📈 20일 돌파 + RS 프리셋 (v2 B4 기준, DB 만)
     "download_daily": bot_engine.download_daily, "compute_features": bot_engine.compute_features,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
     "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),

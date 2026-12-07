@@ -415,3 +415,29 @@ def weekly_tick(now=None):
 
 def latest_postmortem():
     return _cache_get(PM_KEY)
+
+
+PM_CLEAN_FLAG = "bot_v2_clean_postmortem"
+
+
+def clean_v1_postmortem(AiCache=None):
+    """v2 마무리(sa-v192): PR 3 리셋 이전 v1 규칙으로 만든 주간 손절 오답노트(PM_KEY)를 1회 비운다 (멱등).
+    표시 행(ai_cache PM_CLEAN_FLAG)을 삭제와 같은 커밋에 넣어, 커밋되면 다시 실행되지 않는다.
+    주차 실행 표시(bot_pm_done:*)는 그대로 — 다음 주 토요일 배치가 v2 청산 거래로 새로 만든다. → 'done' | 'skipped'."""
+    A, db = AiCache or D["AiCache"], D["db"]
+    if A.query.filter_by(cache_key=PM_CLEAN_FLAG).first():
+        return "skipped"
+    try:
+        n = A.query.filter(A.cache_key == PM_KEY).delete(synchronize_session=False)
+        db.session.add(A(cache_key=PM_CLEAN_FLAG, ticker=None, cache_type="bot_reset",
+                         payload_json=json.dumps({"at": datetime.utcnow().isoformat() + "Z", "removed": n}), expires_at=None))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    try:
+        D["ai_cache"].invalidate(PM_KEY)
+    except Exception:
+        pass
+    log(f"v1 주간 오답노트 캐시 정리 ({n}건)")
+    return "done"
