@@ -19,7 +19,7 @@
     PENDING: ['체결 대기', 'wait'], ACTIVE: ['진행 중', 'live'], TARGET_HIT: ['익절', 'win'],
     STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링', 'trail'], TIME_STOP: ['기간만료', 'time'],
     TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
-    SKIPPED_GAP: ['갭 과열 보류', 'gap'],
+    SKIPPED_GAP: ['갭 과열 보류', 'gap'], EOD_CLOSE: ['마감 청산', 'time'],
   };
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];
@@ -65,11 +65,12 @@
           <p class="ab-log-p">장 마감 후 신호 → 다음 장 시가 체결 → 장중 5분마다 손절·익절 확인 · AI 평가 하루 최대 ${OV.ai_budget_limit}회 · 수수료 매수·매도 각 0.15%</p>
           <ul class="ab-log-guards">
             <li><b>최소 거래대금</b> 최근 20일 평균 국내 30억 원 · 미국 $5M 미만은 후보 제외</li>
-            <li><b>시가 갭 가드</b> 안정 3% · 균형/기준선 4% · 공격 6% 넘게 갭상승하거나 기대수익의 35% 이상을 이미 소진하면 <em>갭 과열 보류</em></li>
+            <li><b>시가 갭 가드</b> 균형/기준선 4% · 공격 · 중장기 6% 넘게 갭상승하거나 기대수익의 35% 이상을 이미 소진하면 <em>갭 과열 보류</em></li>
             <li><b>실적 블랙아웃</b> 실적 발표 D-3 ~ D+1 신규 매수 보류 (실적 일정이 없는 종목만 생략)</li>
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지(공격형은 위험 국면 50%만)</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(공격형은 국면 점수 -5 이하 극단에서만 신규 보류 · 보유 손절·익절은 그대로)</li>
             <li><b>중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 펀더멘털 45점↑ 안전망 (부실주 제외 · 우량주 우선) · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
+            <li><b>장중 단타 (1분 감시)</b> 5분마다 유동성 · 등락 · 거래량 · 주도 섹터/테마 · 재료로 후보 15종목 선정 → 1분마다 5트랙 진입 · 손절 -1.4%(시간외 -1.2%) · 목표 +3%(시간외 +2.2%) · +1.3% 이후 본전 보호 + 트레일링 · 시간 손절 · 마감 청산(오버나잇 없음) · 하루 6회 · 일일 -2.5% 킬 스위치 · AI 호출 0회</li>
             <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
             <li><b>장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파(Track A)와 오늘의 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.3배↑ · 20일 수익률 -15% 초과 — 0% 이하 반등 초입은 동반 상승 60%↑ 주도 섹터 · 강세 테마만 35% 비중, AI 단기 호재 확인 면제) 종목을 50% 비중으로 분할 진입 · 돌파선 +5% · 당일 +12% 초과는 바로 사지 않고 눌림목 감시 → 고점 뒤 눌림 후 다시 오르면 <b>눌림 재돌파</b>로 35% 비중 · 타이트 손절 진입(마감까지 못 들어가면 보류 기록) · 당일 +8% 초과 진입도 35% · 같은 섹터 · 테마는 하루 1종목 · 시장별 일일 AI 최대 15회(한국 · 미국 따로, 3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
@@ -100,13 +101,17 @@
   // 전략 성격 키워드 칩 (긴 규칙 문장은 'ⓘ 실행 로그 · 규칙'과 상세 패널에서)
   const CHIPS = {
     aggressive_momentum: ['추세 돌파', '고변동'], balanced_swing: ['중기 스윙', '손익비'],
-    conservative_value: ['저평가', '저변동'], baseline_quant: ['순수 정량', 'AI 미적용'],
+    intraday_scalp: ['장중 단타', '당일 청산'], baseline_quant: ['순수 정량', 'AI 미적용'],
     trend_long: ['55/20 돈치안', '장기 보유'],
   };
   // UI 통일 2차: 봇 이름은 이모지 없이 표시 (DB 이름 · emoji 필드는 그대로, 색 막대가 구분 역할)
   const bname = (v) => String(v == null ? '' : v).replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u, '');
-  const SHORT = { aggressive_momentum: '공격형', balanced_swing: '균형형', conservative_value: '안정형', baseline_quant: '기준선',
+  const SHORT = { aggressive_momentum: '공격형', balanced_swing: '균형형', intraday_scalp: '장중 단타', baseline_quant: '기준선',
                   trend_long: '중장기' };
+  // 봇 성격 배지: AI 검증 / 정량 추세추종 / 정량 단타 · 당일 청산(teal 소프트) / 정량만
+  const tagHtml = (b) => b.use_ai ? '<span class="ab-tag ai">AI 검증</span>'
+    : b.kind === 'scalp' ? '<span class="ab-tag scalp">정량 단타 · 당일 청산</span>'
+    : `<span class="ab-tag">${b.kind === 'trend' ? '정량 추세추종' : '정량만'}</span>`;
   const sub2 = (k, v, cls = '') => `<div class="ab-sb"><span>${k}</span><b class="${cls}">${v}</b></div>`;
 
   function renderCards() {
@@ -125,7 +130,7 @@
       <button type="button" class="ab-card" data-key="${esc(b.key)}" style="--bot:${esc(b.color)}" aria-pressed="false" aria-label="${esc(bname(b.name))} 상세 보기">
         <div class="ab-card-top">
           <span class="ab-card-name"><span class="ab-swatch" aria-hidden="true"></span>${esc(bname(b.name))}</span>
-          <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span>
+          ${tagHtml(b)}
         </div>
         <div class="ab-card-mid">
           <span class="ab-card-ret ${dirCls(a.return_pct)}">${pct(a.return_pct)}</span>
@@ -315,8 +320,8 @@
   }
 
   // ── 봇 상세 ───────────────────────────────────────────────────────────
-  const logoId = (t, n, extra = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
-    + `<a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span></div></div>`;
+  const logoId = (t, n, extra = '', below = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
+    + `<a href="/stock/${encodeURIComponent(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
   const sortSel = (id, opts) => `<label class="ab-sort"><span class="sr-only">정렬</span><select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
   let CUR = null;                                   // 지금 열린 봇 key (빠른 전환 시 늦게 온 응답 무시)
   let SHOW_GAP = false;                             // '신호 사후 검증' 보류 포함 토글 (기본 OFF, 봇을 바꿔도 유지)
@@ -340,9 +345,9 @@
     ? (x.entry_mode === 'intraday_pullback'
       ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>눌림 재돌파</span>'
       : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
-  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, `· ${p.holding_days ?? 0}일`,
+  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
     `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b>`,
-    `${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
+    `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true))).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
@@ -365,7 +370,7 @@
     return mItem(x.ticker, x.name, x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
       `<b class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</b>`,
       `${esc(mmdd(x.signal_date))} · ${nw(`${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'}`)}`
-        + `${x.account && x.account.status === 'SKIPPED' ? ` · <span class="ab-nw" title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : ''}${ibBadge(x)}`,
+        + `${x.account && x.account.status === 'SKIPPED' ? ` · <span class="ab-nw" title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : ''}${ibBadge(x)}${scBadges(x.scalp, true)}`,
       whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''),
       gapPrev(x));
   }).join('');
@@ -409,14 +414,14 @@
 
   function posRows(list, b) {
     return list.map((p) => `<tr>
-      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`)}</td>
+      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim())}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
       <td class="num ${dirCls(p.return_pct)}"><b>${pct(p.return_pct)}</b><div class="ab-muted">${krw(p.value_krw)}</div></td>
       ${b.kind === 'trend'
         ? `<td class="num">${pct(p.to_low20_pct)}<div class="ab-muted">${px(p.low20, p.currency)}</div></td>`
         : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
       <td class="num">${pct(p.to_stop_pct)}<div class="ab-muted">${px(p.stop_price, p.currency)}</div></td>
-      <td class="num">${p.holding_days ?? 0}일</td>
+      <td class="num">${p.scalp ? scElapsedPc(p.scalp) : `${p.holding_days ?? 0}일`}</td>
       <td>${followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name)}</td></tr>`).join('');
   }
 
@@ -434,7 +439,7 @@
       const cur = x.market === 'KR' ? 'KRW' : 'USD';
       return `<tr>
       <td class="ab-nowrap"><span title="${esc(x.signal_date)}">${esc(mmdd(x.signal_date))}</span></td>
-      <td>${logoId(x.ticker, x.name, (x.account && x.account.status === 'SKIPPED' ? ` · <span title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : '') + ibBadge(x))}</td>
+      <td>${logoId(x.ticker, x.name, (x.account && x.account.status === 'SKIPPED' ? ` · <span title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : '') + ibBadge(x), scBadges(x.scalp, true).trim())}</td>
       <td class="ab-nowrap">${x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct)}</td>
       <td class="num">${px(x.fill_price || x.entry_price, cur)}<div class="ab-muted">→ ${x.exit_price ? px(x.exit_price, cur) : '—'}</div></td>
       <td class="num ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</td>
@@ -443,6 +448,89 @@
         + (gapPrev(x) ? `<tr class="ab-gp-tr"><td colspan="6">${gapPrev(x)}</td></tr>` : '');
     }).join('');
   }
+
+  // ── ⚡ 장중 단타 (시안 A): 실시간 상태 바 · 접이식 감시 레이더 · 트랙/보호 배지 · 사후 검증 미니 스트립 ──
+  let SCALP = null, RADAR_OPEN = false, SCALP_TIMER = null;
+  const SC_TRACKS = [
+    ['ORB+수급', '정규장 개장 20~90분 · 개장 20분 고점 돌파 + 5분 거래량 2.5배 + VWAP 위 · 당일 +2~9%'],
+    ['VWAP 반등', '개장 30분 ~ 마감 60분 전 · +3% 이상 주도주가 VWAP 근처로 눌린 뒤 5분 양봉 반등 · 거래량 1.8배'],
+    ['재료 선취매', '프리 · 야간 · 재료나 강세 테마 대형주 +1.5~5.5% · 15분 고점 돌파 · 2틱 유지 (비중 절반)'],
+    ['시간외 반등', '프리 · 야간 · 악재 없는 -2.5~-5.5% 종목이 15분 저점을 지키고 +0.5% 반등 (비중 절반)'],
+    ['애프터 지속', '애프터 · 정규장 +3% 이상 고가권 마감 · 종가 대비 +1.0~3.5% · 2틱 유지 (비중 절반)'],
+  ];
+  const scalpRules = () => `<div class="ab-sc-rules"><span>진입 5트랙</span><ol>${SC_TRACKS.map(([n, d]) => `<li><b>${n}</b> ${d}</li>`).join('')}</ol></div>
+    <div><span>청산</span>손절 -1.4% (시간외 -1.2%) · 목표 +3.0% (시간외 +2.2% · 반등 +2.0%) · +1.3% 이후 본전 보호 + 고점 대비 -0.7% 트레일링 · 60분(시간외 45분) 보합이면 시간 손절 · 마감 청산 (오버나잇 없음)</div>
+    <div><span>킬 스위치</span>일일 손익 -2.5% 이하 · 하루 6회 · 최대 4종목 · 같은 종목 60분 쿨다운</div>`;
+  const SC_SES = { regular: 'live', premarket: 'ext', overnight: 'ext', afterhours: 'ext', closed: 'off' };
+  function scalpBar(ss) {
+    if (!ss) return '<p class="ab-muted">단타 상태를 불러오지 못했습니다.</p>';
+    const w = ss.watchlist || [];
+    const dp = ss.daily_pnl_pct;
+    const flag = ss.market === 'US' ? '🇺🇸' : '🇰🇷';
+    return `<div class="ab-sc-bar" role="status" aria-live="polite">
+        <span class="ab-sc-ses ${SC_SES[ss.session] || 'off'}"><i aria-hidden="true"></i>${flag} ${esc(ss.session_label)}${ss.session !== 'closed' ? ' · 1분 감시' : ''}</span>
+        <span class="ab-sc-kv"><span>오늘</span><b>${ss.trades_today}/${ss.max_trades}회</b></span>
+        <span class="ab-sc-kv"><span>일일 손익</span><b class="${dirCls(dp)}">${pct(dp)}</b><em>/ 한도 ${ss.kill_switch_pct}%</em></span>
+        <span class="ab-sc-kv"><span>마감 청산</span><b>${esc(ss.eod_time_kst)}</b><em>KST</em></span>
+        ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 오늘 신규 중단</span>' : ''}
+        <button type="button" class="ab-sc-radar-btn" id="abRadarBtn" aria-expanded="${RADAR_OPEN}" aria-controls="abRadar" ${w.length ? '' : 'disabled'}>
+          감시 중 <b>${w.length}</b>종목 ${RADAR_OPEN ? '접기' : '보기'}
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
+        const cur = ss.market === 'KR' ? 'KRW' : 'USD';
+        return `<a class="ab-rd" href="/stock/${encodeURIComponent(x.ticker)}" title="${esc(x.why || '')}">
+          <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name">${esc(x.name || x.ticker)}</span>
+            <b class="${dirCls(x.change_pct)}">${pct(x.change_pct)}</b></div>
+          <div class="ab-rd-2"><span class="ab-sc-track">${esc(x.track_label || '—')}</span><span>점수 <b>${x.score != null ? Math.round(x.score) : '—'}</b></span>
+            <span>RVOL ${x.rvol5 != null ? Number(x.rvol5).toFixed(1) + '배' : (x.vol_ratio != null ? Number(x.vol_ratio).toFixed(1) + '배' : '—')}</span>
+            ${x.catalyst ? `<span class="ab-sc-cat">${esc(x.catalyst)}</span>` : (x.theme ? `<span class="ab-sc-cat">${esc(x.theme)}</span>` : '')}</div></a>`;
+      }).join('')}</div>`;
+  }
+  function bindScalp(el) {
+    const btn = $('#abRadarBtn', el);
+    if (btn) btn.addEventListener('click', () => { RADAR_OPEN = !RADAR_OPEN; repaintScalp(SCALP && SCALP.scalp_status); });
+    clearInterval(SCALP_TIMER);
+    SCALP_TIMER = setInterval(async () => {                // 1분마다 상태 바 · 레이더만 새로 (표는 그대로)
+      if (!SCALP || CUR !== SCALP.key || document.hidden) return;
+      try {
+        const r = await fetch('/api/ai-bots/' + encodeURIComponent(SCALP.key));
+        if (!r.ok) return;
+        const d = await r.json();
+        if (CUR !== d.key) return;
+        SCALP.scalp_status = d.scalp_status;
+        repaintScalp(d.scalp_status);
+      } catch (e) { /* 다음 회차에 다시 */ }
+    }, 60000);
+  }
+  function repaintScalp(ss) {
+    const box = $('#abScalp');
+    if (!box) return;
+    box.innerHTML = scalpBar(ss);
+    const btn = $('#abRadarBtn', box);
+    if (btn) btn.addEventListener('click', () => { RADAR_OPEN = !RADAR_OPEN; repaintScalp(SCALP && SCALP.scalp_status); });
+  }
+  const winTxt = (x) => x && x.count ? `${x.win_rate != null ? Number(x.win_rate).toFixed(0) + '%' : '—'}` : '—';
+  function scalpStrip(ss) {
+    const s = (ss && ss.session_stats) || {}, c = (ss && ss.catalyst_stats) || {};
+    const cell = (k, x, sub) => `<div class="ab-sc-cell"><span>${k}</span><b>${winTxt(x)}</b><em>${x && x.count ? `${x.count}건 · 누적 ${pct(x.cum_return_pct)}` : sub}</em></div>`;
+    const cw = c.with || {}, co = c.without || {};
+    return `<div class="ab-sc-strip" aria-label="세션 · 재료별 승률">
+      ${cell('정규장 승률', s.regular, '거래 없음')}${cell('프리 · 야간 승률', s.pre_overnight, '거래 없음')}${cell('애프터 승률', s.afterhours, '거래 없음')}
+      <div class="ab-sc-cell"><span>재료 있음 / 없음</span><b>${winTxt(cw)} <small>/</small> ${winTxt(co)}</b><em>${(cw.count || 0) + (co.count || 0) ? `${cw.count || 0}건 / ${co.count || 0}건` : '거래 없음'}</em></div>
+    </div>`;
+  }
+  const scElapsed = (m) => `${m.held_minutes ?? 0}분 / ${m.limit_minutes}분`;
+  const scElapsedPc = (m) => `<span class="ab-nowrap" title="경과 ${m.held_minutes ?? 0}분 · 시간 손절 기준 ${m.limit_minutes}분">${m.held_minutes ?? 0}분</span><div class="ab-muted ab-sc-lim">/${m.limit_minutes}분</div>`;
+  const scBadges = (m, trackOnly) => {
+    if (!m || !m.track_label) return '';
+    let h = ` <span class="ab-sc-track" title="${esc(m.session_type === 'extended' ? '시간외 진입 · 비중 절반' : '정규장 진입')}">${esc(m.track_label)}</span>`;
+    if (!trackOnly) {
+      if (m.trailing_active) h += ' <span class="ab-sc-prot">트레일링</span>';
+      else if (m.breakeven_active) h += ' <span class="ab-sc-prot">본전 보호</span>';
+    }
+    return h;
+  };
 
   async function openDetail(key, scroll) {
     const el = $('#abDetail');
@@ -465,6 +553,8 @@
     // 최근 14일 미국 신호 중 갭 과열 보류 · 취소 (23/5 도입 전후 추이)
     const usGapMeta = (g) => (g && g.total > 0)
       ? `<span class="ab-gap-chip${(g.unfilled_pct || 0) >= 50 ? ' hot' : ''}" title="최근 14일 US 갭 보류·취소 · 신호일 ${esc(g.since || '')} 이후 미국 신호 ${g.total}건 중 갭 과열 보류 ${g.skipped_gap}건 · 취소 ${g.cancelled}건">US 14일 갭 ${g.skipped_gap + g.cancelled}/${g.total} (${g.unfilled_pct != null ? Number(g.unfilled_pct).toFixed(0) : 0}%)</span>` : '';
+    const scalp = b.kind === 'scalp';
+    SCALP = scalp ? b : null;
     const sigAll = b.signals_total ?? b.signals.length;
     const sigReal = Math.max(0, sigAll - gapN);
     el.innerHTML = `
@@ -472,7 +562,7 @@
         <div class="ab-botchips" role="group" aria-label="봇 선택">${(OV ? OV.bots : []).map((x) =>
           `<button type="button" class="ab-chipbtn" data-key="${esc(x.key)}" style="--bot:${esc(x.color)}"><i aria-hidden="true"></i>${esc(SHORT[x.key] || bname(x.name))}</button>`).join('')}</div>
       </div>
-      <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} <span class="ab-tag ${b.use_ai ? 'ai' : ''}">${b.use_ai ? 'AI 검증' : (b.kind === 'trend' ? '정량 추세추종' : '정량만')}</span></h2></div>
+      <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} ${tagHtml(b)}</h2></div>
       <div class="ab-kline">
         <span class="ab-kv"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
         <span class="ab-kv"><span>손익비</span><b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
@@ -480,14 +570,15 @@
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="ab-rules" id="abRules" hidden>
-        <div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>
-        <div><span>한도</span>${esc(b.summary.limits)} · ${esc(b.summary.fee)}</div>
+        ${scalp ? scalpRules() : `<div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>`}
+        ${scalp ? `<div><span>비용</span>${esc(b.summary.fee)}</div>` : `<div><span>한도</span>${esc(b.summary.limits)} · ${esc(b.summary.fee)}</div>
         ${b.summary.macro ? `<div><span>국면</span>${esc(b.summary.macro)}</div>` : ''}
         ${b.summary.guard ? `<div><span>방어</span>${esc(b.summary.guard)}</div>` : ''}
         ${b.summary.data ? `<div><span>AI 맥락</span>${esc(b.summary.data)}</div>` : ''}
         ${b.summary.lead ? `<div><span>주도 섹터</span>${esc(b.summary.lead)}</div>` : ''}
-        ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}
+        ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}`}
         <div><span>성적</span>평균 수익 ${pct(s.avg_win_pct)} / 손실 ${pct(s.avg_loss_pct)} · 청산 ${s.trades || 0}회${s.skipped ? ` · 계좌 사정으로 건너뜀 ${s.skipped}` : ''}</div></div>
+      ${scalp ? `<div class="ab-scalp" id="abScalp">${scalpBar(b.scalp_status)}</div>` : ''}
       <div class="ab-tabbar">
         <div class="ab-tabs" role="tablist" aria-label="봇 상세">
           <button type="button" role="tab" class="ab-tab" id="abTab-pos" data-tab="pos" aria-controls="abPanel-pos">보유 포지션 <span class="ab-count">${b.positions.length}</span></button>
@@ -502,9 +593,10 @@
           <div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
         </div>
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
-        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">보유</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
+        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">${scalp ? '경과' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
         <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률')}<div class="ab-mlist" id="abPosList"></div>`
-        : '<p class="ab-empty">지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.</p>'}
+        : `<p class="ab-empty">${scalp ? '지금 보유 중인 종목이 없습니다. 감시 종목이 진입 조건을 채우면 1분 안에 매수하고, 마감 전에 모두 청산합니다.'
+          : '지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.'}</p>`}
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-trades" aria-labelledby="abTab-trades">
         <div class="ab-panel-bar">
@@ -522,6 +614,7 @@
         <div class="ab-panel-foot" id="abTradeFoot"></div>
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-sig" aria-labelledby="abTab-sig">
+        ${scalp ? scalpStrip(b.scalp_status) : ''}
         <div class="ab-panel-bar">
           <div class="ab-pb-l">${gapN > 0
             ? `<button type="button" class="ab-gap-toggle" id="abGapToggle" aria-pressed="${SHOW_GAP}" title="시가 갭 과열로 매수를 보류한 신호(SKIPPED_GAP)도 함께 보기"><i aria-hidden="true"></i>보류 포함 <span class="ab-gap-n">(${gapN})</span></button>` : ''}${usGapMeta(b.us_gap_stats_14d)}</div>
@@ -536,6 +629,7 @@
       </div>
       </div>`;
     markSelected(key);
+    if (scalp) bindScalp(el);
     el.querySelectorAll('.ab-chipbtn').forEach((c) => c.addEventListener('click', () => openDetail(c.dataset.key, false)));
     const rb = $('#abRulesBtn', el);
     rb.addEventListener('click', () => { const open = rb.getAttribute('aria-expanded') !== 'true'; rb.setAttribute('aria-expanded', open ? 'true' : 'false'); $('#abRules', el).hidden = !open; });
@@ -619,7 +713,7 @@
   // ── 매매 이력 ─────────────────────────────────────────────────────────
   const EXIT = {
     TARGET_HIT: ['목표가 익절', 'win'], STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링 스탑', 'trail'],
-    TIME_STOP: ['시간 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
+    TIME_STOP: ['시간 청산', 'time'], EOD_CLOSE: ['마감 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
   };
   const fmtShort = (iso) => { if (!iso) return '—'; const d = new Date(iso); if (isNaN(d)) return '—'; const z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}.${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
@@ -707,7 +801,7 @@
       }).join('')}</div>
 `;
     if (foot) foot.innerHTML = `${d.has_more ? '<button type="button" class="ab-more" id="abMore">더보기</button>' : ''}
-      <p class="ab-muted ab-trade-note">실현 손익은 매수·매도 수수료(각 0.15%)를 모두 뺀 원화 기준입니다. 미국 종목은 체결 당시 환율로 환산합니다.</p>`;
+      <p class="ab-muted ab-trade-note">${SCALP && T.key === SCALP.key ? '실현 손익은 왕복 비용(국내 0.30% · 미국 0.20%, 시간외 +0.05%p)을 매수 · 매도에 나눠 뺀 원화 기준입니다.' : '실현 손익은 매수·매도 수수료(각 0.15%)를 모두 뺀 원화 기준입니다.'} 미국 종목은 체결 당시 환율로 환산합니다.</p>`;
     box.querySelectorAll('.ab-why').forEach((btn) => btn.addEventListener('click', () => openWhy(btn.dataset.id)));
     if (prevTop) { const sc = box.querySelector('.ab-scroll'); if (sc) sc.scrollTop = prevTop; }
     const ml = box.querySelector('.ab-mlist');

@@ -307,9 +307,9 @@ with A.app.app_context():
         check(BI.run("KR", now=k(8, 30)) == {"skipped": "시간 밖", "flushed": 0}, "장 시작 전 → 아무것도 안 함 (감시 없음 → 정리 0)")
         s_ = A._bot_summary(A.BotStrategy.query.filter_by(key="aggressive_momentum").first(),
                             json.loads(A.BotStrategy.query.filter_by(key="aggressive_momentum").first().params_json))
-        others = [A._bot_summary(st_, json.loads(st_.params_json)) for st_ in A.BotStrategy.query.filter(A.BotStrategy.key != "aggressive_momentum").all()]
+        others = [A._bot_summary(st_, json.loads(st_.params_json)) for st_ in A.BotStrategy.query.filter(A.BotStrategy.key != "aggressive_momentum", A.BotStrategy.kind != "scalp").all()]
         check(s_["intraday"] and "50% 분할" in s_["intraday"] and "시장별 일일 AI 최대 15회" in s_["intraday"] and all(o["intraday"] is None for o in others),
-              "/api/ai-bots summary: 공격형에만 '장중' 규칙")
+              "/api/ai-bots summary: 공격형에만 '장중' 돌파 규칙 (장중 단타는 자체 1분 규칙)")
     finally:
         for k_, v in saved.items():
             setattr(BE, k_, v)

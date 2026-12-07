@@ -56,7 +56,7 @@ from analysis import ai_analysis as AA
 from analysis.indicators import add_all_indicators
 
 with A.app.app_context():
-    ST = {s["key"]: s for s in BE.load_strategies()}
+    ST = {**{s["key"]: s for s in BE.RETIRED_STRATEGIES}, **{s["key"]: s for s in BE.load_strategies()}}   # 은퇴한 안정형은 기본값으로 (파라미터 회귀 확인용)
 tl = ST.get("trend_long")
 check(tl is not None and tl["kind"] == "trend" and tl["use_ai"] is False and tl["name"] == "중장기 추세" and tl["emoji"] == "📈",
       "5번째 봇 등록: 📈 중장기 추세 · 정량(AI 미사용)")

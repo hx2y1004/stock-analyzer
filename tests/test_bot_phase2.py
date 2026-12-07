@@ -148,7 +148,7 @@ with A.app.app_context():
         SC.D["earnings"] = real_e
 
     # _final_check: 대조군 정책 · 라벨
-    ST = {s["key"]: s for s in BE.load_strategies()}
+    ST = {**{s["key"]: s for s in BE.RETIRED_STRATEGIES}, **{s["key"]: s for s in BE.load_strategies()}}   # 은퇴한 안정형은 기본값으로 (파라미터 회귀 확인용)
 
     def feat(**kw):
         base = dict(date=AS_OF, close=100.0, open=98.0, high=101.0, low=97.5, prev_close=97.0, ma5=99.0, ma20=96.0, ma60=92.0,
