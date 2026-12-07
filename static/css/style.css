@@ -7686,6 +7686,37 @@ body.al-lock { overflow: hidden; }
   .ab-chipbtn i { display: block; position: absolute; top: 3px; left: 28%; right: 28%; width: auto; height: 3px; border-radius: 2px; }
 }
 @media (max-width: 360px) { .ab-chipbtn { font-size: 12px; letter-spacing: -0.02em; } .ab-chipbtn i { display: block; } }
+/* 모바일 보조 줄: 승률 · 보유 · 청산 · MDD — 좁으면 줄바꿈, 줄 맨 앞 구분점은 왼쪽 밖으로 밀어 숨김 */
+@media (max-width: 767px) {
+  .ab-main .ab-card .ab-card-mini { white-space: normal; text-overflow: clip; overflow: hidden; min-width: 0; line-height: 1.45; }
+  .ab-mini-in { display: flex; flex-wrap: wrap; margin-left: -11px; font-variant-numeric: tabular-nums; }
+  .ab-mini-in > span { white-space: nowrap; }
+  .ab-mini-in > span::before { content: '·'; display: inline-block; width: 11px; text-align: center; color: var(--text3, #6e7681); }
+  .ab-mini-in b { font-weight: 600; color: var(--text); }
+  .ab-mini-in b.down { color: var(--sem-down, #f87171); }
+}
+/* 폴드 · 태블릿(768~1099px) 2열: 풀폭으로 남는 5번째 카드(기준선 정량)는 가로형 슬림 배너 */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd),
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card {
+    display: grid; grid-template-columns: minmax(185px, auto) 1fr; grid-template-areas: "top stats" "mid stats";
+    align-items: center; column-gap: 18px; row-gap: 4px; padding: 13px 16px;
+    background: linear-gradient(90deg, rgba(148, 163, 184, 0.07) 0%, var(--bg2) 45%);
+  }
+  /* 킬 스위치 발동 시: 풀폭이라 경고는 한 줄(문구 + 버튼). 배너는 카드 머리에 붙는 흐름 배치(768px↑ 공통)라 카드 위 여백은 따로 두지 않는다 */
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-kill { flex-direction: row; align-items: center; justify-content: space-between; min-height: 42px; box-sizing: border-box; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-top,
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-top { grid-area: top; justify-content: flex-start; gap: 8px; min-width: 0; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-mid,
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-mid { grid-area: mid; justify-content: flex-start; gap: 10px; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-sbs,
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-sbs { grid-area: stats; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-sb,
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-sb { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-chips,
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-chips { display: none; }
+}
 
 /* ══ 발굴 > 테마 뉴스 급증 레이더 ═══════════════════════════════════════════════════════ */
 .tn-ctrls { flex-wrap: wrap; row-gap: 8px; }
@@ -7867,11 +7898,6 @@ body.al-lock { overflow: hidden; }
   .ab-card-kill { gap: 0; }
   .ab-card-kill > .ab-kill { flex-direction: column; align-items: flex-start; gap: 6px; border-radius: 12px 12px 0 0; border-bottom-width: 0; }
   .ab-card-kill > .ab-card { border-top-left-radius: 0; border-top-right-radius: 0; }
-}
-@media (min-width: 768px) and (max-width: 1099px) {
-  /* 킬 스위치 발동 시: 풀폭이라 5번째 카드(홀수 마지막)는 경고를 한 줄로(문구 왼쪽 · 재가동 오른쪽) */
-  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-kill { flex-direction: row; align-items: center; }
 }
 
 /* ══ 발굴 > 테마 뉴스 > 장전 뉴스 (한국장 전용 · 신규 · 연속 · 업종 파급) ═══════════════════════ */
