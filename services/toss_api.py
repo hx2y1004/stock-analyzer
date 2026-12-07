@@ -232,6 +232,8 @@ def get_prices(tickers):
                     # 응답에 있을 때만 (스키마 미확인 → 흔한 이름 몇 개만 본다). 호출하는 쪽은 DB 의 전일 종가를 우선한다
                     "prev_close": _first_num(p, ("previousClosePrice", "prevClosePrice", "previousClose", "prevClose", "basePrice")),
                     "change_pct": _first_num(p, ("changeRate", "fluctuationRate", "changePercent", "changeRatio")),
+                    # 누적 거래량 (응답에 있을 때만 — 장중 단타 시간외 '거래량 0' 가드용, 없으면 None)
+                    "volume": _first_num(p, ("accumulatedVolume", "accumulatedTradingVolume", "volume", "tradingVolume")),
                 }
         except Exception as e:
             log.warning(f"[toss] get_prices failed: {e}")

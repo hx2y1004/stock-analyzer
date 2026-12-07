@@ -22,7 +22,8 @@ import bots.bot_risk as bot_risk
 D = {}
 _SYNC_LOCK = threading.Lock()
 INITIAL = 100_000_000
-FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT")
+FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT",
+         "EOD_CLOSE")     # EOD_CLOSE: 장중 단타 마감 청산
 
 
 def init(deps):
@@ -258,7 +259,11 @@ def _sync(prices):
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
             # Phase 3: 공격형 ⚡ 장중 진입은 일반 1종목 비중의 50% · 눌림 재돌파 / 당일 +8% 초과는 35% (evidence_json size_mult 우선)
             import bots.bot_intraday as bot_intraday
-            mult = bot_intraday.size_mult(sig)
+            import bots.bot_scalp as bot_scalp
+            if bot_scalp.is_scalp(sig):                  # ⚡ 장중 단타: 정규장 1.0 · 시간외 0.5 (기본 비중 18%), 비용은 신호별
+                mult, fee = bot_scalp.size_mult(sig), bot_scalp.fee_rate(sig, fee)
+            else:
+                mult = bot_intraday.size_mult(sig)
             qty = math.floor(tot * risk.get("max_weight", 0.1) * mult / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
@@ -305,6 +310,9 @@ def _sync(prices):
         u = users.get(pos.strategy_key)
         st = strategies.get(pos.strategy_key)
         fee = json.loads(st.params_json).get("fee_pct", 0.15) / 100 if st else 0.0015
+        import bots.bot_scalp as bot_scalp
+        if bot_scalp.is_scalp(sig):
+            fee = bot_scalp.fee_rate(sig, fee)
         tx, err = D["paper_sell"](u, pos.ticker, pos.quantity, float(sig.exit_price), fee_rate=fee,
                                   note=f"[BOT] 신호 #{sig.id} {sig.status}", fx=fx, commit=False)
         if err:

@@ -5,6 +5,17 @@
 
 ---
 
+## ⚡ 안정형 가치 → 장중 단타 봇 교체 · /ai-bots 시안 A (2026-12-07)
+
+- 3번째 봇 `conservative_value`(안정형 가치) 은퇴 → `intraday_scalp`(장중 단타, `kind="scalp"` · `use_ai=False` · 색 `#14b8a6`). `bot_engine.RETIRED_KEYS` · `RETIRED_STRATEGIES`(기본값 보관): `seed_strategies` 가 남은 DB 행을 `enabled=False` 로만 바꾸고(행 · 계좌 · 기록 유지), `load_strategies(include_retired=True)` 로 남은 진행 중 신호는 장 마감 추적 · 추가 청산 · 5분 체크에서 기존 규칙대로 끝까지 처리. 신규 진입 · 화면 목록(overview · chart · 전략 목록 · 종목별 봇 · 랭킹)에서 제외, `/api/ai-bots/conservative_value` 404. 화면 순서는 `strategy_order`(DEFAULT_STRATEGIES 순, 단타 3번째).
+- 새 스레드 없음: `_scheduler_loop` 시장별 1분 슬롯 → `bot_scalp.run_tick(market)`(예외 격리 · 5분 체크 · 배치와 독립). 장 마감 배치가 돌 때는 같은 스레드라 그동안 1분 틱이 밀린다(배치 끝나면 재개). `load_strategies` 는 kind `scalp` 를 빼서 배치 · `intraday_check` · `track_signals` 에 섞이지 않음.
+- `bots/intraday_bars.py`: 세션(한국 프리 08:00~08:50 · 정규 09:00~15:20 · 애프터 15:40~19:50 / 미국 `us_session`, 점검 · 휴장 제외, 애프터는 마감 청산 19:45 ET(조기폐장 16:45) 뒤 신규 없음) · `scalp_day`(미국은 21:00 ET 부터 다음 거래일) · 5분 shortlist(`trend_setups` 거래대금 1차 → 토스 묶음 시세 → `gather_rows`(trend_setups 기준가 · 섹터맵 · 스크리너 거래량 배수 · 실적일 · 7일 유상증자/내부자 매도 제외 · 3일 자사주/수주/내부자 매수 · 한국 장전 뉴스 = 재료) → `rank_candidates`(100점: 등락 35 · 수급 30 · 주도 섹터/테마 Top 3 20 · 재료 10 · 유효 셋업 5, 모멘텀 12 · 되돌림 3 · 섹터 3, 시간외 300억/$100M↑)) · 정규장 · 애프터 후보만 토스 1분봉(2쪽 · 5분 캐시) → VWAP · ORB 20분 · 프리 고가 · 5분 RSI14 · 5분 RVOL(직전 20봉) · 마지막 5분 양봉 · 시간외 틱 링버퍼(종목당 30틱 · 60종목).
+- `bots/bot_scalp.py`: 5트랙(`EXT_CATALYST` · `EXT_REVERSION` 0.5배 / `REG_SURGE_ORB` · `REG_VWAP_SURGE` 1.0배 / `AFT_CONT` 0.5배), 시간외 ±2.5% 급변 · 거래량 0(토스 응답에 거래량이 있을 때만 — `get_prices` 에 `volume` 필드 추가) 가드. 1분 청산 순서: 손절(-1.4/-1.2%, 본전 보호 진입가 +0.2% · 고점 -0.7% 트레일링 포함) → 목표(+3.0/+2.2, 반등 +2.0) → 마감 청산 `EOD_CLOSE`(한국 19:50 KST · 미국 19:45 ET, 시세 없으면 마지막 가격) → 시간 손절(60/45분 · -0.5~+0.8%). 상태 컬럼이 16자라 시간 손절은 status `TIME_STOP` + evidence `exit_reason='TIME_STOP_INTRADAY'`, `EOD_CLOSE` 는 `FINAL_STATUSES` · `bot_trader.FINAL` 에 추가. 계좌: 4종목 · 18%(시간외 9%, evidence `size_mult`) · 60분 쿨다운 · 시장별 하루 6회 · 일일 손익(청산 + 평가, 비중 가중) -2.5% 면 그날 신규 중단(메모리 래치), 마감 15분 전부터 신규 없음. 비용은 왕복 국내 0.30% · 미국 0.20% · 시간외 +0.05%p 를 매수 · 매도 절반씩(evidence `fee_pct`, `bot_trader` 가 단타만 신호별 비용 · 비중 사용). evidence: `session_type` · `session` · `scalp_track` · `has_catalyst` · `held_minutes` · `trailing_active` · `breakeven_active` · `peak_pct` · `exit_reason` · `scalp_day` · `weight`.
+- API `/api/ai-bots/intraday_scalp` 에 `scalp_status`(세션 · 오늘 N/6 · 일일 손익 · 킬 스위치 · 마감 청산 KST · `watchlist` 15 · `session_stats` regular/pre_overnight/afterhours · `catalyst_stats` with/without — 표시 시장은 세션이 열린 쪽, 둘 다 닫히면 한국), 보유 · 신호 행에 `scalp` 메타(트랙 · 경과/제한 분 · 보호 배지). `_bot_summary` 단타 문구.
+- 화면(시안 A · 3탭 유지): 선택 버튼 `장중 단타`(teal 점), 배지 `정량 단타 · 당일 청산`, `전략 규칙` 은 5트랙 · 청산 · 킬 스위치 · 비용만, 탭 위 상태 바(1분마다 상태 바 · 레이더만 재조회) + `감시 중 N종목 보기/접기` 레이더(PC 3열 · 태블릿 2열 · 모바일 1열), 보유 트랙 · 보호 배지 + 경과 `28분 /60분`, 신호 탭 위 4칸 미니 스트립(PC 4열 · 모바일 2×2). 1280px 보유 표 내부 가로 스크롤은 기존 봇과 같은 수준(약 +5px).
+- 테스트 `tests/test_bot_scalp.py`(64항목 · 네트워크 0), 기존 테스트는 은퇴 안정형을 `RETIRED_STRATEGIES` 기본값으로 비교하도록 수정. 버전 `ai_bots.js?v=40` · `style.css?v=195` · SW `sa-v173`.
+- 확인 못 한 것: 토스 시세 응답의 거래량 · 시간외 시세 필드 이름(공식 스키마 미확인 — 없으면 거래량 0 가드는 동작하지 않음), 토스 1분봉에 장전 봉이 포함되는지(없으면 ORB 기준은 ORB 고가만). 운영 서버에서만 실제 진입이 일어남(토스 허용 IP).
+
 ## 📊 홈 급등락 모바일 접기 제거 (2026-12-07)
 
 - 모바일 TOP 5 · `#mdMoversMore` 전체 보기/접기 제거 → PC · 모바일 모두 전체 종목 바로 노출. `main.js` `renderMovers()` 에서 `MOVERS_TOP` · `_moversOpen` · `_moversMkt` · 버튼 제어 삭제, CSS `.md-movers:not(.open)` 숨김 · `.md-movers-more` 삭제(둥근 서브 카드 2열 유지). `main.js?v=149` · `style.css?v=194` · SW `sa-v172`.

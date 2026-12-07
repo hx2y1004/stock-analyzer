@@ -39,7 +39,7 @@ from analysis import ai_analysis as AA
 from analysis.indicators import add_all_indicators
 
 with A.app.app_context():
-    ST = {s["key"]: s for s in BE.load_strategies()}
+    ST = {**{s["key"]: s for s in BE.RETIRED_STRATEGIES}, **{s["key"]: s for s in BE.load_strategies()}}   # 은퇴한 안정형은 기본값으로 (파라미터 회귀 확인용)
 bs, ag, cv, bq = ST["balanced_swing"], ST["aggressive_momentum"], ST["conservative_value"], ST["baseline_quant"]
 
 

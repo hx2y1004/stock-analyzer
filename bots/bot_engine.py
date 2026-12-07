@@ -76,19 +76,17 @@ DEFAULT_STRATEGIES = [
         },
     },
     {
-        "key": "conservative_value", "name": "안정형 가치", "emoji": "🛡️", "kind": "value", "use_ai": True,
+        # 3번째 봇 (2026-12-07, 안정형 가치 대체): 순수 정량 장중 단타 — LLM 0 · 당일 청산. 진입 · 청산은 bots/bot_scalp.py (1분 루프)
+        # 장 마감 배치 · 5분 장중 체크 · 추적(track_signals)에는 들어가지 않는다 (load_strategies 가 kind 'scalp' 를 뺀다)
+        "key": "intraday_scalp", "name": "장중 단타", "emoji": "⚡", "kind": "scalp", "use_ai": False,
         "params": {
-            "horizon_days": 60,
-            "fund_min": 80, "upside_min_pct": 15.0, "bb_max": 30, "vix_max": 30,
-            "ai_conf_min": 80,
-            "macro": {"risk_off_ai_context": True,                           # VIX 30 보류 유지 + AI 검증에 Risk-Off 컨텍스트로 보수적 판단
-                      "cash_buffer": {"defensive": 0.40, "danger": 0.50}},
-            "entry_guard": {"max_gap_pct": 0.03, "gap_upside_ratio": 0.35},
-            "exit": {"stop_pct": 10.0, "target_pct_min": 15.0, "target_pct_max": 25.0, "rr_min": 1.5,
-                     "time_stop_days": 60},
-            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 2, "daily_loss_limit_pct": 2.0,
-                     "max_sector_weight": 0.30},
-            "fee_pct": 0.15,
+            "horizon_days": 0,
+            "exit": {"stop_pct": 1.4, "stop_pct_ext": 1.2, "target_pct": 3.0, "target_pct_ext": 2.2, "target_pct_reversion": 2.0,
+                     "breakeven_trigger_pct": 1.3, "breakeven_lock_pct": 0.2, "trail_pct": 0.7,
+                     "time_stop_min": 60, "time_stop_min_ext": 45, "rr_min": 0},
+            "risk": {"max_weight": 0.18, "max_positions": 4, "max_new_per_day": 6, "daily_loss_limit_pct": 2.5,
+                     "max_sector_weight": 0.40},
+            "fee_pct": 0.15,          # 실제 비용은 신호 evidence fee_pct (왕복 국내 0.30% · 미국 0.20% · 시간외 +0.05%p 의 절반씩)
         },
     },
     {
@@ -114,13 +112,43 @@ DEFAULT_STRATEGIES = [
     },
 ]
 
+# 은퇴한 전략 (2026-12-07 장중 단타로 교체): DB 행이 남아 있어도 신규 진입 · 화면 목록에서 빠진다.
+# 남은 진행 중 신호는 기존 규칙으로 추적 · 청산되도록 load_strategies(include_retired=True) 로만 불러온다.
+RETIRED_KEYS = ("conservative_value",)
+RETIRED_STRATEGIES = [
+    {
+        "key": "conservative_value", "name": "안정형 가치", "emoji": "🛡️", "kind": "value", "use_ai": True,
+        "params": {
+            "horizon_days": 60,
+            "fund_min": 80, "upside_min_pct": 15.0, "bb_max": 30, "vix_max": 30,
+            "ai_conf_min": 80,
+            "macro": {"risk_off_ai_context": True,                           # VIX 30 보류 유지 + AI 검증에 Risk-Off 컨텍스트로 보수적 판단
+                      "cash_buffer": {"defensive": 0.40, "danger": 0.50}},
+            "entry_guard": {"max_gap_pct": 0.03, "gap_upside_ratio": 0.35},
+            "exit": {"stop_pct": 10.0, "target_pct_min": 15.0, "target_pct_max": 25.0, "rr_min": 1.5,
+                     "time_stop_days": 60},
+            "risk": {"max_weight": 0.10, "max_positions": 10, "max_new_per_day": 2, "daily_loss_limit_pct": 2.0,
+                     "max_sector_weight": 0.30},
+            "fee_pct": 0.15,
+        },
+    },
+]
+SCALP_KIND = "scalp"
+STRATEGY_ORDER = [s["key"] for s in DEFAULT_STRATEGIES]
+
+
+def strategy_order(key):
+    """화면 정렬: DEFAULT_STRATEGIES 순서 (새로 추가된 행도 3번째 자리 유지), 모르는 키는 뒤로."""
+    return STRATEGY_ORDER.index(key) if key in STRATEGY_ORDER else len(STRATEGY_ORDER)
+
+
 COMMON = {"vol_ratio_floor": 0.3, "earnings_block_days": 3, "cooldown_hours": 24,
           "max_fund_candidates": 40}
 # 순수 정량 대조군: 매크로 국면 · 한국 실적일(8단계) 연동을 적용하지 않아 효과를 비교할 수 있게 둔다
 CONTROL_KEYS = ("baseline_quant",)
 
 FINAL_STATUSES = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT",
-                  "LOW20_EXIT")
+                  "LOW20_EXIT", "EOD_CLOSE")      # EOD_CLOSE: 장중 단타 마감 청산
 # 균형형 20일선 추세 청산 전용 키 — 기준선 정량(대조군)은 균형형 파라미터를 복사하므로 여기서 빼서 기존 청산을 그대로 둔다
 MA20_EXIT_KEYS = ("mode", "ma20_stop_pct", "ma20_max_days")
 
@@ -348,6 +376,10 @@ def seed_strategies():
             continue
         db.session.add(Model(key=s["key"], name=s["name"], emoji=s["emoji"], kind=s["kind"],
                              use_ai=s["use_ai"], enabled=True, params_json=json.dumps(params, ensure_ascii=False)))
+    for row in Model.query.filter(Model.key.in_(list(RETIRED_KEYS))).all():
+        if row.enabled:                              # 은퇴 전략: 행 · 계좌 · 기록은 두고 신규만 끈다
+            row.enabled = False
+            log(f"전략 {row.key} 은퇴 (enabled=False)")
     db.session.commit()
 
 
@@ -362,14 +394,26 @@ def _fill_missing(cur, default):
     return changed
 
 
-def load_strategies():
+def load_strategies(include_retired=False):
+    """배치 · 5분 장중 체크용 전략. 장중 단타(kind 'scalp')는 bot_scalp 가 따로 돌려 여기서 뺀다.
+    include_retired=True 면 은퇴 전략(꺼져 있어도)을 "retired": True 로 넣는다 — 남은 신호 추적 · 청산 전용."""
     out = []
-    for row in D["BotStrategy"].query.filter_by(enabled=True).order_by(D["BotStrategy"].id).all():
+    M = D["BotStrategy"]
+    rows = M.query.filter((M.enabled.is_(True)) | (M.key.in_(list(RETIRED_KEYS)))).order_by(M.id).all()
+    for row in rows:
+        if row.kind == SCALP_KIND:
+            continue
+        retired = row.key in RETIRED_KEYS
+        if retired and not include_retired:
+            continue
         params = json.loads(row.params_json)
         if row.key in CONTROL_KEYS:                  # 대조군은 어떤 경로로도 20일선 청산이 붙지 않게 (이중 안전장치)
             params = _strip_ma20(params)
-        out.append({"key": row.key, "name": row.name, "emoji": row.emoji, "kind": row.kind,
-                    "use_ai": bool(row.use_ai), "params": params})
+        d = {"key": row.key, "name": row.name, "emoji": row.emoji, "kind": row.kind,
+             "use_ai": bool(row.use_ai), "params": params}
+        if retired:
+            d["retired"] = True
+        out.append(d)
     return out
 
 
@@ -1049,6 +1093,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
     try:
         S, db = D["AiSignal"], D["db"]
         strategies = load_strategies()
+        all_strats = load_strategies(include_retired=True)      # 추적 · 추가 청산은 은퇴 전략의 남은 신호까지
         names = dict(universe(market))
         if tickers is None:
             tickers = list(names)
@@ -1168,7 +1213,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
 
         # 2) 사후 추적 (dry_run 이면 저장하지 않음)
         open_before = [r.id for r in S.query.filter(S.market == market, S.status.in_(["PENDING", "ACTIVE"])).all()]
-        summary["tracked"] = track_signals(market, track_data, strategies, commit=not dry_run)
+        summary["tracked"] = track_signals(market, track_data, all_strats, commit=not dry_run)
         # 2.5) 시세 신선도 가드: 마지막 봉이 기대 거래일보다 2거래일 이상 늦은 종목은 후보 제외,
         #      절반 이상이면 외부 시세 장애로 보고 그날 신규 매수 중단 (보유 추적 · 청산은 위에서 이미 끝남)
         stale = set()
@@ -1343,7 +1388,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         summary["ai_calls_used"] = _budget_used(datetime.now(_tz("KR")).date()) - before
         summary["ai_budget_left"] = max(0, ai_budget_limit() - _budget_used(datetime.now(_tz("KR")).date()))
 
-        summary["trend_defense"] = apply_extra_exits(active, feats, strategies, assess, trend_map=tmap)
+        summary["trend_defense"] = apply_extra_exits(active, feats, all_strats, assess, trend_map=tmap)
 
         # 7) 봇별 최종 판정
         open_count = {}
@@ -1974,7 +2019,7 @@ def intraday_check(market, quotes=None):
                     continue
             keep.append(r)
         rows = keep
-    strat = {s["key"]: s for s in load_strategies()}
+    strat = {s["key"]: s for s in load_strategies(include_retired=True)}
     open_before = [r.id for r in rows]
     filled = closed = 0
     for sig in rows:
@@ -2012,6 +2057,7 @@ def intraday_check(market, quotes=None):
 def _scheduler_loop():
     time.sleep(30)
     last_slot = {"KR": None, "US": None}
+    last_min = {}                # 장중 단타 1분 슬롯
     tried = {}
     while True:
         try:
@@ -2084,6 +2130,19 @@ def _scheduler_loop():
                             log(f"scheduler: {market} 장중 체크 실패: {e}")
                         finally:
                             D["db"].session.remove()
+                    # ⚡ 장중 단타 (bots/bot_scalp.py): 매 1분. shortlist 갱신(5분)은 run_tick 안에서.
+                    # 세션 밖 · 보유 없음이면 쿼리 몇 번으로 끝. 예외는 여기서 삼켜 위 5분 체크 · 아래 배치에 영향 없음
+                    mslot = (now_m.date(), now_m.hour, now_m.minute)
+                    if last_min.get(market) != mslot:
+                        last_min[market] = mslot
+                        try:
+                            import bots.bot_scalp as bot_scalp
+                            bot_scalp.run_tick(market)
+                        except Exception as e:
+                            D["db"].session.rollback()
+                            log(f"scheduler: {market} 장중 단타 실패: {e}")
+                        finally:
+                            D["db"].session.remove()
                     now = datetime.now(_tz(market))
                     ra = run_after(market, now.date())               # 휴장·주말 None → 배치 없음 (조기폐장일은 13:30 ET)
                     if ra is None or (now.hour, now.minute) < ra or tried.get(market) == now.date():
@@ -2099,7 +2158,7 @@ def _scheduler_loop():
                             D["db"].session.remove()
         except Exception as e:
             log(f"scheduler loop 오류: {e}")
-        time.sleep(20)          # 정각에 가깝게 잡도록 20초마다 확인
+        time.sleep(20)          # 정각에 가깝게 잡도록 20초마다 확인 (1분 슬롯 · 5분 슬롯 모두 이 주기로 판정)
 
 
 _started = False

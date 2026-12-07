@@ -129,7 +129,7 @@ finally:
 
 # ── 4) AI 봇 완화 · 대조군 미변경 · combine_scores ─────────────────────────────────
 with A.app.app_context():
-    ST = {s["key"]: s for s in BE.load_strategies()}
+    ST = {**{s["key"]: s for s in BE.RETIRED_STRATEGIES}, **{s["key"]: s for s in BE.load_strategies()}}   # 은퇴한 안정형은 기본값으로 (파라미터 회귀 확인용)
 ag, bs, cv, bq = ST["aggressive_momentum"], ST["balanced_swing"], ST["conservative_value"], ST["baseline_quant"]
 ro = {"regime": "risk_off", "label": "경계", "score": -5}
 
@@ -225,13 +225,14 @@ with A.app.app_context():
         by = {}
         for k, path, _ in seen:
             by.setdefault(k, set()).add(path)
-        check("leading_pullback" in by.get("balanced_swing", set()) and "leading_pullback" in by.get("conservative_value", set()),
-              f"주도 섹터 20일선 눌림목 → 균형형 · 안정형 심사 후보 ({sorted(by.get('balanced_swing', set()))} / {sorted(by.get('conservative_value', set()))})")
+        check("leading_pullback" in by.get("balanced_swing", set()) and not by.get("conservative_value"),
+              f"주도 섹터 20일선 눌림목 → 균형형 심사 후보 · 은퇴한 안정형은 신규 심사 없음 ({sorted(by.get('balanced_swing', set()))})")
         check("leading_pullback" not in by.get("baseline_quant", set()) and "leading_pullback" not in by.get("aggressive_momentum", set()),
               "기준선 정량 · 공격형은 눌림목 경로 없음")
         cands = res["candidates"]
-        check(cands.get("balanced_swing") == 2 and cands.get("conservative_value") == 1 and cands.get("baseline_quant") == 1,
-              f"후보 수: 균형형 2(돌파+눌림목) · 안정형 1(눌림목) · 기준선 1(돌파만, ZZTN 비주도 제외) → {cands}")
+        check(cands.get("balanced_swing") == 2 and "conservative_value" not in cands and "intraday_scalp" not in cands
+              and cands.get("baseline_quant") == 1,
+              f"후보 수: 균형형 2(돌파+눌림목) · 기준선 1(돌파만, ZZTN 비주도 제외) · 안정형(은퇴) · 단타(배치 밖) 없음 → {cands}")
         check(res["leading_hits"].get("baseline_quant") is None and res["leading_hits"].get("balanced_swing") == 2,
               f"+6 가산은 AI 봇만 (기준선 0) → {res['leading_hits']}")
         check(bonus_log and all(b == min(100, a + 6) for a, b in bonus_log), f"가산 내역 {bonus_log}")
