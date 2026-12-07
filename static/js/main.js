@@ -837,7 +837,7 @@ async function loadMovers() {
   } catch (e) { /* 무시 */ }
 }
 
-// 시안 B: 급등 · 급락 좌우 2열 동시 비교 (모바일도 2열) — [순위 · 종목명 · 등락률] + 열 최대 |등락률| 대비 은은한 강도 바.
+// 시안 B: 급등 · 급락 좌우 2열 서브 카드 동시 비교 (모바일도 2열) — 행은 [종목명 | 등락률] 2요소.
 // 모바일은 열마다 TOP 5, 한쪽이라도 5개 초과면 '전체 보기 / 접기' (시장 전환 시 TOP 5 로 초기화)
 const MOVERS_TOP = 5;
 let _moversOpen = false, _moversMkt = null;
@@ -847,19 +847,13 @@ function renderMovers() {
   if (!d) return;
   if (_moversMkt !== _dashMarket) { _moversMkt = _dashMarket; _moversOpen = false; }
   const gs = d.gainers || [], ls = d.losers || [];
-  const maxAbs = (arr) => Math.max(0.01, ...arr.map(s => Math.abs(Number(s.change_pct) || 0)));
-  const rows = (arr) => {
-    const mx = maxAbs(arr);
-    return arr.map((s, i) => {
-      const cls = s.change_pct > 0 ? 'up' : s.change_pct < 0 ? 'down' : '';
-      const w = Math.max(4, Math.round(Math.abs(Number(s.change_pct) || 0) / mx * 100));
-      return `<button type="button" class="md-mover${cls ? ' mv-' + cls : ''}" style="--mv-w:${w}%" onclick="gotoStock('${s.ticker}')" title="${escapeHtmlMain(s.name)} (${escapeHtmlMain(s.ticker)})">
-        <span class="md-mover-rk">${i + 1}</span>
+  const rows = (arr) => arr.map((s) => {
+    const cls = s.change_pct > 0 ? 'up' : s.change_pct < 0 ? 'down' : '';
+    return `<button type="button" class="md-mover" onclick="gotoStock('${s.ticker}')" title="${escapeHtmlMain(s.name)} (${escapeHtmlMain(s.ticker)})">
         <span class="md-mover-name">${escapeHtmlMain(s.name)}</span>
         <span class="md-mover-chg ${cls}">${fmtPct(s.change_pct)}</span>
       </button>`;
-    }).join('');
-  };
+  }).join('');
   const g = document.getElementById('mdGainers');
   const l = document.getElementById('mdLosers');
   if (g) g.innerHTML = rows(gs) || '<div class="empty-state">—</div>';

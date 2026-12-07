@@ -8564,39 +8564,31 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 }
 .pg-aibots .ab-mr-val b.up { color: var(--up); } .pg-aibots .ab-mr-val b.down { color: var(--down); }
 
-/* ══ 홈 '오늘의 급등락' 시안 B (2026-12-07): PC · 모바일 공통 좌우 2열 + 순위 · 강도 바, 모바일 TOP 5 ══ */
-.md-movers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
-.md-movers-col { min-width: 0; }
-.md-movers-col:first-child { padding-right: 12px; }
-.md-movers-col + .md-movers-col { padding-left: 12px; border-left: 1px solid rgba(255,255,255,0.06); }
-.md-movers-title { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; padding: 0 2px; font-size: 13px; font-weight: 700; color: var(--text); }
+/* ══ 홈 '오늘의 급등락' 시안 B (2026-12-07 정리): 급등 · 급락 열마다 둥근 서브 카드 + [종목명 | 등락률] 2요소 행, 모바일 TOP 5 ══ */
+.md-movers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.md-movers-col { min-width: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.md-movers-title { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
 .md-movers-title::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text3); }
 .pg-home .md-movers-title.up, .pg-home .md-movers-title.down, .md-movers-title.up, .md-movers-title.down { color: var(--text); }
 .md-movers-title.up::before { background: var(--up); }
 .md-movers-title.down::before { background: var(--down); }
 .md-movers-title.rel, .pg-home .md-movers-title.rel { color: var(--text2); cursor: help; }
-.md-mover { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; margin: 0;
-  padding: 9px 6px; border: 0; border-bottom: 1px solid rgba(255,255,255,0.05); border-radius: 0; color: var(--text); font-size: 13.5px; text-align: left; cursor: pointer;
-  background: linear-gradient(to left, var(--mv-tint, transparent) var(--mv-w, 0%), transparent var(--mv-w, 0%)); }
-.md-mover.mv-up { --mv-tint: rgba(240,68,82,0.08); }
-.md-mover.mv-down { --mv-tint: rgba(49,130,246,0.09); }
-.md-mover:last-child { border-bottom: 0; }
-.md-mover:hover { background-color: rgba(240,246,252,0.04); border-color: rgba(255,255,255,0.05); }
-.md-mover:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.md-mover-rk { font-size: 11.5px; font-weight: 700; color: var(--text3); text-align: center; font-variant-numeric: tabular-nums; }
-.md-mover-name { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-mover { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; margin: 0;
+  padding: 7px 0; border: 0; border-bottom: 1px solid rgba(255,255,255,0.05); border-radius: 0; background: transparent;
+  color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
+.md-mover:last-child { border-bottom: 0; padding-bottom: 0; }
+.md-mover:hover { background: transparent; border-color: rgba(255,255,255,0.05); }
+.md-mover:hover .md-mover-name { color: var(--accent); }
+.md-mover:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.md-mover-name { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .12s; }
 .md-mover-chg { flex: none; text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
 .md-movers-more { display: none; }
 @media (max-width: 767px) {
-  .md-movers { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
-  .md-movers-col:first-child { padding-right: 6px; }
-  .md-movers-col + .md-movers-col { padding-left: 6px; }
-  .md-movers-title { font-size: 12.5px; }
-  .md-mover { grid-template-columns: 13px minmax(0, 1fr) auto; gap: 5px; padding: 8px 3px; font-size: 12.5px; }
-  .md-mover-rk { font-size: 10.5px; }
-  .md-mover-chg { font-size: 12.5px; }
+  .md-movers { gap: 8px; }
+  .md-movers-col { padding: 9px 10px; }
+  .md-mover { font-size: 12px; padding: 7px 0; }
   .md-movers:not(.open) .md-mover:nth-child(n+6) { display: none; }
-  .md-movers:not(.open) .md-mover:nth-child(5) { border-bottom: 0; }
+  .md-movers:not(.open) .md-mover:nth-child(5) { border-bottom: 0; padding-bottom: 0; }
   .md-movers-more:not([hidden]) { display: block; width: 100%; height: 34px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--border);
     background: transparent; color: var(--text2); font-size: 12.5px; font-weight: 600; font-family: inherit; cursor: pointer; }
   .md-movers-more:hover { background: var(--bg3); color: var(--text); }
