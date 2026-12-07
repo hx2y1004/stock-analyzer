@@ -6863,6 +6863,32 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .ab-kv { display: inline-flex; align-items: baseline; gap: 8px; background: var(--bg3); border-radius: 10px; padding: 7px 12px; }
 .ab-kv span { font-size: 11.5px; color: #a8b0bb; }
 .ab-kv b { font-size: 13.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+/* 시안 C (2026-12-07): 봇 상세 초압축 1줄 요약 · 탭 합계 배너 · 수익률/손익 금액 2줄 */
+.ab-sumbar { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; min-width: 0; padding: 7px 12px; border-radius: 10px; background: var(--bg3); }
+.ab-sb2 { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.ab-sb2 > span { font-size: 11.5px; color: #a8b0bb; }
+.ab-sb2 b { font-size: 13.5px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.ab-sb2 em { font-style: normal; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text2); }
+.ab-sumbar .up, .ab-tot .up, .ab-pnl2.up, .ab-pnlcell b.up { color: var(--up); }
+.ab-sumbar .down, .ab-tot .down, .ab-pnl2.down, .ab-pnlcell b.down { color: var(--down); }
+.ab-payoff { font-size: 12px; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ab-payoff b { color: var(--text); font-weight: 700; }
+.ab-tot { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; padding: 7px 11px; margin-bottom: 8px;
+  border-radius: 9px; background: var(--bg2); border: 1px solid var(--border); font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.ab-tot b { color: var(--text); font-weight: 700; }
+.ab-tot em { font-style: normal; }
+.ab-tot-l, .ab-tot-r { white-space: nowrap; }
+.ab-tot-r { margin-left: auto; }
+.ab-th2 { display: block; font-size: 11px; font-weight: 500; opacity: .75; }
+.ab-pnl2 { display: block; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 1px; }
+.ab-pnlcell b { display: block; }
+.ab-amt { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  .ab-sumbar { flex: 1 1 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; }
+  .ab-sb2 { min-width: 0; }
+  .ab-sb2 b { font-size: 13px; }
+  .ab-payoff { margin-left: 2px; }
+}
 .ab-rules-btn { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; height: 32px; padding: 0 11px; border-radius: 10px; border: 1px solid var(--border);
   background: transparent; color: var(--text2); font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
 .ab-rules-btn:hover { color: var(--text); background: var(--bg3); }

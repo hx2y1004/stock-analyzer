@@ -8479,6 +8479,8 @@ def ai_bots_detail(key):
         for pos in BotPosition.query.filter_by(user_id=u.id, status="OPEN").all():
             sig = AiSignal.query.get(pos.signal_id)
             cur = _fetch_current_price(pos.ticker) or pos.entry_price
+            value_krw = round(cur * pos.quantity * (fx if pos.currency == "USD" else 1))
+            cost_krw = round(bot_trader.position_cost_krw(pos, sig, p))    # 매수 수수료 포함 (청산 손익과 같은 기준)
             positions.append({
                 "ticker": pos.ticker, "name": pos.name, "currency": pos.currency, "quantity": pos.quantity,
                 "entry_price": pos.entry_price, "current_price": cur,
@@ -8486,7 +8488,9 @@ def ai_bots_detail(key):
                 "target_price": sig.target_price if sig else None, "stop_price": sig.stop_price if sig else None,
                 "to_target_pct": round((sig.target_price / cur - 1) * 100, 2) if (sig and cur and sig.target_price) else None,
                 "to_stop_pct": round((sig.stop_price / cur - 1) * 100, 2) if (sig and cur) else None,
-                "value_krw": round(cur * pos.quantity * (fx if pos.currency == "USD" else 1)),
+                "value_krw": value_krw, "cost_krw": cost_krw,
+                "unrealized_pnl_krw": value_krw - cost_krw,                                  # 평가손익(미실현, 원화)
+                "unrealized_pnl_pct": round((value_krw / cost_krw - 1) * 100, 2) if cost_krw else None,
                 "filled_date": sig.filled_date.isoformat() if (sig and sig.filled_date) else None,
                 "holding_days": sig.holding_days if sig else None, "signal_id": pos.signal_id,
                 "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
@@ -8495,6 +8499,12 @@ def ai_bots_detail(key):
                 "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
                 "scalp": bot_scalp.position_meta(sig) if (is_scalp and sig) else None,      # ⚡ 트랙 · 경과 분 · 보호 배지
             })
+    account = _bot_account(u, fx) if u else None
+    if account is not None:
+        _cost = sum(x["cost_krw"] for x in positions)
+        account["unrealized_pnl_krw"] = sum(x["unrealized_pnl_krw"] for x in positions)   # 보유 0종목이면 0
+        account["unrealized_pnl_pct"] = round(account["unrealized_pnl_krw"] / _cost * 100, 2) if _cost else 0.0
+        account["cost_krw"] = _cost
     acct = {p_.signal_id: p_ for p_ in BotPosition.query.filter_by(strategy_key=key).all()}
     # 신호 사후 검증 목록: 갭 과열 보류(SKIPPED_GAP)가 많아도 실제 신호 최근 100건이 밀려나지 않게 따로 뽑아 합친다
     # (화면 기본은 보류 제외, '보류 포함' 토글로 함께 표시. 매수 기준 · Phase 4 갭 회피 통계와는 무관한 표시용)
@@ -8526,7 +8536,7 @@ def ai_bots_detail(key):
                     "signals_gap_total": _sq.filter(_gap).count(),                              # 갭 과열 보류 건수
                     "trades_total": Transaction.query.filter_by(user_id=u.id).count() if u else 0,
                     "color": BOT_COLORS.get(st.key), "summary": _bot_summary(st, p),
-                    "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(key),
+                    "account": account, "stats": bot_trader.stats(key),
                     "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER,
                     "us_gap_stats_14d": gap_stats, **({"scalp_status": _scalp_status()} if is_scalp else {})})
 
@@ -8714,6 +8724,8 @@ def ai_bots_trades(key):
             it["exit_status"] = sig.status if sig else None
             it["exit_reason"] = sig.status_reason if sig else None
             it["holding_days"] = sig.holding_days if sig else None
+        else:
+            it["realized_pnl_krw"] = None          # 매수는 실현손익 없음 (화면은 거래금액 표시)
         items.append(it)
     return jsonify({"items": items, "page": page, "per": per, "has_more": has_more, "side": side, "counts": counts})
 

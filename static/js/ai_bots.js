@@ -12,6 +12,16 @@
     if (a >= 1e4) return sign + Math.round(a / 1e4).toLocaleString('ko-KR') + '만원';
     return sign + Math.round(a).toLocaleString('ko-KR') + '원';
   }
+  // 손익 금액: 부호 + 만원 소수 1자리 (+3.7만원 · -128.0만원), 1억 이상은 억원 2자리, 1만원 미만은 원
+  function won(n) {
+    if (n == null || !isFinite(n)) return '—';
+    const r = Math.round(n);
+    if (r === 0) return '0원';
+    const a = Math.abs(r), sign = r > 0 ? '+' : '-';
+    if (a >= 1e8) return sign + (a / 1e8).toFixed(2) + '억원';
+    if (a >= 1e4) return sign + (a / 1e4).toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '만원';
+    return sign + a.toLocaleString('ko-KR') + '원';
+  }
   const px = (v, cur) => v == null ? '—' : cur === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원'
     : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -323,8 +333,8 @@
   // 장중 단타 종목은 5분봉 + VWAP · ORB 오버레이가 켜진 종목 상세로 바로 연결
   const SCALP_Q = '?chart=5m&overlay=scalp';
   const stockHref = (t, scalp) => `/stock/${encodeURIComponent(t)}${scalp ? SCALP_Q : ''}`;
-  const logoId = (t, n, extra = '', below = '', href = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
-    + `<a href="${href || stockHref(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
+  const logoId = (t, n, extra = '', below = '', href = '', sub = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
+    + `<a href="${href || stockHref(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${sub ? `<span class="ab-tk">${sub}</span>` : ''}${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
   const sortSel = (id, opts) => `<label class="ab-sort"><span class="sr-only">정렬</span><select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
   let CUR = null;                                   // 지금 열린 봇 key (빠른 전환 시 늦게 온 응답 무시)
   let SHOW_GAP = false;                             // '신호 사후 검증' 보류 포함 토글 (기본 OFF, 봇을 바꿔도 유지)
@@ -348,9 +358,10 @@
     ? (x.entry_mode === 'intraday_pullback'
       ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>눌림 재돌파</span>'
       : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
+  const pnl2 = (p, v) => `<b class="${dirCls(p)}">${pct(p)}</b><span class="ab-pnl2 ${dirCls(v)}">${won(v)}</span>`;   // 수익률 + 손익 금액 2줄
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
-    `<b class="${dirCls(p.return_pct)}">${pct(p.return_pct)}</b>`,
-    `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
+    pnl2(p.return_pct, p.unrealized_pnl_krw),
+    `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`평가 ${krw(p.value_krw)}`)} · ${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`)}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
@@ -417,9 +428,9 @@
 
   function posRows(list, b) {
     return list.map((p) => `<tr>
-      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '')}</td>
+      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '', `평가 ${krw(p.value_krw)}`)}</td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
-      <td class="num ${dirCls(p.return_pct)}"><b>${pct(p.return_pct)}</b><div class="ab-muted">${krw(p.value_krw)}</div></td>
+      <td class="num ab-pnlcell">${pnl2(p.return_pct, p.unrealized_pnl_krw)}</td>
       ${b.kind === 'trend'
         ? `<td class="num">${pct(p.to_low20_pct)}<div class="ab-muted">${px(p.low20, p.currency)}</div></td>`
         : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
@@ -572,6 +583,12 @@
     if (CUR !== key) return;
     const ov = (OV && OV.bots.find((x) => x.key === key)) || {};
     const a = ov.account || b.account || {}, s = ov.stats || b.stats || {};   // 계좌 수치는 상단 카드와 같은 OV
+    // 평가손익은 상세 응답(b.account)에만 있음 — 없으면 보유 행 합계
+    const ba = b.account || {}, poss = b.positions || [];
+    const ua = ba.unrealized_pnl_krw ?? poss.reduce((t, x) => t + (x.unrealized_pnl_krw || 0), 0);
+    const up = ba.unrealized_pnl_pct ?? null;
+    const rz = s.realized_pnl_krw ?? 0;
+    const posVal = poss.reduce((t, x) => t + (x.value_krw || 0), 0);
     el.style.setProperty('--bot', b.color);
     // 갭 과열 보류(SKIPPED_GAP)는 기본 목록·탭 숫자에서 뺀다 — '보류 포함 (N)' 토글로 함께 보기
     const gapN = b.signals_gap_total ?? b.signals.filter((x) => x.status === 'SKIPPED_GAP').length;
@@ -589,8 +606,13 @@
       </div>
       <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} ${tagHtml(b)}</h2></div>
       <div class="ab-kline">
-        <span class="ab-kv"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
-        <span class="ab-kv"><span>손익비</span><b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
+        <div class="ab-sumbar" aria-label="계좌 손익 요약">
+          <span class="ab-sb2"><span>총 자산</span><b>${krw(a.total_krw)}</b></span>
+          <span class="ab-sb2" title="보유 종목 평가손익 (매입원가는 매수 수수료 포함)"><span>평가손익</span><b class="${dirCls(ua)}">${won(ua)}</b>${up != null && (b.positions || []).length ? `<em class="${dirCls(up)}">${pct(up)}</em>` : ''}</span>
+          <span class="ab-sb2" title="청산 ${s.trades || 0}건 누적 · 매수·매도 비용 반영"><span>실현손익</span><b class="${dirCls(rz)}">${won(rz)}</b></span>
+          <span class="ab-sb2"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
+        </div>
+        <span class="ab-payoff" title="평균 수익 ÷ 평균 손실">손익비 <b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
         <button type="button" class="ab-rules-btn" id="abRulesBtn" aria-expanded="false" aria-controls="abRules">전략 규칙
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
@@ -613,17 +635,25 @@
       </div>
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
+        <div class="ab-tot" aria-label="보유 포지션 합계">
+          <span class="ab-tot-l">보유 평가금 <b>${krw(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
+          <span class="ab-tot-r">평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
+        </div>
         <div class="ab-panel-bar">
-          <div class="ab-pb-l"><span class="ab-pb-sum">보유 <b>${b.positions.length}</b>종목</span></div>
+          <div class="ab-pb-l"></div>
           <div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
         </div>
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
-        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num">수익률</th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">${scalp ? '경과' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
-        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률')}<div class="ab-mlist" id="abPosList"></div>`
+        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num" title="수익률 · 평가손익">수익률<span class="ab-th2">손익</span></th><th class="num">${b.kind === 'trend' ? '20일 저점까지' : '목표까지'}</th><th class="num">손절까지</th><th class="num">${scalp ? '경과' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
+        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률 · 평가손익')}<div class="ab-mlist" id="abPosList"></div>`
         : `<p class="ab-empty">${scalp ? '지금 보유 중인 종목이 없습니다. 감시 종목이 진입 조건을 채우면 1분 안에 매수하고, 마감 전에 모두 청산합니다.'
           : '지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.'}</p>`}
       </div>
       <div role="tabpanel" class="ab-panel" id="abPanel-trades" aria-labelledby="abTab-trades">
+        <div class="ab-tot" aria-label="매매 이력 합계">
+          <span class="ab-tot-l">청산 <b>${s.trades || 0}</b>건 · 승률 <b>${s.win_rate == null ? '—' : Number(s.win_rate).toFixed(0) + '%'}</b> · 손익비 <b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
+          <span class="ab-tot-r">누적 실현손익 <b class="${dirCls(rz)}">${won(rz)}</b></span>
+        </div>
         <div class="ab-panel-bar">
           <div class="ab-pb-l">
             <div class="ah-period-tabs ab-filter" role="group" aria-label="매매 구분">
@@ -811,16 +841,16 @@
             <td class="num" data-label="체결 단가">${px(t.price, t.currency)}${t.currency === 'USD' && t.exchange_rate ? `<div class="ab-muted">환율 ${Math.round(t.exchange_rate).toLocaleString('ko-KR')}</div>` : ''}</td>
             <td class="num" data-label="거래 금액">${Math.round(t.amount_krw).toLocaleString('ko-KR')}원</td>
             <td class="num" data-label="수수료">${Math.round(t.fee_krw).toLocaleString('ko-KR')}원${t.fee_pct != null ? `<div class="ab-muted">${t.fee_pct.toFixed(2)}%</div>` : ''}</td>
-            <td class="num" data-label="실현 손익">${sell ? `<span class="${dirCls(t.realized_pnl_krw)}">${t.realized_pnl_krw > 0 ? '+' : ''}${Math.round(t.realized_pnl_krw).toLocaleString('ko-KR')}원</span><div class="${dirCls(t.pnl_pct)}">${pct(t.pnl_pct)}</div>` : '<span class="ab-muted">—</span>'}</td>
+            <td class="num ab-pnlcell" data-label="실현 손익">${sell ? `<span title="실현 손익 ${t.realized_pnl_krw > 0 ? '+' : ''}${Math.round(t.realized_pnl_krw || 0).toLocaleString('ko-KR')}원">${pnl2(t.pnl_pct, t.realized_pnl_krw)}</span>` : '<span class="ab-muted">—</span>'}</td>
             <td data-label="사유 / 근거">${reason}</td></tr>`;
         }).join('')}</tbody></table></div>
-      ${mHead('종목 · 구분', '실현 수익률')}<div class="ab-mlist">${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
+      ${mHead('종목 · 구분', '실현 손익 · 금액')}<div class="ab-mlist">${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
         const sell = t.side === 'sell';
         const ex = EXIT[t.exit_status];
         const act = sell
           ? (ex ? `<span class="ab-badge ab-b-${(t.exit_status === 'TRAILING_STOP' || t.exit_status === 'MA20_EXIT' || t.exit_status === 'LOW20_EXIT') ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
           : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">근거</button>` : '');
-        const right = sell ? `<b class="${dirCls(t.pnl_pct)}" title="실현 손익 ${t.realized_pnl_krw > 0 ? '+' : ''}${esc(krw(t.realized_pnl_krw))}">${pct(t.pnl_pct)}</b>` : '<span class="ab-muted">—</span>';
+        const right = sell ? pnl2(t.pnl_pct, t.realized_pnl_krw) : `<span class="ab-muted ab-amt" title="거래 금액">${krw(t.amount_krw)}</span>`;
         const meta = `<span title="${esc(fmtTime(t.time))}">${esc(fmtShort(t.time))}</span> · ${px(t.price, t.currency)} · ${Number(t.quantity).toLocaleString('ko-KR')}주`;
         return mItem(t.ticker, t.name, `<span class="ab-side ${sell ? 'ab-side-sell' : 'ab-side-buy'}">${sell ? '매도' : '매수'}</span>`, right, meta, act);
       }).join('')}</div>

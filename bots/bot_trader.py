@@ -332,6 +332,26 @@ def _sync(prices):
     return out
 
 
+def buy_fee_rate(sig, params):
+    """매수 때 쓴 수수료율 (청산 손익과 같은 기준: 전략 fee_pct, 단타는 신호별)."""
+    fee = (params or {}).get("fee_pct", 0.15) / 100
+    try:
+        import bots.bot_scalp as bot_scalp
+        if sig is not None and bot_scalp.is_scalp(sig):
+            fee = bot_scalp.fee_rate(sig, fee)
+    except Exception:
+        pass
+    return fee
+
+
+def position_cost_krw(pos, sig=None, params=None):
+    """보유 포지션 매입원가(원화, 매수 수수료 포함) = 체결가 × 수량 × 매수 환율 × (1 + 수수료율).
+    청산 때 realized_pnl_krw 의 cost 와 같은 식이라 평가손익 → 실현손익이 같은 기준으로 이어진다."""
+    if not pos.entry_price or not pos.quantity:
+        return 0.0
+    return pos.entry_price * pos.quantity * (pos.entry_fx or 1) * (1 + buy_fee_rate(sig, params))
+
+
 # ── 성적 ───────────────────────────────────────────────────────────────────────
 def stats(strategy_key):
     """승률·평균 손익비(평균 수익 ÷ 평균 손실)·MDD·거래 수."""
