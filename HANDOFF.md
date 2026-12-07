@@ -5,6 +5,13 @@
 
 ---
 
+## 💰 /ai-bots 평가손익 · 실현손익 원화 표시 (시안 C, 2026-12-07)
+
+- API(기존 필드 · 매매 로직 · DB 무변경, 추가만): `/api/ai-bots/<key>` 보유 항목에 `cost_krw` · `unrealized_pnl_krw` · `unrealized_pnl_pct`, `account` 에 `unrealized_pnl_krw` · `unrealized_pnl_pct`(보유 없으면 0 · 0.0) · `cost_krw`. 원가 = `bot_trader.position_cost_krw`(진입가 × 수량 × 진입 환율 × (1 + 매수 수수료), 단타는 `bot_scalp.fee_rate`) — 청산 때 `realized_pnl_krw` 계산과 같은 식이라 평가손익이 그대로 실현손익으로 이어짐(그래서 `unrealized_pnl_pct` 는 가격만 본 `return_pct` 와 수수료만큼 다름). `/api/ai-bots/<key>/trades` 매도는 기존대로 수수료 반영 `realized_pnl_krw`(pnl_basis net), 매수는 `realized_pnl_krw: null` 추가.
+- 화면(`ai_bots.js`, 5개 봇 공통): 봇 이름 아래 초압축 요약 바 `.ab-sumbar` `총 자산 · 평가손익(±%) · 실현손익 · 현금`(tabular-nums, 한국식 + 빨강 `--up` / − 파랑 `--down`, PC 1줄 · 모바일 2×2), 기존 현금 · 손익비 칩 대신 — 손익비는 `전략 규칙` 옆 보조(`.ab-payoff`). 금액 표기 `won()`: `+3.7만원` · `-128.0만원` · 1억↑ `1.02억원`. 탭 배너 `.ab-tot`: 보유 = `보유 평가금 N만원 (M종목)` | `평가손익 ±X만원 (±Y%)`, 매매 이력 = `청산 N건 · 승률 X% · 손익비 Y` | `누적 실현손익 ±X만원`(봇 stats). 보유 행: 수익률 % 아래 손익 금액 2줄(`pnl2`), 메타 `평가 721만원`(PC 표는 티커 줄 아래 별도 줄, 열 제목 `수익률/손익` 2줄 — 1280px 보유 표 폭 기존과 같음). 매매 이력: 매도 = % + 실현 금액 2줄, 매수 = 체결 금액.
+- 테스트 `tests/test_bot_pnl_fields.py` 12항목(원가 · 평가손익 · 계좌 합계 · 보유 없는 봇 0 · 매도 net / 매수 null). 버전 `ai_bots.js?v=43` · `style.css?v=198` · SW `sa-v176`.
+- 확인: 5개 봇 × 360px · 1280px 요약 바 · 배너 · 2줄 행 · 가로 넘침 0 · 콘솔 오류 0(가짜 보유 · 매매 응답), 단타 상태 바 · 한국|미국 토글 회귀 통과. 실제 운영 계좌 숫자로는 미확인.
+
 ## 🔀 장중 단타 상태 바 한국 | 미국 전환 (2026-12-07)
 
 - API: `scalp_status` 최상위 필드는 그대로(대표 시장 = 세션이 열린 쪽, 한국 우선 — 하위 호환) + `markets: {KR, US}` 추가. 각 시장 = `bot_scalp.market_status(D, market, now)`: `session` · `session_label` · `session_type` · `trades_today` · `max_trades` · `open_positions` · `max_positions` · `daily_pnl_pct` · `kill_switch_pct` · `kill_switch_active` · `eod_time_kst`(+`eod_time_local`) · `watchlist`(최대 15, 세션이 닫힌 시장은 []) · `watch_built_at` · `last_tick`. 레이더 항목 계산은 `_watchlist` 로 분리(내용 동일). DB · 메모리만, 외부 호출 0. 시장 하나가 실패하면 그 시장만 빠짐. `app.py` 는 변경 없음(`_scalp_status` 가 그대로 `status()` 를 내려줌).
