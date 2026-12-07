@@ -145,8 +145,9 @@ check(ok, "정상 국면: 현금 버퍼 없음")
 ok, _, _ = R.portfolio_check("baseline_quant", {"risk": {"max_positions": 10}}, open_count=2, ticker="035420.KS",
                              **{**base, "cash": 20.0, "new_amount": 19.0}, level="danger")
 check(ok, "기준선 정량(대조군)은 매크로 현금 버퍼 미적용")
-check(R.cash_buffer("conservative_value", {}, "defensive") == 0.40 and R.cash_buffer("balanced_swing", {}, "defensive") == 0.30
-      and R.cash_buffer("aggressive_momentum", {}, "danger") == 0.50, "버퍼 기본값: 안정 40% · 균형 30% · 공격 20% · 위험 50%")
+check(R.cash_buffer("conservative_value", {}, "defensive") == 0.40 and R.cash_buffer("conservative_value", {}, "danger") == 0.50
+      and R.cash_buffer("balanced_swing", {}, "defensive") is None and R.cash_buffer("aggressive_momentum", {}, "danger") is None,
+      "버퍼 기본값: (은퇴) 안정 40% · 위험 50% — v2 활성 봇(B4 · 코어-위성)은 현금 버퍼 미적용")
 
 
 # ── 4) DB 통합: 장중 체결 갭 가드 · 계좌 동기화 리스크 가드 · 대시보드 호환 ────────────────────
@@ -164,7 +165,7 @@ def cleanup():
     A.db.session.commit()
 
 
-def mk(ticker, status="PENDING", key="balanced_swing", market="KR", close=100_000.0, target=112_000.0, stop=95_000.0, fill=None):
+def mk(ticker, status="PENDING", key="aggressive_momentum", market="KR", close=100_000.0, target=112_000.0, stop=95_000.0, fill=None):
     today = BE.market_today(market)
     s = S(strategy_key=key, ticker=ticker, name="ZZTEST", market=market, signal_date=today - timedelta(days=1),
           price_at_signal=close, entry_price=close, target_price=target, stop_price=stop, rr=2.0, confidence=80, quant_score=70,
@@ -185,10 +186,10 @@ with A.app.app_context():
         today = BE.market_today("KR")
         s_gap = mk("005930.KS")
         BE.D["krx_prev"] = lambda t: None
-        BE.intraday_check("KR", quotes={"005930.KS": (106_000.0, 107_000.0, 105_000.0, 106_500.0, today)})
+        BE.intraday_check("KR", quotes={"005930.KS": (107_000.0, 108_000.0, 106_000.0, 107_500.0, today)})
         A.db.session.refresh(s_gap)
-        check(s_gap.status == "SKIPPED_GAP" and s_gap.fill_price is None and "+6.00%" in s_gap.status_reason and "신호 종가" in s_gap.status_reason,
-              f"장중 체결: 신호 종가 기준 갭 +6% > 4% → SKIPPED_GAP '{s_gap.status_reason}'")
+        check(s_gap.status == "SKIPPED_GAP" and s_gap.fill_price is None and "+7.00%" in (s_gap.status_reason or "") and "신호 종가" in s_gap.status_reason,
+              f"장중 체결: 신호 종가 기준 갭 +7% > 6%(B4) → SKIPPED_GAP '{s_gap.status_reason}'")
         check(synced == [], "기각되면 봇 계좌 동기화(매수) 없음")
         # 손익비(기존 rr_min 2.0)도 통과하게 목표 130,000 · 손절 100,000. 신호 종가 100,000 기준이면 갭 +6% → 기각될 값
         s_krx = mk("000660.KS", target=130_000.0, stop=100_000.0)
@@ -206,7 +207,7 @@ with A.app.app_context():
         c = A.app.test_client()
         ov = c.get("/api/ai-bots/overview")
         j = ov.get_json() or {}
-        bal = next((b for b in j.get("bots", []) if b["key"] == "balanced_swing"), {})
+        bal = next((b for b in j.get("bots", []) if b["key"] == "aggressive_momentum"), {})
         check(ov.status_code == 200 and bal.get("signals", {}).get("skipped_gap", 0) >= 2 and "win_rate" in (bal.get("stats") or {}),
               f"/api/ai-bots/overview 정상 · skipped_gap {bal.get('signals', {}).get('skipped_gap')} · 승률·MDD 집계 유지")
         r2 = c.get("/api/bots/signals?status=SKIPPED_GAP&limit=50")
@@ -227,23 +228,23 @@ with A.app.app_context():
         BT.D.update(paper_buy=lambda u, t, n, q, px, **k: (bought.append((t, q)) or (SimpleNamespace(currency="KRW"), None)),
                     price=lambda t: None)
         try:
-            u = BT.bot_users()["balanced_swing"]
+            u = BT.bot_users()["conservative_value"]     # 현금 버퍼 · 섹터 30% 규칙이 남은 (은퇴) 안정형 계좌로 가드 동작 확인
             # 보유: 반도체 9억 원 → 총자산 ≈ 현금 + 9억
             BT.holding_values = lambda user, prices=None, fx=None: [("000660.KS", 900_000_000.0)]
             BT.D.update(breadth=lambda m: {"state": "healthy"}, macro_cached=lambda m: None)
-            s_sec = mk("005930.KS", status="ACTIVE", fill=100_000.0)
+            s_sec = mk("005930.KS", status="ACTIVE", fill=100_000.0, key="conservative_value")
             out = BT.sync()
             p = Pos.query.filter_by(signal_id=s_sec.id).first()
             check(p and p.status == "SKIPPED" and "섹터 semi" in (p.skip_reason or "") and not bought,
                   f"계좌 동기화: 같은 섹터 30% 초과 → SKIPPED '{p and p.skip_reason}'")
-            s_cash = mk("035420.KS", status="ACTIVE", fill=100_000.0)
+            s_cash = mk("035420.KS", status="ACTIVE", fill=100_000.0, key="conservative_value")
             BT.D.update(breadth=lambda m: {"state": "weak"})                       # 약세 동조 → 위험 50%
             BT.sync()
             p = Pos.query.filter_by(signal_id=s_cash.id).first()
             check(p and p.status == "SKIPPED" and "현금 버퍼" in (p.skip_reason or "") and "시장 폭 weak" in p.skip_reason and not bought,
                   f"계좌 동기화: 위험 국면 현금 버퍼 미달 → SKIPPED '{p and p.skip_reason}'")
             BT.holding_values = lambda user, prices=None, fx=None: []
-            s_ok = mk("035720.KS", status="ACTIVE", fill=50_000.0)
+            s_ok = mk("035720.KS", status="ACTIVE", fill=50_000.0, key="conservative_value")
             BT.D.update(breadth=lambda m: (_ for _ in ()).throw(RuntimeError("db down")), macro_cached=lambda m: None)
             BT.sync()
             p = Pos.query.filter_by(signal_id=s_ok.id).first()

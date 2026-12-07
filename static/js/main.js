@@ -1102,7 +1102,7 @@ async function renderStockBots(stock) {
   const price = Number(stock.current_price) || null;
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DONE = { TARGET_HIT: '익절 청산', STOP_LOSS: '손절 청산', TRAILING_STOP: '추적 손절 청산', TIME_STOP: '기간 만료 청산',
-                 TREND_EXIT: '추세 이탈 청산', MA20_EXIT: '20일선 이탈 청산', LOW20_EXIT: '20일 저점 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
+                 TREND_EXIT: '추세 이탈 청산', MA20_EXIT: '20일선 이탈 청산', LOW20_EXIT: '20일 저점 이탈 청산', RS_EXIT: 'RS 순위 이탈 청산', REGIME_EXIT: '지수 120일선 이탈 청산', AI_RISK_EXIT: '위험 감지 청산', CANCELLED: '신호 취소', SKIPPED_GAP: '갭 과열로 매수 보류' };
   list.innerHTML = bots.map((b) => {
     const sg = b.signal || {};
     let state, cls;

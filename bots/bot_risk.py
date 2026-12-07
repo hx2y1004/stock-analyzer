@@ -150,9 +150,8 @@ def liquidity_ok(df, market):
 POS_DEFAULTS = {"aggressive_momentum": 8, "balanced_swing": 10, "conservative_value": 12, "baseline_quant": 10,
                 "trend_long": 6}
 SECTOR_MAX = 0.30
-CASH_BUFFER_DEFAULTS = {"aggressive_momentum": {"defensive": 0.20, "danger": 0.50},
-                        "balanced_swing": {"defensive": 0.30, "danger": 0.50},
-                        "conservative_value": {"defensive": 0.40, "danger": 0.50}}
+# v2 PR 3: 공격형(AI) · 코어-위성은 국면 현금 버퍼 없음 (B4 쌍은 기준선과 같은 규칙 · 회전형은 120일선 국면으로 대신)
+CASH_BUFFER_DEFAULTS = {"conservative_value": {"defensive": 0.40, "danger": 0.50}}
 CONTROL_KEYS = ("baseline_quant",)     # 기준선 정량(대조군)은 매크로 연동 없음 — 현금 버퍼도 적용하지 않음
 UNMAPPED_SECTORS = ("etc",)           # '지주·기타' 는 업종이 섞여 있어 섹터 비중 계산에서 뺀다
 # market_breadth.analyze() state → 국면 단계
@@ -319,7 +318,8 @@ def is_stale_live(live_at_utc, now_utc=None, max_minutes=STALE_LIVE_MIN):
 
 # ── 계좌 MDD 킬 스위치 (판정만 — 잠금 저장 · 알림은 bot_trader) ──────────────────────────
 KILL_KEYS = ("aggressive_momentum", "balanced_swing", "conservative_value", "trend_long",
-             "intraday_scalp")     # 대조군 baseline_quant 제외 · 초단기 모멘텀도 v2(PR 2)부터 같은 누적 MDD -15%
+             "intraday_scalp", "baseline_quant")
+# 초단기 모멘텀은 v2 PR 2, 기준선 정량은 v2 PR 3 부터 같은 누적 MDD -15% (공격형 (AI) 과 리스크 조건을 같게 — AI 효과만 비교)
 KILL_DEFAULT_PCT = -15.0
 
 

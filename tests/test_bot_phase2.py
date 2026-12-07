@@ -162,18 +162,19 @@ with A.app.app_context():
         confidence, verdict, catalyst, fatal_risk, structural_risk, summary, id = 88, "pass", True, False, False, "ok", None
 
     fd = {"fund_score": 90, "earnings_dates": [None, None, None, d(-1)]}
-    check(BE._final_check(ST["balanced_swing"], "breakout", feat(market="KR"), fd, Asm(), 15, AS_OF) == "실적 블랙아웃 D+1",
+    check(BE._final_check(ST["aggressive_momentum"], "b4_breakout", feat(market="KR"), fd, Asm(), 15, AS_OF) == "실적 블랙아웃 D+1",
           "AI 봇: 직전 발표 D+1 → '실적 블랙아웃 D+1'")
-    check(BE._final_check(ST["baseline_quant"], "breakout", feat(market="US"), fd, None, 15, AS_OF) == "실적 블랙아웃 D+1",
-          "기준선 정량: 미국 종목은 실적 블랙아웃 공통 적용 (기존 정책)")
-    check(BE._final_check(ST["baseline_quant"], "breakout", feat(market="KR"), fd, None, 15, AS_OF) is None,
-          "기준선 정량: 한국 실적일 미적용 (기존 대조군 정책 유지)")
-    check(BE._final_check(ST["balanced_swing"], "breakout", feat(market="KR"), {"fund_score": 90, "earnings_date": d(2)}, Asm(), 15, AS_OF)
+    check(BE._final_check(ST["baseline_quant"], "b4_breakout", feat(market="US"), fd, None, 15, AS_OF) == "실적 블랙아웃 D+1",
+          "기준선 정량: 미국 종목 실적 블랙아웃 적용")
+    check(BE._final_check(ST["baseline_quant"], "b4_breakout", feat(market="KR"), fd, None, 15, AS_OF) == "실적 블랙아웃 D+1",
+          "v2: 기준선 정량도 한국 실적일 적용 (공격형(AI)과 같은 B4 규칙)")
+    check(BE._final_check(ST["aggressive_momentum"], "b4_breakout", feat(market="KR"), {"fund_score": 90, "earnings_date": d(2)}, Asm(), 15, AS_OF)
           == "실적 블랙아웃 D-2", "earnings_dates 가 없으면 기존 earnings_date 로 (호환)")
     check("macro" not in ST["baseline_quant"]["params"] and not ST["baseline_quant"]["use_ai"]
           and R.cash_buffer("baseline_quant", ST["baseline_quant"]["params"], "danger") is None
-          and R.entry_guard("baseline_quant", ST["baseline_quant"]["params"])["max_gap_pct"] == 0.04,
-          "기준선 정량: AI · 매크로 · 현금 버퍼 미적용, 갭 가드 4% 는 적용")
+          and R.entry_guard("baseline_quant", ST["baseline_quant"]["params"])["max_gap_pct"] == 0.06
+          == R.entry_guard("aggressive_momentum", ST["aggressive_momentum"]["params"])["max_gap_pct"],
+          "기준선 정량: AI · 매크로 · 현금 버퍼 미적용, 갭 가드 6% 는 공격형(AI)과 동일")
 
     # ── 배치 통합: 블랙아웃 종목은 AI 예산을 쓰지 않음 · 프롬프트에 공시 주입 · 사유 기록 ──
     tickers = ["ZZTA", "ZZTB", "ZZTC", "ZZTD"]
@@ -184,7 +185,8 @@ with A.app.app_context():
         return pd.DataFrame({"Open": c * 0.995, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": np.full(n, 1e6)}, index=idx)
 
     data = {t: make_df() for t in tickers}
-    feats = {t: feat(close=100.0 + i) for i, t in enumerate(tickers)}
+    feats = {t: feat(close=102.0 + i) for i, t in enumerate(tickers)}               # 직전 20일 고가(≈101) 돌파 (B4)
+    RS = {t: {"rs_rank": i + 1, "rs_pct": float(i + 1), "rs_score": 30.0 - i} for i, t in enumerate(tickers)}   # 모두 RS 상위 15%
     SNAP = {"ZZTA": d(2), "ZZTB": d(-1), "ZZTC": d(4)}                      # D-2 · D+1 차단, D-4 · 없음 통과
     prompts, disc_calls = {}, []
     saved = {k: getattr(BE, k) for k in ("compute_features", "fundamentals", "_news_for", "_drop_unfinished_bar", "universe",
@@ -215,7 +217,7 @@ with A.app.app_context():
                     on_features=None, sync=lambda px: {}, snapshot=lambda px: None, notify=lambda a, b: 0, day_change=lambda k, px: 0.0,
                     split_market=None, drop_decision=None)
         with NoNetwork() as nn:
-            res = BE.run_market("US", tickers=tickers, data=data, vix=15.0)
+            res = BE.run_market("US", tickers=tickers, data=data, vix=15.0, rs=RS)
         check(nn.calls == [], "배치(공시 조회 · 실적일 조회 · 프롬프트 생성): 외부 네트워크 호출 0건")
         check(res["earnings_blackout"] == {"ZZTA": "D-2", "ZZTB": "D+1"}, f"실적 블랙아웃 후보 {res['earnings_blackout']}")
         check(set(prompts) == {"ZZTC", "ZZTD"}, f"블랙아웃 종목은 AI 평가 호출 안 함 (AI 예산 절약) → 호출 {sorted(prompts)}")

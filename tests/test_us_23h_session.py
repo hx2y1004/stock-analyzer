@@ -124,7 +124,7 @@ import bots.bot_engine as BE  # noqa: E402
 
 def _cfg(key):
     """시드 전략 params (DB 없이) — 공격형 rr_min 1.8 · 갭 상한 6% · 기대수익 35%."""
-    for s_ in BE.DEFAULT_STRATEGIES:
+    for s_ in list(BE.DEFAULT_STRATEGIES) + list(BE.RETIRED_STRATEGIES):
         if s_.get("key") == key:
             return s_["params"]
     raise AssertionError(f"시드 전략 {key} 없음")
@@ -158,8 +158,9 @@ def test_gap_preview_below_stop():
 
 
 def test_gap_preview_low_rr():
-    # 목표 106 · 손절 96: 시가 102 → 손익비 (106-102)/(102-96)=0.67 < 1.8, 갭 2% 는 기대수익 6% 의 35%(2.1%) 미만
-    g = BE.compute_pending_gap_preview(_sig(target_price=106.0), 102.0, "overnight", _cfg("aggressive_momentum"))
+    # 목표 106 · 손절 96: 시가 102 → 손익비 (106-102)/(102-96)=0.67 < 1.5, 갭 2% 는 기대수익 6% 의 35%(2.1%) 미만
+    # (v2 PR 3: 공격형(AI)은 B4 — 목표가 없음 · rr_min 0 이라 손익비 경계는 목표가가 있는 전략(은퇴한 안정형 남은 신호)만)
+    g = BE.compute_pending_gap_preview(_sig(target_price=106.0), 102.0, "overnight", _cfg("conservative_value"))
     assert g["risk_flag"] == "low_rr" and g["est_rr"] == 0.67, g
 
 

@@ -5,7 +5,7 @@
     ① AI 평가(ai_stock_assessments)의 5일 · 20일 사후 수익률, ③ 시가 갭 가드(SKIPPED_GAP) 보류 종목의 5일 사후 수익률을
     표본(ai_cache 'bot_roi_samples')에 채우고, 그 표본과 DB 의 청산 신호로 스냅샷을 다시 계산해 저장한다 (외부 호출 0).
   · ① AI 승인(verdict pass · 치명적 악재 없음) vs 기각(reject 또는 치명적 악재): 평균 5일 · 20일 수익률, 5일 승률, 표본 수, 격차(%p)
-  · ② 매크로 국면(Risk-On · 중립 · Risk-Off)별 AI 봇 3종 vs 기준선 정량(대조군) 청산 수익률 평균과 초과 수익률(%p).
+  · ② 매크로 국면(Risk-On · 중립 · Risk-Off)별 AI 봇(공격형 모멘텀 (AI)) vs 기준선 정량(대조군) 청산 수익률 평균과 초과 수익률(%p).
     국면은 그 신호를 만든 배치 실행 기록(ai_cache bot_run:{시장}:{날짜}의 macro.regime), 장중 돌파는 신호 evidence 의 macro.
   · ③ SKIPPED_GAP 보류 종목: 보류 시점 가격(갭 시가 · 장중 현재가) 대비 5거래일 뒤 수익률 — 5거래일이 안 지났거나 배치 일봉에
     없으면 스크리너 스냅샷 최근 종가로 대신(표시). 손실 회피 = 그 뒤 수익률 < 0.
@@ -27,9 +27,11 @@ from zoneinfo import ZoneInfo
 
 D = {}
 KST = ZoneInfo("Asia/Seoul")
-AI_KEYS = ("aggressive_momentum", "balanced_swing", "conservative_value")
+# v2 PR 3: AI 봇은 공격형 모멘텀 (AI) 하나 — 기준선 정량과 같은 B4 규칙 (균형형 → 코어-위성은 순수 정량, 은퇴 안정형은 예전 기록용)
+AI_KEYS = ("aggressive_momentum", "conservative_value")
 CONTROL_KEY = "baseline_quant"
-FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT")
+FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT",
+         "RS_EXIT", "REGIME_EXIT")
 MIN_APPROVAL = 5          # ① 승인 · 기각 각각 이 이상이어야 수치 표시
 MIN_REGIME = 3            # ② 국면별 AI · 대조군 각각
 MIN_GAP = 3               # ③
@@ -38,9 +40,10 @@ ASSESS_LOOKBACK = 60      # 사후 수익률을 채울 평가 기간
 SNAP_KEY, SAMPLE_KEY, PM_KEY = "bot_roi_snapshot", "bot_roi_samples", "bot_weekly_postmortem"
 REGIME_LABEL = {"risk_on": "Risk-On", "neutral": "중립", "risk_off": "Risk-Off"}
 TAG_LABEL = {"momentum": "모멘텀 돌파", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
-             "intraday_breakout": "⚡ 장중 돌파", "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파"}
-BOT_LABEL = {"aggressive_momentum": "공격형 모멘텀", "balanced_swing": "균형형 스윙", "conservative_value": "안정형 가치",
-             "baseline_quant": "기준선 정량", "trend_long": "중장기 추세"}
+             "intraday_breakout": "⚡ 장중 돌파", "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파",
+             "b4_breakout": "20일 고가 돌파 · RS 15%", "rs_leader": "RS 주도주", "rs_satellite": "RS 위성", "core_etf": "코어 ETF"}
+BOT_LABEL = {"aggressive_momentum": "공격형 모멘텀 (AI)", "balanced_swing": "코어-위성 안정형", "conservative_value": "안정형 가치",
+             "baseline_quant": "기준선 정량", "trend_long": "중장기 주도주", "intraday_scalp": "초단기 모멘텀"}
 
 
 def init(deps):

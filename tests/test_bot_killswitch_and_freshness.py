@@ -64,8 +64,8 @@ check(R.is_stale_live(datetime(2026, 12, 2, 0, 20), now_u) and not R.is_stale_li
 check(R.kill_threshold({}) == -15.0 and R.kill_threshold({"risk": {"mdd_kill_pct": -12}}) == -12.0
       and R.kill_threshold({"risk": {"mdd_kill_pct": 20}}) == -20.0, "임계치: 기본 -15 · 전략 params 우선(부호 보정)")
 check(R.drawdown_pct(85_000_000, 100_000_000) == -15.0 and R.kill_triggered("balanced_swing", -15.0, -15.0)
-      and not R.kill_triggered("balanced_swing", -14.99, -15.0) and not R.kill_triggered("baseline_quant", -40.0, -15.0),
-      "낙폭 -15.0% 도달 → 발동 · 대조군 baseline_quant 제외")
+      and not R.kill_triggered("balanced_swing", -14.99, -15.0) and R.kill_triggered("baseline_quant", -15.0, -15.0),
+      "낙폭 -15.0% 도달 → 발동 · v2: 기준선 정량도 공격형(AI)과 같은 킬 스위치")
 # v2 PR 2: ⚡ 초단기 모멘텀도 일일 -2.5% 예외 대신 같은 누적 MDD -15% 킬 스위치
 import bots.bot_engine as _BE
 _sp = next(x for x in _BE.DEFAULT_STRATEGIES if x["key"] == "intraday_scalp")["params"]
@@ -131,9 +131,9 @@ with A.app.app_context():
         A.AiCache.query.filter_by(cache_key=run_key).delete(synchronize_session=False)
         A.db.session.commit()
         res2 = BE.run_market("US", tickers=tickers, data=data2, vix=15.0, index_above=True, now=NOW_US)
-        got = sorted(x.ticker for x in S.query.filter(S.ticker.like("ZZK%"), S.strategy_key == "trend_long").all())
-        check(not res2.get("stale_halt") and res2["stale"]["count"] == 1 and "ZZK4" not in got and got == ["ZZK1", "ZZK2", "ZZK3"],
-              f"1/4 지연 → 그 종목만 후보 제외, 나머지는 신호 → {got}")
+        got = sorted({x.ticker for x in S.query.filter(S.ticker.like("ZZK%")).all()})
+        check(not res2.get("stale_halt") and res2["stale"]["count"] == 1 and "ZZK4" not in got,
+              f"1/4 지연 → 그 종목만 후보 제외 (그날 신규 중단 아님) → {got}")
         res3 = BE.run_market("US", tickers=tickers, data=data, vix=15.0, index_above=True)
         check("stale" not in res3, "테스트처럼 데이터를 직접 넘기고 now 가 없으면 신선도 검사 생략 (기존 테스트 호환)")
     finally:
@@ -148,20 +148,7 @@ with A.app.app_context():
             A.AiCache.query.filter_by(cache_key=run_key).delete(synchronize_session=False)
         A.db.session.commit()
 
-    # ── 3) 장중 돌파 live_at 35분 ─────────────────────────────────────────────────────
-    NOW_KR = datetime(2026, 12, 2, 10, 0, tzinfo=KST)
-    nu = NOW_KR.astimezone(timezone.utc).replace(tzinfo=None)
-    c_old = {"ticker": "ZZKO.KS", "name": "o", "prev_close": 100.0, "price": 101.0, "pivot": 99.0, "avg_volume20": 5e7,
-             "total_score": 70, "live_at": nu - timedelta(minutes=40)}
-    c_new = dict(c_old, ticker="ZZKN.KS", live_at=nu - timedelta(minutes=10), avg_volume20=1)     # 신선 → 다음 단계(거래대금)에서 걸림
-    saved_mc = BE.D.get("macro_cached")
-    try:
-        BE.D["macro_cached"] = lambda m: None
-        r = BI.run("KR", now=NOW_KR, cands=[c_old, c_new], macro={})
-        check(r["rejected"].get("ZZKO.KS", "").startswith("실시간 시세 지연 (40분") and "거래대금" in r["rejected"].get("ZZKN.KS", "")
-              and not r["entered"], f"live_at 40분 전 후보 → 진입 건너뜀 · 10분 전은 다음 심사로 → {r['rejected']}")
-    finally:
-        BE.D["macro_cached"] = saved_mc
+    # (3) 장중 돌파 live_at 35분 검사는 v2 PR 3 에서 장중 돌파 진입이 꺼져 제거 (bot_risk.is_stale_live 는 위 1) 에서 검사)
 
     # ── 4) MDD 킬 스위치 ────────────────────────────────────────────────────────────
     P, U = A.BotPosition, A.User
@@ -216,22 +203,22 @@ with A.app.app_context():
         check(pa and pa.status == "SKIPPED" and pa.skip_reason.startswith("[리스크] MDD 킬 스위치 정지 중 (-16"),
               f"신규 매수 SKIPPED · '{pa and pa.skip_reason}'")
         check(ph.status == "CLOSED" and (agg.id, "ZZKH") in sells, "기존 보유 종목 청산(손절)은 정상 작동")
-        check(pb and pb.status == "OPEN" and (base.id, "ZZKB") in buys and BT.killswitch_state("baseline_quant") is None,
-              "대조군 baseline_quant 는 낙폭 -50% 여도 킬 스위치 대상 아님 (정상 매수)")
-        check(len(kill_alerts) == 1 and "고점 대비" in kill_alerts[0][0] and "신규 매수 자동 정지" in kill_alerts[0][0],
+        check(pb and pb.status == "SKIPPED" and (base.id, "ZZKB") not in buys and BT.killswitch_state("baseline_quant"),
+              "v2: 기준선 정량도 같은 킬 스위치 (낙폭 -50% → 신규 매수 정지, 공격형(AI)과 동일 조건)")
+        check(len(kill_alerts) == 2 and "고점 대비" in kill_alerts[0][0] and "신규 매수 자동 정지" in kill_alerts[0][0],
               f"최초 발동 알림 1회: {kill_alerts and kill_alerts[0][0]}")
         new_a2 = mk_sig("ZZKC", "aggressive_momentum")
         A.db.session.commit()
         BT.peak_equity = lambda u: max(BT.equity(u, {})[0], 1)        # 낙폭이 회복돼도 잠금은 유지
         BT.sync({"ZZKC": 10.0})
         pc = P.query.filter_by(signal_id=new_a2.id).first()
-        check(pc and pc.status == "SKIPPED" and "킬 스위치" in pc.skip_reason and len(kill_alerts) == 1, "잠금 중엔 낙폭과 상관없이 차단 · 알림 추가 없음")
+        check(pc and pc.status == "SKIPPED" and "킬 스위치" in pc.skip_reason and len(kill_alerts) == 2, "잠금 중엔 낙폭과 상관없이 차단 · 알림 추가 없음")
         with A.app.test_client() as cl:
             ov = cl.get("/api/ai-bots/overview").get_json()
             bm = {b["key"]: b for b in ov["bots"]}
             check(bm["aggressive_momentum"]["killswitch"]["active"] is True and bm["aggressive_momentum"]["killswitch"]["dd_pct"] <= -15
-                  and bm["baseline_quant"]["killswitch"] is None and bm["balanced_swing"]["killswitch"]["active"] is False
-                  and "can_manage" in ov, "overview: 봇별 killswitch(active · dd_pct · threshold), 대조군 None, can_manage")
+                  and bm["baseline_quant"]["killswitch"]["active"] is True and bm["balanced_swing"]["killswitch"]["active"] is False
+                  and "can_manage" in ov, "overview: 봇별 killswitch(active · dd_pct · threshold), 기준선도 표시, can_manage")
             rr = cl.post("/api/ai-bots/aggressive_momentum/killswitch/reset")
             j = rr.get_json()
         check(rr.status_code == 200 and j["was_active"] is True and j["killswitch"]["active"] is False

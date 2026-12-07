@@ -22,6 +22,7 @@ D = {}
 STATUS_KO = {
     "TARGET_HIT": "목표가 도달", "STOP_LOSS": "손절", "TRAILING_STOP": "트레일링 스탑",
     "TIME_STOP": "보유 기간 만료", "TREND_EXIT": "추세 이탈", "MA20_EXIT": "20일선 이탈 청산", "LOW20_EXIT": "20일 저점 이탈 청산", "AI_RISK_EXIT": "AI 악재 감지",
+    "RS_EXIT": "RS 순위 이탈 청산", "REGIME_EXIT": "지수 120일선 이탈 청산",
     "CANCELLED": "체결 전 취소", "SKIPPED_GAP": "시가 갭 과열로 매수 보류",
 }
 SCOPES = ("all", "portfolio", "watchlist")
@@ -138,7 +139,8 @@ def push_payload(sig, kind, bot_name):
     who = f"{sig.name} ({tk})" if sig.market == "KR" and sig.name else tk
     if kind == "signal_new":
         core = _core_reason(sig)
-        body = (f"신뢰도 {sig.confidence} · 진입 {_fmt_px(sig.entry_price, sig.market)} / 목표 {_fmt_px(sig.target_price, sig.market)}"
+        conf = f"신뢰도 {sig.confidence} · " if sig.confidence is not None else ""
+        body = (f"{conf}진입 {_fmt_px(sig.entry_price, sig.market)} / 목표 {_fmt_px(sig.target_price, sig.market)}"
                 f" / 손절 {_fmt_px(sig.stop_price, sig.market)}" + (f" — {core}" if core else ""))
         return {"title": f"[{label}] 매수 신호 · {who}", "body": body[:180], "url": f"/stock/{sig.ticker}",
                 "tag": f"sig-{sig.id}"}
@@ -184,7 +186,8 @@ def _dispatch(new_signals, closed_signals):
         bot = names.get(sig.strategy_key, sig.strategy_key)
         title = f"{bot} · {sig.name} 매수 신호"
         body = (f"진입 {_fmt_px(sig.entry_price, sig.market)} · 목표 {_fmt_px(sig.target_price, sig.market)} · "
-                f"손절 {_fmt_px(sig.stop_price, sig.market)} · 신뢰도 {sig.confidence} · 다음 장 시가 체결 가정")
+                f"손절 {_fmt_px(sig.stop_price, sig.market)} · "
+                + (f"신뢰도 {sig.confidence} · " if sig.confidence is not None else "") + "다음 장 시가 체결 가정")
         for uid in subscribers_for(sig):
             deliver(uid, "signal_new", title, body, f"/stock/{sig.ticker}", sig)
     for sig in closed_signals:

@@ -23,7 +23,7 @@ D = {}
 _SYNC_LOCK = threading.Lock()
 INITIAL = 100_000_000
 FINAL = ("TARGET_HIT", "STOP_LOSS", "TRAILING_STOP", "TIME_STOP", "TREND_EXIT", "AI_RISK_EXIT", "MA20_EXIT", "LOW20_EXIT",
-         "EOD_CLOSE")     # EOD_CLOSE: 장중 단타 마감 청산
+         "EOD_CLOSE", "RS_EXIT", "REGIME_EXIT")     # EOD_CLOSE: 장중 단타 마감 청산 · RS_EXIT / REGIME_EXIT: v2 회전형
 
 
 def init(deps):
@@ -264,7 +264,8 @@ def _sync(prices):
                 mult, fee = bot_scalp.size_mult(sig), bot_scalp.fee_rate(sig, fee)
             else:
                 mult = bot_intraday.size_mult(sig)
-            qty = math.floor(tot * risk.get("max_weight", 0.1) * mult / px_krw)
+            w = signal_weight(sig)                       # v2 코어-위성: 코어 ETF 25% · 위성 12.5% (evidence weight 우선)
+            qty = math.floor(tot * (w if w is not None and not bot_scalp.is_scalp(sig) else risk.get("max_weight", 0.1) * mult) / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
                 reason = "현금 또는 종목당 비중 한도로 1주도 살 수 없음"
@@ -330,6 +331,16 @@ def _sync(prices):
     if any(out.values()):
         log(f"sync {out}")
     return out
+
+
+def signal_weight(sig):
+    """신호 evidence_json 의 weight (0 < w ≤ 1) | None — v2 코어-위성처럼 신호마다 비중이 다를 때만 넣는다."""
+    try:
+        w = (json.loads(sig.evidence_json) if sig.evidence_json else {}).get("weight")
+        w = float(w) if w is not None else None
+        return w if (w is not None and 0 < w <= 1) else None
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def buy_fee_rate(sig, params):

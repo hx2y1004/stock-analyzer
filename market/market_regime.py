@@ -42,7 +42,7 @@ TODAY_VOL_CLAMP = (0.7, 2.0)            # score = 등락률 × clamp(섹터 거�
 BULL_TTL = 10 * 60
 # 20일선 눌림목 (균형형 · 안정형, 주도 섹터만): 종가 > MA60 · MA20 대비 -2% ~ +3% · RSI 40~58
 PULLBACK = {"ma20_gap_min": -2.0, "ma20_gap_max": 3.0, "rsi_min": 40.0, "rsi_max": 58.0}
-PULLBACK_BOTS = ("balanced_swing", "conservative_value")
+PULLBACK_BOTS = ("conservative_value",)       # v2 PR 3: 균형형 → 코어-위성(순수 정량)으로 바뀌어 뺐다
 BASES = (("ret20", "20일"), ("ret5", "5일"), ("change_pct", "당일"))
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # 프로젝트 루트
