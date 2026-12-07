@@ -5,6 +5,13 @@
 
 ---
 
+## 🔀 장중 단타 상태 바 한국 | 미국 전환 (2026-12-07)
+
+- API: `scalp_status` 최상위 필드는 그대로(대표 시장 = 세션이 열린 쪽, 한국 우선 — 하위 호환) + `markets: {KR, US}` 추가. 각 시장 = `bot_scalp.market_status(D, market, now)`: `session` · `session_label` · `session_type` · `trades_today` · `max_trades` · `open_positions` · `max_positions` · `daily_pnl_pct` · `kill_switch_pct` · `kill_switch_active` · `eod_time_kst`(+`eod_time_local`) · `watchlist`(최대 15, 세션이 닫힌 시장은 []) · `watch_built_at` · `last_tick`. 레이더 항목 계산은 `_watchlist` 로 분리(내용 동일). DB · 메모리만, 외부 호출 0. 시장 하나가 실패하면 그 시장만 빠짐. `app.py` 는 변경 없음(`_scalp_status` 가 그대로 `status()` 를 내려줌).
+- 화면(`ai_bots.js`): 상태 바 위 `한국 | 미국` 세그먼트(`.ab-sc-mkt`, 세션 열린 시장은 라벨 옆 `#14b8a6` 점, 상태 없는 시장은 비활성). 기본 = `scalp_status.market`, 누르면 메모리 `SC_MKT` 로 이 페이지 동안 유지(1분 재조회 · 레이더 접기/펴기 · 다른 봇 갔다 와도 유지, 새로고침하면 초기화). 상태 바(국기 · 세션 · N/6회 · 일일 손익/한도 · 마감 청산 KST) · `감시 중 N종목` · 레이더 카드가 선택 시장 기준으로 바뀜, 카드 링크는 `/stock/<t>?chart=5m&overlay=scalp` 그대로. `markets` 가 없는 예전 응답이면 토글 없이 기존 표시. 세션 · 재료별 승률 스트립 · 보유 · 신호 표는 기존대로 두 시장 합산.
+- 무변경: 단타 매매 · 청산 로직, 1분 체크 주기, DB 스키마, 다른 4개 봇. 테스트 `tests/test_bot_scalp.py` 82항목(markets 키 · 필드 · 시장별 감시 목록 분리 · 최상위 하위 호환). 버전 `ai_bots.js?v=42` · `style.css?v=197` · SW `sa-v175`.
+- 확인: 360px · 1280px 한국 ↔ 미국 전환 · 가로 넘침 0 · 콘솔 오류 0(가짜 `markets` 응답으로 확인, 실제 두 시장 동시 감시 데이터는 운영에서만 생김).
+
 ## 📈 장중 단타 2단계: 분봉 VWAP · ORB 오버레이 · 레이더 연결 (2026-12-07)
 
 - 종목 상세 차트에 **5분봉** 추가(`5분 · 10분 · 1시간 · 일봉 · 주봉 · 월봉`): `INTRADAY_INTERVALS`·`_INTRA_TTL`(60초)·`build_chart_data` 에 `5m`, 토스 1분봉 → 5분 리샘플(`toss_api.get_intraday_df`), 폴백 yfinance 5분봉 1개월(리샘플 없음). 5분봉 기간 버튼 `1D · 3D · 5D · 전체`(기본 최근 100봉).

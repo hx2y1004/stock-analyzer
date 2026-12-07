@@ -296,6 +296,21 @@ with A.app.app_context():
         w = (SC.status(now=n_)["watchlist"] or [{}])[0]
         check(w.get("track_label") == "과매도 회귀" and w.get("track") == "REG_VWAP_SURGE", f"레이더 라벨 과매도 회귀 · 트랙 키 유지 {w}")
         check(w.get("near") == "VWAP +0.4% · 5m 2.0x" and w.get("why") == w.get("near"), f"레이더 근접도 = 최신 틱 기준 {w.get('near')}")
+        # 한국 | 미국 토글용 markets (최상위는 대표 시장 그대로 하위 호환)
+        SC._STATE["US"] = {"items": [{"ticker": "ZZSU", "name": "U", "kind": "momentum", "near": "EXT_CATALYST", "ind": None}],
+                           "built_at": "x-us", "last_tick": "t-us"}
+        st2 = SC.status(now=n_)
+        mk = st2.get("markets") or {}
+        fields = {"session", "session_label", "session_type", "trades_today", "max_trades", "open_positions", "daily_pnl_pct",
+                  "kill_switch_pct", "kill_switch_active", "eod_time_kst", "watchlist", "watch_built_at", "last_tick"}
+        check(set(mk) == {"KR", "US"} and all(fields <= set(mk[m]) for m in mk), f"markets KR · US 필드 {[sorted(fields - set(mk.get(m, {}))) for m in ('KR', 'US')]}")
+        check(st2["market"] == "KR" and st2["watchlist"] == mk["KR"]["watchlist"] and st2["session"] == mk["KR"]["session"]
+              and "session_stats" in st2, "최상위 = 대표 시장(KR) 하위 호환")
+        us_open = IB.session_of("US", n_) != "closed"
+        check(mk["US"]["market"] == "US" and mk["US"]["watch_built_at"] == "x-us"
+              and len(mk["US"]["watchlist"]) == (1 if us_open else 0) and all(len(mk[m]["watchlist"]) <= 15 for m in mk),
+              f"미국 상태 · 감시 목록 분리 (US 세션 {mk['US']['session']})")
+        check(mk["KR"]["max_trades"] == 6 and mk["US"]["eod_time_kst"] and mk["KR"]["eod_time_kst"] == "19:50", "시장별 한도 · 마감 시각")
     finally:
         BT.sync = saved_sync
         SC._STATE.clear()

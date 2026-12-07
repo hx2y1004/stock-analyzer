@@ -558,22 +558,7 @@ def _stats(rows, keyf):
                 "cum_return_pct": round((v["cum"] - 1) * 100, 2)} for k, v in out.items()}
 
 
-def status(D=None, now=None):
-    """/api/ai-bots/intraday_scalp 의 scalp_status (DB + 메모리만, 외부 호출 0)."""
-    D = D or _be().D
-    be = _be()
-    market = primary_market(now)
-    n = _now(market, now)
-    session = IB.session_of(market, n)
-    day = IB.scalp_day(market, n)
-    S = _STATE.get(market) or {}
-    trades_n, dpnl, open_n = account_today(D, market, day)
-    eod = IB.eod_at(market, day)
-    Sig = D["AiSignal"]
-    closed = Sig.query.filter(Sig.strategy_key == KEY, Sig.status.in_(list(be.FINAL_STATUSES))).all()
-    ses = _stats(closed, lambda s: IB.stat_group(_ev(s).get("session")))
-    cat = _stats(closed, lambda s: "with" if _ev(s).get("has_catalyst") else "without")
-    blank = {"count": 0, "win_rate": None, "cum_return_pct": None}
+def _watchlist(market, session, S):
     watch = []
     for c in (S.get("items") or [])[:IB.SHORTLIST_N]:
         ind = c.get("ind") or {}
@@ -589,16 +574,54 @@ def status(D=None, now=None):
                       "kind": c.get("kind"), "track": tr, "track_label": watch_label(c, session, tr), "rvol5": ind.get("rvol5"),
                       "vol_ratio": c.get("vol_ratio"), "catalyst": c.get("catalyst"), "theme": c.get("theme"),
                       "near": near_txt, "why": near_txt or c.get("why")})
+    return watch
+
+
+def market_status(D, market, now=None):
+    """시장 하나의 실시간 상태 (DB + 메모리만, 외부 호출 0). 세션이 닫혀 있으면 감시 목록은 비운다."""
+    n = _now(market, now)
+    session = IB.session_of(market, n)
+    day = IB.scalp_day(market, n)
+    S = _STATE.get(market) or {}
+    trades_n, dpnl, open_n = account_today(D, market, day)
+    eod = IB.eod_at(market, day)
     return {
         "market": market, "session": session, "session_label": IB.SESSION_LABEL.get(session, session),
-        "session_type": IB.session_type(session), "tick_seconds": 60,
+        "session_type": IB.session_type(session),
         "trades_today": trades_n, "max_trades": MAX_TRADES, "open_positions": open_n, "max_positions": MAX_POSITIONS,
         "daily_pnl_pct": dpnl, "kill_switch_pct": KILL_PCT,
         "kill_switch_active": bool(dpnl <= KILL_PCT or S.get("kill") == day.isoformat()),
         "eod_time_kst": eod.astimezone(IB.KST).strftime("%H:%M"), "eod_time_local": eod.strftime("%H:%M"),
-        "watchlist": watch, "watch_built_at": S.get("built_at"), "last_tick": S.get("last_tick"),
+        "watchlist": _watchlist(market, session, S) if session != "closed" else [],
+        "watch_built_at": S.get("built_at"), "last_tick": S.get("last_tick"),
+    }
+
+
+def status(D=None, now=None):
+    """/api/ai-bots/intraday_scalp 의 scalp_status (DB + 메모리만, 외부 호출 0).
+    최상위 = 대표 시장(세션이 열린 쪽, 한국 우선) — 하위 호환. `markets` = {KR, US} 각각의 상태(화면 토글용)."""
+    D = D or _be().D
+    be = _be()
+    market = primary_market(now)
+    mk = {}
+    for m in ("KR", "US"):
+        try:
+            mk[m] = market_status(D, m, now)
+        except Exception as e:
+            D["db"].session.rollback()
+            _be().log(f"[scalp] {m} status 실패: {e}")
+            mk[m] = None
+    top = mk.get(market) or market_status(D, market, now)
+    Sig = D["AiSignal"]
+    closed = Sig.query.filter(Sig.strategy_key == KEY, Sig.status.in_(list(be.FINAL_STATUSES))).all()
+    ses = _stats(closed, lambda s: IB.stat_group(_ev(s).get("session")))
+    cat = _stats(closed, lambda s: "with" if _ev(s).get("has_catalyst") else "without")
+    blank = {"count": 0, "win_rate": None, "cum_return_pct": None}
+    return {
+        **top, "tick_seconds": 60,
         "session_stats": {k: ses.get(k, blank) for k in ("regular", "pre_overnight", "afterhours")},
         "catalyst_stats": {k: cat.get(k, blank) for k in ("with", "without")},
+        "markets": {m: v for m, v in mk.items() if v is not None},
     }
 
 

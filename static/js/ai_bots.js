@@ -454,6 +454,7 @@
 
   // ── ⚡ 장중 단타 (시안 A): 실시간 상태 바 · 접이식 감시 레이더 · 트랙/보호 배지 · 사후 검증 미니 스트립 ──
   let SCALP = null, RADAR_OPEN = false, SCALP_TIMER = null;
+  let SC_MKT = null;                                 // 상태 바 한국 | 미국 선택 (null = 서버 대표 시장, 바꾸면 이 페이지 동안 유지)
   const SC_TRACKS = [
     ['ORB+수급', '정규장 개장 20~90분 · 개장 20분 고점 돌파 + 5분 거래량 2.5배 + VWAP 위 · 당일 +2~9%'],
     ['VWAP 반등', '개장 30분 ~ 마감 60분 전 · +3% 이상 주도주가 VWAP 근처로 눌린 뒤 5분 양봉 반등 · 거래량 1.8배'],
@@ -465,12 +466,22 @@
     <div><span>청산</span>손절 -1.4% (시간외 -1.2%) · 목표 +3.0% (시간외 +2.2% · 반등 +2.0%) · +1.3% 이후 본전 보호 + 고점 대비 -0.7% 트레일링 · 60분(시간외 45분) 보합이면 시간 손절 · 마감 청산 (오버나잇 없음)</div>
     <div><span>킬 스위치</span>일일 손익 -2.5% 이하 · 하루 6회 · 최대 4종목 · 같은 종목 60분 쿨다운</div>`;
   const SC_SES = { regular: 'live', premarket: 'ext', overnight: 'ext', afterhours: 'ext', closed: 'off' };
-  function scalpBar(ss) {
-    if (!ss) return '<p class="ab-muted">단타 상태를 불러오지 못했습니다.</p>';
+  const SC_MKTS = [['KR', '한국'], ['US', '미국']];
+  // 한국 | 미국 세그먼트: 세션이 열린 시장은 라벨 옆 청록 점
+  const scalpMktToggle = (all, sel) => `<div class="ab-sc-mkt" role="group" aria-label="단타 시장 선택">${SC_MKTS.map(([m, l]) => {
+    const x = all[m], open = x && x.session && x.session !== 'closed';
+    return `<button type="button" data-scm="${m}" aria-pressed="${m === sel}" ${x ? '' : 'disabled'}
+      title="${esc(x ? `${l} · ${x.session_label}${open ? ' · 감시 중' : ''}` : `${l} 상태 없음`)}">${l}${open ? '<i aria-label="감시 중"></i>' : ''}</button>`;
+  }).join('')}</div>`;
+  function scalpBar(ss0) {
+    if (!ss0) return '<p class="ab-muted">단타 상태를 불러오지 못했습니다.</p>';
+    const all = ss0.markets || {};
+    const sel = SC_MKT && all[SC_MKT] ? SC_MKT : ss0.market;
+    const ss = all[sel] ? { ...all[sel], market: sel } : ss0;      // 예전 응답(markets 없음)이면 최상위 그대로
     const w = ss.watchlist || [];
     const dp = ss.daily_pnl_pct;
     const flag = ss.market === 'US' ? '🇺🇸' : '🇰🇷';
-    return `<div class="ab-sc-bar" role="status" aria-live="polite">
+    return `${Object.keys(all).length ? scalpMktToggle(all, sel) : ''}<div class="ab-sc-bar" role="status" aria-live="polite">
         <span class="ab-sc-ses ${SC_SES[ss.session] || 'off'}"><i aria-hidden="true"></i>${flag} ${esc(ss.session_label)}${ss.session !== 'closed' ? ' · 1분 감시' : ''}</span>
         <span class="ab-sc-kv"><span>오늘</span><b>${ss.trades_today}/${ss.max_trades}회</b></span>
         <span class="ab-sc-kv"><span>일일 손익</span><b class="${dirCls(dp)}">${pct(dp)}</b><em>/ 한도 ${ss.kill_switch_pct}%</em></span>
@@ -491,9 +502,20 @@
           ${x.near ? `<div class="ab-rd-3">${esc(x.near)}</div>` : ''}</a>`;
       }).join('')}</div>`;
   }
-  function bindScalp(el) {
-    const btn = $('#abRadarBtn', el);
+  function wireScalp(box) {
+    if (!box) return;
+    const btn = $('#abRadarBtn', box);
     if (btn) btn.addEventListener('click', () => { RADAR_OPEN = !RADAR_OPEN; repaintScalp(SCALP && SCALP.scalp_status); });
+    box.querySelectorAll('[data-scm]').forEach((b) => b.addEventListener('click', () => {
+      if (b.getAttribute('aria-pressed') === 'true') return;
+      SC_MKT = b.dataset.scm;
+      repaintScalp(SCALP && SCALP.scalp_status);
+      const nb = $(`#abScalp [data-scm="${SC_MKT}"]`);
+      if (nb) nb.focus();
+    }));
+  }
+  function bindScalp(el) {
+    wireScalp($('#abScalp', el) || el);
     clearInterval(SCALP_TIMER);
     SCALP_TIMER = setInterval(async () => {                // 1분마다 상태 바 · 레이더만 새로 (표는 그대로)
       if (!SCALP || CUR !== SCALP.key || document.hidden) return;
@@ -511,8 +533,7 @@
     const box = $('#abScalp');
     if (!box) return;
     box.innerHTML = scalpBar(ss);
-    const btn = $('#abRadarBtn', box);
-    if (btn) btn.addEventListener('click', () => { RADAR_OPEN = !RADAR_OPEN; repaintScalp(SCALP && SCALP.scalp_status); });
+    wireScalp(box);
   }
   const winTxt = (x) => x && x.count ? `${x.win_rate != null ? Number(x.win_rate).toFixed(0) + '%' : '—'}` : '—';
   function scalpStrip(ss) {
