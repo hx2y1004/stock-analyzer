@@ -7704,9 +7704,8 @@ body.al-lock { overflow: hidden; }
     align-items: center; column-gap: 18px; row-gap: 4px; padding: 13px 16px;
     background: linear-gradient(90deg, rgba(148, 163, 184, 0.07) 0%, var(--bg2) 45%);
   }
-  /* 킬 스위치 발동 시: 풀폭이라 경고는 한 줄(문구 + 버튼)로 위에 겹치고, 그만큼 카드 위 여백을 둔다 */
+  /* 킬 스위치 발동 시: 풀폭이라 경고는 한 줄(문구 + 버튼). 배너는 카드 머리에 붙는 흐름 배치(768px↑ 공통)라 카드 위 여백은 따로 두지 않는다 */
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-kill { flex-direction: row; align-items: center; justify-content: space-between; min-height: 42px; box-sizing: border-box; }
-  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card { padding-top: 58px; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-top,
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-top { grid-area: top; justify-content: flex-start; gap: 8px; min-width: 0; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-mid,
@@ -7893,11 +7892,12 @@ body.al-lock { overflow: hidden; }
 .ab-kill-btn:disabled { opacity: .6; cursor: default; }
 .ab-kill-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (min-width: 768px) {
-  /* PC · 태블릿 다열 그리드: 배너를 카드 윗부분에 겹쳐 올려 다른 카드와 위쪽 정렬 · 높이를 맞춘다 */
-  .ab-card-kill { position: relative; display: grid; }
-  .ab-card-kill > .ab-kill { position: absolute; top: 3px; left: 1px; right: 1px; z-index: 1; flex-direction: column; align-items: flex-start;
-    gap: 6px; border-radius: 0; border-width: 0 0 1px; }
-  .ab-card-kill > .ab-card::before { content: ''; display: block; flex: none; height: 62px; margin: -4px -4px 0; }
+  /* PC 5열 · 2×2: 배너를 카드 머리에 붙여 한 덩어리로(흐름 배치 — 배너가 몇 줄이든 카드 내용은 그 아래에서 시작).
+     예전엔 카드 ::before 로 여백을 만들었으나 .pg-aibots .ab-card::before(왼쪽 색 띠)가 덮어써 문구가 겹쳤다.
+     위쪽은 다른 카드와 같은 줄에서 시작, 높이는 그리드 stretch 로 같은 행 카드와 맞춘다 */
+  .ab-card-kill { gap: 0; }
+  .ab-card-kill > .ab-kill { flex-direction: column; align-items: flex-start; gap: 6px; border-radius: 12px 12px 0 0; border-bottom-width: 0; }
+  .ab-card-kill > .ab-card { border-top-left-radius: 0; border-top-right-radius: 0; }
 }
 
 /* ══ 발굴 > 테마 뉴스 > 장전 뉴스 (한국장 전용 · 신규 · 연속 · 업종 파급) ═══════════════════════ */

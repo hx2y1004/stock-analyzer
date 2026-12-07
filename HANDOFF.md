@@ -5,6 +5,10 @@
 
 ---
 
+## 🛑 /ai-bots 킬 스위치 카드 경고 겹침 수정 (2026-12-07)
+
+- PC 5열 · 2×2(768px↑) 킬 스위치 카드: `.ab-card-kill > .ab-card::before` 62px 여백을 뒤쪽 `.pg-aibots .ab-card::before`(왼쪽 3px 색 띠, `position: absolute`)가 덮어써 경고 · '수동 재가동'이 이름 · 배지 · 수익률 위에 겹치던 문제 → 배너 absolute 겹침을 없애고 카드 머리에 붙인 흐름 배치(배너 위 모서리만 둥글게 · 카드 위 모서리 0, 색 띠 그대로), 같은 행 카드는 그리드 stretch 로 높이 일치. 768~1099px 5번째 가로 배너(PR #207)의 경고 한 줄은 유지하고 `padding-top: 58px` 겹침 여백만 제거(흐름 배치라 불필요). 모바일(≤767px) 리스트는 그대로. Playwright 모의 overview(`killswitch.active` · `dd_pct -15.3`)로 360 · 820 · 1099 · 1100 · 1280 × 2번째/4번째/5번째 봇에서 배너 하단 < `.ab-card-top` 상단 확인. `style.css?v=204` · SW `sa-v185`.
+
 ## 🧩 /ai-bots 요약 카드 3단계 반응형 (2026-12-07)
 
 - 모바일(≤767px) 5줄 리스트 보조 줄 `.ab-card-mini` → `승률 · 보유 · 청산 · MDD` 4개(`.ab-mini-in` flex-wrap · tabular-nums, 줄 맨 앞 구분점은 margin-left 음수 + overflow 로 숨김, MDD 음수 하락 색). 폴드 · 태블릿(768~1099px) 2열에서 풀폭으로 남는 5번째 카드(`.ab-cards.n5 > .ab-card:last-child:nth-child(odd)`, 킬 스위치 래퍼 포함)는 가로 슬림 배너: 좌측 이름 · 배지 / 수익률 · 자산, 우측 `.ab-sbs` 1줄 4칸, 태그 숨김, 대조군 그라데이션. 킬 스위치 발동 시 배너 위 경고는 한 줄 + `padding-top: 58px`. PC 5열 · 모바일 리스트 구조 불변. 캐시 `ai_bots.js?v=48` · `style.css?v=203` · SW `sa-v184`. (참고: PC · 2×2 카드의 킬 스위치 경고는 `.pg-aibots .ab-card::before` 왼쪽 색 띠가 62px 여백 `::before` 를 덮어써 카드 윗부분과 겹치는 기존 문제가 있음 — 이번 범위 밖)
