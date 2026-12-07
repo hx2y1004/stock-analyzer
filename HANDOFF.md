@@ -5,6 +5,10 @@
 
 ---
 
+## 📊 홈 급등락 시안 B 정리 (2026-12-07)
+
+- 강도 바(`--mv-w` · `mv-up/down`) · 순위 숫자 제거, 행은 [종목명(말줄임) | 등락률] 2요소 flex · 투명 배경(hover 는 종목명만 accent), 급등 · 급락 열은 각각 둥근 서브 카드(`.md-movers-col` bg · 1px border · 10px, 열 간격 10px · 모바일 8px), 모바일 TOP 5 · `전체 보기/접기` 그대로. `main.js?v=147` · `style.css?v=192` · SW `sa-v170`.
+
 ## 📊 홈 급등락 시안 B · 발굴 5탭 스와이프 (2026-12-07)
 
 - 홈 `오늘의 급등락`: PC · 모바일 공통 좌우 2열(`#mdMovers`, 가운데 1px 구분선), 행 = 순위 · 종목명(말줄임) · 등락률(tabular-nums), 열 최대 |등락률| 대비 은은한 강도 바(`--mv-w`, `mv-up`/`mv-down` 틴트 — 페이지 공용 `.up` 색과 충돌 피함), 열 제목은 색 점 + 텍스트(`상대 강세/약세` 전환 · title 유지). 모바일 열마다 TOP 5 + `#mdMoversMore` 전체 보기/접기(시장 전환 시 TOP 5 로 초기화, PC 는 전체 · 버튼 숨김). 발굴 `selectTab(t, focus, dir)` — 클릭 · 화살표 키는 인덱스 차이로 방향, 220ms 슬라이드 인(reduced-motion 생략), 모바일 `.sc-main` 터치 스와이프(8px 데드존 · |dx|>|dy| 잠금 · 48px 또는 빠른 플릭 · 끝 탭 저항 · 탭 바/세그먼트/표/입력/가로 스크롤 컨테이너 위는 무시, 드래그 · 복귀 중에만 transform). `main.js?v=146` · `screener.js?v=34` · `style.css?v=191` · SW `sa-v169`.
