@@ -1,16 +1,5 @@
-// 랭킹 페이지
-(async function initAuth() {
-  try {
-    const r = await fetch('/api/me');
-    if (!r.ok) return;
-    const data = await r.json();
-    const u = data && data.user;        // /api/me 응답은 { user: {...} }
-    const area = document.getElementById('authArea');
-    if (u && u.id && area) {
-      if (window.SAProfile) area.innerHTML = SAProfile.html(u);
-    }
-  } catch (e) {}
-})();
+// 랭킹 — 모의투자 '랭킹' 탭(/trading?tab=ranking)에서 처음 열 때 trading.js 가 불러온다.
+// 로그인 상태 · 헤더는 trading.js 가 그린다 (비로그인도 랭킹은 볼 수 있음).
 
 function _fmtKrw(n) {
   if (n == null) return '—';
@@ -85,12 +74,12 @@ async function loadLeaderboard(metric, btn) {
       const img = r.is_bot
         ? `<div class="lb-avatar lb-avatar-fallback lb-avatar-bot" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="3" y="5" width="10" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.3V5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6.2" cy="9" r="1" fill="currentColor"/><circle cx="9.8" cy="9" r="1" fill="currentColor"/></svg></div>`
         : r.profile_image
-        ? `<img src="${_escName(r.profile_image)}" class="lb-avatar" onerror="this.style.display='none'"/>`
-        : `<div class="lb-avatar lb-avatar-fallback">${_escName((r.nickname || '?')[0].toUpperCase())}</div>`;
+        ? `<img src="${_lbEsc(r.profile_image)}" class="lb-avatar" onerror="this.style.display='none'"/>`
+        : `<div class="lb-avatar lb-avatar-fallback">${_lbEsc((r.nickname || '?')[0].toUpperCase())}</div>`;
       const botTag = r.is_bot ? ' <span class="lb-bot-tag" title="알고리즘 검증용 가상 봇 계좌">AI BOT</span>' : '';
       const nameHtml = r.is_bot
-        ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_escName(_lbName(r.nickname))}</a>`
-        : _escName(r.nickname);
+        ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_lbEsc(_lbName(r.nickname))}</a>`
+        : _lbEsc(r.nickname);
       const resetTag = r.reset_count > 0
         ? ` <span class="lb-reset-tag" title="1억 초기화 ${r.reset_count}회">초기화 ${r.reset_count}</span>`
         : '';
@@ -111,11 +100,13 @@ async function loadLeaderboard(metric, btn) {
   }
 }
 
-// 초기 로드
-_paintBotFilter();
-loadLeaderboard('total', document.querySelector('.lb-tab[data-metric="total"]'));
+// 초기 로드 (랭킹 패널이 있을 때만)
+if (document.getElementById('lbList')) {
+  _paintBotFilter();
+  loadLeaderboard('total', document.querySelector('.lb-tab[data-metric="total"]'));
+}
 
 // 외부(OAuth) 이름을 HTML 에 넣기 전 이스케이프
-function _escName(s) {
+function _lbEsc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }

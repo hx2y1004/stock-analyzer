@@ -5,6 +5,14 @@
 
 ---
 
+## 💼 내 자산 분리 · 랭킹 흡수 (2026-12-07)
+
+- 상단 네비 5축 통일(전 페이지): 홈 · 발굴 · AI 봇 · 모의투자 · **내 자산(`/portfolio`)**. `/leaderboard` 는 `/trading?tab=ranking` 302(템플릿 `leaderboard.html` 삭제). 홈 옛 링크 `/?tab=alerts|watch` · `#portfolioSection` 은 `main.js` 가 `/portfolio?tab=…` 로 `location.replace`. 알림 테스트 · 종목 알림 푸시 url `/portfolio?tab=alerts`, 액면분할 알림 `/portfolio`.
+- 홈: `#portfolioSection` · 수정 모달 · `hsort.js` 제거(검색 → 시장 현황 → 섹터맵 → 오늘의 급등락으로 끝). `main.js` 에서 포트폴리오 표 · 요약 · 토스 · 수정/삭제 · 리스크 패널 함수 제거, 종목 상세 `내 포지션` · ☆ · 알림 · `openAddModal`(추가 모달 · 자동완성) · 로그인 모달은 유지, `posManageLink` → `/portfolio`.
+- `/portfolio`(`templates/portfolio.html` + `static/js/portfolio.js`, main.js 미로드): 비로그인은 서버 렌더 로그인 카드(`current_user`), 로그인은 `.sc-tabs` 3탭 `내 포트폴리오 (N) · 관심종목 (N) · 내 알림 (N)`(`?tab=` 동기화 · 화살표 키). 상단 2카드 `.pa-top`(1fr 1fr · stretch · 14px, ≤767px 1열): 좌 총 평가금액 · 손익 · 총 투자금/보유 종목 수 · 달러/원화 1줄 스택(`margin-top:auto`), 우 비중 상위 5 막대 + 하단 `토스 계좌 불러오기`(`can_import_toss` 만) · `+ 종목 추가`. 하단 카드 `보유 종목 N | 리스크 · 배당` 세그먼트 + 정렬(비중/수익률/평가금, localStorage `sa_pf_sort`) — PC 표(로고 · 시장 배지 · 수량·평균가 · 비중 · 평가금 · 수익률·손익 · 알림/수정/삭제) / 모바일 2줄(수정·삭제 세로, 알림 버튼은 모바일 숨김 — 관심종목 · 종목 화면에서 설정). 👁 가리기 `sa_pf_mask`: 총액 · 투자금 · 손익액 · 종목 평가금 · 배당 금액만 `••••••••원`(달러 종목은 `$••••••••`), % · 비중 · 평균가는 표시. 관심종목 `SAWatch.renderList`, 알림 `SAAlerts.renderHome` 그대로(MutationObserver 로 탭 숫자 갱신).
+- 모의투자 5번째 탭 `랭킹`(`tdTab-ranking` · `tdPanel-ranking.pg-leaderboard`): 처음 열 때 `leaderboard.js?v=58` 지연 로드(initAuth 제거 · `#lbList` 있을 때만 자동 시작 · `_escName` → `_lbEsc` 로 trading.js 와 충돌 회피), `?tab=ranking` 이 저장 탭보다 우선 · 클릭 시 URL 동기화(`?buy=` 딥링크는 건드리지 않음). 비로그인 `_enterGuest`: `body.td-guest`(자산 요약 · 빠른 매수 숨김) + 로그인 카드를 탭 바 아래로 옮겨 랭킹 외 탭에서만 표시. 배지 `랭킹 보기` → 랭킹 탭. 모바일 탭 grid 5칸.
+- 버전: `style.css?v=193`(전 템플릿) · `main.js?v=148` · `trading.js?v=73` · `leaderboard.js?v=58` · `portfolio.js?v=1` · SW `sa-v171`(`/portfolio` 프리캐시, HTML 은 기존대로 network-first). DB · 봇 · 스레드 변경 없음.
+
 ## 📊 홈 급등락 시안 B 정리 (2026-12-07)
 
 - 강도 바(`--mv-w` · `mv-up/down`) · 순위 숫자 제거, 행은 [종목명(말줄임) | 등락률] 2요소 flex · 투명 배경(hover 는 종목명만 accent), 급등 · 급락 열은 각각 둥근 서브 카드(`.md-movers-col` bg · 1px border · 10px, 열 간격 10px · 모바일 8px), 모바일 TOP 5 · `전체 보기/접기` 그대로. `main.js?v=147` · `style.css?v=192` · SW `sa-v170`.

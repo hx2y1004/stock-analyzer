@@ -164,7 +164,7 @@ def deliver(fired):
     for uid, items in by_user.items():
         if len(items) >= PUSH_BUNDLE_AT:
             names = " · ".join(dict.fromkeys(i["ticker"] for i in items))
-            payloads = [{"title": f"내 종목 알림 {len(items)}건 — 탭해서 확인하기", "body": names[:180], "url": "/?tab=alerts",
+            payloads = [{"title": f"내 종목 알림 {len(items)}건 — 탭해서 확인하기", "body": names[:180], "url": "/portfolio?tab=alerts",
                          "tag": "stock-alerts-batch"}]
         else:
             payloads = [{"title": i["title"], "body": i["body"] or "", "url": f"/stock/{i['ticker']}",

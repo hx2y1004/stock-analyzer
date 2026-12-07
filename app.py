@@ -1847,6 +1847,12 @@ def trading():
     return render_template("trading.html")
 
 
+@app.route("/portfolio")
+def portfolio_page():
+    """내 자산: 실제 포트폴리오 · 관심종목 · 내 알림 (홈에서 분리). 비로그인은 로그인 안내 카드."""
+    return render_template("portfolio.html")
+
+
 def _get_price_df(ticker, interval, min_bars, yf_period="max"):
     """가격 DataFrame (OHLCV) 반환. 토스 우선, yfinance 폴백.
     Returns: (df, source)  — source ∈ {"toss", "yfinance"}, 실패 시 (None, None)
@@ -7223,7 +7229,8 @@ def leaderboard():
 
 @app.route("/leaderboard")
 def leaderboard_page():
-    return render_template("leaderboard.html")
+    """랭킹은 모의투자 5번째 탭으로 흡수 — 옛 북마크 · 외부 링크 호환 (비로그인도 랭킹 탭은 볼 수 있음)."""
+    return redirect("/trading?tab=ranking", code=302)
 
 
 @app.route("/api/trading/reset", methods=["POST"])
@@ -8801,7 +8808,7 @@ def alert_test():
     r = webpush.send_to_user(current_user.id, {
         "title": "🔔 내 종목 알림 테스트",
         "body": "목표가·손절가·RSI·공시·실적 알림이 이렇게 도착해요. 누르면 내 알림 화면으로 이동합니다.",
-        "url": "/?tab=alerts", "tag": "stock-alert-test"})
+        "url": "/portfolio?tab=alerts", "tag": "stock-alert-test"})
     return jsonify({"ok": r["sent"] > 0, **r})
 
 

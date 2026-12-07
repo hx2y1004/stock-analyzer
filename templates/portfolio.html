@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>내 자산 — StockAnalyzer</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#0b0e14" />
+  <meta name="application-name" content="StockAnalyzer" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="StockAnalyzer" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link rel="stylesheet" href="/static/css/style.css?v=193" />
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js', { scope: '/' })
+          .catch(err => console.warn('SW register failed:', err));
+      });
+    }
+  </script>
+</head>
+<body class="pg-portfolio">
+  <header class="header">
+    <div class="header-inner">
+      <div class="logo" title="StockAnalyzer"><span class="logo-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M2 12 6 8l3 3 5-6"/><path d="M10.5 5H14v3.5"/></svg></span><span class="logo-text">StockAnalyzer</span></div>
+      <nav class="nav" aria-label="주요 메뉴">
+        <a href="/" class="nav-link">홈</a>
+        <a href="/screener" class="nav-link">발굴</a>
+        <a href="/ai-bots" class="nav-link">AI 봇</a>
+        <a href="/trading" class="nav-link">모의투자</a>
+        <a href="/portfolio" class="nav-link active" aria-current="page">내 자산</a>
+      </nav>
+      {% set login_action = "location.href='/auth/google'" %}{% include "_auth_area.html" %}
+    </div>
+  </header>
+
+  <main class="pf-main" id="pfMain">
+    <div class="pg-head"><h1 class="pg-title">내 자산</h1><p class="pg-sub">실계좌 포트폴리오 · 관심종목 · 가격 알림을 한곳에서 관리합니다</p></div>
+{%- if not current_user.is_authenticated %}
+    <section id="pfLogin" class="card tr-login">
+      <h2 class="tr-login-title">로그인이 필요합니다</h2>
+      <p class="tr-login-desc">로그인하면 실제 보유 종목의 평가금액 · 손익 · 섹터 편중 · 배당을 보고, 관심종목과 가격 알림을 관리할 수 있어요.</p>
+      <button class="position-login-btn" onclick="location.href='/auth/google'">Google로 로그인</button>
+    </section>
+{%- else %}
+    <div class="sc-tabs pa-tabs" role="tablist" aria-label="내 자산 메뉴" id="paTabs">
+      <button type="button" class="sc-tab active" role="tab" id="paTab-portfolio" data-tab="portfolio" aria-controls="paPanel-portfolio" aria-selected="true">내 포트폴리오 <span class="pa-n" id="paN-portfolio"></span></button>
+      <button type="button" class="sc-tab" role="tab" id="paTab-watch" data-tab="watch" aria-controls="paPanel-watch" aria-selected="false" tabindex="-1">관심종목 <span class="pa-n" id="paN-watch"></span></button>
+      <button type="button" class="sc-tab" role="tab" id="paTab-alerts" data-tab="alerts" aria-controls="paPanel-alerts" aria-selected="false" tabindex="-1">내 알림 <span class="pa-n" id="paN-alerts"></span></button>
+    </div>
+
+    <!-- 내 포트폴리오 -->
+    <section class="pa-panel" id="paPanel-portfolio" role="tabpanel" aria-labelledby="paTab-portfolio">
+      <div class="pa-top">
+        <div class="card pa-card pa-sum" id="paSum">
+          <div class="pa-card-h">
+            <h2 class="pa-card-t">실계좌 총 평가금액</h2>
+            <button type="button" class="pa-eye" id="paMask" aria-pressed="false" aria-label="금액 가리기" title="금액 가리기"></button>
+          </div>
+          <div class="pa-total" id="paTotal">—</div>
+          <div class="pa-pl" id="paPl">&nbsp;</div>
+          <div class="pa-kv">
+            <div><span>총 투자금</span><b id="paCost">—</b></div>
+            <div><span>보유 종목 수</span><b id="paCount">—</b></div>
+          </div>
+          <div class="pa-cur" id="paCur"></div>
+        </div>
+        <div class="card pa-card pa-w">
+          <div class="pa-card-h"><h2 class="pa-card-t">비중 상위 5</h2></div>
+          <div class="pa-wlist" id="paWeights"><div class="pf-loading">불러오는 중...</div></div>
+          <div class="pa-acts">
+            <button type="button" class="pa-act pa-act-toss hidden" id="paToss">토스 계좌 불러오기</button>
+            <button type="button" class="pa-act pa-act-add" id="paAdd">+ 종목 추가</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card pa-card pa-list">
+        <div class="pa-list-h">
+          <div class="pa-seg" role="tablist" aria-label="보기 전환" id="paSeg">
+            <button type="button" role="tab" class="pa-seg-b on" data-sub="hold" aria-selected="true">보유 종목 <span id="paHoldN"></span></button>
+            <button type="button" role="tab" class="pa-seg-b" data-sub="risk" aria-selected="false" tabindex="-1">리스크 · 배당</button>
+          </div>
+          <label class="pa-sort" id="paSortWrap"><span class="sr-only">정렬</span>
+            <select id="paSort">
+              <option value="weight">비중순</option>
+              <option value="ret">수익률순</option>
+              <option value="value">평가금순</option>
+            </select>
+          </label>
+        </div>
+        <div id="paHold"><div class="pf-loading">불러오는 중...</div></div>
+        <div id="pfSubRisk" class="pf-risk hidden"></div>
+      </div>
+    </section>
+
+    <!-- 관심종목 -->
+    <section class="pa-panel hidden" id="paPanel-watch" role="tabpanel" aria-labelledby="paTab-watch">
+      <div class="card pa-card"><div id="watchList" class="watch-list"><div class="pf-loading">불러오는 중...</div></div></div>
+    </section>
+
+    <!-- 내 알림 -->
+    <section class="pa-panel hidden" id="paPanel-alerts" role="tabpanel" aria-labelledby="paTab-alerts">
+      <div id="paAlerts"><div class="pf-loading">불러오는 중...</div></div>
+    </section>
+{%- endif %}
+  </main>
+{%- if current_user.is_authenticated %}
+
+  <!-- 종목 추가 모달 -->
+  <div id="addModal" class="modal-overlay hidden" onclick="closeAddModal(event)">
+    <div class="modal-box">
+      <button class="modal-close" onclick="closeAddModal()" aria-label="닫기"><svg class="icon-x" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="modal-title" style="font-size:18px;margin-bottom:8px">포트폴리오에 추가</h2>
+      <p id="addModalDesc" class="modal-desc" style="margin-bottom:20px">종목명 또는 티커를 검색하세요</p>
+      <div class="add-form">
+        <input type="hidden" id="addTicker" />
+        <input type="hidden" id="addName" />
+        <input type="hidden" id="addCurrency" />
+        <div id="addTickerField" class="add-field">
+          <label for="addTickerInput">종목명 또는 티커</label>
+          <div style="position:relative">
+            <input id="addTickerInput" class="add-input" type="text" placeholder="예: Apple, 삼성전자, AAPL" autocomplete="off" />
+            <div id="addAcList" class="autocomplete-list hidden" style="top:100%;left:0;right:0;z-index:200"></div>
+          </div>
+          <div id="addTickerBadge" style="margin-top:6px;font-size:12px;color:var(--text2)"></div>
+        </div>
+        <div class="add-field">
+          <label for="addPrice">매입가 <span id="addCurrencyLabel">(USD)</span></label>
+          <div class="num-input-wrap">
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('add', 'addPrice', -1)">−</button>
+            <input id="addPrice" class="add-input" type="number" min="0" step="any" inputmode="decimal" placeholder="매입 평균가" />
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('add', 'addPrice', 1)">+</button>
+          </div>
+        </div>
+        <div class="add-field">
+          <label for="addQty">보유 수량</label>
+          <div class="num-input-wrap">
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('add', 'addQty', -1)">−</button>
+            <input id="addQty" class="add-input" type="number" min="0" step="1" inputmode="numeric" placeholder="보유 주수" />
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('add', 'addQty', 1)">+</button>
+          </div>
+        </div>
+        <button class="add-submit-btn" onclick="PA.submitAdd()">추가하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 포지션 수정 모달 -->
+  <div id="editModal" class="modal-overlay hidden" onclick="closeEditModal(event)">
+    <div class="modal-box">
+      <button class="modal-close" onclick="closeEditModal()" aria-label="닫기"><svg class="icon-x" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="modal-title" style="font-size:18px;margin-bottom:8px">포지션 수정</h2>
+      <p id="editModalDesc" class="modal-desc" style="margin-bottom:20px"></p>
+      <div class="add-form">
+        <input type="hidden" id="editHoldingId" />
+        <input type="hidden" id="editCurrency" />
+        <div class="add-field">
+          <label for="editPrice">매입 평균가 <span id="editCurrencyLabel">(USD)</span></label>
+          <div class="num-input-wrap">
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('edit', 'editPrice', -1)">−</button>
+            <input id="editPrice" class="add-input" type="number" min="0" step="any" inputmode="decimal" />
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('edit', 'editPrice', 1)">+</button>
+          </div>
+        </div>
+        <div class="add-field">
+          <label for="editQty">보유 수량</label>
+          <div class="num-input-wrap">
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('edit', 'editQty', -1)">−</button>
+            <input id="editQty" class="add-input" type="number" min="0" step="1" inputmode="numeric" />
+            <button type="button" class="num-step-btn" tabindex="-1" onclick="PA.step('edit', 'editQty', 1)">+</button>
+          </div>
+        </div>
+        <button class="add-submit-btn" onclick="PA.submitEdit()">저장</button>
+      </div>
+    </div>
+  </div>
+{%- endif %}
+
+  {% include "_footer.html" %}
+  <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
+  <script src="/static/js/logo.js?v=1"></script>
+  <script src="/static/js/notify.js?v=12"></script>
+{%- if current_user.is_authenticated %}
+  <script src="/static/js/alerts.js?v=2"></script>
+  <script src="/static/js/portfolio.js?v=1"></script>
+{%- endif %}
+</body>
+</html>

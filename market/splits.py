@@ -263,7 +263,7 @@ def _notify(x, r):
     if x.get("levels"):
         body += " 목표가·손절가도 함께 조정했습니다."
     try:
-        D["notify_user"](x["user_id"], "split", title, body, "/trading" if x["acct"] == "paper" else "/#portfolioSection")
+        D["notify_user"](x["user_id"], "split", title, body, "/trading" if x["acct"] == "paper" else "/portfolio")
     except Exception as e:
         log(f"알림 실패: {e}")
 
