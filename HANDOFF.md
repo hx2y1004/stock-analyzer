@@ -5,6 +5,10 @@
 
 ---
 
+## 📱 /ai-bots 누적 수익률 차트 모바일 터치 가로채기 수정 (2026-12-07)
+
+- `#abChart`(`ai_bots.js` `loadChart`)에 `handleScroll: false` · `handleScale: false`(드래그 · 핀치 · 휠 · 축 드래그로 그래프 이동/확대 없음, 기간은 `7D/30D/90D/전체` 버튼 + `fitContent()` 로만) · `trackingMode.exitMode = TrackingModeExitMode.OnTouchEnd`(4.1.3 에서 값 0 — 1 은 OnNextTap, enum 없으면 생략) · CSS `#abChart, #abChart canvas { touch-action: pan-y }`. 크로스헤어 · 범례 갱신은 그대로. `ai_bots.js?v=47` · `style.css?v=200` · SW `sa-v180`. 360px 터치 드래그(중앙 · Y축)로 페이지 스크롤 · 그래프 불변 확인(수정 전에는 스크롤 0px · Y축 확대 재현).
+
 ## 🐛 /ai-bots 보유 정렬 평가금액순 · 보유일순 복구 (2026-12-07)
 
 - PR #201 에서 `by.ret` 끝에 붙인 한 줄 주석이 같은 줄의 `value` · `days` 키까지 주석 처리 → `평가금액순` · `보유일순` 선택 시 `by[k] is not a function` 으로 정렬 안 됨. 세 키를 줄바꿈해 복구(`ai_bots.js?v=46` · SW `sa-v179`). 5개 봇 × 360 · 1280 세 정렬 전환 · 매매 이력/신호 정렬 콘솔 오류 0 확인.

@@ -4731,6 +4731,7 @@ button, input, select, textarea { font-family: inherit; }
 /* 지수(점선): 차트 선과 같은 색의 점선. 색은 --c (봇 대시보드 · 비교 차트 공용) */
 .ab-leg i.dash { background: none !important; border-top: 2px dashed var(--c, currentColor); height: 0; border-radius: 0; }
 .ab-chart-wrap { position: relative; }
+#abChart, #abChart canvas { touch-action: pan-y; }   /* 누적 수익률 차트: 세로 스와이프는 항상 페이지 스크롤 */
 .ab-chart { height: 320px; }
 .ab-note { font-size: 12px; color: var(--text2); line-height: 1.6; margin-top: 8px; }
 .ab-table-view { margin-top: 8px; font-size: 13px; }

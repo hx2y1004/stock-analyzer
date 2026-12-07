@@ -279,6 +279,11 @@
         // X축: '20일' 대신 '11/20' (모의투자 자산 추이 차트와 같은 형식)
         timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const s = dayStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; } },
         crosshair: { mode: 0 },
+        // 모바일 세로 스크롤을 가로채지 않게 고정 — 기간은 7D/30D/90D/전체 버튼 + fitContent() 로만 (드래그 · 핀치 · 휠 · 축 드래그 없음)
+        handleScroll: false,
+        handleScale: false,
+        // 터치를 떼면 크로스헤어 해제 (enum 이 없는 버전이면 옵션 생략)
+        ...(LightweightCharts.TrackingModeExitMode ? { trackingMode: { exitMode: LightweightCharts.TrackingModeExitMode.OnTouchEnd } } : {}),
         localization: { locale: 'ko-KR', timeFormatter: (t) => dayStr(t),
           priceFormatter: (v) => (v == null || !isFinite(v)) ? '' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%` },
       });
