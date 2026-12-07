@@ -8790,6 +8790,8 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .ab-sc-kv b { color: var(--text); font-variant-numeric: tabular-nums; }
 .ab-sc-kv b.up { color: var(--up); } .ab-sc-kv b.down { color: var(--down); }
 .ab-sc-kv em { font-style: normal; font-size: 12px; }
+.ab-sc-trades { flex-wrap: wrap; white-space: normal; row-gap: 2px; min-width: 0; }
+.ab-sc-trades em { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ab-sc-kill { font-size: 12px; font-weight: 700; color: var(--up); background: rgba(240,68,82,.12); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .ab-sc-radar-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border-radius: 9px;
   border: 1px solid var(--border); background: var(--bg2); color: var(--text2); font-size: 12.5px; cursor: pointer; white-space: nowrap; }

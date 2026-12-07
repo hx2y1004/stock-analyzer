@@ -145,8 +145,17 @@ check(SC.exit_decision(pos(), 100.3, T + 60 * 60)[1] == "TIME_STOP_INTRADAY" and
 check(SC.exit_decision(pos("extended", "EXT_CATALYST"), 100.0, T + 45 * 60)[0] == "TIME_STOP", "시간외 45분 시간 손절")
 check(SC.exit_decision(pos(), 101.0, T + 60, eod=True) == ("EOD_CLOSE", "EOD_CLOSE"), "마감 청산 EOD_CLOSE")
 check(SC.daily_pnl([{"pnl_pct": -10, "weight": 0.18}, {"pnl_pct": -5, "weight": 0.18}]) == -2.7, "일일 손익 = Σ 수익률 × 비중")
-check(not SC.entry_gate(0, 1, -2.6)[0] and SC.entry_gate(0, 1, -2.4)[0] and not SC.entry_gate(0, 6, 0)[0] and not SC.entry_gate(4, 1, 0)[0],
-      "킬 스위치 -2.5% · 하루 6회 · 최대 4종목")
+check(not SC.entry_gate(0, 1, -2.6)[0] and SC.entry_gate(0, 1, -2.4)[0] and not SC.entry_gate(4, 1, 0)[0],
+      "킬 스위치 -2.5% · 최대 4종목")
+check(SC.REG_MAX_TRADES == 20 and SC.EXT_MAX_TRADES == 10 and SC.MAX_TRADES == 30, "하루 한도: 정규장 20 + 시간외 10 = 30")
+check(SC.entry_gate(0, 9, 0, session_type="extended")[0] and not SC.entry_gate(0, 10, 0, session_type="extended")[0]
+      and "시간외 하루 10회" in SC.entry_gate(0, 10, 0, session_type="extended")[1], "시간외 10회 도달 → 시간외 추가 진입 차단")
+check(SC.entry_gate(0, 10, 0, session_type="regular")[0] and SC.entry_gate(0, 19, 0, session_type="regular")[0],
+      "시간외 10회를 써도 정규장은 독립 한도(19회까지 통과)")
+check(not SC.entry_gate(0, 20, 0, session_type="regular")[0] and "정규장 하루 20회" in SC.entry_gate(0, 20, 0)[1],
+      "정규장 20회 도달 → 정규장 추가 진입 차단")
+check(not SC.entry_gate(0, 0, -2.6, session_type="extended")[0] and not SC.entry_gate(4, 0, 0, session_type="extended")[0],
+      "세션 한도와 무관하게 킬 스위치 · 최대 4종목 유지")
 check(SC.fee_side_pct("KR", "regular") == 0.15 and SC.fee_side_pct("US", "extended") == 0.125, "비용: 국내 왕복 0.30% · 미국 0.20% + 시간외 0.05%p (각 절반)")
 check("EOD_CLOSE" in __import__("bots.bot_engine", fromlist=["x"]).FINAL_STATUSES and len("EOD_CLOSE") <= 16, "EOD_CLOSE 최종 상태 · 컬럼 16자 안")
 
@@ -246,6 +255,27 @@ with A.app.app_context():
         r3 = SC.run_tick("KR", k(11, 0), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
         check(r3["entries"] == 0 and "킬 스위치" in (r3["rejects"].get("ZZS3.KS") or ""), f"일일 손익 -2.7% → 킬 스위치로 신규 중단 {r3['rejects']}")
 
+        # 세션별 진입 수: 시간외 10회 소진 → 시간외 차단 · 정규장은 독립 (손실 없는 별도 하루)
+        d2 = day + timedelta(days=10)
+        def seed(n, sess, tag):
+            for i in range(n):
+                A.db.session.add(S(strategy_key=SC.KEY, ticker=f"ZZSC{tag}{i}.KS", name="c", market="KR", signal_date=d2,
+                                   price_at_signal=100, status="TAKE_PROFIT", fill_price=100, exit_price=100, pnl_pct=0.0,
+                                   evidence_json=json.dumps({"scalp_day": d2.isoformat(), "weight": 0.09, "session": sess,
+                                                             "session_type": IB.session_type(sess)})))
+            A.db.session.commit()
+        seed(6, "premarket", "P"); seed(4, "afterhours", "A")
+        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
+        check((reg_n, ext_n) == (0, 10) and not SC.entry_gate(0, ext_n, 0, session_type="extended")[0]
+              and SC.entry_gate(0, reg_n, 0, session_type="regular")[0], f"시간외 10회 소진 → 시간외 차단 · 정규장 허용 ({reg_n}, {ext_n})")
+        seed(19, "regular", "R")
+        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
+        check((reg_n, ext_n) == (19, 10) and SC.entry_gate(0, reg_n, 0)[0], "시간외 10회 뒤에도 정규장 19회까지 통과 (20번째 허용)")
+        seed(1, "regular", "R2")
+        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
+        check(reg_n == 20 and not SC.entry_gate(0, reg_n, 0)[0] and SC.account_today(BE.D, "KR", d2)[0] == 30,
+              "정규장 20회 도달 → 차단, 합계 30회")
+
         # build_shortlist: DB(trend_setups · 공시) + 가짜 시세 · 1분봉 — 외부 호출 없이 실제 조회 경로
         yday = day - timedelta(days=1)
         for t_, to_ in (("ZZSA.KS", 10e9), ("ZZSN.KS", 10e9), ("ZZST.KS", 1e9)):
@@ -281,7 +311,7 @@ with A.app.app_context():
         ss = d.get("scalp_status") or {}
         need = {"session", "session_label", "trades_today", "max_trades", "daily_pnl_pct", "kill_switch_pct", "kill_switch_active",
                 "eod_time_kst", "watchlist", "session_stats", "catalyst_stats"}
-        check(need <= set(ss) and ss["max_trades"] == 6 and ss["kill_switch_pct"] == -2.5, f"scalp_status 필드 {sorted(need - set(ss))}")
+        check(need <= set(ss) and ss["max_trades"] == 30 and ss["reg_max_trades"] == 20 and ss["ext_max_trades"] == 10 and ss["kill_switch_pct"] == -2.5, f"scalp_status 필드 {sorted(need - set(ss))}")
         check(set(ss["session_stats"]) == {"regular", "pre_overnight", "afterhours"} and set(ss["catalyst_stats"]) == {"with", "without"}
               and all({"count", "win_rate", "cum_return_pct"} <= set(v) for v in ss["session_stats"].values()), "세션별 · 재료 유무 통계 스키마")
         check(all(k_ in d for k_ in ("positions", "signals", "account", "stats", "summary")), "기존 상세 필드 유지")
@@ -292,7 +322,8 @@ with A.app.app_context():
         ov = cl.get("/api/ai-bots/overview").get_json()
         ob = {b["key"]: b for b in ov.get("bots") or []}
         oss = (ob.get("intraday_scalp") or {}).get("scalp_status") or {}
-        dfields = {"market", "day", "session", "session_label", "trades_today", "max_trades", "open_positions", "daily_pnl_pct",
+        dfields = {"market", "day", "session", "session_label", "trades_today", "max_trades", "reg_trades_today", "reg_max_trades",
+                   "ext_trades_today", "ext_max_trades", "open_positions", "daily_pnl_pct",
                    "kill_switch_pct", "kill_switch_active"}
         omk = oss.get("markets") or {}
         check(set(omk) == {"KR", "US"} and all(dfields <= set(omk[m]) for m in omk) and dfields <= set(oss)
@@ -300,9 +331,12 @@ with A.app.app_context():
         check(not any(x in oss or any(x in v for v in omk.values()) for x in ("watchlist", "session_stats", "catalyst_stats")),
               "overview scalp_status 는 가벼운 요약 (감시 목록 · 통계 없음)")
         check(all("scalp_status" not in b for k_, b in ob.items() if k_ != "intraday_scalp"), "overview 다른 봇엔 scalp_status 없음")
+        check(all(omk[m]["max_trades"] == 30 and omk[m]["reg_max_trades"] == 20 and omk[m]["ext_max_trades"] == 10
+                  and omk[m]["trades_today"] == omk[m]["reg_trades_today"] + omk[m]["ext_trades_today"] for m in ("KR", "US")),
+              "overview markets.KR/US 한도 30 = 정규 20 + 시간외 10 · 오늘 수 = 정규 + 시간외")
         full = (d.get("scalp_status") or {}).get("markets") or {}
         same = all(omk[m][f] == full[m][f] for m in ("KR", "US") if m in full
-                   for f in ("daily_pnl_pct", "trades_today", "open_positions", "kill_switch_active", "session"))
+                   for f in ("daily_pnl_pct", "trades_today", "reg_trades_today", "ext_trades_today", "open_positions", "kill_switch_active", "session"))
         check(same and set(full) == set(omk), "overview 일일 손익 = 상세 scalp_status.markets 와 같은 값")
         # 레이더 항목: 정규장 과매도 회귀 라벨 + 최신 틱 기준 근접도 (status 는 DB · 메모리만)
         n_ = datetime(2026, 12, 7, 11, 0, tzinfo=IB.KST)
@@ -326,7 +360,7 @@ with A.app.app_context():
         check(mk["US"]["market"] == "US" and mk["US"]["watch_built_at"] == "x-us"
               and len(mk["US"]["watchlist"]) == (1 if us_open else 0) and all(len(mk[m]["watchlist"]) <= 15 for m in mk),
               f"미국 상태 · 감시 목록 분리 (US 세션 {mk['US']['session']})")
-        check(mk["KR"]["max_trades"] == 6 and mk["US"]["eod_time_kst"] and mk["KR"]["eod_time_kst"] == "19:50", "시장별 한도 · 마감 시각")
+        check(mk["KR"]["max_trades"] == 30 and mk["US"]["reg_max_trades"] == 20 and mk["US"]["eod_time_kst"] and mk["KR"]["eod_time_kst"] == "19:50", "시장별 한도 · 마감 시각")
     finally:
         BT.sync = saved_sync
         SC._STATE.clear()

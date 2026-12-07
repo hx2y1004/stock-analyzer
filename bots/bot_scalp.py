@@ -4,7 +4,7 @@
   5분 슬롯이 바뀌면 shortlist(상위 15) 를 다시 만들고, 매 1분은 보유 + 감시 종목을 토스 묶음 시세 1번으로 본다.
 - 진입 5트랙: EXT_CATALYST · EXT_REVERSION (프리 · 야간, 0.5배) / REG_SURGE_ORB · REG_VWAP_SURGE (정규장, 1.0배) / AFT_CONT (애프터, 0.5배)
 - 청산(1분): 고정 손절 · 목표 · +1.3% 이후 본전 보호(진입가 +0.2%) + 고점 대비 -0.7% 트레일링 · 시간 손절 · 마감 청산(오버나잇 없음)
-- 계좌: 최대 4종목 · 기본 비중 18%(시간외 9%) · 종목 60분 쿨다운 · 하루 6회 · 일일 손익 -2.5% 이하면 그날 신규 중단
+- 계좌: 최대 4종목 · 기본 비중 18%(시간외 9%) · 종목 60분 쿨다운 · 정규장 20회 + 시간외 10회 (시장별 최대 30회) · 일일 손익 -2.5% 이하면 그날 신규 중단
 - DB 마이그레이션 없음: 단타 메타는 ai_signals.evidence_json. 상태는 기존 FINAL 값 + EOD_CLOSE(9자 — status 컬럼 16자 안).
   시간 손절은 status TIME_STOP · evidence exit_reason 'TIME_STOP_INTRADAY' (컬럼 길이 때문에 상태값으로 쓰지 않음).
 """
@@ -31,7 +31,10 @@ BE_TRIGGER, BE_LOCK, TRAIL_PCT = 1.3, 0.2, 0.7
 TIME_LIMIT = {"regular": 60, "extended": 45}
 TIME_BAND = (-0.5, 0.8)
 # 계좌 한도
-MAX_POSITIONS, MAX_TRADES, KILL_PCT, COOLDOWN_MIN = 4, 6, -2.5, 60
+MAX_POSITIONS, KILL_PCT, COOLDOWN_MIN = 4, -2.5, 60
+# 하루 진입 한도 (시장별 · 세션별 독립): 정규장 20 + 시간외 10 = 합계 30
+REG_MAX_TRADES, EXT_MAX_TRADES = 20, 10
+MAX_TRADES = REG_MAX_TRADES + EXT_MAX_TRADES
 BASE_WEIGHT = 0.18
 SIZE = {"regular": 1.0, "extended": 0.5}
 ENTRY_STOP_BEFORE_EOD = 15            # 마감 청산 15분 전부터 신규 없음
@@ -244,12 +247,18 @@ def daily_pnl(trades):
     return round(sum((t.get("pnl_pct") or 0) * (t.get("weight") or 0) for t in trades), 3)
 
 
-def entry_gate(open_n, trades_today, day_pnl, kill_latched=False):
-    """계좌 한도 → (ok, 사유)."""
+def trade_cap(session_type):
+    """세션 종류별 하루 진입 한도 (정규장 20 · 시간외 10, 서로 독립)."""
+    return REG_MAX_TRADES if session_type == "regular" else EXT_MAX_TRADES
+
+
+def entry_gate(open_n, trades_today, day_pnl, kill_latched=False, session_type="regular"):
+    """계좌 한도 → (ok, 사유). trades_today 는 그 세션 종류(정규장 / 시간외)의 오늘 진입 수."""
     if kill_latched or day_pnl <= KILL_PCT:
         return False, f"일일 손익 {day_pnl:+.2f}% — 킬 스위치({KILL_PCT}%)"
-    if trades_today >= MAX_TRADES:
-        return False, f"하루 {MAX_TRADES}회 도달"
+    cap = trade_cap(session_type)
+    if trades_today >= cap:
+        return False, f"{'정규장' if session_type == 'regular' else '시간외'} 하루 {cap}회 도달"
     if open_n >= MAX_POSITIONS:
         return False, f"최대 보유 {MAX_POSITIONS}종목"
     return True, None
@@ -322,6 +331,17 @@ def account_today(D, market, day, quotes=None):
             trades.append({"pnl_pct": s.pnl_pct, "weight": w})
     open_n = len(_open_signals(D, market))
     return len(sigs), daily_pnl(trades), open_n
+
+
+def session_counts(D, market, day):
+    """→ (정규장 진입 수, 시간외 진입 수). evidence session_type(없으면 session) 이 시간외면 시간외, 나머지는 정규장."""
+    sigs = _day_signals(D, market, day)
+    ext = 0
+    for s in sigs:
+        ev = _ev(s)
+        if (ev.get("session_type") or IB.session_type(ev.get("session"))) == "extended":
+            ext += 1
+    return len(sigs) - ext, ext
 
 
 def _cooldown(D, market, now_ts):
@@ -496,6 +516,9 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
     # 신규 진입
     if session != "closed" and now < IB.eod_at(market, day) - timedelta(minutes=ENTRY_STOP_BEFORE_EOD):
         trades_n, dpnl, open_n = account_today(D, market, day, quotes)
+        stype = IB.session_type(session)
+        reg_n, ext_n = session_counts(D, market, day)
+        sess_n = reg_n if stype == "regular" else ext_n
         if dpnl <= KILL_PCT:
             S["kill"] = day.isoformat()
         killed = S.get("kill") == day.isoformat()
@@ -503,7 +526,7 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
         cool = _cooldown(D, market, now.timestamp())
         mo, mc = IB.minutes_since_open(market, now), IB.minutes_to_close(market, now)
         for c in items:
-            ok, why = entry_gate(open_n, trades_n, dpnl, killed)
+            ok, why = entry_gate(open_n, sess_n, dpnl, killed, stype)
             if not ok:
                 out["rejects"][c["ticker"]] = why
                 break
@@ -521,7 +544,7 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
                 continue
             _new_signal(D, market, c, track, float(px), session, now, day)
             D["db"].session.commit()
-            trades_n, open_n = trades_n + 1, open_n + 1
+            trades_n, sess_n, open_n = trades_n + 1, sess_n + 1, open_n + 1
             out["entries"] += 1
         S["trades_today"], S["daily_pnl"], S["kill_active"] = trades_n, dpnl, killed
     if out["exits"] or out["entries"]:
@@ -585,9 +608,12 @@ def market_daily(D, market, now=None):
     day = IB.scalp_day(market, n)
     S = _STATE.get(market) or {}
     trades_n, dpnl, open_n = account_today(D, market, day)
+    reg_n, ext_n = session_counts(D, market, day)
     return {
         "market": market, "day": day.isoformat(), "session": session, "session_label": IB.SESSION_LABEL.get(session, session),
-        "trades_today": trades_n, "max_trades": MAX_TRADES, "open_positions": open_n, "max_positions": MAX_POSITIONS,
+        "trades_today": trades_n, "max_trades": MAX_TRADES,
+        "reg_trades_today": reg_n, "reg_max_trades": REG_MAX_TRADES, "ext_trades_today": ext_n, "ext_max_trades": EXT_MAX_TRADES,
+        "open_positions": open_n, "max_positions": MAX_POSITIONS,
         "daily_pnl_pct": dpnl, "kill_switch_pct": KILL_PCT,
         "kill_switch_active": bool(dpnl <= KILL_PCT or S.get("kill") == day.isoformat()),
     }

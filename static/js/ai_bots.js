@@ -78,7 +78,7 @@
             <li><b>포트폴리오 리스크</b> 동일 섹터 30% 상한(지주·기타 제외) · 방어·위험 국면이면 매수 후 현금 20~50% 유지(공격형은 위험 국면 50%만)</li>
             <li><b>AI 검증 맥락</b> 최근 14일 공시·수주·내부자 매수/매도 반영 · 매크로 Risk-Off면 AI 봇 신규 진입 기준 강화(공격형은 국면 점수 -5 이하 극단에서만 신규 보류 · 보유 손절·익절은 그대로)</li>
             <li><b>중장기 추세 (돈치안 55/20)</b> 지수 20일선 위 + 55일 고가 돌파 + 거래량 1.2배 초과 진입 · 펀더멘털 45점↑ 안전망 (부실주 제외 · 우량주 우선) · 장중 -7% 손절 · 종가가 20일 저점 아래면 청산(익절 상한 · 최대 보유 기간 없음) · AI 호출 0회</li>
-            <li><b>장중 단타 (1분 감시)</b> 5분마다 유동성 · 등락 · 거래량 · 주도 섹터/테마 · 재료로 후보 15종목 선정 → 1분마다 5트랙 진입 · 손절 -1.4%(시간외 -1.2%) · 목표 +3%(시간외 +2.2%) · +1.3% 이후 본전 보호 + 트레일링 · 시간 손절 · 마감 청산(오버나잇 없음) · 하루 6회 · 일일 -2.5% 킬 스위치 · AI 호출 0회</li>
+            <li><b>장중 단타 (1분 감시)</b> 5분마다 유동성 · 등락 · 거래량 · 주도 섹터/테마 · 재료로 후보 15종목 선정 → 1분마다 5트랙 진입 · 손절 -1.4%(시간외 -1.2%) · 목표 +3%(시간외 +2.2%) · +1.3% 이후 본전 보호 + 트레일링 · 시간 손절 · 마감 청산(오버나잇 없음) · 정규장 20회 + 시간외 10회 (시장별 최대 30회) · 일일 -2.5% 킬 스위치 · AI 호출 0회</li>
             <li><b>20일선 추세 청산 (균형형만)</b> 손절 -5% · 익절 상한 없음 · 장 마감 종가가 20일선 아래면 청산(진입 당일 제외) · 최대 60거래일 — 다른 봇 · 기준선 정량은 기존 청산 그대로</li>
             <li><b>주도 섹터 · 강세장 완화</b> 시장별 20일 수익률(없으면 5일·당일) 시총가중 상위 2개 섹터(지주·기타 제외, 3종목↑) 소속은 정량 +6 · 균형/안정은 20일선 눌림목도 심사 · Risk-Off여도 지수 20일선 위 · 5일 상승 · VIX&lt;28이면 AI 봇 기준 완화 (기준선 정량 제외)</li>
             <li><b>장중 돌파 (공격형만)</b> 장중 5분 체크 끝에 추세 셋업 돌파(Track A)와 오늘의 주도 섹터 · 강세 테마 모멘텀(Track B: 당일 +3~9% · 거래량 1.3배↑ · 20일 수익률 -15% 초과 — 0% 이하 반등 초입은 동반 상승 60%↑ 주도 섹터 · 강세 테마만 35% 비중, AI 단기 호재 확인 면제) 종목을 50% 비중으로 분할 진입 · 돌파선 +5% · 당일 +12% 초과는 바로 사지 않고 눌림목 감시 → 고점 뒤 눌림 후 다시 오르면 <b>눌림 재돌파</b>로 35% 비중 · 타이트 손절 진입(마감까지 못 들어가면 보류 기록) · 당일 +8% 초과 진입도 35% · 같은 섹터 · 테마는 하루 1종목 · 시장별 일일 AI 최대 15회(한국 · 미국 따로, 3일 안 평가 재사용) · 그 밖의 방어 규칙 동일</li>
@@ -567,7 +567,7 @@
   ];
   const scalpRules = () => `<div class="ab-sc-rules"><span>진입 5트랙</span><ol>${SC_TRACKS.map(([n, d]) => `<li><b>${n}</b> ${d}</li>`).join('')}</ol></div>
     <div><span>청산</span>손절 -1.4% (시간외 -1.2%) · 목표 +3.0% (시간외 +2.2% · 반등 +2.0%) · +1.3% 이후 본전 보호 + 고점 대비 -0.7% 트레일링 · 60분(시간외 45분) 보합이면 시간 손절 · 마감 청산 (오버나잇 없음)</div>
-    <div><span>킬 스위치</span>일일 손익 -2.5% 이하 · 하루 6회 · 최대 4종목 · 같은 종목 60분 쿨다운</div>`;
+    <div><span>킬 스위치</span>일일 손익 -2.5% 이하 · 정규장 20회 + 시간외 10회 (시장별 최대 30회) · 최대 4종목 · 같은 종목 60분 쿨다운</div>`;
   const SC_SES = { regular: 'live', premarket: 'ext', overnight: 'ext', afterhours: 'ext', closed: 'off' };
   const SC_MKTS = [['KR', '한국'], ['US', '미국']];
   // 한국 | 미국 세그먼트: 세션이 열린 시장은 라벨 옆 청록 점
@@ -586,7 +586,7 @@
     const flag = ss.market === 'US' ? '🇺🇸' : '🇰🇷';
     return `${Object.keys(all).length ? scalpMktToggle(all, sel) : ''}<div class="ab-sc-bar" role="status" aria-live="polite">
         <span class="ab-sc-ses ${SC_SES[ss.session] || 'off'}"><i aria-hidden="true"></i>${flag} ${esc(ss.session_label)}${ss.session !== 'closed' ? ' · 1분 감시' : ''}</span>
-        <span class="ab-sc-kv"><span>오늘</span><b>${ss.trades_today}/${ss.max_trades}회</b></span>
+        <span class="ab-sc-kv ab-sc-trades" title="정규장 ${ss.reg_max_trades ?? 20}회 · 시간외 ${ss.ext_max_trades ?? 10}회 한도는 서로 독립"><span>오늘</span><b>${ss.trades_today}/${ss.max_trades}회</b>${ss.reg_max_trades != null ? `<em>(정규 ${ss.reg_trades_today ?? 0}/${ss.reg_max_trades} · 시간외 ${ss.ext_trades_today ?? 0}/${ss.ext_max_trades})</em>` : ''}</span>
         <span class="ab-sc-kv"><span>일일 손익</span><b class="${dirCls(dp)}">${pct(dp)}</b><em>/ 한도 ${ss.kill_switch_pct}%</em></span>
         <span class="ab-sc-kv"><span>마감 청산</span><b>${esc(ss.eod_time_kst)}</b><em>KST</em></span>
         ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 오늘 신규 중단</span>' : ''}
