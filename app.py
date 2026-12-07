@@ -1877,18 +1877,20 @@ def _get_price_df(ticker, interval, min_bars, yf_period="max"):
 
 
 # ── 분봉(10m) · 시간봉(1h): 토스 우선 → yfinance 폴백, 짧은 메모리 캐시 ──────────────
-INTRADAY_INTERVALS = ("10m", "1h")
+INTRADAY_INTERVALS = ("5m", "10m", "1h")
 # 분·시간봉 출처 로그 (앱 로거의 자식: LOG_LEVEL 과 앱 핸들러를 그대로 따른다)
 _intra_log = app.logger.getChild("intraday")
 _INTRA_CACHE = {}                         # (ticker, interval) → (ts, df, source)
-_INTRA_TTL = {"10m": 60, "1h": 180}
+_INTRA_TTL = {"5m": 60, "10m": 60, "1h": 180}
 _INTRA_LOCK = threading.Lock()
 
 
 def _yf_intraday(ticker, interval):
-    """yfinance 분·시간봉 (과거 구간 베이스). 1h: 3개월, 10m: 5분봉 1개월 → 10분 리샘플 (yfinance 에 10m 없음)."""
+    """yfinance 분·시간봉 (과거 구간 베이스). 1h: 3개월, 5m: 5분봉 1개월, 10m: 5분봉 1개월 → 10분 리샘플 (yfinance 에 10m 없음)."""
     if interval == "1h":
         ydf = yf.Ticker(ticker).history(period="3mo", interval="1h")
+    elif interval == "5m":
+        ydf = yf.Ticker(ticker).history(period="1mo", interval="5m")
     else:
         ydf = yf.Ticker(ticker).history(period="1mo", interval="5m")
         if ydf is not None and not ydf.empty:
@@ -1956,10 +1958,10 @@ def build_chart_data(ticker, interval):
     """차트 데이터만 반환 (봉 전환 시 사용).
     일·주·월봉: dates = 'YYYY-MM-DD'. 10분·1시간봉: dates = Unix 초(정수), tz = 거래소 시간대.
     chart_data["source"] 에 'toss' | 'toss_hybrid' | 'yfinance'."""
-    if interval not in ("10m", "1h", "1d", "1wk", "1mo"):
+    if interval not in ("5m", "10m", "1h", "1d", "1wk", "1mo"):
         interval = "1d"
 
-    INTERVAL_LABELS = {"10m": "10분", "1h": "1시간", "1d": "일봉", "1wk": "주봉", "1mo": "월봉"}
+    INTERVAL_LABELS = {"5m": "5분", "10m": "10분", "1h": "1시간", "1d": "일봉", "1wk": "주봉", "1mo": "월봉"}
     intraday = interval in INTRADAY_INTERVALS
 
     if intraday:

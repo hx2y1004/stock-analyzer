@@ -155,6 +155,57 @@ def nearest_track(c, session):
     return None
 
 
+REVERSION_LABEL = "과매도 회귀"
+
+
+def watch_label(c, session, track):
+    """감시 레이더 표시 라벨: 정규장 과매도 회귀 후보는 'VWAP 반등' 대신 '과매도 회귀' (트랙 키 · 매매 판정은 그대로)."""
+    if session == "regular" and c.get("kind") == "reversion":
+        return REVERSION_LABEL
+    return TRACK_LABEL.get(track)
+
+
+def _pct(a, b):
+    return (a / b - 1) * 100 if a and b else None
+
+
+def proximity(c, session, px=None, ext=None):
+    """감시 레이더 문구: 현재가가 진입 기준선에서 얼마나 떨어졌는지 (표시 전용 · 매매 판정 무관).
+    정규장 → 'ORB 고가 -0.3%'(개장 90분 안 · 돌파형) 또는 'VWAP +0.4% · 5m 2.0x', 시간외 → '15분 고가 -0.2%' /
+    '15분 저가 +0.6%'(반등형), 애프터 → '정규 종가 +1.2%'. 계산할 값이 없으면 None."""
+    ind = c.get("ind") or {}
+    if session == "regular":
+        px = px or ind.get("last")
+        mo = c.get("mins_open")
+        if mo is not None and mo < 20:
+            return "ORB 형성 중(개장 20분)"
+        rv = ind.get("rvol5")
+        tail = f" · 5m {rv:.1f}x" if rv else ""
+        orb = ind.get("orb_high")
+        if c.get("kind") != "reversion" and orb and (mo is None or mo <= 90):
+            lvl = max(orb, ind.get("pre_high") or 0)
+            d = _pct(px, lvl)
+            if d is not None:
+                return f"ORB 고가 {d:+.1f}%{tail}"
+        d = _pct(px, ind.get("vwap"))
+        return f"VWAP {d:+.1f}%{tail}" if d is not None else None
+    ext = ext or {}
+    px = px or ext.get("last")
+    if session == "afterhours":
+        d = _pct(px, c.get("reg_close"))
+        if d is not None:
+            return f"정규 종가 {d:+.1f}%"
+    if session in ("premarket", "overnight", "afterhours"):
+        if c.get("kind") == "reversion":
+            d = _pct(px, ext.get("lo15"))
+            if d is not None:
+                return f"15분 저가 {d:+.1f}%"
+        d = _pct(px, ext.get("hi15"))
+        if d is not None:
+            return f"15분 고가 {d:+.1f}%"
+    return None
+
+
 def exit_decision(pos, price, now_ts, eod=False):
     """pos: {entry, peak, stype, track, entered_ts, trailing_active, be_active} (갱신됨).
     → (status | None, exit_reason | None). 순서: 손절(본전 · 트레일링 포함) → 목표 → 마감 청산 → 시간 손절."""
@@ -527,10 +578,17 @@ def status(D=None, now=None):
     for c in (S.get("items") or [])[:IB.SHORTLIST_N]:
         ind = c.get("ind") or {}
         tr = c.get("near")
+        tk = IB.ticks(market, c["ticker"])
+        px = tk[-1][1] if tk else None
+        ext = IB.ext_indicators(tk) if session in IB.EXT_SESSIONS else None
+        try:
+            near_txt = proximity(c, session, px, ext)
+        except Exception:
+            near_txt = None
         watch.append({"ticker": c["ticker"], "name": c.get("name"), "change_pct": c.get("change_pct"), "score": c.get("score"),
-                      "kind": c.get("kind"), "track": tr, "track_label": TRACK_LABEL.get(tr), "rvol5": ind.get("rvol5"),
+                      "kind": c.get("kind"), "track": tr, "track_label": watch_label(c, session, tr), "rvol5": ind.get("rvol5"),
                       "vol_ratio": c.get("vol_ratio"), "catalyst": c.get("catalyst"), "theme": c.get("theme"),
-                      "why": c.get("why")})
+                      "near": near_txt, "why": near_txt or c.get("why")})
     return {
         "market": market, "session": session, "session_label": IB.SESSION_LABEL.get(session, session),
         "session_type": IB.session_type(session), "tick_seconds": 60,

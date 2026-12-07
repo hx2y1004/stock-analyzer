@@ -1412,6 +1412,9 @@ body {
   white-space: nowrap;
 }
 .ind-chip:hover { border-color: var(--accent); color: var(--text); }
+.ind-chip[hidden], .ct-sep[hidden] { display: none; }
+.ind-chip.ct-scalp { white-space: nowrap; }
+.ind-chip.ct-scalp.active, .ind-chip.ct-scalp[aria-pressed="true"] { background: rgba(20,184,166,.16); border-color: #14b8a6; color: #2dd4bf; }
 /* checked 상태 */
 .indicator-toggles input[type=checkbox]:checked + .ind-chip {
   background: rgba(88,166,255,0.15);
@@ -5364,6 +5367,11 @@ body.chart-fs-open { overflow: hidden; }
 @media (max-width: 640px) {
   .ct-row .interval-btn { padding: 5px 9px; }
 }
+/* 5분봉 버튼 추가(6개) 뒤에도 360~400px 에서 봉 단위 줄이 확대 버튼까지 한 줄에 들어가게 */
+@media (max-width: 400px) {
+  .ct-row .interval-btn { padding: 5px 7px; }
+  .ct-row .ct-group { gap: 3px; }
+}
 
 /* ── 레이아웃 정돈 (2026-11): 사이트 공통 폭 1340px · 컴팩트 검색바 · 홈 카드 간격 16px ─────────── */
 /* 모든 주요 페이지 컨테이너의 최대 폭과 좌우 여백을 하나로 → 홈 ↔ 종목 상세 ↔ 다른 메뉴를 오가도 끝선이 일직선 */
@@ -8763,6 +8771,7 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 .ab-rd-1 b.up { color: var(--up); } .ab-rd-1 b.down { color: var(--down); }
 .ab-rd-2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--text2); }
 .ab-rd-2 b { color: var(--text); }
+.ab-rd-3 { font-size: 11.5px; color: #2dd4bf; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ab-sc-track, .ab-sc-prot, .ab-sc-cat { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 11px;
   font-weight: 700; white-space: nowrap; vertical-align: middle; }
 .ab-sc-track { color: #2dd4bf; background: rgba(20,184,166,.14); }
