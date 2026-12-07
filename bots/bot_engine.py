@@ -76,17 +76,18 @@ DEFAULT_STRATEGIES = [
         },
     },
     {
-        # 3번째 봇 (2026-12-07, 안정형 가치 대체): 순수 정량 장중 단타 — LLM 0 · 당일 청산. 진입 · 청산은 bots/bot_scalp.py (1분 루프)
+        # 3번째 봇 (2026-12-07 안정형 가치 대체 → v2 PR 2 에서 A5+A1 로 교체): ⚡ 초단기 모멘텀 — 순수 정량 · LLM 0 · 오버나잇 허용.
+        # 진입 · 청산은 bots/bot_scalp.py (정규장 1분 루프). A1 오전 갭 +3% · 15분 ORB 돌파 / A5 오후 20일선 위 · 당일 고점 재돌파,
+        # 4종목 × 25% 슬롯 · 초기 손절 -3% · +3% 뒤 고점 -3% 트레일링 · 최대 5거래일. 킬 스위치는 다른 봇과 같은 누적 MDD -15%.
         # 장 마감 배치 · 5분 장중 체크 · 추적(track_signals)에는 들어가지 않는다 (load_strategies 가 kind 'scalp' 를 뺀다)
-        "key": "intraday_scalp", "name": "장중 단타", "emoji": "⚡", "kind": "scalp", "use_ai": False,
+        "key": "intraday_scalp", "name": "초단기 모멘텀", "emoji": "⚡", "kind": "scalp", "use_ai": False,
         "params": {
-            "horizon_days": 0,
-            "exit": {"stop_pct": 1.4, "stop_pct_ext": 1.2, "target_pct": 3.0, "target_pct_ext": 2.2, "target_pct_reversion": 2.0,
-                     "breakeven_trigger_pct": 1.3, "breakeven_lock_pct": 0.2, "trail_pct": 0.7,
-                     "time_stop_min": 60, "time_stop_min_ext": 45, "rr_min": 0},
-            "risk": {"max_weight": 0.18, "max_positions": 4, "max_new_per_day": 6, "daily_loss_limit_pct": 2.5,
-                     "max_sector_weight": 0.40},
-            "fee_pct": 0.15,          # 실제 비용은 신호 evidence fee_pct (왕복 국내 0.30% · 미국 0.20% · 시간외 +0.05%p 의 절반씩)
+            "horizon_days": 5,
+            "entry": {"tracks": ["A1_GAP_ORB", "A5_HOD_REBREAK"], "a1_gap_min_pct": 3.0, "orb_minutes": 15,
+                      "afternoon_after_min": 180, "a5_ma20": True},
+            "exit": {"stop_pct": 3.0, "trail_trigger_pct": 3.0, "trail_pct": 3.0, "max_hold_days": 5, "rr_min": 0},
+            "risk": {"max_weight": 0.25, "max_positions": 4, "max_sector_weight": 0.50, "mdd_kill_pct": -15.0},
+            "fee_pct": 0.15,          # 실제 비용은 신호 evidence fee_pct (왕복 국내 0.30% · 미국 0.20% 의 절반씩)
         },
     },
     {

@@ -7428,6 +7428,16 @@ with app.app_context():
     try:
         bot_engine.seed_strategies()
         bot_trader.ensure_accounts()          # 전략마다 1억 원 봇 계좌
+        # v2 PR 2: ⚡ 초단기 모멘텀(intraday_scalp) 표시명 동기화 + 1억 1회 리셋 (ai_cache bot_v2_reset_intraday_scalp 로 멱등)
+        import bots.bot_scalp as _bot_scalp
+        _bot_scalp.sync_name({"db": db, "BotStrategy": BotStrategy})
+        _rs = _bot_scalp.reset_v2({"db": db, "User": User, "BotStrategy": BotStrategy, "AiSignal": AiSignal,
+                                   "BotPosition": BotPosition, "PaperHolding": PaperHolding, "Transaction": Transaction,
+                                   "AssetSnapshot": AssetSnapshot, "AiCache": AiCache, "Notification": Notification,
+                                   "ai_cache": ai_cache},
+                                  params=next(s_["params"] for s_ in bot_engine.DEFAULT_STRATEGIES if s_["key"] == _bot_scalp.KEY))
+        if _rs == "done":
+            app.logger.warning("[BOT] 초단기 모멘텀 v2 전환: 계좌 1억 원 리셋 완료 (1회)")
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"[BOT] 전략·계좌 초기화 실패: {e}")
@@ -7447,7 +7457,7 @@ bot_engine.D["krx_prev"] = krx_ref.cached_prev_today        # 시가 갭 가드 
 bot_engine.D["TrendSetup"] = TrendSetup                        # Phase 3 장중 돌파 후보 (DB 만)
 bot_engine.D["trend_map"] = trend_setups.trend_state_map         # 추세 3상태 → AI 봇 3종 선택적 연동 (DB 만)
 bot_engine.D["ScreenerSnapshot"] = ScreenerSnapshot            # 장중 돌파: 오늘의 주도 섹터 거래량 배수 (DB 만)
-bot_engine.D["DisclosureEvent"] = DisclosureEvent            # ⚡ 장중 단타 후보: 악재 제외 · 호재 재료 (DB 만)
+bot_engine.D["DisclosureEvent"] = DisclosureEvent            # 초단기 모멘텀 후보: 악재 제외 · 호재 재료 (DB 만)
 
 
 def _alert_owner(title, body, tag):
@@ -8141,7 +8151,7 @@ BOT_COLORS = {"aggressive_momentum": "#f59e0b", "balanced_swing": "#3b82f6",
 
 
 def _live_strategies(enabled_only=False):
-    """화면 · API 목록용 전략 행: 은퇴 전략(conservative_value 등) 제외, DEFAULT_STRATEGIES 순서 (장중 단타 = 3번째)."""
+    """화면 · API 목록용 전략 행: 은퇴 전략(conservative_value 등) 제외, DEFAULT_STRATEGIES 순서 (초단기 모멘텀 = 3번째)."""
     q = BotStrategy.query.filter_by(enabled=True) if enabled_only else BotStrategy.query
     rows = [r for r in q.all() if r.key not in bot_engine.RETIRED_KEYS]
     return sorted(rows, key=lambda r: (bot_engine.strategy_order(r.key), r.id))
@@ -8173,23 +8183,20 @@ def _bot_summary(st, p):
     macro_txt = ""
     if st.kind == "scalp":
         import bots.bot_scalp as bot_scalp
-        return {"rule": ("순수 정량 단타 5트랙 (LLM 호출 0) — 재료 선취매(프리 · 야간 +1.5~5.5% · 15분 고점 돌파 · 2틱 유지) · "
-                         "시간외 반등(-2.5~-5.5% · 15분 저점 지지 후 +0.5%) · ORB+수급(개장 20~90분 · ORB 고점 돌파 · 5분 RVOL 2.5↑ · "
-                         "VWAP 위 · +2~9%) · VWAP 반등(+3%↑ 주도주가 VWAP +0.8% 안 눌림 후 5분 양봉 · RVOL 1.8↑) · "
-                         "애프터 지속(정규장 +3%↑ 고가권 마감 · 종가 대비 +1.0~3.5% · 2틱 유지)"),
-                "exit": (f"손절 정규 -{bot_scalp.STOP['regular']:g}% · 시간외 -{bot_scalp.STOP['extended']:g}% · "
-                         f"목표 +{bot_scalp.TARGET['regular']:g}% / +{bot_scalp.TARGET['extended']:g}% (반등 +{bot_scalp.TARGET['reversion']:g}%) · "
-                         f"+{bot_scalp.BE_TRIGGER:g}% 이후 본전 보호 · 고점 대비 -{bot_scalp.TRAIL_PCT:g}% 트레일링 · "
-                         f"{bot_scalp.TIME_LIMIT['regular']}분(시간외 {bot_scalp.TIME_LIMIT['extended']}분) 보합권이면 시간 손절 · "
-                         "마감 청산(한국 19:50 KST · 미국 애프터 종료 15분 전) — 오버나잇 없음"),
-                "limits": (f"최대 {bot_scalp.MAX_POSITIONS}종목 · 종목당 {int(bot_scalp.BASE_WEIGHT * 100)}%(시간외 {int(bot_scalp.BASE_WEIGHT * 50)}%) · "
-                           f"정규장 {bot_scalp.REG_MAX_TRADES}회 + 시간외 {bot_scalp.EXT_MAX_TRADES}회 (시장별 최대 {bot_scalp.MAX_TRADES}회) · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · 일일 손익 {bot_scalp.KILL_PCT}%면 그날 신규 중단"),
-                "fee": "왕복 비용 국내 0.30% · 미국 0.20% (시간외 진입 +0.05%p 슬리피지)",
+        return {"rule": (f"순수 정량 초단기 모멘텀 2트랙 (LLM 호출 0 · 정규장만) — A1 오전 갭(시가 +{bot_scalp.A1_GAP_MIN:g}%↑, 전일 종가 대비) "
+                         f"종목이 개장 {bot_scalp.A1_FROM_MIN}분 고가(15분 ORB) 돌파 · A5 오후(개장 {bot_scalp.AFTERNOON_MIN}분 뒤) "
+                         f"20일선 위 종목이 당일 고점을 다시 돌파(고점 형성 {bot_scalp.HOD_MIN_AGE}분 뒤)"),
+                "exit": (f"초기 손절 -{bot_scalp.STOP_PCT:g}% · +{bot_scalp.TRAIL_TRIGGER:g}% 도달 뒤 고점 대비 -{bot_scalp.TRAIL_PCT:g}% 트레일링 · "
+                         f"최대 {bot_scalp.MAX_HOLD_DAYS}거래일 보유(만료일 정규장 마감 {bot_scalp.HOLD_EXIT_BEFORE_CLOSE}분 전 청산) — "
+                         "오버나잇 허용 · 시간 손절 · 당일 마감 청산 없음"),
+                "limits": (f"{bot_scalp.MAX_POSITIONS}종목 × {int(bot_scalp.BASE_WEIGHT * 100)}% 슬롯 고정 · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · "
+                           f"누적 MDD {bot_scalp.KILL_PCT:g}%면 신규 매수 정지(다른 봇과 같은 킬 스위치)"),
+                "fee": "왕복 비용 국내 0.30% · 미국 0.20%",
                 "macro": None,
-                "guard": ("후보: 20일 평균 거래대금 국내 50억 · 미국 $10M↑(시간외는 300억 · $100M↑ 대형주만) · "
-                          "유상증자 · 내부자 매도 공시 · 실적 D-1~D+1 제외 · 섹터당 3종목 · 시간외 직전 1분 ±2.5% 급변 · 거래량 0 진입 금지"),
-                "data": "토스 묶음 시세(1분) · 후보 15종목만 1분봉(VWAP · ORB · 5분 RSI · RVOL) — AI 호출 0회",
-                "intraday": "1분마다 보유 + 감시 종목 시세 확인 · 5분마다 후보 15종목 재선정(모멘텀 12 · 되돌림 3)",
+                "guard": ("후보: 20일 평균 거래대금 국내 50억 · 미국 $10M↑ · 유상증자 · 내부자 매도 공시 · 실적 D-1~D+1 제외 · "
+                          "섹터당 3종목 · 같은 섹터 보유 50%까지"),
+                "data": "토스 묶음 시세(1분) · 후보 15종목만 1분봉(15분 ORB · 시가 · 당일 고점 · VWAP · RVOL) + 일봉 20일선(DB) — AI 호출 0회",
+                "intraday": "정규장 1분마다 보유 + 감시 종목 시세 확인 · 5분마다 후보 15종목 재선정",
                 "lead": "섹터맵 오늘의 주도 섹터 · 강세 테마 Top 3 소속이면 후보 점수 +12~20"}
     if st.kind == "trend":
         # 📈 중장기 추세 (돈치안 55/20, 순수 정량 — AI 호출 0 · 매크로 · 주도 섹터 보정 없음)
@@ -8522,7 +8529,7 @@ def ai_bots_detail(key):
                 "entry_mode": "intraday_pullback" if (sig and sig.evidence_json and "intraday_pullback" in sig.evidence_json) else None,
                 "to_low20_pct": _to_low20_pct(sig, cur) if key == "trend_long" else None,   # 📈 중장기 추세: 20일 저점까지 여유
                 "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
-                "scalp": bot_scalp.position_meta(sig) if (is_scalp and sig) else None,      # ⚡ 트랙 · 경과 분 · 보호 배지
+                "scalp": bot_scalp.position_meta(sig) if (is_scalp and sig) else None,      # ⚡ 트랙 · 보유일/5일 · 트레일링 배지
             })
     account = _bot_account(u, fx) if u else None
     if account is not None:
@@ -8567,7 +8574,7 @@ def ai_bots_detail(key):
 
 
 def _scalp_daily():
-    """overview 용 ⚡ 장중 단타 일일 손익 · 한도 요약 (DB · 메모리만, 감시 목록 없음). 실패하면 None."""
+    """overview 용 초단기 모멘텀 슬롯 · 누적 MDD 요약 (DB · 메모리만, 감시 목록 없음). 실패하면 None."""
     try:
         import bots.bot_scalp as bot_scalp
         return bot_scalp.daily_summary()
@@ -8578,7 +8585,7 @@ def _scalp_daily():
 
 
 def _scalp_status():
-    """⚡ 장중 단타 실시간 상태 (DB · 메모리만). 실패해도 상세 응답은 살린다."""
+    """초단기 모멘텀 실시간 상태 (DB · 메모리만). 실패해도 상세 응답은 살린다."""
     try:
         import bots.bot_scalp as bot_scalp
         return bot_scalp.status()
