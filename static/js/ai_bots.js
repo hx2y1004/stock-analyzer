@@ -44,6 +44,7 @@
     renderStatus();
     renderLog();
     renderCards();
+    renderRegimeRisk(OV);
     renderCompare();
     renderRoi();
     renderPostmortem();
@@ -166,6 +167,93 @@
       } catch (err) { btn.disabled = false; alert('재가동하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
     }));
     el.querySelectorAll('.ab-card').forEach((c) => c.addEventListener('click', () => openDetail(c.dataset.key, window.innerWidth < 1100)));
+  }
+
+  // ── 시장 국면 & 리스크 (차트 오른쪽 · overview 응답만) ─────────────────────────────
+  // 국면: 시장별 가장 최근 배치(휴장 · 장중 추적만 회차 제외). 손실 한도: 킬 스위치 대상 3봇 MDD vs 한도 + 장중 단타 일일 한도
+  let REG_OPEN = false;
+  const REG_ORDER = ['trend_long', 'aggressive_momentum', 'balanced_swing', 'intraday_scalp'];
+  const SCALP_DAY_LIMIT = -2.5;
+  const fix2 = (v) => `${Number(v).toFixed(2)}%`;
+  function regTone(x) {
+    const bo = x.bull_override || {};
+    if (x.macro === 'risk_on') return 'pill-on';
+    if (bo.applied) return 'pill-warn';
+    return x.macro === 'risk_off' ? 'pill-off' : 'pill-neu';
+  }
+  function regBadge(x) {
+    const bo = x.bull_override || {};
+    return bo.applied && bo.label ? bo.label : (x.macro_label || '—');
+  }
+  function scalpDaily(ov, b) {   // overview 에 단타 상태가 있을 때만 (없으면 null → MDD 로 표시)
+    const ss = b.scalp_status || ov.scalp_status;
+    if (!ss) return null;
+    const ms = ss.markets ? Object.values(ss.markets) : [ss];
+    const vals = ms.map((m) => m && m.daily_pnl_pct).filter((v) => v != null && isFinite(v)).map(Number);
+    if (!vals.length) return null;
+    const lim = ms.map((m) => m && m.kill_switch_pct).find((v) => v != null && isFinite(v));
+    return { val: Math.min(...vals), limit: lim != null ? -Math.abs(Number(lim)) : SCALP_DAY_LIMIT,
+      active: ms.some((m) => m && m.kill_switch_active) };
+  }
+  function renderRegimeRisk(ov) {
+    const el = $('#abRegime');
+    if (!el || !ov) return;
+    const runs = ov.recent_runs || [];
+    const lastRun = (mkt) => runs.find((x) => x.market === mkt && !x.skipped && x.macro);
+    const rows = [['KR', '한국'], ['US', '미국']].map(([mkt, lab]) => {
+      const x = lastRun(mkt);
+      if (!x) return { mkt, html: `<div class="ab-reg-row"><div class="ab-reg-top"><span class="ab-reg-mkt">${lab}</span></div>
+        <div class="ab-reg-line ab-muted">최근 실행 기록 없음</div></div>`, chip: '—', tone: 'pill-neu' };
+      const bo = x.bull_override || {}, tone = regTone(x), badge = regBadge(x);
+      const lead = (x.leading || []).slice(0, 2).filter((z) => z && z.name);
+      return { mkt, chip: badge, tone, html: `<div class="ab-reg-row">
+        <div class="ab-reg-top"><span class="ab-reg-mkt">${lab}</span><span class="ab-reg-pill ${tone}">${esc(badge)}</span>${x.as_of ? `<span class="ab-reg-asof" title="이 시장 마지막 장 마감 배치 기준">${esc(String(x.as_of).slice(5, 10).replace('-', '/'))} 배치</span>` : ''}</div>
+        <div class="ab-reg-line">${esc(bo.reason || x.macro_label || '—')}</div>
+        ${lead.length ? `<div class="ab-reg-lead">주도: ${lead.map((z) => `${esc(z.name)} <b class="${dirCls(z.ret_pct)}">${z.ret_pct == null ? '—' : `${z.ret_pct >= 0 ? '+' : ''}${Number(z.ret_pct).toFixed(1)}%`}</b>`).join(' · ')}</div>` : ''}
+      </div>` };
+    });
+    const by = Object.fromEntries((ov.bots || []).map((b) => [b.key, b]));
+    const gauges = REG_ORDER.map((k) => by[k]).filter((b) => b && (b.killswitch || b.key === 'intraday_scalp')).map((b) => {
+      const s = b.stats || {}, ks = b.killswitch;
+      let name = bname(b.name), val = s.mdd_pct, limit = ks && ks.threshold != null ? Number(ks.threshold) : -15.0, active = !!(ks && ks.active), tip = 'MDD vs 킬 스위치 한도';
+      if (b.key === 'intraday_scalp') {
+        const d = scalpDaily(ov, b);
+        limit = SCALP_DAY_LIMIT; tip = '누적 MDD vs 일일 손실 한도 (일일 손익 자료 없음)';
+        if (d) { name += ' (일일)'; val = d.val; limit = d.limit; active = d.active; tip = '오늘 손익 vs 일일 손실 한도 (한·미 중 손실이 큰 쪽)'; }
+      }
+      const v = val == null || !isFinite(val) ? null : Number(val);
+      const use = v != null && v < 0 && limit ? Math.abs(v / limit) * 100 : 0;
+      const w = use > 0 ? Math.max(4, Math.min(100, use)) : 0;
+      const color = active ? '#f04452' : use > 60 ? '#f59e0b' : 'var(--bot)';
+      return { v, html: `<div class="ab-mdd-row${active ? ' is-kill' : ''}" style="--bot:${esc(b.color)}" title="${esc(tip)}">
+        <div class="ab-mdd-lab"><span class="ab-mdd-dot" aria-hidden="true"></span><span class="ab-mdd-name">${esc(name)}</span>${active ? '<span class="ab-mdd-badge">발동</span>' : ''}</div>
+        <div class="ab-mdd-val"><b class="${v != null && v < 0 ? 'down' : ''}">${v == null ? '—' : fix2(v)}</b><small> / ${fix2(limit)}</small></div>
+        <div class="ab-mdd-track" role="meter" aria-label="${esc(name)} 손실 한도 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.min(100, use))}"><div class="ab-mdd-fill" style="width:${w.toFixed(1)}%;background:${color}"></div></div>
+      </div>` };
+    });
+    const vs = gauges.map((g) => g.v).filter((v) => v != null);
+    const worst = vs.length ? Math.min(...vs) : null;
+    const chev = '<svg class="ab-racc-chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    el.classList.toggle('is-open', REG_OPEN);
+    el.innerHTML = `
+      <button type="button" class="ab-regime-acc" aria-expanded="${REG_OPEN}" aria-controls="abRegimeBody">
+        <span class="ab-racc-t">시장 국면 &amp; 리스크</span>
+        <span class="ab-racc-sum">${rows.map((r) => `<span class="ab-racc-chip">${r.mkt} <b class="ab-reg-pill ${r.tone}">${esc(r.chip)}</b></span>`).join('<span class="ab-racc-sep" aria-hidden="true">|</span>')}<span class="ab-racc-chip">최대 MDD <b class="${worst != null && worst < 0 ? 'down' : ''}">${worst == null ? '—' : fix2(worst)}</b></span></span>
+        ${chev}
+      </button>
+      <div class="p-head ab-regime-head"><h2 class="card-title" id="abRegimeTitle">시장 국면 &amp; 리스크</h2><span class="ab-regime-sub">실시간 국면 · 킬스위치</span></div>
+      <div class="ab-regime-body" id="abRegimeBody">
+        <div class="ab-reg-rows">${rows.map((r) => r.html).join('')}</div>
+        <div class="ab-mdd-sec">
+          <div class="ab-mdd-h">봇별 손실 한도 여유 <span>(기준선 정량 제외)</span></div>
+          ${gauges.length ? gauges.map((g) => g.html).join('') : '<div class="ab-muted">표시할 봇 없음</div>'}
+        </div>
+      </div>`;
+    el.querySelector('.ab-regime-acc').addEventListener('click', (e) => {
+      REG_OPEN = !REG_OPEN;
+      el.classList.toggle('is-open', REG_OPEN);
+      e.currentTarget.setAttribute('aria-expanded', String(REG_OPEN));
+    });
   }
 
   function renderCompare() {
