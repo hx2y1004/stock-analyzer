@@ -82,16 +82,46 @@ function _pressGroup(btn) {
 function setPosCur(c, btn) { _posCur = c; _pressGroup(btn); if (dashboardData) renderPositions(dashboardData.positions || []); }
 
 // ── 시작 ────────────────────────────────────────────────────────────────────
-// ── 하위 탭 (보유 종목 · AI 코치 · 거래 내역 · 배지): hidden 토글만, 각 카드 DOM · 로직은 그대로 ──
-const TD_TABS = ['holdings', 'coach', 'tx', 'badges'];
-function setTdTab(key, focus) {
+// ── 하위 탭 (보유 종목 · AI 코치 · 거래 내역 · 배지 · 랭킹): hidden 토글만, 각 카드 DOM · 로직은 그대로 ──
+// 랭킹은 옛 /leaderboard 를 흡수한 탭 — 처음 열 때 leaderboard.js 를 불러오고, 비로그인(td-guest)도 볼 수 있다.
+const TD_TABS = ['holdings', 'coach', 'tx', 'badges', 'ranking'];
+let _tdGuest = false;
+let _tdCur = 'holdings';
+let _lbLoaded = false;
+function _loadRanking() {
+  if (_lbLoaded) return;
+  _lbLoaded = true;
+  const s = document.createElement('script');
+  s.src = '/static/js/leaderboard.js?v=58';
+  s.onerror = () => { _lbLoaded = false; const l = document.getElementById('lbList'); if (l) l.innerHTML = '<div class="empty-state">랭킹을 불러오지 못했습니다.</div>'; };
+  document.body.appendChild(s);
+}
+// 비로그인: 랭킹 탭만 내용, 나머지 탭은 로그인 안내 카드
+function _paintGuest() {
+  const lr = document.getElementById('loginRequired');
+  if (!_tdGuest || !lr) return;
+  lr.classList.toggle('hidden', _tdCur === 'ranking');
+  TD_TABS.forEach((k) => { const p = document.getElementById('tdPanel-' + k); if (p) p.hidden = k !== _tdCur || k !== 'ranking'; });
+}
+function _syncTabUrl(key) {
+  const u = new URL(location.href);
+  if (u.searchParams.has('buy')) return;                         // 모의 매수 딥링크는 openBuyFromUrl 이 정리
+  if (key === 'ranking') u.searchParams.set('tab', 'ranking'); else u.searchParams.delete('tab');
+  const next = u.pathname + u.search + u.hash;
+  if (next !== location.pathname + location.search + location.hash) history.replaceState(null, '', next);
+}
+function setTdTab(key, focus, opts = {}) {
   if (!TD_TABS.includes(key)) key = 'holdings';
+  _tdCur = key;
   TD_TABS.forEach((k) => {
     const on = k === key, b = document.getElementById('tdTab-' + k), p = document.getElementById('tdPanel-' + k);
     if (b) { b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); }
     if (p) p.hidden = !on;
   });
-  try { localStorage.setItem('tdTab', key); } catch (e) { /* 저장 불가(사생활 모드 등)면 무시 */ }
+  if (opts.save !== false) { try { localStorage.setItem('tdTab', key); } catch (e) { /* 저장 불가(사생활 모드 등)면 무시 */ } }
+  if (opts.url !== false) _syncTabUrl(key);
+  if (key === 'ranking') _loadRanking();
+  _paintGuest();
   // 숨겨져 있던 자산 차트: 다시 보일 때 크기 · 범위 재계산 (autoSize 가 0 폭을 잡았을 수 있음)
   if (key === 'holdings' && typeof _ahChart !== 'undefined' && _ahChart) {
     requestAnimationFrame(() => {
@@ -113,9 +143,12 @@ function setupTdTabs() {
     else if (e.key === 'End') n = TD_TABS.length - 1;
     if (n >= 0) { e.preventDefault(); setTdTab(TD_TABS[n], true); }
   });
+  // ?tab=ranking (옛 /leaderboard 리다이렉트 · 배지 '랭킹 보기') 이 저장된 탭보다 우선
+  const urlTab = new URLSearchParams(location.search).get('tab');
   let saved = null;
   try { saved = localStorage.getItem('tdTab'); } catch (e) { /* 무시 */ }
-  if (saved && saved !== 'holdings') setTdTab(saved);
+  if (urlTab && TD_TABS.includes(urlTab)) setTdTab(urlTab, false, { save: false, url: false });
+  else if (saved && saved !== 'holdings') setTdTab(saved, false, { url: false });
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -132,11 +165,7 @@ async function checkAuthAndLoad() {
     const r = await fetch('/api/me');
     const data = await r.json();
     const u = data && data.user;
-    if (!u || !u.id) {
-      document.getElementById('loginRequired').classList.remove('hidden');
-      document.getElementById('tradingDashboard').classList.add('hidden');
-      return;
-    }
+    if (!u || !u.id) { _enterGuest(); return; }
     currentUser = u;
     if (window.SAProfile) document.getElementById('authArea').innerHTML = SAProfile.html(u);
     document.getElementById('loginRequired').classList.add('hidden');
@@ -145,8 +174,20 @@ async function checkAuthAndLoad() {
     await openBuyFromUrl();
   } catch (e) {
     console.warn('auth check failed', e);
-    document.getElementById('loginRequired').classList.remove('hidden');
+    if (!currentUser) _enterGuest();
   }
+}
+
+// 비로그인: 대시보드 틀(제목 · 탭)은 보이고 자산 요약 · 빠른 매수는 숨김. 로그인 안내 카드는 탭 바로 아래로.
+function _enterGuest() {
+  _tdGuest = true;
+  document.body.classList.add('td-guest');
+  const dash = document.getElementById('tradingDashboard');
+  const lr = document.getElementById('loginRequired');
+  const bar = document.getElementById('tdTabs');
+  if (lr && bar && lr.previousElementSibling !== bar) bar.insertAdjacentElement('afterend', lr);
+  if (dash) dash.classList.remove('hidden');
+  _paintGuest();
 }
 
 async function loadDashboard() {

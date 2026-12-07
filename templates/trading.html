@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=192" />
+  <link rel="stylesheet" href="/static/css/style.css?v=193" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -38,7 +38,7 @@
         <a href="/screener" class="nav-link">발굴</a>
         <a href="/ai-bots" class="nav-link">AI 봇</a>
         <a href="/trading" class="nav-link active" aria-current="page">모의투자</a>
-        <a href="/leaderboard" class="nav-link">랭킹</a>
+        <a href="/portfolio" class="nav-link">내 자산</a>
       </nav>
       {% set login_action = "location.href='/auth/google'" %}{% include "_auth_area.html" %}
     </div>
@@ -100,12 +100,13 @@
         <div id="qbBadge" class="qb-hint">종목을 고르면 바로 매수 창이 열립니다.</div>
       </section>
 
-      <!-- 하위 탭 (UI 통일 2차): 보유 종목 · AI 코치 · 거래 내역 · 배지 -->
+      <!-- 하위 탭 (UI 통일 2차): 보유 종목 · AI 코치 · 거래 내역 · 배지 · 랭킹(비로그인도 열람) -->
       <div class="sc-tabs td-tabs" id="tdTabs" role="tablist" aria-label="모의투자 하위 메뉴">
         <button type="button" class="sc-tab td-tab active" role="tab" id="tdTab-holdings" data-sub="holdings" aria-selected="true" aria-controls="tdPanel-holdings">보유 종목</button>
         <button type="button" class="sc-tab td-tab" role="tab" id="tdTab-coach" data-sub="coach" aria-selected="false" aria-controls="tdPanel-coach" tabindex="-1">AI 코치</button>
         <button type="button" class="sc-tab td-tab" role="tab" id="tdTab-tx" data-sub="tx" aria-selected="false" aria-controls="tdPanel-tx" tabindex="-1">거래 내역</button>
         <button type="button" class="sc-tab td-tab" role="tab" id="tdTab-badges" data-sub="badges" aria-selected="false" aria-controls="tdPanel-badges" tabindex="-1">배지</button>
+        <button type="button" class="sc-tab td-tab" role="tab" id="tdTab-ranking" data-sub="ranking" aria-selected="false" aria-controls="tdPanel-ranking" tabindex="-1">랭킹</button>
       </div>
 
       <div class="td-panel" id="tdPanel-holdings" role="tabpanel" aria-labelledby="tdTab-holdings">
@@ -179,7 +180,7 @@
             </div>
           </div>
           <div id="reviewRealHint" class="tr-callout hidden">
-            실제 포트폴리오는 <a href="/#portfolioSection">홈 → 내 포트폴리오</a>에서 종목을 <span id="reviewRealHintPlain">등록한</span><span id="reviewRealHintToss" class="hidden">등록하거나 토스 계좌를 불러온</span> 뒤 점검할 수 있어요.
+            실제 포트폴리오는 <a href="/portfolio">내 자산</a>에서 종목을 <span id="reviewRealHintPlain">등록한</span><span id="reviewRealHintToss" class="hidden">등록하거나 토스 계좌를 불러온</span> 뒤 점검할 수 있어요.
           </div>
           <div id="reviewBody">
             <div class="empty-state">현재 보유 종목의 비중·집중도·통화 편중·손익 분포를 AI가 점검해 의견을 드려요. (종목 2개 이상 필요)</div>
@@ -214,10 +215,33 @@
         <section class="card badges-card" aria-labelledby="badgeTitle">
           <div class="badges-header">
             <h3 class="card-title" id="badgeTitle" style="margin:0">내 배지 <span id="badgeProgress" class="badge-progress">—</span></h3>
-            <a href="/leaderboard" class="lb-link" style="font-size:13px">랭킹 보기 →</a>
+            <a href="/trading?tab=ranking" class="lb-link" style="font-size:13px" onclick="event.preventDefault(); setTdTab('ranking', true)">랭킹 보기 →</a>
           </div>
           <div id="badgesList" class="badges-grid">
             <div class="empty-state" style="grid-column: 1 / -1;">배지 로딩 중...</div>
+          </div>
+        </section>
+      </div>
+
+      <div class="td-panel pg-leaderboard" id="tdPanel-ranking" role="tabpanel" aria-labelledby="tdTab-ranking" hidden>
+        <!-- 랭킹 (옛 /leaderboard, 처음 열 때 leaderboard.js 를 불러온다) -->
+        <section class="card lb-hero lb-flat">
+          <p class="lb-subtitle" style="margin-top:0">닉네임을 설정한 사용자만 랭킹에 표시됩니다. 모든 사용자는 <strong>1억 원</strong>의 초기 자본으로 같은 조건에서 시작합니다.</p>
+          <div class="lb-tabs sc-seg" role="group" aria-label="랭킹 기준">
+            <button type="button" class="lb-tab active" data-metric="total" onclick="loadLeaderboard('total', this)">전체 수익률</button>
+            <button type="button" class="lb-tab" data-metric="30d" onclick="loadLeaderboard('30d', this)">30일</button>
+            <button type="button" class="lb-tab" data-metric="7d" onclick="loadLeaderboard('7d', this)">7일</button>
+          </div>
+          <div class="lb-bot-filter" role="group" aria-label="AI 봇 표시">
+            <button type="button" class="lb-bot-btn active" data-bots="1" aria-pressed="true" onclick="setBotFilter(true)">AI 봇 포함</button>
+            <button type="button" class="lb-bot-btn" data-bots="0" aria-pressed="false" onclick="setBotFilter(false)">유저만 보기</button>
+            <a href="/ai-bots" class="lb-link lb-bot-more">AI 봇 성적 자세히 →</a>
+          </div>
+        </section>
+        <section class="card lb-list-card">
+          <div class="lb-meta" id="lbMeta">로딩 중...</div>
+          <div id="lbList" class="lb-list">
+            <div class="empty-state">랭킹 데이터를 불러오는 중입니다...</div>
           </div>
         </section>
       </div>
@@ -398,6 +422,6 @@
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=12"></script>
   <script src="/static/js/hsort.js?v=1"></script>
-  <script src="/static/js/trading.js?v=72"></script>
+  <script src="/static/js/trading.js?v=73"></script>
 </body>
 </html>
