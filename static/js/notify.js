@@ -285,7 +285,7 @@
   const SUB_PRESETS = [50, 65, 70, 80, 95];
   const ICON_BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
   const subTag = (s) => s.use_ai ? '<span class="sub-badge ai">AI 검증</span>'
-    : s.kind === 'scalp' ? '<span class="sub-badge scalp">정량 단타</span>' : '<span class="sub-badge">정량</span>';
+    : s.kind === 'scalp' ? '<span class="sub-badge scalp">정량 모멘텀</span>' : '<span class="sub-badge">정량</span>';
   const subSwitch = (id, on, label) => `<span class="sub-tg"><input type="checkbox" role="switch" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label)}" /><span class="sub-tg-ui" aria-hidden="true"></span></span>`;
   let modal, subDrag = null;
   function closeModal() {

@@ -221,7 +221,8 @@ def rank_candidates(rows, market, session, n=SHORTLIST_N, mom_slots=MOM_SLOTS, r
 
 
 # ── 정규장 분봉 지표 (토스 1분봉 → 순수 계산) ─────────────────────────────────────
-ORB_MIN = 20
+ORB_MIN = 15                    # v2 A1: 개장 15분 ORB (예전 20분)
+HOD_FRESH_MIN = 5               # 당일 고점 기준(hod_prev)에서 빼는 최근 1분봉 수 — 지금 막 만든 고점은 '재돌파' 기준이 아님
 
 
 def _rsi(closes, n=14):
@@ -242,7 +243,8 @@ def _rsi(closes, n=14):
 
 def regular_indicators(df, market, now=None):
     """df: 토스 1분봉(거래소 시간대 인덱스, Open/High/Low/Close/Volume). → dict | None.
-    vwap · orb_high/low(개장 20분) · pre_high(당일 개장 전 봉 고가, 없으면 None) · rsi5(5분봉 RSI14, 전날 봉 포함) ·
+    vwap · orb_high/low = orb15_high/low(개장 15분) · open_px(정규장 첫 봉 시가) · hod(당일 고점) ·
+    hod_prev(최근 HOD_FRESH_MIN 분 이전 당일 고점) · hod_age_min(그 고점이 만들어진 뒤 지난 분) · pre_high(당일 개장 전 봉 고가, 없으면 None) · rsi5(5분봉 RSI14, 전날 봉 포함) ·
     rvol5(마지막 완성 5분봉 거래량 ÷ 직전 20개 5분봉 평균) · last5_bull · prev5_low · day_high · day_low · last · reg_close."""
     if df is None or len(df) == 0:
         return None
@@ -285,10 +287,25 @@ def regular_indicators(df, market, now=None):
         "orb_low": float(orb["Low"].min()) if (orb_ready and len(orb)) else None,
         "pre_high": float(pre["High"].max()) if len(pre) else None,
         "rsi5": rsi5, "rvol5": rvol5, "last5_bull": last5_bull, "prev5_low": prev5_low, "last5_low": last5_low,
+        "orb15_high": float(orb["High"].max()) if (orb_ready and len(orb)) else None,
+        "orb15_low": float(orb["Low"].min()) if (orb_ready and len(orb)) else None,
+        "open_px": float(today["Open"].iloc[0]) if today["Open"].iloc[0] == today["Open"].iloc[0] else None,
+        "hod": float(today["High"].max()), **_hod_prev(today, now),
         "day_high": float(today["High"].max()), "day_low": float(today["Low"].min()),
         "last": float(today["Close"].iloc[-1]), "reg_close": float(today["Close"].iloc[-1]),
         "bars": int(len(today)),
     }
+
+
+def _hod_prev(today, now):
+    """A5 재돌파 기준: 최근 HOD_FRESH_MIN 분 봉을 뺀 당일 고점 + 그 고점 봉 뒤로 지난 분 (봉이 모자라면 None)."""
+    import pandas as pd
+    old = today[today.index < pd.Timestamp(now) - timedelta(minutes=HOD_FRESH_MIN)]
+    if old.empty:
+        return {"hod_prev": None, "hod_age_min": None}
+    hi = old["High"]
+    at = hi.idxmax()
+    return {"hod_prev": float(hi.max()), "hod_age_min": round((pd.Timestamp(now) - at).total_seconds() / 60, 1)}
 
 
 _MIN_CACHE = {}                 # ticker → (ts, 지표)
@@ -307,7 +324,7 @@ def minute_indicators(ticker, market, now=None, fetch=None):
     try:
         if fetch is None:
             import services.toss_api as toss_api
-            fetch = lambda tk: toss_api.get_minute_df(tk, max_pages=2, time_budget=1.5)
+            fetch = lambda tk: toss_api.get_minute_df(tk, max_pages=3, time_budget=2.0)   # 오후 A5 는 당일 전체 고점이 필요
         ind = regular_indicators(fetch(ticker), market, now)
     except Exception:
         ind = None
@@ -448,7 +465,8 @@ def gather_rows(D, market, session, now=None, live=None, cooldown=()):
         for r in M.query.filter(M.market == market).all():
             ts_rows[r.ticker] = {"price": r.price, "change_pct": r.change_pct, "base_date": r.base_date, "name": r.name,
                                  "turnover20": r.turnover20 or ((r.price or 0) * (r.avg_volume20 or 0)) or None,
-                                 "avg_volume20": r.avg_volume20, "total_score": r.total_score, "ma60": r.ma60}
+                                 "avg_volume20": r.avg_volume20, "total_score": r.total_score, "ma60": r.ma60,
+                                 "ma20": r.ma20}
     sn = {}
     if Snap is not None:
         for r in Snap.query.filter(Snap.market == market).with_entities(
@@ -512,6 +530,6 @@ def gather_rows(D, market, session, now=None, live=None, cooldown=()):
                      "price": px, "change_pct": chg, "prev_close": ref["prev_close"], "reg_close": ref["reg_close"],
                      "reg_chg": ref["reg_chg"], "turnover20": _f(tr.get("turnover20")), "vol_ratio": vr,
                      "lead_rank": lead, "theme": th[1] if th else None, "catalyst": cat,
-                     "trend_valid": (tr.get("total_score") or 0) >= 60, "negative": t in neg,
+                     "trend_valid": (tr.get("total_score") or 0) >= 60, "negative": t in neg, "ma20": _f(tr.get("ma20")),
                      "earnings_block": earn_block, "cooldown": t in cooldown})
     return rows

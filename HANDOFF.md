@@ -5,6 +5,18 @@
 
 ---
 
+## ⚡ StockAnalyzer v2 — PR 2 초단기 모멘텀 (A5+A1) 교체 · 1억 리셋 (2026-12-07, `sa-v190`)
+
+- 한 줄 요약: `intraday_scalp`(장중 단타 5트랙 · 당일 청산)를 **초단기 모멘텀**(A1 오전 갭 15분 ORB + A5 오후 HOD 재돌파, 4×25% 슬롯, 최대 5거래일 보유 + 트레일링, 누적 MDD -15%)으로 인플레이스 교체. 키 · kind `scalp` · 스케줄러 1분 슬롯 `run_tick` 은 그대로, 새 스레드 · 외부 유료 API 없음. 나머지 4봇 로직 · 이름 · AI 검증 효과 비교 쌍은 그대로(PR 3 범위).
+- `bots/intraday_bars.py`: `regular_indicators` 에 `orb15_high/low`(`ORB_MIN` 15, `orb_high` = 15분) · `open_px` · `hod` · `hod_prev`(최근 5분 제외 당일 고가) · `hod_age_min`, `gather_rows` 에 `ma20`(DB `TrendSetup`).
+- `bots/bot_scalp.py`: `TRACKS` = `A1_GAP_ORB`(개장 15분 ~ 3시간 · 갭 +3.0%↑ · 현재가 > `orb15_high`) · `A5_HOD_REBREAK`(개장 180분↑ · 현재가 > MA20 · 30분 이상 지난 HOD 재돌파). 진입 · 청산 모두 정규장만. 청산 = 초기 손절 -3% → +3% 도달 뒤 고점 대비 -3% 트레일링(`TRAILING_STOP`/`TRAILING`) → 보유 5거래일(진입일 = 1일) 마감 10분 전 `TIME_STOP`/`MAX_HOLD_5D`. 45/60분 시간 손절 · 마감 청산 제거(오버나잇 허용). `MAX_POSITIONS` 4 · `BASE_WEIGHT` 0.25 · `size_mult` 1.0, `entry_gate` = 슬롯 4개 + 킬 스위치만(하루 횟수 · 일일 -2.5% 한도 제거). 킬 스위치는 `bot_risk.KILL_KEYS` 에 추가해 다른 봇과 같은 누적 MDD -15% 공통 장치.
+- 1회 리셋 `reset_v2`(앱 시작, ai_cache `bot_v2_reset_intraday_scalp` 플래그 — 같은 커밋에 저장해 멱등): 이 봇 계좌의 보유 · 거래 내역 · 자산 스냅샷 · `bot_positions` · **이 봇 신호 전체**(종료된 것 포함, 알림 행은 남기고 `signal_id` 만 NULL) 삭제 → 현금 · 시작 자본 1억, 킬 스위치 잠금 해제, 이름 · params 동기화. 운영에서는 이 PR 배포 후 첫 시작 때 1번 실행된다. 다른 4봇 계좌는 건드리지 않음. 이름은 `sync_name` 이 매 시작 때 '초단기 모멘텀' 으로 맞춤.
+- API: `scalp_status`(상세 · overview) 시장별 `open_positions` · `max_positions` · `slot_weight_pct` 25 · `mdd_pct` · `kill_switch_pct` -15 · `max_hold_days` 5 · `trail_*`, 상세에 `track_stats`(A1/A5 승률 · 평균 보유일 · 트레일링 청산 비중), 보유 `scalp` = `position_meta`(`held_days` · `max_hold_days` · `trailing_active` …).
+- 화면(`/ai-bots`, 레이아웃 · CSS 불변): 이름/칩 `초단기` · `A5+A1 돌파` · `4×25% · 5일`, 배지 `정량 모멘텀`, 상태 바 `슬롯 N/4종목 (종목당 25%)` · `누적 MDD X.X% / -15%` · `최대 5거래일 · 트레일링`, 사후 검증 스트립 4칸(A1 · A5 승률 · 평균 보유일 · 트레일링 청산 비중), 보유 표 `보유일 (N일 / 5일)`, `#abRegime` 게이지는 다른 봇과 같은 MDD vs -15%. 알림 설정 배지 `정량 모멘텀`.
+- 미검증: 손절 -3% · 트레일링 +3%/-3% · A5 HOD 30분 · A1 창 15~180분 · 섹터 50% 는 백테스트 없이 정한 초기값. 운영 반영 · 실제 체결은 확인 못 함.
+- 캐시: `ai_bots.js?v=52` · `notify.js?v=15`(5개 템플릿) · SW `sa-v190`(CSS 변경 없음 → `style.css?v=207` 유지).
+- 테스트: `test_bot_scalp` 80(A1/A5 경계 · 5번째 종목 차단 · 45/60분 · 마감 강제 청산 없음 · `MAX_HOLD_5D` · 트레일링 · 킬 스위치 · 리셋 멱등) · `test_bot_killswitch_and_freshness` 28.
+
 ## 📈 StockAnalyzer v2 — PR 1 공통 엔진 인플레이스 (2026-12-07, `sa-v189`)
 
 - 한 줄 요약: 추세 셋업 · 종목 상세 추세/단기 탭을 v2 공통 엔진(RS 주도주 · 20일 고가 돌파 · 20일선/트레일링 청산 · 지수 120일선 국면 · A5+A1 단기 체크)으로 교체. **`bots/` 엔진은 변경 없음**(PR 2 · 3 범위), `trend_state_map` 인터페이스 그대로.

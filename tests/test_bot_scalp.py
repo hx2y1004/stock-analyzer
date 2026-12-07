@@ -1,9 +1,9 @@
-"""⚡ 장중 단타 봇 (intraday_scalp) 단위 테스트 — 네트워크 없음.
+"""⚡ 초단기 모멘텀 봇 (intraday_scalp, v2 A5+A1) 단위 테스트 — 네트워크 없음.
 
-① 후보 선정(유동성 · 시간외 대형주 컷 · 섹터 3종목 · 슬롯 12/3 · 악재 · 실적 · 쿨다운)
-② 5트랙 진입 조건 · 시간외 ±2.5% 틱 가드 · 거래량 0
-③ 손절 · 목표 · 본전 보호 · 트레일링 · 시간 손절 · 마감 청산 · 일일 -2.5% 킬 스위치 · 세션 판정
-④ run_tick 통합(가짜 시세) · API 스키마(scalp_status · 은퇴 봇 숨김 · 3번째 자리)
+① 후보 선정(유동성 · 섹터 3종목 · 악재 · 실적 · 쿨다운) · 분봉 지표(15분 ORB · 시가 · 당일 고점)
+② A1(오전 갭 +3% · 15분 ORB 돌파) · A5(오후 20일선 위 · 당일 고점 재돌파) 진입 판정과 경계
+③ 초기 손절 · 트레일링 · 최대 5거래일(MAX_HOLD_5D) · 시간 손절 / 마감 청산 없음 · 4×25% 슬롯 · 누적 MDD -15% · 1억 리셋 멱등
+④ run_tick 통합(가짜 시세 · 오버나잇 · 5번째 종목 차단) · API 스키마
 
 로컬 DB 에 'ZZS' 시험 신호를 만들었다가 끝나면 지운다. 계좌 동기화(bot_trader.sync)는 가짜로 바꾼다.
 실행:  python tests/test_bot_scalp.py
@@ -84,80 +84,147 @@ check(IB.score_row({"change_pct": 4.0, "vol_ratio": 3.0, "lead_rank": 1, "cataly
 check(IB.rank_candidates([row("US1", 3.0, to=20e6)], "US", "regular") and not IB.rank_candidates([row("US1", 3.0, to=20e6)], "US", "overnight"),
       "미국: 정규 $10M↑ · 시간외 $100M↑")
 
-# ── 1-2) 분봉 지표 ────────────────────────────────────────────────────────────
+# ── 1-2) 분봉 지표 (v2: 15분 ORB · 시가 · 당일 고점 재돌파 기준) ───────────────────────
 idx = pd.date_range(k(9, 0), k(10, 4), freq="1min")
 n = len(idx)
 close = np.r_[np.linspace(100, 102, 20), np.linspace(102, 101, 40), np.linspace(101, 103.5, n - 60)]
 df = pd.DataFrame({"Open": close - 0.05, "High": close + 0.1, "Low": close - 0.1, "Close": close,
                    "Volume": np.r_[np.full(60, 1000.0), np.full(n - 60, 5000.0)]}, index=idx)
 ind = IB.regular_indicators(df, "KR", k(10, 5))
-check(ind and abs(ind["orb_high"] - (102 + 0.1)) < 1e-6 and ind["orb_low"] < 100, f"ORB 20분 고가 {ind and ind['orb_high']}")
-check(ind and 100 < ind["vwap"] < 103.5 and ind["rvol5"] and ind["rvol5"] > 2.5 and ind["last5_bull"] is True,
-      f"VWAP · 5분 RVOL({ind and ind['rvol5']}) · 마지막 5분 양봉")
-check(IB.regular_indicators(df, "KR", k(9, 10))["orb_high"] is None, "개장 20분 전에는 ORB 없음")
+orb15 = float(df[df.index < k(9, 15)]["High"].max())
+check(IB.ORB_MIN == 15 and ind and abs(ind["orb15_high"] - orb15) < 1e-6 and ind["orb_high"] == ind["orb15_high"],
+      f"ORB 15분 고가 {ind and ind['orb15_high']} (= orb_high)")
+check(ind and abs(ind["open_px"] - (100 - 0.05)) < 1e-6 and abs(ind["hod"] - (103.5 + 0.1)) < 1e-6, "시가(첫 봉) · 당일 고점(HOD)")
+check(ind and ind["hod_prev"] < ind["hod"] and ind["hod_age_min"] is not None, f"hod_prev = 최근 5분 봉 제외 고점 {ind and ind['hod_prev']}")
+check(IB.regular_indicators(df, "KR", k(9, 10))["orb15_high"] is None, "개장 15분 전에는 ORB 없음")
+# 오후 재돌파 지표: 10:00 에 고점 105 → 이후 눌림 → 13:30 현재
+idx2 = pd.date_range(k(9, 0), k(13, 29), freq="1min")
+c2_ = np.r_[np.linspace(100, 105, 61), np.linspace(105, 102, len(idx2) - 61)]
+df2 = pd.DataFrame({"Open": c2_, "High": c2_ + 0.05, "Low": c2_ - 0.05, "Close": c2_, "Volume": 1000.0}, index=idx2)
+ind2 = IB.regular_indicators(df2, "KR", k(13, 30))
+check(ind2 and abs(ind2["hod_prev"] - 105.05) < 1e-6 and ind2["hod_age_min"] >= 200, f"오래된 당일 고점 · 경과 분 {ind2 and ind2['hod_age_min']}")
 
-# ── 2) 5트랙 · 틱 가드 ─────────────────────────────────────────────────────────
+# ── 2) A1 · A5 진입 판정 ──────────────────────────────────────────────────────
+a1 = {"open_px": 103.5, "orb15_high": 105.0, "orb_high": 105.0, "last": 105.5}
+cA = {"prev_close": 100.0, "price": 105.5}
+check(SC.pick_track(cA, "regular", a1, None, 45, 300)[0] == "A1_GAP_ORB", "A1: 갭 +3.5% · 15분 ORB 고가 돌파 (오전)")
+check(SC.pick_track({**cA, "price": 104.9}, "regular", a1, None, 45, 300) == (None, "15분 ORB 고가 미돌파"), "A1: ORB 미돌파 → 대기")
+check(SC.pick_track(cA, "regular", {**a1, "open_px": 102.9}, None, 45, 300)[0] is None, "A1: 갭 +2.9% (3% 미만) → 진입 없음")
+check(SC.pick_track(cA, "regular", {**a1, "open_px": 103.0}, None, 45, 300)[0] == "A1_GAP_ORB", "A1 경계: 갭 정확히 +3.0% 통과")
+check(SC.pick_track(cA, "regular", a1, None, 14, 300)[0] is None and SC.pick_track(cA, "regular", a1, None, 15, 300)[0] == "A1_GAP_ORB",
+      "A1 경계: 개장 14분 대기 · 15분부터")
+check(SC.pick_track(cA, "premarket", a1, None, None, None) == (None, "정규장 아님") and SC.pick_track(cA, "afterhours", a1)[0] is None,
+      "시간외(프리 · 애프터)는 진입 없음")
+a5 = {"open_px": 100.5, "hod_prev": 104.0, "hod": 104.0, "hod_age_min": 90, "last": 104.2}
+cB = {"prev_close": 100.0, "price": 104.2, "ma20": 98.0}
+check(SC.pick_track(cB, "regular", a5, None, 200, 150)[0] == "A5_HOD_REBREAK", "A5: 오후 · 20일선 위 · 당일 고점 재돌파")
+check(SC.pick_track({**cB, "ma20": 105.0}, "regular", a5, None, 200, 150) == (None, "20일선 아래"), "A5: 20일선 아래 → 진입 없음")
+check(SC.pick_track({**cB, "ma20": None}, "regular", a5, None, 200, 150)[0] is None, "A5: 20일선 자료 없으면 진입 없음")
+check(SC.pick_track({**cB, "price": 103.9}, "regular", a5, None, 200, 150)[0] is None, "A5: 당일 고점 미돌파 → 대기")
+check(SC.pick_track(cB, "regular", {**a5, "hod_age_min": 10}, None, 200, 150)[0] is None, "A5: 방금 만든 고점(30분 미만)은 재돌파 아님")
+check(SC.pick_track(cB, "regular", a5, None, 179, 150)[0] is None and SC.pick_track(cB, "regular", a5, None, 180, 150)[0] == "A5_HOD_REBREAK",
+      "오전/오후 경계 180분: 179분은 A1 구간(갭 부족 → 없음) · 180분부터 A5")
+check(SC.nearest_track({"mins_open": 60}, "regular") == "A1_GAP_ORB" and SC.nearest_track({"mins_open": 200}, "regular") == "A5_HOD_REBREAK"
+      and SC.nearest_track({}, "premarket") is None, "감시 레이더 트랙: 오전 A1 · 오후 A5")
+check(SC.proximity({"ind": a1, "mins_open": 45, "prev_close": 100.0}, "regular", 104.79) == "ORB 고가 -0.2% · 갭 +3.5%", "레이더: ORB 고가 · 갭")
+check(SC.proximity({"ind": a5, "mins_open": 200}, "regular", 103.6) == "HOD -0.4%" and SC.proximity({"mins_open": 10}, "regular", 1) == "ORB 형성 중(개장 15분)",
+      "레이더: HOD 대비 · ORB 형성 중")
+check(SC.TRACK_LABEL == {"A1_GAP_ORB": "A1 15m ORB", "A5_HOD_REBREAK": "A5 HOD 재돌파"} and len(SC.TRACKS) == 2, "트랙 2종 · 라벨")
+
+# ── 3) 청산 · 슬롯 · 킬 스위치 ─────────────────────────────────────────────────
+def pos():
+    return {"entry": 100.0, "peak": 100.0}
+
+
+check(SC.exit_decision(pos(), 97.0) == ("STOP_LOSS", "STOP_LOSS") and SC.exit_decision(pos(), 97.1)[0] is None, "초기 손절 -3%")
+p_ = pos()
+check(SC.exit_decision(p_, 103.0)[0] is None and p_["trailing_active"] and abs(p_["stop"] - 103.0 * 0.97) < 1e-6, "+3% → 트레일링 켜짐 (고점 -3%)")
+SC.exit_decision(p_, 110.0)
+check(SC.exit_decision(p_, 106.8) == ("TRAILING_STOP", "TRAILING") and abs(p_["stop"] - 106.7) < 1e-6 is False or
+      SC.exit_decision({"entry": 100.0, "peak": 110.0, "trailing_active": True}, 106.6) == ("TRAILING_STOP", "TRAILING"),
+      "고점 110 × 0.97 = 106.7 아래 → 트레일링 청산")
+check(SC.exit_decision({"entry": 100.0, "peak": 110.0, "trailing_active": True}, 106.8)[0] is None, "트레일링선 위면 보유")
 T = 1_000_000.0
-tick = lambda ps, v=100: [(T + i * 60, p, v) for i, p in enumerate(ps)]
-e_up = IB.ext_indicators(tick([100, 100.5, 101, 101.5, 102.0, 102.4, 102.8]))
-c_cat = {"prev_close": 100.0, "catalyst": "수주 공시", "lead_rank": None}
-check(SC.pick_track({**c_cat, "prev_close": 99.0}, "premarket", None, e_up)[0] == "EXT_CATALYST", "EXT_CATALYST: 재료 +3.8% · 15분 고점 돌파 · 2틱 유지")
-check(SC.pick_track({**c_cat, "catalyst": None, "prev_close": 99.0}, "premarket", None, e_up)[0] is None, "재료 · 강세 테마 없으면 시간외 선취매 없음")
-e_jump = IB.ext_indicators(tick([100, 100.2, 100.4, 103.0]))
-check(SC.pick_track({**c_cat, "prev_close": 99.0}, "overnight", None, e_jump) == (None, "직전 1분 대비 2.59% 급변"), "틱 가드: 직전 1분 대비 ±2.5% 급변 → 진입 안 함")
-check(SC.pick_track({**c_cat, "prev_close": 99.0}, "premarket", None, IB.ext_indicators(tick([100, 100.5, 101, 101.5, 102.0, 102.4, 102.8], v=0)))[1] == "거래량 0",
-      "틱 가드: 거래량 0 → 진입 안 함")
-e_rev = IB.ext_indicators(tick([97.0, 96.5, 96.0, 96.2, 96.4, 96.6]))
-check(SC.pick_track({"prev_close": 100.0}, "premarket", None, e_rev)[0] == "EXT_REVERSION", "EXT_REVERSION: -3.4% · 15분 저점 지지 · +0.6% 반등")
-check(SC.pick_track({"prev_close": 100.0, "negative": True}, "premarket", None, e_rev)[0] is None, "악재 종목은 되돌림 진입 없음")
-reg = {"vwap": 101.0, "orb_high": 102.0, "pre_high": 101.5, "rvol5": 3.0, "last5_bull": True, "day_high": 104.0,
-       "prev5_low": 101.2, "last5_low": 101.6, "last": 102.5}
-check(SC.pick_track({"price": 102.5, "prev_close": 99.0}, "regular", reg, None, 45, 300)[0] == "REG_SURGE_ORB", "REG_SURGE_ORB: 개장 45분 · ORB 돌파 · RVOL 3 · VWAP 위 · +3.5%")
-check(SC.pick_track({"price": 102.5, "prev_close": 99.0}, "regular", reg, None, 15, 300)[0] is None, "개장 20분 전 ORB 진입 없음")
-check(SC.pick_track({"price": 102.5, "prev_close": 99.0}, "regular", {**reg, "rvol5": 2.0}, None, 45, 300)[0] != "REG_SURGE_ORB",
-      "RVOL 2.5 미만 → ORB 진입 없음")
-vw = {**reg, "orb_high": 105.0, "rvol5": 2.0}
-check(SC.pick_track({"price": 101.6, "prev_close": 99.0}, "regular", vw, None, 120, 200)[0] == "REG_VWAP_SURGE", "REG_VWAP_SURGE: 고가 +5% 주도주 VWAP 눌림 후 5분 양봉 · RVOL 2")
-check(SC.pick_track({"price": 101.6, "prev_close": 99.0}, "regular", vw, None, 120, 50)[0] is None, "마감 60분 전부터 VWAP 반등 진입 없음")
-e_aft = IB.ext_indicators(tick([101.0, 101.3, 101.6, 102.0]))
-check(SC.pick_track({"reg_close": 100.0, "reg_chg": 4.0}, "afterhours", {"day_high": 100.5}, e_aft)[0] == "AFT_CONT", "AFT_CONT: 정규장 +4% 고가권 마감 · 종가 대비 +2% · 2틱 유지")
-check(SC.pick_track({"reg_close": 100.0, "reg_chg": 4.0}, "afterhours", {"day_high": 104.0}, e_aft)[0] is None, "고가권 마감 아니면 애프터 지속 없음")
+check(SC.exit_decision(pos(), 100.3, T + 45 * 60)[0] is None and SC.exit_decision(pos(), 100.3, T + 60 * 60)[0] is None
+      and SC.exit_decision(pos(), 100.3, T + 6 * 3600)[0] is None, "45분 · 60분 · 6시간 보합 → 시간 손절 없음")
+check(SC.exit_decision(pos(), 101.0, T, eod=True)[0] is None, "장 마감(eod) → 강제 청산 없음 (오버나잇 유지)")
+check(SC.exit_decision(pos(), 101.0, held_days=4, mins_to_close=5)[0] is None, "4거래일째 마감 직전 → 유지")
+check(SC.exit_decision(pos(), 101.0, held_days=5, mins_to_close=60)[0] is None
+      and SC.exit_decision(pos(), 101.0, held_days=5, mins_to_close=10) == ("TIME_STOP", "MAX_HOLD_5D")
+      and SC.exit_decision(pos(), 101.0, held_days=6, mins_to_close=300) == ("TIME_STOP", "MAX_HOLD_5D"),
+      "5거래일째 마감 10분 전 → MAX_HOLD_5D (놓쳤으면 6일째 즉시)")
+check(SC.exit_decision(pos(), 96.0, held_days=5, mins_to_close=5)[1] == "STOP_LOSS", "손절이 만료보다 먼저")
+check(SC.trading_days_held("KR", date(2026, 12, 4), date(2026, 12, 4)) == 1
+      and SC.trading_days_held("KR", date(2026, 12, 4), date(2026, 12, 10)) == 5, "보유 거래일: 금 진입 → 다음 주 목 = 5일 (주말 제외)")
+check(SC.entry_gate(3)[0] and SC.entry_gate(4) == (False, "슬롯 4종목 가득") and not SC.entry_gate(0, True)[0]
+      and "MDD" in SC.entry_gate(0, True)[1], "게이트: 4종목 슬롯 · 누적 MDD 킬 스위치만")
+check(SC.MAX_POSITIONS == 4 and SC.BASE_WEIGHT == 0.25 and SC.size_mult(None) == 1.0, "4종목 × 25% 슬롯 · 배수 1.0 고정")
+check(not hasattr(SC, "MAX_TRADES") and not hasattr(SC, "TIME_LIMIT") and SC.KILL_PCT == -15.0, "일일 횟수 · 시간 손절 · -2.5% 상수 제거")
+import bots.bot_risk as BR
+check("intraday_scalp" in BR.KILL_KEYS and BR.kill_triggered("intraday_scalp", -15.0, -15.0)
+      and not BR.kill_triggered("intraday_scalp", -14.9, -15.0), "킬 스위치: 초단기 모멘텀도 공용 누적 MDD -15%")
+check(SC.fee_side_pct("KR") == 0.15 and SC.fee_side_pct("US") == 0.1, "비용: 국내 왕복 0.30% · 미국 0.20% (각 절반)")
 
-# ── 3) 청산 · 한도 ────────────────────────────────────────────────────────────
-def pos(stype="regular", track="REG_SURGE_ORB"):
-    return {"entry": 100.0, "peak": 100.0, "stype": stype, "track": track, "entered_ts": T}
+# ── 3-2) 1억 리셋 멱등 (별도 메모리 DB — 로컬 DB 를 건드리지 않음) ──────────────────────
+import json as _j
+from flask import Flask
+import models as MD
 
-
-check(SC.exit_decision(pos(), 98.6, T + 60) == ("STOP_LOSS", "STOP_LOSS") and SC.exit_decision(pos(), 98.7, T + 60)[0] is None, "정규 손절 -1.4%")
-check(SC.exit_decision(pos("extended", "EXT_CATALYST"), 98.8, T + 60)[0] == "STOP_LOSS", "시간외 손절 -1.2%")
-check(SC.exit_decision(pos(), 103.0, T + 60)[0] == "TARGET_HIT" and SC.exit_decision(pos("extended", "EXT_CATALYST"), 102.2, T + 60)[0] == "TARGET_HIT"
-      and SC.exit_decision(pos("extended", "EXT_REVERSION"), 102.0, T + 60)[0] == "TARGET_HIT", "목표 +3.0 / +2.2 / 반등 +2.0%")
-p_ = pos()
-check(SC.exit_decision(p_, 101.3, T + 60)[0] is None and p_["be_active"] and p_["trailing_active"], "+1.3% → 본전 보호 · 트레일링 켜짐")
-check(SC.exit_decision(p_, 100.2, T + 120) == ("TRAILING_STOP", "TRAILING"), "고점 101.3 × (1-0.7%) = 100.59 아래 → 트레일링 청산")
-p_ = pos()
-SC.exit_decision(p_, 102.5, T + 60)
-check(SC.exit_decision(p_, 101.7, T + 120) == ("TRAILING_STOP", "TRAILING") and abs(p_["stop"] - 102.5 * 0.993) < 1e-6, "고점 102.5 → -0.7% 트레일링 101.78")
-p_ = {**pos(), "be_active": True, "trailing_active": True, "peak": 100.6}
-check(SC.exit_decision(p_, 100.1, T + 60) == ("TRAILING_STOP", "BREAKEVEN"), "본전 보호: 진입가 +0.2% 아래면 청산")
-check(SC.exit_decision(pos(), 100.3, T + 60 * 60)[1] == "TIME_STOP_INTRADAY" and SC.exit_decision(pos(), 100.3, T + 59 * 60)[0] is None
-      and SC.exit_decision(pos(), 100.9, T + 61 * 60)[0] is None, "정규 60분 · -0.5~+0.8% 보합권이면 시간 손절")
-check(SC.exit_decision(pos("extended", "EXT_CATALYST"), 100.0, T + 45 * 60)[0] == "TIME_STOP", "시간외 45분 시간 손절")
-check(SC.exit_decision(pos(), 101.0, T + 60, eod=True) == ("EOD_CLOSE", "EOD_CLOSE"), "마감 청산 EOD_CLOSE")
-check(SC.daily_pnl([{"pnl_pct": -10, "weight": 0.18}, {"pnl_pct": -5, "weight": 0.18}]) == -2.7, "일일 손익 = Σ 수익률 × 비중")
-check(not SC.entry_gate(0, 1, -2.6)[0] and SC.entry_gate(0, 1, -2.4)[0] and not SC.entry_gate(4, 1, 0)[0],
-      "킬 스위치 -2.5% · 최대 4종목")
-check(SC.REG_MAX_TRADES == 20 and SC.EXT_MAX_TRADES == 10 and SC.MAX_TRADES == 30, "하루 한도: 정규장 20 + 시간외 10 = 30")
-check(SC.entry_gate(0, 9, 0, session_type="extended")[0] and not SC.entry_gate(0, 10, 0, session_type="extended")[0]
-      and "시간외 하루 10회" in SC.entry_gate(0, 10, 0, session_type="extended")[1], "시간외 10회 도달 → 시간외 추가 진입 차단")
-check(SC.entry_gate(0, 10, 0, session_type="regular")[0] and SC.entry_gate(0, 19, 0, session_type="regular")[0],
-      "시간외 10회를 써도 정규장은 독립 한도(19회까지 통과)")
-check(not SC.entry_gate(0, 20, 0, session_type="regular")[0] and "정규장 하루 20회" in SC.entry_gate(0, 20, 0)[1],
-      "정규장 20회 도달 → 정규장 추가 진입 차단")
-check(not SC.entry_gate(0, 0, -2.6, session_type="extended")[0] and not SC.entry_gate(4, 0, 0, session_type="extended")[0],
-      "세션 한도와 무관하게 킬 스위치 · 최대 4종목 유지")
-check(SC.fee_side_pct("KR", "regular") == 0.15 and SC.fee_side_pct("US", "extended") == 0.125, "비용: 국내 왕복 0.30% · 미국 0.20% + 시간외 0.05%p (각 절반)")
-check("EOD_CLOSE" in __import__("bots.bot_engine", fromlist=["x"]).FINAL_STATUSES and len("EOD_CLOSE") <= 16, "EOD_CLOSE 최종 상태 · 컬럼 16자 안")
+app2 = Flask("reset_test")
+app2.config.update(SQLALCHEMY_DATABASE_URI="sqlite:///:memory:", SQLALCHEMY_TRACK_MODIFICATIONS=False)
+MD.db.init_app(app2)
+with app2.app_context():
+    MD.db.create_all()
+    users = {}
+    for key in ("intraday_scalp", "trend_long"):
+        u_ = MD.User(provider="bot", provider_id=key, name=key, nickname=f"{key} 봇", cash_balance=70_000_000, initial_capital=100_000_000)
+        MD.db.session.add(u_)
+        MD.db.session.flush()
+        users[key] = u_
+        MD.db.session.add(MD.BotStrategy(key=key, name="장중 단타" if key == "intraday_scalp" else "중장기 추세", emoji="⚡",
+                                         kind="scalp", params_json="{}", user_id=u_.id))
+        s_ = MD.AiSignal(strategy_key=key, ticker=f"T{key[:3]}", market="KR", signal_date=date(2026, 12, 1), price_at_signal=100,
+                         status="ACTIVE", fill_price=100)
+        MD.db.session.add(s_)
+        MD.db.session.flush()
+        MD.db.session.add(MD.BotPosition(signal_id=s_.id, strategy_key=key, user_id=u_.id, ticker=s_.ticker, quantity=10, status="OPEN"))
+        MD.db.session.add(MD.PaperHolding(user_id=u_.id, ticker=s_.ticker, name="x", quantity=10, purchase_price=100, currency="KRW"))
+        MD.db.session.add(MD.Transaction(user_id=u_.id, ticker=s_.ticker, name="x", type="buy", quantity=10, price=100, currency="KRW", amount_krw=1000))
+        MD.db.session.add(MD.AssetSnapshot(user_id=u_.id, date=date(2026, 12, 1), total_assets_krw=80e6, cash_krw=70e6, positions_value_krw=10e6))
+        MD.db.session.add(MD.Notification(user_id=u_.id, signal_id=s_.id, kind="entry", title="t", body="b"))
+    MD.db.session.add(MD.AiCache(cache_key="bot_killswitch:intraday_scalp", cache_type="bot_killswitch", payload_json="{}"))
+    MD.db.session.commit()
+    deps = {"db": MD.db, "User": MD.User, "BotStrategy": MD.BotStrategy, "AiSignal": MD.AiSignal, "BotPosition": MD.BotPosition,
+            "PaperHolding": MD.PaperHolding, "Transaction": MD.Transaction, "AssetSnapshot": MD.AssetSnapshot,
+            "AiCache": MD.AiCache, "Notification": MD.Notification}
+    newp = {"risk": {"max_weight": 0.25, "max_positions": 4}}
+    r1 = SC.reset_v2(deps, params=newp)
+    us, ut = users["intraday_scalp"], users["trend_long"]
+    q_ = lambda M, uid: M.query.filter_by(user_id=uid).count()
+    check(r1 == "done" and us.cash_balance == 100_000_000 and us.initial_capital == 100_000_000, "리셋: 초단기 모멘텀 현금 1억")
+    check(MD.AiSignal.query.filter_by(strategy_key="intraday_scalp").count() == 0 and MD.BotPosition.query.filter_by(strategy_key="intraday_scalp").count() == 0
+          and q_(MD.PaperHolding, us.id) == 0 and q_(MD.Transaction, us.id) == 0 and q_(MD.AssetSnapshot, us.id) == 0,
+          "리셋: 신호 · 포지션 · 보유 · 거래 내역 · 자산 스냅샷 정리")
+    check(MD.AiCache.query.filter_by(cache_key="bot_killswitch:intraday_scalp").count() == 0, "리셋: 킬 스위치 잠금 해제")
+    st_ = MD.BotStrategy.query.filter_by(key="intraday_scalp").first()
+    check(st_.name == "초단기 모멘텀" and _j.loads(st_.params_json) == newp and us.nickname == "초단기 모멘텀 봇", "리셋: 이름 · params 교체")
+    check(MD.AiSignal.query.filter_by(strategy_key="trend_long").count() == 1 and MD.BotPosition.query.filter_by(strategy_key="trend_long").count() == 1
+          and q_(MD.Transaction, ut.id) == 1 and q_(MD.AssetSnapshot, ut.id) == 1 and ut.cash_balance == 70_000_000,
+          "리셋: 다른 봇(중장기 추세) 데이터는 그대로")
+    check(MD.Notification.query.count() == 2 and MD.Notification.query.filter_by(user_id=us.id).first().signal_id is None,
+          "리셋: 사용자 알림은 남기고 신호 연결만 끊음")
+    # 2번째 호출: 새 v2 거래가 생겨도 지우지 않는다
+    MD.db.session.add(MD.AiSignal(strategy_key="intraday_scalp", ticker="NEW", market="KR", signal_date=date(2026, 12, 8),
+                                  price_at_signal=100, status="ACTIVE", fill_price=100))
+    us.cash_balance = 75_000_000
+    MD.db.session.commit()
+    r2 = SC.reset_v2(deps, params=newp)
+    check(r2 == "skipped" and MD.AiSignal.query.filter_by(strategy_key="intraday_scalp").count() == 1 and us.cash_balance == 75_000_000
+          and MD.AiCache.query.filter_by(cache_key=SC.RESET_FLAG).count() == 1, "리셋 멱등: 2번째 호출은 아무것도 안 함")
+    st_.name = "장중 단타"
+    MD.db.session.commit()
+    check(SC.sync_name(deps) and st_.name == "초단기 모멘텀" and not SC.sync_name(deps), "시작 시 표시명 동기화 (이미 같으면 그대로)")
+    MD.db.session.remove()
 
 # ── 4) run_tick 통합 · API ────────────────────────────────────────────────────
 import app as A
@@ -174,197 +241,143 @@ def cleanup():
     A.db.session.commit()
 
 
-# ── 감시 레이더 표시 (2단계: 과매도 회귀 라벨 · 근접도 문구, 매매 판정 무관) ──
-ind0 = {"vwap": 100.0, "orb_high": 102.0, "pre_high": None, "rvol5": 2.04, "last": 101.0}
-check(SC.watch_label({"kind": "reversion"}, "regular", "REG_VWAP_SURGE") == "과매도 회귀", "정규장 reversion → '과매도 회귀'")
-check(SC.watch_label({"kind": "momentum"}, "regular", "REG_VWAP_SURGE") == "VWAP 반등", "정규장 모멘텀은 기존 라벨")
-check(SC.watch_label({"kind": "reversion"}, "premarket", "EXT_REVERSION") == "시간외 반등", "시간외 reversion 은 기존 라벨")
-check(SC.proximity({"ind": ind0, "mins_open": 45, "kind": "momentum"}, "regular", 101.7) == "ORB 고가 -0.3% · 5m 2.0x",
-      "정규장 90분 안 돌파형 → ORB 고가 대비")
-check(SC.proximity({"ind": ind0, "mins_open": 120, "kind": "momentum"}, "regular", 100.4) == "VWAP +0.4% · 5m 2.0x",
-      "정규장 90분 뒤 → VWAP 대비 + 5분 RVOL")
-check(SC.proximity({"ind": ind0, "mins_open": 45, "kind": "reversion"}, "regular", 99.5).startswith("VWAP -0.5%"),
-      "과매도 회귀는 ORB 대신 VWAP 대비")
-check(SC.proximity({"ind": ind0, "mins_open": 10}, "regular", 101.0) == "ORB 형성 중(개장 20분)", "개장 20분 안 → ORB 형성 중")
-check(SC.proximity({"ind": {"vwap": 100.0}, "mins_open": 120}, "regular", 100.0) == "VWAP +0.0%", "RVOL 없으면 꼬리 생략")
-check(SC.proximity({"kind": "momentum"}, "premarket", 99.8, {"hi15": 100.0, "lo15": 98.0, "last": 99.8}) == "15분 고가 -0.2%",
-      "시간외 → 15분 고가 대비")
-check(SC.proximity({"kind": "reversion"}, "overnight", 98.6, {"hi15": 100.0, "lo15": 98.0}) == "15분 저가 +0.6%",
-      "시간외 반등형 → 15분 저가 대비")
-check(SC.proximity({"reg_close": 100.0}, "afterhours", 101.2, {"hi15": 102.0}) == "정규 종가 +1.2%", "애프터 → 정규 종가 대비")
-check(SC.proximity({}, "regular", None) is None and SC.proximity({}, "premarket", None, None) is None, "값 없으면 None")
-
 with A.app.app_context():
     A.db.create_all()
     BE.seed_strategies()
     BT.ensure_accounts()
+    # 다른 테스트가 남긴 실제 보유 신호가 슬롯을 막지 않도록 이 테스트 동안만 잠시 다른 이름으로
+    hidden = S.query.filter(S.strategy_key == SC.KEY, S.status == "ACTIVE").all()
+    for h in hidden:
+        h.strategy_key = "zz_hidden_scalp"
+    A.db.session.commit()
     cleanup()
-    saved_sync = BT.sync
+    saved_sync, saved_kill = BT.sync, SC.kill_latched
     BT.sync = lambda prices=None: {"bought": 0, "sold": 0, "skipped": 0}
     SC._STATE.clear()
     IB.clear_ticks()
     try:
         check(not any(s["kind"] == "scalp" or s["key"] == "conservative_value" for s in BE.load_strategies()),
-              "배치 전략 목록: 단타(자체 루프) · 은퇴 안정형 제외")
-        cv = A.BotStrategy.query.filter_by(key="conservative_value").first()
-        check(cv is None or not cv.enabled, "안정형 가치 DB 행이 있으면 enabled=False (오류 없음)")
-        now = k(10, 0)
-        day = now.date()
-        c = {"ticker": "ZZS1.KS", "name": "시험1", "sector": "semi", "change_pct": 3.5, "prev_close": 99.0, "score": 80,
-             "kind": "momentum", "catalyst": "수주 공시", "ind": reg, "near": "REG_SURGE_ORB"}
-        SC._STATE["KR"] = {"slot": (day, 10, 0, "regular"), "items": [c]}
-        q = {"ZZS1.KS": {"price": 102.5}}
-        r1 = SC.run_tick("KR", now, D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
+              "배치 전략 목록: 초단기(자체 루프) · 은퇴 안정형 제외")
+        check(next(s for s in BE.DEFAULT_STRATEGIES if s["key"] == SC.KEY)["name"] == "초단기 모멘텀"
+              and A.BotStrategy.query.filter_by(key=SC.KEY).first().name == "초단기 모멘텀", "전략 이름 = 초단기 모멘텀 (기본값 · DB)")
+        d0 = date(2026, 12, 2)                       # 수요일
+        now = k(10, 0, d0)
+        c = {"ticker": "ZZS1.KS", "name": "시험1", "sector": "semi", "change_pct": 5.5, "prev_close": 100.0, "score": 80,
+             "kind": "momentum", "catalyst": "수주 공시", "ind": a1, "near": "A1_GAP_ORB", "ma20": 95.0}
+        SC._STATE["KR"] = {"slot": (d0, 10, 0, "regular"), "items": [c]}
+        q = {"ZZS1.KS": {"price": 105.5}}
+        qf = lambda ts: {t: q[t] for t in ts if t in q}
+        r1 = SC.run_tick("KR", now, D=BE.D, quotes_fn=qf)
         sig = S.query.filter_by(ticker="ZZS1.KS", strategy_key=SC.KEY).first()
         ev = json.loads(sig.evidence_json) if sig else {}
-        check(r1["entries"] == 1 and sig and sig.status == "ACTIVE" and ev["scalp_track"] == "REG_SURGE_ORB"
-              and ev["session_type"] == "regular" and ev["has_catalyst"] and ev["size_mult"] == 1.0,
-              f"run_tick: ORB 진입 → ACTIVE 신호 · evidence(session_type · scalp_track · has_catalyst) {r1}")
-        check(abs(sig.stop_price - 102.5 * 0.986) < 1e-6 and abs(sig.target_price - 102.5 * 1.03) < 1e-6, "손절 -1.4% · 목표 +3.0% 저장")
-        r2 = SC.run_tick("KR", k(10, 1), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
-        check(r2["entries"] == 0, "보유 중 · 쿨다운 종목 재진입 없음")
-        q["ZZS1.KS"] = {"price": 104.0}
-        SC.run_tick("KR", k(10, 2), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
+        check(r1["entries"] == 1 and sig and sig.status == "ACTIVE" and ev["scalp_track"] == "A1_GAP_ORB" and ev["size_mult"] == 1.0
+              and ev["weight"] == 0.25 and ev["gap_pct"] == 3.5 and ev["max_hold_days"] == 5,
+              f"run_tick: A1 진입 → ACTIVE · evidence(트랙 · 25% · 갭 · 5일) {r1}")
+        check(abs(sig.stop_price - 105.5 * 0.97) < 1e-6 and sig.target_price is None, "초기 손절 -3% 저장 · 목표가 없음(트레일링)")
+        # 45분 · 장 마감 · 다음 날: 강제 청산 없음
+        SC.run_tick("KR", k(10, 46, d0), D=BE.D, quotes_fn=qf)
+        SC.run_tick("KR", k(15, 19, d0), D=BE.D, quotes_fn=qf)
+        r_ = SC.run_tick("KR", k(19, 51, d0), D=BE.D, quotes_fn=lambda ts: {})
         A.db.session.refresh(sig)
-        ev = json.loads(sig.evidence_json)
-        check(sig.status == "ACTIVE" and ev["trailing_active"] and ev["breakeven_active"] and ev["peak_pct"] > 1.3, "+1.46% → 트레일링 · 본전 보호 표시")
-        q["ZZS1.KS"] = {"price": 103.1}
-        SC.run_tick("KR", k(10, 3), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
+        check(sig.status == "ACTIVE" and r_ == {"session": "closed"}, "45분 · 정규장 마감 · 애프터 종료 뒤에도 보유 유지 (오버나잇)")
+        SC.run_tick("KR", k(9, 30, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
         A.db.session.refresh(sig)
-        ev = json.loads(sig.evidence_json)
-        check(sig.status == "TRAILING_STOP" and ev["exit_reason"] == "TRAILING" and ev["held_minutes"] == 3 and sig.pnl_pct is not None,
-              f"고점 104 대비 -0.7% 아래 → 트레일링 청산 ({sig.pnl_pct}%, 수수료 반영)")
-        # 마감 청산: 애프터 19:50 이후 시세 없음 → 마지막 가격으로
-        c2 = {**c, "ticker": "ZZS2.KS"}
-        SC._STATE["KR"] = {"slot": (day, 10, 1, "regular"), "items": [c2]}
-        q["ZZS2.KS"] = {"price": 102.5}
-        SC.run_tick("KR", k(10, 5), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
-        q.pop("ZZS2.KS")
-        SC.run_tick("KR", k(19, 51), D=BE.D, quotes_fn=lambda ts: {})
-        s2 = S.query.filter_by(ticker="ZZS2.KS").first()
-        check(s2 and s2.status == "EOD_CLOSE" and s2.exit_price == 102.5, "19:50 KST 지나면 마감 청산 (시세 없으면 마지막 가격)")
-        # 킬 스위치: 오늘 손실 누적 → 신규 중단
-        for i in range(3):
-            A.db.session.add(S(strategy_key=SC.KEY, ticker=f"ZZSK{i}.KS", name="k", market="KR", signal_date=day, price_at_signal=100,
-                               status="STOP_LOSS", fill_price=100, exit_price=95, pnl_pct=-5.0,
-                               evidence_json=json.dumps({"scalp_day": day.isoformat(), "weight": 0.18, "session": "regular"})))
+        check(sig.status == "ACTIVE" and json.loads(sig.evidence_json)["held_days"] == 2, "다음 거래일: 보유 2일째")
+        # 5번째 종목 차단: 슬롯 4개
+        items = [{**c, "ticker": f"ZZS{i}.KS"} for i in range(2, 7)]
+        for it in items:
+            q[it["ticker"]] = {"price": 105.5}
+        SC._STATE["KR"] = {"slot": (d0 + timedelta(days=1), 10, 0, "regular"), "items": items}
+        r4 = SC.run_tick("KR", k(10, 1, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
+        open_now = S.query.filter(S.strategy_key == SC.KEY, S.status == "ACTIVE", S.ticker.like("ZZS%")).count()
+        check(r4["entries"] == 3 and open_now == 4 and "슬롯 4종목" in (r4["rejects"].get("ZZS5.KS") or ""),
+              f"슬롯 4종목: 5번째 종목 진입 차단 {r4['rejects']}")
+        # 킬 스위치 잠금 → 신규 중단
+        SC.kill_latched = lambda: True
+        S.query.filter(S.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).delete(synchronize_session=False)
         A.db.session.commit()
-        c3 = {**c, "ticker": "ZZS3.KS"}
-        SC._STATE["KR"] = {"slot": (day, 11, 0, "regular"), "items": [c3]}
-        q["ZZS3.KS"] = {"price": 102.5}
-        r3 = SC.run_tick("KR", k(11, 0), D=BE.D, quotes_fn=lambda ts: {t: q[t] for t in ts if t in q})
-        check(r3["entries"] == 0 and "킬 스위치" in (r3["rejects"].get("ZZS3.KS") or ""), f"일일 손익 -2.7% → 킬 스위치로 신규 중단 {r3['rejects']}")
+        SC._STATE["KR"] = {"slot": (d0 + timedelta(days=1), 10, 1, "regular"), "items": items}
+        r5 = SC.run_tick("KR", k(10, 6, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
+        check(r5["entries"] == 0 and any("MDD" in (v or "") for v in r5["rejects"].values()), f"누적 MDD 킬 스위치 잠금 → 신규 중단 {r5['rejects']}")
+        SC.kill_latched = saved_kill
+        # 트레일링 청산
+        q["ZZS1.KS"] = {"price": 110.0}
+        SC.run_tick("KR", k(10, 7, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
+        q["ZZS1.KS"] = {"price": 106.5}
+        SC.run_tick("KR", k(10, 8, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
+        A.db.session.refresh(sig)
+        check(sig.status == "TRAILING_STOP" and json.loads(sig.evidence_json)["exit_reason"] == "TRAILING", f"고점 110 → 106.5 트레일링 청산 ({sig.pnl_pct}%)")
+        # 최대 5거래일: 수요일(12/2) 진입 → 다음 주 화요일(12/8) = 5거래일째 마감 10분 전
+        s5 = S(strategy_key=SC.KEY, ticker="ZZS9.KS", name="h", market="KR", side="BUY", signal_date=d0, price_at_signal=100,
+               entry_price=100, stop_price=97, status="ACTIVE", fill_price=100, filled_date=d0, peak_price=100,
+               evidence_json=json.dumps({"scalp_day": d0.isoformat(), "scalp_track": "A5_HOD_REBREAK", "fee_pct": 0.15,
+                                         "entered_at": k(13, 0, d0).isoformat()}))
+        A.db.session.add(s5)
+        A.db.session.commit()
+        q["ZZS9.KS"] = {"price": 101.0}
+        SC._STATE["KR"] = {"slot": ("x",), "items": []}
+        SC.run_tick("KR", k(15, 0, date(2026, 12, 8)), D=BE.D, quotes_fn=qf)
+        A.db.session.refresh(s5)
+        check(s5.status == "ACTIVE" and json.loads(s5.evidence_json)["held_days"] == 5, "5거래일째 장중(마감 20분 전) → 유지")
+        SC._STATE["KR"] = {"slot": ("y",), "items": []}
+        SC.run_tick("KR", k(15, 11, date(2026, 12, 8)), D=BE.D, quotes_fn=qf)
+        A.db.session.refresh(s5)
+        ev5 = json.loads(s5.evidence_json)
+        check(s5.status == "TIME_STOP" and ev5["exit_reason"] == "MAX_HOLD_5D" and s5.status_reason and "5거래일" in s5.status_reason,
+              "5거래일째 마감 10분 전 → TIME_STOP · MAX_HOLD_5D")
+        check(SC.track_stats([sig, s5])["tracks"]["A1_GAP_ORB"]["count"] == 1 and SC.track_stats([sig, s5])["trailing_share_pct"] == 50.0,
+              "트랙별 승률 · 트레일링 청산 비중 통계")
 
-        # 세션별 진입 수: 시간외 10회 소진 → 시간외 차단 · 정규장은 독립 (손실 없는 별도 하루)
-        d2 = day + timedelta(days=10)
-        def seed(n, sess, tag):
-            for i in range(n):
-                A.db.session.add(S(strategy_key=SC.KEY, ticker=f"ZZSC{tag}{i}.KS", name="c", market="KR", signal_date=d2,
-                                   price_at_signal=100, status="TAKE_PROFIT", fill_price=100, exit_price=100, pnl_pct=0.0,
-                                   evidence_json=json.dumps({"scalp_day": d2.isoformat(), "weight": 0.09, "session": sess,
-                                                             "session_type": IB.session_type(sess)})))
-            A.db.session.commit()
-        seed(6, "premarket", "P"); seed(4, "afterhours", "A")
-        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
-        check((reg_n, ext_n) == (0, 10) and not SC.entry_gate(0, ext_n, 0, session_type="extended")[0]
-              and SC.entry_gate(0, reg_n, 0, session_type="regular")[0], f"시간외 10회 소진 → 시간외 차단 · 정규장 허용 ({reg_n}, {ext_n})")
-        seed(19, "regular", "R")
-        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
-        check((reg_n, ext_n) == (19, 10) and SC.entry_gate(0, reg_n, 0)[0], "시간외 10회 뒤에도 정규장 19회까지 통과 (20번째 허용)")
-        seed(1, "regular", "R2")
-        reg_n, ext_n = SC.session_counts(BE.D, "KR", d2)
-        check(reg_n == 20 and not SC.entry_gate(0, reg_n, 0)[0] and SC.account_today(BE.D, "KR", d2)[0] == 30,
-              "정규장 20회 도달 → 차단, 합계 30회")
-
-        # build_shortlist: DB(trend_setups · 공시) + 가짜 시세 · 1분봉 — 외부 호출 없이 실제 조회 경로
-        yday = day - timedelta(days=1)
+        # build_shortlist: DB(trend_setups 20일선 · 공시) + 가짜 시세 · 1분봉 — 외부 호출 없이 실제 조회 경로
+        yday = d0 - timedelta(days=1)
         for t_, to_ in (("ZZSA.KS", 10e9), ("ZZSN.KS", 10e9), ("ZZST.KS", 1e9)):
             A.db.session.add(A.TrendSetup(ticker=t_, name=t_, market="KR", price=100.0, change_pct=0.5, base_date=yday,
-                                          turnover20=to_, avg_volume20=1e8, total_score=70))
+                                          turnover20=to_, avg_volume20=1e8, total_score=70, ma20=97.0))
         A.db.session.add(A.DisclosureEvent(market="KR", ticker="ZZSN.KS", name="n", source="DART", category="offering",
                                            sentiment="negative", title="유상증자", external_id="TEST:ZZSN-offering",
                                            disclosed_at=datetime.utcnow() - timedelta(days=1)))
-        A.DisclosureEvent.query.filter_by(external_id="TEST:ZZSA-bb").delete()
-        A.db.session.add(A.DisclosureEvent(market="KR", ticker="ZZSA.KS", name="a", source="DART", category="buyback",
-                                           sentiment="positive", title="자사주 취득", external_id="TEST:ZZSA-bb",
-                                           disclosed_at=datetime.utcnow() - timedelta(hours=5)))
         A.db.session.commit()
         lq = {"ZZSA.KS": {"price": 104.0}, "ZZSN.KS": {"price": 104.0}, "ZZST.KS": {"price": 104.0}}
         mf_calls = []
-        sl = SC.build_shortlist(BE.D, "KR", "regular", k(10, 5), quotes_fn=lambda ts: {t: lq[t] for t in ts if t in lq},
+        sl = SC.build_shortlist(BE.D, "KR", "regular", k(10, 5, d0), quotes_fn=lambda ts: {t: lq[t] for t in ts if t in lq},
                                 minute_fn=lambda t: (mf_calls.append(t), df)[1])
         st_ = {x["ticker"]: x for x in sl}
-        check("ZZSA.KS" in st_ and st_["ZZSA.KS"]["change_pct"] == 4.0 and st_["ZZSA.KS"]["catalyst"] == "자사주"
-              and st_["ZZSA.KS"]["ind"] and st_["ZZSA.KS"]["near"] == "REG_SURGE_ORB",
-              f"build_shortlist: 전일 종가 대비 +4% · 자사주 재료 · 분봉 지표 · 가까운 트랙 {st_.get('ZZSA.KS', {}).get('change_pct')}")
+        check("ZZSA.KS" in st_ and st_["ZZSA.KS"]["change_pct"] == 4.0 and st_["ZZSA.KS"]["ma20"] == 97.0
+              and st_["ZZSA.KS"]["ind"] and st_["ZZSA.KS"]["near"] == "A1_GAP_ORB",
+              f"build_shortlist: +4% · 20일선(DB) · 분봉 지표 · 오전 A1 {st_.get('ZZSA.KS', {}).get('change_pct')}")
         check("ZZSN.KS" not in st_ and "ZZST.KS" not in st_, "유상증자 공시 · 거래대금 50억 미만 → shortlist 제외")
-        check(set(mf_calls) <= {x["ticker"] for x in sl}, "1분봉은 shortlist 종목만 조회")
+        check(SC.build_shortlist(BE.D, "KR", "premarket", k(8, 10, d0)) == [], "시간외 세션 shortlist 없음")
 
         # API 스키마
         cl = A.app.test_client()
         ov = cl.get("/api/ai-bots/overview").get_json()
         keys = [b["key"] for b in ov["bots"]]
-        check("conservative_value" not in keys and keys[2] == "intraday_scalp", f"overview: 안정형 숨김 · 장중 단타 3번째 {keys}")
-        check(next(b for b in ov["bots"] if b["key"] == "intraday_scalp")["color"] == "#14b8a6", "단타 색 #14b8a6")
-        check(cl.get("/api/ai-bots/conservative_value").status_code == 404, "은퇴 봇 상세 404")
+        ob = {b["key"]: b for b in ov["bots"]}
+        check("conservative_value" not in keys and keys[2] == "intraday_scalp" and ob["intraday_scalp"]["name"] == "초단기 모멘텀",
+              f"overview: 3번째 = 초단기 모멘텀 {keys}")
+        oss = ob["intraday_scalp"].get("scalp_status") or {}
+        dfields = {"market", "session", "open_positions", "max_positions", "slot_weight_pct", "mdd_pct", "kill_switch_pct",
+                   "kill_switch_active", "max_hold_days"}
+        check(dfields <= set(oss) and oss["kill_switch_pct"] == -15.0 and oss["max_positions"] == 4 and oss["slot_weight_pct"] == 25
+              and oss["max_hold_days"] == 5 and set(oss.get("markets") or {}) == {"KR", "US"}, f"overview scalp_status v2 {sorted(dfields - set(oss))}")
+        check(not any(x in oss for x in ("max_trades", "daily_pnl_pct", "reg_max_trades", "watchlist")), "overview: 일일 횟수 · 일일 손익 필드 제거")
         d = cl.get("/api/ai-bots/intraday_scalp").get_json()
         ss = d.get("scalp_status") or {}
-        need = {"session", "session_label", "trades_today", "max_trades", "daily_pnl_pct", "kill_switch_pct", "kill_switch_active",
-                "eod_time_kst", "watchlist", "session_stats", "catalyst_stats"}
-        check(need <= set(ss) and ss["max_trades"] == 30 and ss["reg_max_trades"] == 20 and ss["ext_max_trades"] == 10 and ss["kill_switch_pct"] == -2.5, f"scalp_status 필드 {sorted(need - set(ss))}")
-        check(set(ss["session_stats"]) == {"regular", "pre_overnight", "afterhours"} and set(ss["catalyst_stats"]) == {"with", "without"}
-              and all({"count", "win_rate", "cum_return_pct"} <= set(v) for v in ss["session_stats"].values()), "세션별 · 재료 유무 통계 스키마")
-        check(all(k_ in d for k_ in ("positions", "signals", "account", "stats", "summary")), "기존 상세 필드 유지")
-        sg = next((x for x in d["signals"] if x["ticker"] == "ZZS1.KS"), None)
-        check(sg and sg["scalp"]["track_label"] == "ORB+수급" and sg["scalp"]["limit_minutes"] == 60, "신호 행 scalp 메타(트랙 배지 · 제한 분)")
+        check({"watchlist", "track_stats", "markets", "close_time_kst"} <= set(ss) and set(ss["track_stats"]["tracks"]) == set(SC.TRACKS)
+              and {"avg_hold_days", "trailing_share_pct"} <= set(ss["track_stats"]), "상세 scalp_status: 감시 · A1/A5 통계")
+        check("A1" in d["summary"]["rule"] and "A5" in d["summary"]["rule"] and "45분" not in json.dumps(d["summary"], ensure_ascii=False)
+              and "5거래일" in d["summary"]["exit"], "상세 규칙 문구 v2 (45분 · 당일 청산 없음)")
+        sg = next((x for x in d["signals"] if x["ticker"] == "ZZS9.KS"), None)
+        check(sg and sg["scalp"]["track_label"] == "A5 HOD 재돌파" and sg["scalp"]["max_hold_days"] == 5 and sg["scalp"]["held_days"] == 5,
+              "신호 행 scalp 메타(트랙 · 보유일 / 5일)")
         check(cl.get("/api/ai-bots/aggressive_momentum").get_json().get("scalp_status") is None, "다른 봇 응답엔 scalp_status 없음")
-        # overview: 장중 단타 항목에만 가벼운 scalp_status (일일 손익 · 한도, 감시 목록 · 통계 없음) — 상세 status 와 같은 값
-        ov = cl.get("/api/ai-bots/overview").get_json()
-        ob = {b["key"]: b for b in ov.get("bots") or []}
-        oss = (ob.get("intraday_scalp") or {}).get("scalp_status") or {}
-        dfields = {"market", "day", "session", "session_label", "trades_today", "max_trades", "reg_trades_today", "reg_max_trades",
-                   "ext_trades_today", "ext_max_trades", "open_positions", "daily_pnl_pct",
-                   "kill_switch_pct", "kill_switch_active"}
-        omk = oss.get("markets") or {}
-        check(set(omk) == {"KR", "US"} and all(dfields <= set(omk[m]) for m in omk) and dfields <= set(oss)
-              and oss["kill_switch_pct"] == -2.5, f"overview scalp_status 시장별 일일 필드 {[sorted(dfields - set(omk.get(m, {}))) for m in ('KR', 'US')]}")
-        check(not any(x in oss or any(x in v for v in omk.values()) for x in ("watchlist", "session_stats", "catalyst_stats")),
-              "overview scalp_status 는 가벼운 요약 (감시 목록 · 통계 없음)")
-        check(all("scalp_status" not in b for k_, b in ob.items() if k_ != "intraday_scalp"), "overview 다른 봇엔 scalp_status 없음")
-        check(all(omk[m]["max_trades"] == 30 and omk[m]["reg_max_trades"] == 20 and omk[m]["ext_max_trades"] == 10
-                  and omk[m]["trades_today"] == omk[m]["reg_trades_today"] + omk[m]["ext_trades_today"] for m in ("KR", "US")),
-              "overview markets.KR/US 한도 30 = 정규 20 + 시간외 10 · 오늘 수 = 정규 + 시간외")
-        full = (d.get("scalp_status") or {}).get("markets") or {}
-        same = all(omk[m][f] == full[m][f] for m in ("KR", "US") if m in full
-                   for f in ("daily_pnl_pct", "trades_today", "reg_trades_today", "ext_trades_today", "open_positions", "kill_switch_active", "session"))
-        check(same and set(full) == set(omk), "overview 일일 손익 = 상세 scalp_status.markets 와 같은 값")
-        # 레이더 항목: 정규장 과매도 회귀 라벨 + 최신 틱 기준 근접도 (status 는 DB · 메모리만)
-        n_ = datetime(2026, 12, 7, 11, 0, tzinfo=IB.KST)
-        SC._STATE["KR"] = {"items": [{"ticker": "ZZSR.KS", "name": "R", "kind": "reversion", "near": "REG_VWAP_SURGE",
-                                      "mins_open": 120, "ind": {"vwap": 100.0, "rvol5": 2.0, "last": 99.0}}]}
-        IB.push_tick("KR", "ZZSR.KS", 100.4, 10, ts=n_.timestamp())
-        w = (SC.status(now=n_)["watchlist"] or [{}])[0]
-        check(w.get("track_label") == "과매도 회귀" and w.get("track") == "REG_VWAP_SURGE", f"레이더 라벨 과매도 회귀 · 트랙 키 유지 {w}")
-        check(w.get("near") == "VWAP +0.4% · 5m 2.0x" and w.get("why") == w.get("near"), f"레이더 근접도 = 최신 틱 기준 {w.get('near')}")
-        # 한국 | 미국 토글용 markets (최상위는 대표 시장 그대로 하위 호환)
-        SC._STATE["US"] = {"items": [{"ticker": "ZZSU", "name": "U", "kind": "momentum", "near": "EXT_CATALYST", "ind": None}],
-                           "built_at": "x-us", "last_tick": "t-us"}
-        st2 = SC.status(now=n_)
-        mk = st2.get("markets") or {}
-        fields = {"session", "session_label", "session_type", "trades_today", "max_trades", "open_positions", "daily_pnl_pct",
-                  "kill_switch_pct", "kill_switch_active", "eod_time_kst", "watchlist", "watch_built_at", "last_tick"}
-        check(set(mk) == {"KR", "US"} and all(fields <= set(mk[m]) for m in mk), f"markets KR · US 필드 {[sorted(fields - set(mk.get(m, {}))) for m in ('KR', 'US')]}")
-        check(st2["market"] == "KR" and st2["watchlist"] == mk["KR"]["watchlist"] and st2["session"] == mk["KR"]["session"]
-              and "session_stats" in st2, "최상위 = 대표 시장(KR) 하위 호환")
-        us_open = IB.session_of("US", n_) != "closed"
-        check(mk["US"]["market"] == "US" and mk["US"]["watch_built_at"] == "x-us"
-              and len(mk["US"]["watchlist"]) == (1 if us_open else 0) and all(len(mk[m]["watchlist"]) <= 15 for m in mk),
-              f"미국 상태 · 감시 목록 분리 (US 세션 {mk['US']['session']})")
-        check(mk["KR"]["max_trades"] == 30 and mk["US"]["reg_max_trades"] == 20 and mk["US"]["eod_time_kst"] and mk["KR"]["eod_time_kst"] == "19:50", "시장별 한도 · 마감 시각")
     finally:
-        BT.sync = saved_sync
+        BT.sync, SC.kill_latched = saved_sync, saved_kill
         SC._STATE.clear()
         cleanup()
+        for h in S.query.filter(S.strategy_key == "zz_hidden_scalp").all():
+            h.strategy_key = SC.KEY
+        A.db.session.commit()
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

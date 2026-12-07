@@ -66,6 +66,13 @@ check(R.kill_threshold({}) == -15.0 and R.kill_threshold({"risk": {"mdd_kill_pct
 check(R.drawdown_pct(85_000_000, 100_000_000) == -15.0 and R.kill_triggered("balanced_swing", -15.0, -15.0)
       and not R.kill_triggered("balanced_swing", -14.99, -15.0) and not R.kill_triggered("baseline_quant", -40.0, -15.0),
       "낙폭 -15.0% 도달 → 발동 · 대조군 baseline_quant 제외")
+# v2 PR 2: ⚡ 초단기 모멘텀도 일일 -2.5% 예외 대신 같은 누적 MDD -15% 킬 스위치
+import bots.bot_engine as _BE
+_sp = next(x for x in _BE.DEFAULT_STRATEGIES if x["key"] == "intraday_scalp")["params"]
+check("intraday_scalp" in R.KILL_KEYS and R.kill_threshold(_sp) == -15.0 and R.kill_triggered("intraday_scalp", -15.0, R.kill_threshold(_sp))
+      and not R.kill_triggered("intraday_scalp", -2.6, R.kill_threshold(_sp)), "초단기 모멘텀: 누적 MDD -15% 공용 킬 스위치 (일일 -2.5% 아님)")
+check("daily_loss_limit_pct" not in (_sp.get("risk") or {}) and _sp["risk"]["max_weight"] == 0.25 and _sp["risk"]["max_positions"] == 4,
+      "초단기 모멘텀 params: 4 × 25% 슬롯 · 일일 손실 한도 없음")
 
 # ── 2) 정규 배치 신선도 가드 ───────────────────────────────────────────────────────
 AS_OF = date(2026, 11, 19)
