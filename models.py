@@ -446,6 +446,11 @@ class TrendSetup(db.Model):
     trend_ret_pct     = db.Column(db.Float)        # 진입가 대비 확정 종가 수익률 %
     trend_mfe_pct     = db.Column(db.Float)        # 시작 이후 최고가 기준 최고 수익률 %
     trend_note        = db.Column(db.String(160))  # 상태 근거 한 줄
+    # v2 공통 엔진 (2026-12, sa-v189): RS = 0.6 × 60일 + 0.4 × 20일 수익률 % · 시장별 순위 · 상위 백분위 · B4 돌파 기준가
+    rs_score          = db.Column(db.Float)        # 0.6 × ret60 + 0.4 × ret20 (%)
+    rs_rank           = db.Column(db.Integer)      # 시장별 RS 순위 (거래대금 하한 통과 종목 중, 1부터)
+    rs_pct            = db.Column(db.Float)        # 시장별 RS 상위 백분위 % (상위 5% → 5.0)
+    high20            = db.Column(db.Float)        # 직전 20거래일 고가 (마지막 봉 제외) — B4 돌파 기준가
 
 
 class TrendSignalLog(db.Model):
@@ -469,7 +474,7 @@ class TrendSignalLog(db.Model):
     mae_pct         = db.Column(db.Float)                                        # 진입가 대비 기간 최저 저가 %
     exit_date       = db.Column(db.Date)
     exit_price      = db.Column(db.Float)
-    exit_reason     = db.Column(db.String(20))                                   # stop_loss | ma60_break | max_hold_60d
+    exit_reason     = db.Column(db.String(20))                                   # v2: ma20_break | trail_10pct (예전 기록: stop_loss | ma60_break | max_hold_60d)
     final_ret_pct   = db.Column(db.Float)                                        # 비용 차감 후 %
     hold_days       = db.Column(db.Integer, default=0)                           # 체결일 포함 보유 거래일 수
     created_at      = db.Column(db.DateTime, default=datetime.utcnow)

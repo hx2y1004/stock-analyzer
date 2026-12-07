@@ -571,6 +571,13 @@ TL_STOP_PCT = 7.0          # 📈 중장기 추세 봇과 같은 값: 장중 고
 TL_VOL_MIN = 1.2           # 돌파일 거래량 > 20일 평균 × 1.2
 TL_NEAR_PCT = 3.0          # 55일 고점 3% 이내 = 근접
 TL_FUND_MIN = 45           # 펀더멘털 안전망 (봇 TREND_FUND_MIN · 스크리너 '55일 돌파'와 같은 값)
+TL_TRAIL_TRIGGER = 15.0    # v2: 진입가 대비 +15% 도달 후
+TL_TRAIL_STOP = 10.0       #     고점 대비 -10% 종가 이탈 → 트레일링 청산 (trend_setups 신호 검증과 같은 값)
+TL_RS_TOP = 6              # v2: RS 순위 Top 6 = B2 진입
+TL_RS_BUFFER = 15          #     15위 안 = 보유 버퍼
+TL_RS_PCT_B4 = 15.0        #     20일 고가 돌파 + RS 상위 15% = B4
+TL_V2_KEYS = ("high20", "ma20", "rs_score", "rs_rank", "rs_pct", "ret60", "ret20",
+              "index_above_ma120", "ma120_dist_pct", "index_name")
 TL_VOL_PARTIAL = 0.05      # 마지막 봉 거래량이 20일 평균의 5% 미만 = 장전 미완성 봉으로 보고 직전 거래일 기준
 
 
@@ -615,17 +622,42 @@ def tl_entry_ready(state, vol_ok, index_above, fund_ok):
     return bool(state == "breakout" and vol_ok and index_above is True and fund_ok is not False)
 
 
-def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency="USD", vol_prev_day=False, fund_score=None):
+def tl_v2_state(price, high20, ma20, rs_rank, rs_pct, index_above_ma120):
+    """v2 배너 우선순위: regime_off(지수 120일선 아래) → below_ma20 → b2_top(RS ≤ 6) → b2_buffer(RS ≤ 15)
+    → b4(종가 > 20일 고가 · RS 상위 15%) → near(20일 고가 아래 3% 이내) → none."""
+    p, h, m = _f(price), _f(high20), _f(ma20)
+    rk, pc = _f(rs_rank), _f(rs_pct)
+    if index_above_ma120 is False:
+        return "regime_off"
+    if p and m and p < m:
+        return "below_ma20"
+    if rk is not None and rk <= TL_RS_TOP:
+        return "b2_top"
+    if rk is not None and rk <= TL_RS_BUFFER:
+        return "b2_buffer"
+    if p and h and p > h and pc is not None and pc <= TL_RS_PCT_B4:
+        return "b4"
+    if p and h and h * (1 - TL_NEAR_PCT / 100) <= p <= h:
+        return "near"
+    return "none"
+
+
+def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency="USD", vol_prev_day=False, fund_score=None,
+                    **v2):
     """종목 상세 '중장기 추세' 모드 (📈 중장기 추세 봇 돈치안 55/20 과 같은 기준, 이미 계산된 지표만 · 외부 호출 0).
     signal_state: breakout(종가 > 직전 55일 고가) · near(55일 고가 3% 이내) · holding(20일 저점 위) · below(20일 저점 아래).
     entry_ready = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위 + 펀더멘털 45점 미만 아님(점수 없으면 통과)."""
     p, h, lo, vr = _f(price), _f(high55), _f(low20), _f(vol_ratio)
-    if not p or p <= 0 or not h or not lo:
+    h20, m20 = _f(v2.get("high20")), _f(v2.get("ma20"))
+    # v2 는 20일 고가 · 20일선만 있어도 계산 (55/20 은 호환용 — 없으면 None 으로 둠)
+    if not p or p <= 0 or ((not h or not lo) and not (h20 and m20)):
         return None
     fs = _f(fund_score)
     fs = round(fs, 1) if fs is not None else None
     fok = tl_fund_ok(fs)
-    if p > h:
+    if not h or not lo:
+        state = "holding" if (m20 and p >= m20) else "below"
+    elif p > h:
         state = "breakout"
     elif p >= h * (1 - TL_NEAR_PCT / 100):
         state = "near"
@@ -633,14 +665,57 @@ def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency=
         state = "holding"
     else:
         state = "below"
-    return {"price": round(p, 4), "high55": round(h, 4), "low20": round(lo, 4),
-            "dist_high55_pct": round((h / p - 1) * 100, 2), "dist_low20_pct": round((lo / p - 1) * 100, 2),
+    r4 = lambda v: round(v, 4) if v else None
+    dist = lambda v: round((v / p - 1) * 100, 2) if v else None
+    rk = v2.get("rs_rank")
+    rk = int(rk) if _f(rk) is not None else None
+    rp, rs = _f(v2.get("rs_pct")), _f(v2.get("rs_score"))
+    r60, r20 = _f(v2.get("ret60")), _f(v2.get("ret20"))
+    ia120 = v2.get("index_above_ma120")
+    ia120 = bool(ia120) if ia120 is not None else None
+    md = _f(v2.get("ma120_dist_pct"))
+    return {"price": round(p, 4), "high55": r4(h), "low20": r4(lo),
+            "dist_high55_pct": dist(h), "dist_low20_pct": dist(lo),
+            # v2 — 20일 고가 돌파 · 20일선 청산 · RS · 지수 120일선 국면 · +15% 후 -10% 트레일링
+            "high20": r4(h20), "ma20": r4(m20), "dist_high20_pct": dist(h20), "dist_ma20_pct": dist(m20),
+            "breakout20": bool(h20 and p > h20),
+            "rs_score": round(rs, 1) if rs is not None else None, "rs_rank": rk,
+            "rs_pct": round(rp, 1) if rp is not None else None,
+            "ret60": round(r60, 1) if r60 is not None else None, "ret20": round(r20, 1) if r20 is not None else None,
+            "index_above_ma120": ia120, "ma120_dist_pct": round(md, 2) if md is not None else None,
+            "index_name": v2.get("index_name") or ("KOSPI" if currency == "KRW" else "S&P 500"),
+            "trail_trigger_pct": TL_TRAIL_TRIGGER, "trail_stop_pct": TL_TRAIL_STOP,
+            "v2_state": tl_v2_state(p, h20, m20, rk, rp, ia120),
             "stop_7pct": round(p * (1 - TL_STOP_PCT / 100), 4), "stop_pct": TL_STOP_PCT,
             "vol_ratio": round(vr, 2) if vr is not None else None, "vol_ok": bool(vr is not None and vr > TL_VOL_MIN),
             "vol_prev_day": bool(vol_prev_day),          # 마지막 봉 거래량 0 → 직전 완료 거래일 기준
             "index_above_ma20": index_above, "signal_state": state, "currency": currency,
             "fund_score": fs, "fund_ok": fok, "fund_min": TL_FUND_MIN,
             "entry_ready": tl_entry_ready(state, vr is not None and vr > TL_VOL_MIN, index_above, fok)}
+
+
+def tl_v2_inputs(df, ma20=None):
+    """일봉에서 v2 입력: 20일 고가(마지막 봉 제외) · 20일선 · 60/20일 수익률 · RS 점수(0.6×60일 + 0.4×20일, 스캐너와 같은 식).
+    RS 순위 · 지수 120일선은 /api/analyze 가 DB(trend_setups) · 캐시로 채운다 (외부 호출 0)."""
+    out = {}
+    try:
+        hi, cl = df["High"].astype(float), df["Close"].astype(float).dropna()
+        if len(hi) >= 21:
+            v = float(hi.iloc[-21:-1].max())
+            out["high20"] = v if v > 0 else None
+        m = _f(ma20)
+        if m is None and len(cl) >= 20:
+            m = float(cl.iloc[-20:].mean())
+        out["ma20"] = m
+        if len(cl) >= 61:
+            r60 = (cl.iloc[-1] / cl.iloc[-61] - 1) * 100
+            r20 = (cl.iloc[-1] / cl.iloc[-21] - 1) * 100
+            out.update(ret60=float(r60), ret20=float(r20), rs_score=float(0.6 * r60 + 0.4 * r20))
+        elif len(cl) >= 21:
+            out["ret20"] = float((cl.iloc[-1] / cl.iloc[-21] - 1) * 100)
+    except Exception:
+        pass
+    return out
 
 
 def apply_live_price(result, price):
@@ -658,7 +733,8 @@ def apply_live_price(result, price):
     if t:                                    # 중장기 추세 모드도 화면 상단 현재가로 (지표 값 · 지수 필터는 그대로)
         result["trend_long_plan"] = trend_long_plan(price, t.get("high55"), t.get("low20"), t.get("vol_ratio"),
                                                     t.get("index_above_ma20"), t.get("currency"), t.get("vol_prev_day"),
-                                                    fund_score=t.get("fund_score")) or t
+                                                    fund_score=t.get("fund_score"),
+                                                    **{k: t.get(k) for k in TL_V2_KEYS}) or t
     g = result.get("ma20_guide")
     if g:                                    # 20일선 추세 보유 기준도 화면 상단 현재가로
         result["ma20_guide"] = ma20_guide(price, g.get("ma20"), g.get("currency"))
@@ -1517,7 +1593,8 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         # 📈 중장기 추세 모드 (indicators.py DC55_high · DC20_low, 지수 20일선 필터는 /api/analyze 가 채움)
         "trend_long_plan": trend_long_plan(close, latest.get("DC55_high"), latest.get("DC20_low"), _tlv[0],
                                            None, (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD"),
-                                           vol_prev_day=_tlv[1], fund_score=fund_qvg_score(scorecard)[0]),
+                                           vol_prev_day=_tlv[1], fund_score=fund_qvg_score(scorecard)[0],
+                                           **tl_v2_inputs(df, latest.get("MA20"))),
         # 20일선 추세 보유 기준 1줄 (indicators.py MA20 · 균형형 봇 20일선 청산과 같은 기준)
         "ma20_guide": ma20_guide(close, latest.get("MA20"),
                                  (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),

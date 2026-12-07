@@ -3,8 +3,8 @@
   1) 신규 pending 생성 (상승 임박 · 상승 지속 초입 3거래일 이하 · 유효 셋업 60) + (종목, 신호) 중복 방지
   2) 포착 다음 첫 유효 시가로 체결 (NaN 시가는 건너뜀) · 5거래일 동안 유효 시가가 없으면 정리
   3) MFE(고가) · MAE(저가) · 왕복 비용 차감 (한국 0.25% · 미국 0.10%)
-  4) 청산: 종가 -7% 손절 → 종가 < MA60 → 보유 60거래일 만기 (우선순위)
-     · 상승 임박(turning_up)은 체결 후 종가 > MA60 을 한 번 본 뒤에만 60일선 이탈 청산
+  4) v2 청산: 종가 < 20일선(ma20_break) · MFE +15% 도달 뒤 고점 대비 -10% 이하 종가(trail_10pct). 만기 · 손절 · MA60 없음
+     · 예전 규칙으로 closed 된 기록은 다시 계산하지 않음
   5) forward_summary 집계 (시장별 · 합산 · 신호 종류별) · /api/screener/trend-setups · /api/screener/trend-signal-logs
 
 로컬 DB(instance/portfolio.db)에 'ZZF' 시험 행을 만들었다가 끝나면 지운다.
@@ -77,7 +77,7 @@ def mklog(t, market, sig_date, st="setup_60", status="pending", entry_date=None,
 with A.app.app_context():
     A.db.create_all()
     clean()
-    # 70거래일 100 횡보 → MA60 = 100 근처 (이후 봉이 손절 · MA60 판정에 쓰임)
+    # 70거래일 100 횡보 → 20일선 = 100 근처 (이후 봉이 청산 판정에 쓰임)
     BASE = [100.0] * 70
 
     # ── 1) 신규 pending 생성 · 중복 방지 ──────────────────────────────────────────────
@@ -140,74 +140,58 @@ with A.app.app_context():
     check(get("ZZFA.KS", "setup_60").current_ret_pct == 4.75 and get("ZZFA.KS", "setup_60").hold_days == 3, "같은 일봉 재실행 → 값 그대로 (멱등)")
     clean()
 
-    # ── 4) 청산 판정 ─────────────────────────────────────────────────────────────────
-    up = [100.0 + 0.2 * k for k in range(70)]                  # 완만한 상승 → MA60 은 종가보다 아래
-    # (a) -7% 손절: 60일선이 한참 아래(≈83)인 종목, 진입 100 → 종가 92.9 (-7.1%)
-    e = 100.0
-    stop_c = [80.0] * 60 + [100.0] * 10 + [e, e * 0.95, e * 0.929, e * 0.9]
-    dfc = mk(stop_c)
-    mklog("ZZFC.KS", "KR", dfc.index[69].date())
-    TS.update_signal_logs("KR", {"ZZFC.KS": dfc}, [])
+    # ── 4) v2 청산 판정: 종가 < 20일선(ma20_break) · MFE +15% 뒤 고점 -10%(trail_10pct) — 손절 -7% · MA60 · 60일 만기 없음 ──
+    # (a) 20일선 이탈: 진입 100 → 101 · 99.5(20일선 ≈ 100.0 아래) 청산
+    flat = [100.0] * 70
+    dfa = mk(flat + [100.0, 101.0, 99.5, 90.0])
+    mklog("ZZFC.KS", "KR", dfa.index[69].date())
+    TS.update_signal_logs("KR", {"ZZFC.KS": dfa}, [])
     r = get("ZZFC.KS", "setup_60")
-    check(r.status == "closed" and r.exit_reason == "stop_loss" and r.exit_date == dfc.index[72].date(),
-          f"종가 -7% 이하 첫날 손절 ({r.status}, {r.exit_reason}, {r.exit_date})")
-    check(r.final_ret_pct == round((e * 0.929 / r.entry_price - 1) * 100 - 0.25, 2) and r.hold_days == 3, f"손절 수익률 비용 차감 · 보유 3일 ({r.final_ret_pct})")
-    check(r.mae_pct is not None and r.mae_pct > -10, "청산 뒤 봉(-10%)은 MAE 에 반영 안 함")
-    # (b) MA60 이탈: 진입 110 → 종가 104 (-5.5%, 손절선 위) < MA60
-    dn = [105.0] * 60 + [110.0] * 10                           # MA60 ≈ 105.8 (진입 110 대비 -3.8%)
-    dfd = mk(dn + [110.0, 108.0, 104.0])
-    mklog("ZZFD.KS", "KR", dfd.index[69].date())
-    TS.update_signal_logs("KR", {"ZZFD.KS": dfd}, [])
+    check(r.status == "closed" and r.exit_reason == "ma20_break" and r.exit_date == dfa.index[72].date() and r.exit_price == 99.5,
+          f"종가 < 20일선 첫날 ma20_break ({r.status}, {r.exit_reason}, {r.exit_date})")
+    check(r.final_ret_pct == round((99.5 / r.entry_price - 1) * 100 - 0.25, 2) and r.hold_days == 3, f"청산 수익률 비용 차감 · 보유 3일 ({r.final_ret_pct})")
+    check(r.mae_pct is not None and r.mae_pct > -5, "청산 뒤 봉(-10%)은 MAE 에 반영 안 함")
+    # (b) 트레일링: 진입 100 → 고가 120(+20%) → 종가 107.5 (고점 -10.4%, 20일선 위)
+    tr = flat + [100.0, 105.0, 110.0, 115.0, 120.0, 107.5]
+    dfb = mk(tr)
+    ma20b = float(pd.Series(tr).rolling(20).mean().iloc[-1])
+    mklog("ZZFD.KS", "KR", dfb.index[69].date())
+    TS.update_signal_logs("KR", {"ZZFD.KS": dfb}, [])
     r = get("ZZFD.KS", "setup_60")
-    check(r.status == "closed" and r.exit_reason == "ma60_break" and r.exit_price == 104.0, f"종가 < MA60 → ma60_break ({r.exit_reason}, {r.exit_price})")
-    # (c) 손절과 MA60 이탈이 같은 날이면 손절 우선
-    mklog("ZZFE.KS", "KR", mk(dn).index[69].date())
-    TS.update_signal_logs("KR", {"ZZFE.KS": mk(dn + [110.0, 100.0])}, [])
-    check(get("ZZFE.KS", "setup_60").exit_reason == "stop_loss", "-9% 와 MA60 이탈 동시 → stop_loss 우선")
-    # (d) 60거래일 만기: 꾸준히 오르는 종목
+    check(107.5 > ma20b and r.status == "closed" and r.exit_reason == "trail_10pct" and r.exit_price == 107.5 and r.mfe_pct == 20.0,
+          f"MFE +15%↑ 뒤 고점 -10% 이하 종가 → trail_10pct (20일선 {ma20b:.1f} 위) ({r.exit_reason}, MFE {r.mfe_pct})")
+    # (c) MFE +14% 에서 -10% 되밀림은 트레일링 아님 (20일선 위면 보유)
+    nt = flat + [100.0, 104.0, 108.0, 114.0, 102.6]
+    ma20c = float(pd.Series(nt).rolling(20).mean().iloc[-1])
+    mklog("ZZFE.KS", "KR", mk(nt).index[69].date())
+    TS.update_signal_logs("KR", {"ZZFE.KS": mk(nt)}, [])
+    r = get("ZZFE.KS", "setup_60")
+    check(102.6 > ma20c and r.status == "open" and r.exit_reason is None, f"MFE +15% 전이면 고점 -10% 여도 보유 ({r.status}, 20일선 {ma20c:.2f})")
+    # (d) 만기 없음: 69거래일 꾸준히 오르면 계속 open (예전 60거래일 만기 제거)
+    up = [100.0 + 0.2 * k for k in range(70)]
     long_c = up + [up[-1] + 0.1 * k for k in range(1, 70)]
-    dff = mk(long_c)
-    mklog("ZZFF", "US", dff.index[69].date())
-    TS.update_signal_logs("US", {"ZZFF": dff}, [])
+    mklog("ZZFF", "US", mk(long_c).index[69].date())
+    TS.update_signal_logs("US", {"ZZFF": mk(long_c)}, [])
     r = get("ZZFF", "setup_60")
-    check(r.status == "closed" and r.exit_reason == "max_hold_60d" and r.hold_days == 60 and r.exit_date == dff.index[129].date(),
-          f"체결일 포함 60거래일째 만기 ({r.exit_reason}, {r.hold_days}, {r.exit_date})")
-    # (e) 59거래일이면 아직 보유
-    mklog("ZZFG", "US", dff.index[69].date())
-    TS.update_signal_logs("US", {"ZZFG": mk(long_c[:129])}, [])
+    check(r.status == "open" and r.hold_days == 69 and r.exit_reason is None, f"60거래일 만기 없음 → 69일째도 open ({r.status}, {r.hold_days})")
+    # (e) 예전 규칙으로 이미 closed 된 기록은 다시 계산하지 않는다
+    old = mklog("ZZFG", "US", mk(long_c).index[69].date(), status="closed", entry_date=mk(long_c).index[70].date(), entry_price=100.0)
+    old.exit_reason, old.final_ret_pct = "max_hold_60d", 3.21
+    A.db.session.commit()
+    TS.update_signal_logs("US", {"ZZFG": mk(long_c)}, [])
     r = get("ZZFG", "setup_60")
-    check(r.status == "open" and r.hold_days == 59 and r.exit_reason is None, f"59거래일 → open 유지 ({r.status}, {r.hold_days})")
+    check(r.status == "closed" and r.exit_reason == "max_hold_60d" and r.final_ret_pct == 3.21, "과거 closed 기록(예전 규칙)은 그대로 보존")
     # (f) 청산된 종목은 다시 포착되면 새 기록 가능
     st = TS.update_signal_logs("KR", {}, [res("ZZFC.KS", date(2026, 5, 4), None, None, score=72)])
     check(st.get("new") == 1 and L.query.filter_by(ticker="ZZFC.KS").count() == 2, "청산 뒤 재포착 → 새 pending 1건")
-
-    # (g) 상승 임박(turning_up)은 60일선 아래에서 포착될 수 있다 → 체결 후 종가 > MA60 을 한 번 본 뒤에만 ma60_break
-    tu = [110.0] * 60 + [100.0] * 10                          # 포착일 MA60 ≈ 108.3, 진입 100 (60일선 아래)
-    tail = [100.0, 101.0, 103.0, 112.0, 113.0, 104.0]          # 112 에서 60일선 돌파 → 104 에서 다시 이탈
-    dft = mk(tu + tail)
-    mklog("ZZFT", "US", dft.index[69].date(), st="turning_up")
-    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:1])}, [])
+    # (g) 상승 임박(turning_up)도 같은 규칙: 20일선 아래 종가면 바로 청산
+    mklog("ZZFT", "US", dfa.index[69].date(), st="turning_up")
+    TS.update_signal_logs("US", {"ZZFT": dfa}, [])
     r = get("ZZFT", "turning_up")
-    check(r.status == "open" and r.exit_reason is None, f"turning_up: 60일선 아래 진입 당일 청산 안 함 ({r.status}, {r.exit_reason})")
-    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:3])}, [])
-    r = get("ZZFT", "turning_up")
-    check(r.status == "open" and r.hold_days == 3, f"turning_up: 60일선 아래 3일째도 보유 ({r.status}, {r.hold_days})")
-    TS.update_signal_logs("US", {"ZZFT": mk(tu + tail[:5])}, [])
-    check(get("ZZFT", "turning_up").status == "open", "turning_up: 60일선 돌파 후 위에 있으면 보유")
-    TS.update_signal_logs("US", {"ZZFT": dft}, [])
-    r = get("ZZFT", "turning_up")
-    check(r.status == "closed" and r.exit_reason == "ma60_break" and r.exit_date == dft.index[75].date() and r.exit_price == 104.0,
-          f"turning_up: 60일선 돌파 뒤 재이탈에서 ma60_break ({r.exit_reason}, {r.exit_date})")
-    # 같은 흐름이라도 setup_60 은 예전처럼 진입 당일 ma60_break (변경 없음)
-    mklog("ZZFU", "US", dft.index[69].date(), st="setup_60")
-    TS.update_signal_logs("US", {"ZZFU": dft}, [])
-    r = get("ZZFU", "setup_60")
-    check(r.exit_reason == "ma60_break" and r.exit_date == dft.index[70].date(), f"setup_60 은 즉시 ma60_break 유지 ({r.exit_date})")
-    # turning_up 이 60일선 위로 못 올라가도 -7% 손절은 그대로
-    mklog("ZZFV", "US", dft.index[69].date(), st="turning_up")
-    TS.update_signal_logs("US", {"ZZFV": mk(tu + [100.0, 97.0, 92.5])}, [])
-    r = get("ZZFV", "turning_up")
-    check(r.exit_reason == "stop_loss" and r.exit_date == dft.index[72].date(), f"turning_up: 60일선 아래라도 -7% 손절 ({r.exit_reason})")
+    check(r.status == "closed" and r.exit_reason == "ma20_break" and r.exit_date == dfa.index[72].date(), f"turning_up 도 ma20_break ({r.exit_reason})")
+    j = A.app.test_client().get("/api/screener/trend-signal-logs?limit=1").get_json()
+    check(j["rules"].get("exit_ma") == 20 and j["rules"].get("trail_trigger_pct") == 15.0 and j["rules"].get("trail_stop_pct") == 10.0
+          and "stop_pct" not in j["rules"] and "max_hold_days" not in j["rules"], f"API rules = v2 청산 ({j['rules']})")
 
     # ── 5) forward_summary 집계 ─────────────────────────────────────────────────────
     kr_rows = L.query.filter(L.ticker.like("ZZF%"), L.market == "KR").all()

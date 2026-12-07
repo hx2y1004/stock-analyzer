@@ -1749,17 +1749,19 @@ function _setVerdictPaperBuy(analysis, stock) {
   const cp = Number(stock.current_price || stock.price || 0);
   const tl = analysis && analysis.trend_long_plan;
   if (_planMode === 'trend' && tl) {
-    // 중장기 추세: 목표가는 비우고(익절 상한 없음) 손절 -7% 만 채움
-    const sp = Number(tl.stop_7pct);
+    // 중장기 추세 v2: 목표가는 비우고(익절 상한 없음) 청산선 20일선을 손절로 채움 (20일선이 현재가 위 · 없음이면 -7%)
+    const m20 = Number(tl.ma20), byMa = isFinite(m20) && m20 > 0 && cp > 0 && m20 < cp;
+    const sp = byMa ? m20 : Number(tl.stop_7pct);
     const ok = isFinite(sp) && sp > 0;
     if (ok) {
       q.set('stop', r(sp));
-      q.set('memo', '[중장기 추세] 손절 -7% 자동 예약 · 20일 저점 이탈 시 청산');
+      q.set('memo', `[중장기 추세] ${byMa ? '20일선 이탈 청산' : '손절 -7%'} 자동 예약 · +15% 후 -10% 트레일링`);
     }
     a.href = '/trading?' + q.toString();
-    a.classList.toggle('muted', tl.signal_state === 'below');
-    document.getElementById('verdictPaperBuySub').textContent = ok ? '손절 -7% 자동 채움' : '';
-    a.title = ok ? '목표가 없이 손절가(-7%)만 채운 모의 매수 창을 엽니다' : '모의 매수 창을 엽니다';
+    a.classList.toggle('muted', tl.v2_state === 'regime_off' || tl.v2_state === 'below_ma20');
+    const subTxt = byMa ? '20일선 청산선 자동 채움' : '손절 -7% 자동 채움';
+    document.getElementById('verdictPaperBuySub').textContent = ok ? subTxt : '';
+    a.title = ok ? `목표가 없이 손절가(${byMa ? '20일선' : '-7%'})만 채운 모의 매수 창을 엽니다` : '모의 매수 창을 엽니다';
     a.classList.remove('hidden');
     return;
   }
@@ -1846,58 +1848,82 @@ function _tlFund(tl) {
            line: `펀더멘털 ${v} (${tl.fund_ok ? '안전망 통과' : `${min}점 미만 주의`})` };
 }
 
-// 중장기 추세 모드 (📈 중장기 추세 봇과 같은 돈치안 55/20 기준, 서버 trend_long_plan)
+// v2 공용 문구 (종목 상세 카드 · 매매 전략 탭이 같은 기준) — 서버 trend_long_plan v2 필드만 사용
+function _tlV2(tl, cur) {
+  const idxName = tl.index_name || (cur === 'KRW' ? 'KOSPI' : 'S&P 500');
+  const p1 = (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`;
+  const rk = tl.rs_rank != null ? Number(tl.rs_rank) : null;
+  const pct = tl.rs_pct != null ? Number(tl.rs_pct) : null;
+  const regime = tl.index_above_ma120 === true ? `${idxName} 120일선 위` : tl.index_above_ma120 === false ? `${idxName} 120일선 아래` : `${idxName} 120일선 자료 없음`;
+  const rsTxt = tl.rs_score != null ? `RS ${tl.rs_score >= 0 ? '+' : ''}${Number(tl.rs_score).toFixed(1)}` : 'RS —';
+  return { idxName, p1, rk, pct, regime, rsTxt,
+    trig: Number(tl.trail_trigger_pct || 15), trail: Number(tl.trail_stop_pct || 10),
+    pctTxt: pct != null ? `상위 ${+pct.toFixed(1)}%` : '상위 -' };
+}
+
+// 중장기 추세 모드 v2 (RS 주도주 · 20일 고가 돌파 · 20일선 청산 · 지수 120일선 국면 · +15% 후 -10% 트레일링, 서버 trend_long_plan)
 function _renderTrendPlan(analysis, stock) {
   const tl = analysis && analysis.trend_long_plan, pane = document.getElementById('trendPlan');
   const tabs = document.getElementById('planModeTabs');
   if (!pane || !tabs) return;
   tabs.hidden = !tl;
   if (!tl) { _planMode = 'swing'; _applyPlanMode(); return; }
-  const cur = stock.currency, idxName = cur === 'KRW' ? 'KOSPI' : 'S&P 500';
-  const p1 = (v) => `${v >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`;
-  const vr = tl.vol_ratio != null ? `${Number(tl.vol_ratio).toFixed(1)}배` : '—';
-  const idx = tl.index_above_ma20 === true ? `${idxName} 20일선 위` : tl.index_above_ma20 === false ? `${idxName} 20일선 아래` : `${idxName} 추세 자료 없음`;
+  const cur = stock.currency, v = _tlV2(tl, cur), p1 = v.p1;
   const ic = {
     up: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 14l5-5 3 3 6-6M12 6h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     wait: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     warn: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="13.9" r="0.95" fill="currentColor"/></svg>',
   };
-  const fu = _tlFund(tl);
+  const st = tl.v2_state;
+  const ma20Txt = tl.ma20 ? `20일선 ${p1(tl.dist_ma20_pct)}` : '20일선 자료 없음';
+  const h20Txt = tl.high20 ? `20일 고가까지 ${p1(tl.dist_high20_pct)}` : '20일 고가 자료 없음';
   let cls, icon, label, desc;
-  if (tl.signal_state === 'breakout' && fu.ok === false) {
-    // 55일 신고가를 넘었어도 펀더멘털 45점 미만이면 봇은 부실주로 보고 진입하지 않는다 → 초록 대신 주의 톤
-    cls = 'neutral'; icon = ic.warn; label = `55일 돌파 · 재무 주의 (펀더멘털 ${fu.txt})`;
-    desc = `펀더멘털 ${fu.min}점 미만 — 중장기 추세 봇은 신규 진입 제외 · 거래량 ${vr} · ${idx}`;
-  } else if (tl.signal_state === 'breakout' && tl.entry_ready) {
-    cls = 'strong'; icon = ic.up; label = '55일 신고가 돌파 · 추세 진입 조건 충족';
-    desc = `거래량 ${vr} · ${idx}`;
-  } else if (tl.signal_state === 'breakout') {
-    cls = 'neutral'; icon = ic.wait; label = '55일 신고가 돌파 · 진입 조건 확인 필요';
-    desc = [!tl.vol_ok ? `거래량 ${vr} (1.2배 초과 필요)` : `거래량 ${vr}`, tl.index_above_ma20 === true ? idx : `${idx} → 신규 진입 보류`].join(' · ');
-  } else if (tl.signal_state === 'near') {
-    cls = 'neutral'; icon = ic.wait; label = `55일 고점까지 ${p1(tl.dist_high55_pct)} · 돌파 대기`;
-    desc = `돌파일 거래량 1.2배 초과 필요 · ${idx}`;
-  } else if (tl.signal_state === 'holding') {
-    cls = 'neutral'; icon = ic.wait; label = '20일 저점 위 · 추세 유지';
-    desc = `55일 고점까지 ${p1(tl.dist_high55_pct)} · 신규 진입은 돌파 확인 후 · ${idx}`;
+  if (st === 'regime_off') {
+    cls = 'avoid'; icon = ic.warn; label = `${v.idxName} 120일선 하회 · 신규 진입 보류`;
+    desc = `국면 필터 — 지수가 120일선 위로 돌아올 때까지 신규 진입 없음 · 보유분은 20일선 · 트레일링 기준 유지`;
+  } else if (st === 'below_ma20') {
+    cls = 'avoid'; icon = ic.warn; label = '20일선 이탈 · 추세 청산 구간';
+    desc = `종가가 20일선 아래 (${ma20Txt}) — 보유분은 청산 · 신규는 20일선 회복 후 재검토`;
+  } else if (st === 'b2_top') {
+    cls = 'strong'; icon = ic.up; label = `주도주 Top 6 (#${v.rk}) · B2 진입 구간`;
+    desc = `${v.rsTxt} · ${ma20Txt} · ${v.regime}`;
+  } else if (st === 'b2_buffer') {
+    cls = 'neutral'; icon = ic.wait; label = `주도주 유지 (#${v.rk}) · 15위 버퍼 내`;
+    desc = `신규 진입은 Top 6 · 보유는 15위 밖으로 밀리면 정리 · ${ma20Txt}`;
+  } else if (st === 'b4') {
+    cls = 'strong'; icon = ic.up; label = `20일 고가 돌파 · RS ${v.pctTxt} (B4)`;
+    desc = `${v.rsTxt} · ${ma20Txt} · ${v.regime}`;
+  } else if (st === 'near') {
+    cls = 'neutral'; icon = ic.wait; label = `${h20Txt} · 돌파 대기`;
+    desc = `RS 상위 15% 이내에서 20일 고가 종가 돌파 시 B4 진입 · 현재 RS ${v.pctTxt}`;
   } else {
-    cls = 'avoid'; icon = ic.warn; label = '20일 저점 하회 · 관망';
-    desc = `20일 저점 ${p1(tl.dist_low20_pct)} 아래 · 55일 고점 돌파 전까지 신규 진입 없음`;
+    cls = 'neutral'; icon = ic.wait; label = '20일선 위 · 주도주 조건 대기';
+    desc = `${h20Txt} · RS ${v.rk != null ? `#${v.rk}` : v.pctTxt} — Top 6 또는 20일 고가 돌파(RS 상위 15%) 시 진입`;
   }
   const bn = document.getElementById('tlBanner');
   bn.className = `trade-rec-banner ${cls}`;
   bn.innerHTML = `<div class="rec-icon">${icon}</div><div class="rec-body"><div class="rec-label">${_esc(label)}</div><div class="rec-desc">${_esc(desc)}</div></div>`;
-  document.getElementById('tlHigh').textContent = fmt(tl.high55, cur);
-  document.getElementById('tlHighDist').textContent = p1(tl.dist_high55_pct);
-  document.getElementById('tlHighDist').title = '현재가 대비';
-  document.getElementById('tlLow').textContent = fmt(tl.low20, cur);
-  document.getElementById('tlLowDist').textContent = p1(tl.dist_low20_pct);
-  document.getElementById('tlLowDist').title = '현재가 대비';
-  document.getElementById('tlStop').textContent = fmt(tl.stop_7pct, cur);
-  document.getElementById('tlStopDist').textContent = `-${Number(tl.stop_pct || 7).toFixed(1)}%`;
+  const setCell = (id, val, did, dtxt) => {
+    document.getElementById(id).textContent = val;
+    const d = document.getElementById(did);
+    d.textContent = dtxt; d.title = '현재가 대비';
+  };
+  setCell('tlHigh', tl.high20 ? fmt(tl.high20, cur) : '—', 'tlHighDist', tl.high20 ? p1(tl.dist_high20_pct) : '');
+  setCell('tlLow', tl.ma20 ? fmt(tl.ma20, cur) : '—', 'tlLowDist', tl.ma20 ? p1(tl.dist_ma20_pct) : '');
+  const rsEl = document.getElementById('tlStop'), rsSub = document.getElementById('tlStopDist');
+  rsEl.textContent = v.rk != null ? `RS #${v.rk}` : v.pctTxt;
+  rsEl.className = `target-value tl-rs${v.rk != null && v.rk <= 6 ? ' rs-top' : ''}`;
+  rsSub.className = 'target-dist tl-rs-sub';
+  // 좁은 화면에서는 ' 트레일' 을 숨겨 한 줄 유지 (칸 높이 불변, 전체 문구는 title)
+  rsSub.innerHTML = `+${v.trig}% 후 -${v.trail}%${v.rk != null ? '<span class="tl-rs-w"> 트레일</span>' : ''}`;
+  rsSub.title = `진입가 대비 +${v.trig}% 도달 뒤 고점 대비 -${v.trail}% 종가 이탈 시 청산`;
+  const fu = _tlFund(tl);
   const fTag = fu.ok === false ? 'tl-fund-warn' : fu.ok ? 'tl-fund-ok' : 'tl-fund-na';
-  document.getElementById('tlMeta').innerHTML = `익절 상한 없음 · 20일 저점 이탈 시 청산 · 거래량 <strong>${_esc(vr)}</strong>${tl.vol_prev_day ? ' <small>(직전 거래일)</small>' : ''}`
-    + ` · <span class="${fTag}">펀더멘털 <strong>${_esc(fu.txt)}</strong>${fu.ok == null ? '' : ` (${fu.ok ? '안전망 통과' : `${fu.min}점 미만 주의`})`}</span>`;
+  const rets = (tl.ret60 != null || tl.ret20 != null) ? ` <small>(60일 ${p1(tl.ret60)} · 20일 ${p1(tl.ret20)})</small>` : '';
+  const regTag = tl.index_above_ma120 === false ? 'tl-fund-warn' : tl.index_above_ma120 ? 'tl-fund-ok' : 'tl-fund-na';
+  document.getElementById('tlMeta').innerHTML = `<strong>${_esc(v.rsTxt)}</strong>${rets}`
+    + ` · <span class="${regTag}">${_esc(v.regime)}</span>`
+    + ` · <span class="${fTag}">펀더멘털 <strong>${_esc(fu.txt)}</strong></span>`;
 }
 
 function renderVerdict(analysis, stock) {
@@ -2021,9 +2047,12 @@ function renderVerdict(analysis, stock) {
   // 20일선 추세 보유 기준 1줄 (서버 ma20_guide — 균형형 AI 봇 20일선 청산과 같은 기준, 화면 상단 현재가로 계산)
   const tg = document.getElementById('trendGuide'), g = analysis.ma20_guide;
   if (tg) {
+    // A5 + A1 단기 모멘텀 체크 (v2 · 표시 전용): 갭 +3%↑ 개장 15분 ORB 상단 돌파(A1) · 오후 당일 고점 재돌파(A5)
+    // · 최대 5거래일 보유 + 트레일링. 예전 45분 시간 손절 · 당일 강제 청산 안내는 쓰지 않음
+    const a51 = '<span class="tg-a"><b>단기 모멘텀 체크</b> · A1 갭 +3%↑ 개장 15분 ORB 상단 돌파 · A5 오후 당일 고점(HOD) 재돌파 · 최대 5거래일 보유 + 트레일링</span>';
     if (g && g.text) {
       tg.className = `trend-guide ${g.above ? 'tg-hold' : 'tg-below'}`;
-      tg.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 11.5l4-4 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${_esc(g.text)}</span>`;
+      tg.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 11.5l4-4 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${_esc(g.text)}${a51}</span>`;
     } else {
       tg.className = 'trend-guide hidden';
       tg.innerHTML = '';
@@ -3381,62 +3410,75 @@ function renderStrategy(analysis, stock) {
     <p class="st-note">최근 1개월 가격·이동평균·변동폭(ATR)으로 계산한 참고용 구간이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
 }
 
-// 매매 전략 탭 — 중장기 추세(📈 중장기 추세 봇과 같은 돈치안 55/20 기준, 서버 trend_long_plan · 추가 호출 0)
+// 매매 전략 탭 — 중장기 추세 v2 (RS 주도주 B2 · 20일 고가 돌파 B4 · 20일선 청산 · +15% 후 -10% 트레일링 · 지수 120일선 국면,
+// 서버 trend_long_plan · 추가 호출 0). 카드(_renderTrendPlan)와 같은 _tlV2 문구
 function _renderTrendStrategy(el, analysis, stock) {
   const tl = analysis.trend_long_plan, krw = stock.currency === 'KRW', f = (v) => _stFmt(v, krw);
-  const idxName = krw ? 'KOSPI' : 'S&P 500';
-  const vr = tl.vol_ratio != null ? `${Number(tl.vol_ratio).toFixed(1)}배` : '—';
-  const idxTxt = tl.index_above_ma20 === true ? '위' : tl.index_above_ma20 === false ? '아래' : '자료 없음';
-  const stopPct = -Number(tl.stop_pct || 7);
-  const exitLine = Math.max(Number(tl.stop_7pct), Number(tl.low20));        // 둘 중 먼저 닿는 쪽
-  const STATE = { breakout: '55일 신고가 돌파', near: '55일 고점 근접', holding: '20일 저점 위 · 추세 유지', below: '20일 저점 하회' };
+  const v = _tlV2(tl, krw ? 'KRW' : 'USD'), st = tl.v2_state;
+  const price = Number(tl.price);
+  const ma20 = tl.ma20 ? Number(tl.ma20) : Number(tl.stop_7pct);            // 20일선 없으면 -7% 로 대체 (짧은 상장 이력)
+  const ma20Pct = tl.ma20 ? tl.dist_ma20_pct : -Number(tl.stop_pct || 7);
+  const h20 = tl.high20 ? Number(tl.high20) : price;
+  const trigP = price * (1 + v.trig / 100);
+  const STATE = { regime_off: `${v.idxName} 120일선 하회`, below_ma20: '20일선 이탈', b2_top: `주도주 Top 6 (#${v.rk})`,
+    b2_buffer: `주도주 유지 (#${v.rk})`, b4: '20일 고가 돌파 (B4)', near: '20일 고가 근접', none: '주도주 조건 대기' };
   const fu = _tlFund(tl);
-  const tags = [STATE[tl.signal_state] || '—', `거래량 ${vr}`, `${idxName} 20일선 ${idxTxt}`, `펀더멘털 ${fu.txt}`, '익절 상한 없음'];
-  // 가격 구간 맵: 손절(-7%) · 추세 청산선(20일 저점) · 현재가 · 돌파 기준가(55일 고점)
+  const tags = [STATE[st] || '—', v.rk != null ? `RS #${v.rk}` : `RS ${v.pctTxt}`, v.regime, `펀더멘털 ${fu.txt}`, '익절 상한 없음'];
+  // 가격 구간 맵: 추세 청산선(20일선) · 돌파 기준가(20일 고가) · 현재가 · 트레일 발동가(+15%)
   const plan = {
-    mode: 'target', current: tl.price,
-    stop: { price: tl.stop_7pct, pct: stopPct },
-    support: { low: tl.low20, high: tl.low20, pct: tl.dist_low20_pct },
-    upper: { low: tl.high55, high: tl.high55, pct_low: tl.dist_high55_pct },
+    mode: 'target', current: price,
+    stop: { price: ma20, pct: ma20Pct },
+    support: { low: h20, high: h20, pct: tl.high20 ? tl.dist_high20_pct : 0 },
+    upper: { low: trigP, high: trigP, pct_low: v.trig },
   };
-  const map = _stMap(plan, krw, { stop: '최대 손절 (-7%)', sup: '추세 청산선', up: '돌파 기준가' });
+  const map = _stMap(plan, krw, { stop: '추세 청산선 (20일선)', sup: '돌파 기준가', up: `트레일 발동 (+${v.trig}%)` });
   // 신규 진입자
   let nTitle, nTone, nLines = [];
-  if (tl.entry_ready) {
-    nTitle = '추세 진입 조건 충족'; nTone = 'bull';
-    nLines.push(`55일 고점 ${f(tl.high55)} 종가 돌파 · 거래량 ${vr} · ${idxName} 20일선 위 · ${fu.line} — 다음 장 시가 진입 (시가 갭 +6% 초과면 보류)`);
+  if (st === 'regime_off') {
+    nTitle = '신규 진입 보류'; nTone = 'bear';
+    nLines.push(`${v.idxName} 종가가 120일선 아래${tl.ma120_dist_pct != null ? ` (${v.p1(tl.ma120_dist_pct)})` : ''} — 국면 필터상 신규 진입을 쉬어요.`);
+    nLines.push('지수가 120일선 위로 돌아오면 아래 B2 · B4 조건으로 다시 확인해요.');
+  } else if (st === 'below_ma20') {
+    nTitle = '관망 · 20일선 아래'; nTone = 'bear';
+    nLines.push(`종가가 20일선 ${f(tl.ma20)} (${v.p1(tl.dist_ma20_pct)}) 아래 — 20일선 회복 전에는 진입하지 않아요.`);
+  } else if (st === 'b2_top' || st === 'b4') {
+    nTitle = st === 'b2_top' ? `B2 진입 구간 · 주도주 #${v.rk}` : 'B4 진입 구간 · 20일 고가 돌파'; nTone = 'bull';
+    nLines.push(st === 'b2_top'
+      ? `RS 순위 Top 6 (#${v.rk}) · 종가 20일선 위 · ${v.regime} ✓`
+      : `종가가 20일 고가 ${f(tl.high20)} 위 · RS ${v.pctTxt} (15% 이내) · ${v.regime} ✓`);
+    nLines.push(`${fu.line} — 다음 장 시가 진입 기준이에요.`);
   } else {
-    const brkWarn = tl.signal_state === 'breakout' && fu.ok === false;
-    nTitle = tl.signal_state === 'below' ? '관망 · 추세 이탈 구간' : brkWarn ? '55일 돌파 · 재무 주의' : '돌파 대기';
-    nTone = tl.signal_state === 'below' ? 'bear' : 'neu';
-    const fTxt = fu.ok == null ? '점수 없음 · 거래대금 필터로만 방어' : `현재 ${fu.txt}${fu.ok ? ' ✓' : ' · 주의'}`;
-    nLines.push(`조건 1 · 종가가 55일 고점 ${f(tl.high55)} (${_stPct(tl.dist_high55_pct)}) 위로 돌파${tl.signal_state === 'breakout' ? ' ✓' : ''}`);
-    nLines.push(`조건 2 · 돌파일 거래량이 20일 평균의 1.2배 초과 (현재 ${vr})${tl.vol_ok ? ' ✓' : ''}`);
-    nLines.push(`조건 3 · 펀더멘털 ${fu.min}점 이상 (${fTxt})`);
-    nLines.push(`조건 4 · ${idxName} 종가가 20일선 위 (현재 ${idxTxt})${tl.index_above_ma20 === true ? ' ✓' : ''}`);
+    nTitle = st === 'b2_buffer' ? '보유자 버퍼 · 신규는 Top 6 부터' : '진입 대기'; nTone = 'neu';
+    nLines.push(`B2 · RS 순위 Top 6 (현재 ${v.rk != null ? `#${v.rk}` : '순위 없음'})${v.rk != null && v.rk <= 6 ? ' ✓' : ''}`);
+    nLines.push(`B4 · 종가 20일 고가 ${tl.high20 ? `${f(tl.high20)} (${v.p1(tl.dist_high20_pct)})` : '—'} 돌파 + RS 상위 15% (현재 ${v.pctTxt})`);
+    nLines.push(`공통 · 종가 20일선 위 · ${v.regime}${tl.index_above_ma120 === true ? ' ✓' : ''}`);
   }
-  nLines.push(`진입 후 손절은 진입가 -7%, 청산은 20일 저점 종가 이탈 — 목표가 · 익절 상한은 두지 않아요.`);
+  nLines.push(`청산은 종가 20일선 이탈 또는 +${v.trig}% 도달 뒤 고점 대비 -${v.trail}% — 목표가 · 익절 상한은 두지 않아요.`);
   // 기존 보유자
   let hTitle, hTone, hLines = [];
-  if (tl.signal_state === 'below') {
-    hTitle = '20일 저점 이탈 · 정리'; hTone = 'bear';
-    hLines.push(`종가가 20일 저점 ${f(tl.low20)} 아래로 내려왔어요. 중장기 추세 원칙상 청산하세요.`);
-    hLines.push('다시 55일 고점을 거래량과 함께 돌파할 때까지 관망.');
+  if (st === 'below_ma20') {
+    hTitle = '20일선 이탈 · 정리'; hTone = 'bear';
+    hLines.push(`종가가 20일선 ${f(tl.ma20)} 아래로 내려왔어요. 추세 원칙상 청산하세요.`);
+    hLines.push('다시 RS 상위권에서 20일 고가를 돌파할 때까지 관망.');
   } else {
     hTitle = '추세 보유 · 익절 상한 없음'; hTone = 'bull';
-    hLines.push(`20일 저점 ${f(tl.low20)} (${_stPct(tl.dist_low20_pct)}) 종가 이탈 전까지 보유해요.`);
-    hLines.push(`장중에 진입가 대비 -7% 아래로 내려가면 즉시 손절 (오늘 진입 기준 ${f(tl.stop_7pct)}).`);
-    hLines.push('20일 저점은 주가가 오르면 함께 올라와요 — 청산선이 따라 올라오며 수익을 지켜 줘요.');
+    hLines.push(`종가 20일선 ${tl.ma20 ? `${f(tl.ma20)} (${v.p1(tl.dist_ma20_pct)})` : '—'} 이탈 전까지 보유해요.`);
+    hLines.push(`진입가 대비 +${v.trig}% 를 넘긴 뒤에는 고점 대비 -${v.trail}% 종가 이탈 시 청산 (오늘 진입 기준 발동가 ${f(trigP)}).`);
+    if (v.rk != null && v.rk > 15) hLines.push(`RS 순위가 15위 밖 (#${v.rk}) — 주도주 버퍼를 벗어났어요. 비중 축소를 검토하세요.`);
+    else if (st === 'regime_off') hLines.push(`${v.idxName} 120일선 아래 — 신규 추가 매수는 쉬고 보유분만 기준대로 관리해요.`);
   }
+  const sg = (p) => p == null ? '' : (Number(p) >= 0 ? 'up' : 'down');
   const rows = [
-    ['최대 손절 (-7%)', f(tl.stop_7pct), _stPct(stopPct), '장중 이탈 시 즉시 손절'],
-    ['추세 청산선 (20일 저점)', f(tl.low20), _stPct(tl.dist_low20_pct), '종가 이탈 시 청산'],
-    ['현재가', f(tl.price), '', STATE[tl.signal_state] || ''],
-    ['돌파 기준가 (55일 고점)', f(tl.high55), _stPct(tl.dist_high55_pct), '종가 돌파 + 거래량 1.2배 시 진입'],
+    ['추세 청산선 (20일선)', tl.ma20 ? f(tl.ma20) : '—', tl.ma20 ? _stPct(tl.dist_ma20_pct) : '', '종가 이탈 시 청산', sg(tl.dist_ma20_pct)],
+    ['돌파 기준가 (20일 고가)', tl.high20 ? f(tl.high20) : '—', tl.high20 ? _stPct(tl.dist_high20_pct) : '', 'RS 상위 15% 에서 종가 돌파 시 B4', sg(tl.dist_high20_pct)],
+    ['현재가', f(tl.price), '', STATE[st] || ''],
+    [`트레일링 (+${v.trig}% 후 -${v.trail}%)`, f(trigP), _stPct(v.trig), `발동 뒤 고점 -${v.trail}% 종가 이탈 시 청산`, 'up'],
   ];
   const q = new URLSearchParams({ buy: stock.ticker });
-  q.set('stop', krw ? String(Math.round(tl.stop_7pct)) : Number(tl.stop_7pct).toFixed(2));
-  q.set('memo', '[중장기 추세] 손절 -7% 자동 예약 · 20일 저점 이탈 시 청산');
+  const byMa = tl.ma20 && Number(tl.ma20) < price;
+  const sp = byMa ? Number(tl.ma20) : Number(tl.stop_7pct);
+  q.set('stop', krw ? String(Math.round(sp)) : sp.toFixed(2));
+  q.set('memo', `[중장기 추세] ${byMa ? '20일선 이탈 청산' : '손절 -7%'} 자동 예약 · +15% 후 -10% 트레일링`);
   const scen = (title, sub, tone, lines) => `
     <section class="st-card">
       <div class="st-card-h"><span class="st-card-k">${sub}</span><span class="tc-stat tc-${tone}"><i></i>${title}</span></div>
@@ -3445,21 +3487,21 @@ function _renderTrendStrategy(el, analysis, stock) {
   el.innerHTML = `
     <div class="st-head">
       <div class="st-head-l">
-        <h3 class="st-title">가격 구간 맵 <span class="st-mode">중장기 추세 · 55/20</span></h3>
+        <h3 class="st-title">가격 구간 맵 <span class="st-mode">중장기 추세 · RS · 20일</span></h3>
         <div class="st-tags">${tags.map((t) => `<span class="st-tag">${_esc(t)}</span>`).join('')}</div>
       </div>
-      <a class="st-buy" href="/trading?${q.toString()}" title="목표가 없이 손절가(-7%)만 채운 모의 매수 창을 엽니다">
-        이 기준으로 모의 매수<span>손절 -7% 자동 채움</span></a>
+      <a class="st-buy" href="/trading?${q.toString()}" title="목표가 없이 손절가(${byMa ? '20일선' : '-7%'})만 채운 모의 매수 창을 엽니다">
+        이 기준으로 모의 매수<span>${byMa ? '20일선 청산선 자동 채움' : '손절 -7% 자동 채움'}</span></a>
     </div>
     ${map}
-    <div class="st-rows">${rows.map(([k, v, p, n], i) => `
-      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${v}</b><span class="st-p ${i < 2 ? 'down' : i === 3 ? 'up' : ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
+    <div class="st-rows">${rows.map(([k, val, p, n, c], i) => `
+      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${val}</b><span class="st-p ${c || ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
     </div>
     <div class="st-scen">
       ${scen(nTitle, '신규 진입자 대응', nTone, nLines)}
       ${scen(hTitle, '기존 보유자 대응', hTone, hLines)}
     </div>
-    <p class="st-note">돈치안 55일 고점 · 20일 저점(오늘 봉 제외)으로 계산한 참고용 기준이에요. 실제 청산은 -7% 손절과 20일 저점 중 먼저 닿는 쪽(지금 기준 ${f(exitLine)})이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
+    <p class="st-note">RS 점수(60일 수익률 0.6 + 20일 0.4) 순위 · 직전 20거래일 고가(오늘 봉 제외) · 20일선으로 계산한 참고용 기준이에요. RS 순위는 장 마감 배치 기준이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
 }
 
 // 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 (6축 점수와 별개 · 표시만)

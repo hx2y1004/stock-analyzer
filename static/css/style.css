@@ -5185,6 +5185,23 @@ body.has-basket .sc-main { padding-bottom: 120px; }
 .tr-strip b.up { color: #34d399; }
 .tr-strip b.down { color: #fb7185; }
 .tr-strip-m { color: var(--text2); }
+/* v2 (sa-v189): 국면 칩 · RS 칩 · 스트립 우측 RS — 높이 증가 없이 기존 줄 안에 배치 */
+.tr-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.tr-title-row .tr-title { flex: 0 0 auto; }
+.tr-regime { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid transparent; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums; word-break: keep-all; cursor: help; }
+.tr-regime[hidden] { display: none; }
+.tr-regime span { font-weight: 500; opacity: .9; overflow: hidden; text-overflow: ellipsis; }
+.tr-regime.on { color: #34d399; background: rgba(16,185,129,.10); border-color: rgba(16,185,129,.28); }
+.tr-regime.off { color: #fb7185; background: rgba(244,63,94,.10); border-color: rgba(244,63,94,.30); }
+.tr-rs-chip { display: inline; margin-left: 6px; padding: 1px 5px; border-radius: 4px; font-style: normal; font-size: 10.5px; font-weight: 700;
+  font-variant-numeric: tabular-nums; border: 1px solid transparent; }   /* inline: 패딩 · 테두리가 줄 높이를 늘리지 않음 */
+.tr-rs-chip.rs-top { color: #22d3ee; background: rgba(34,211,238,.10); border-color: rgba(34,211,238,.28); }
+.tr-rs-chip.rs-buf { color: #cbd5e1; background: rgba(148,163,184,.12); border-color: rgba(148,163,184,.24); }
+.tr-rs-chip.rs-pct { color: #60a5fa; background: rgba(59,130,246,.12); border-color: rgba(59,130,246,.28); }
+.tr-strip-rs[hidden] { display: none; }
+.tr-strip-rs { float: right; margin-left: 10px; font-size: 11.5px; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .tr-list { grid-template-columns: 1fr; }
   .tr-card .sc-add span { display: inline; }        /* 카드에는 자리가 있어 '비교 담기' 글자를 유지 */
@@ -6557,8 +6574,15 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
   text-overflow: clip; line-height: 1.25; word-break: keep-all; }
 .verdict-card .tl-targets .target-value { grid-row: 2; }
 .verdict-card .tl-targets .target-dist { grid-column: 1 / -1; grid-row: 3; margin-top: 2px; }
-.verdict-card .tl-targets .tl-break { color: #22d3ee; }      /* 차트 돈치안 55일 고가선과 같은 색 */
-.verdict-card .tl-targets .tl-exit { color: #f59e0b; }       /* 차트 20일 저가선과 같은 색 */
+.verdict-card .tl-targets .tl-break { color: #22d3ee; }      /* 차트 20일 고가선과 같은 색 */
+.verdict-card .tl-targets .tl-exit { color: #f59e0b; }       /* 차트 20일선(청산)과 같은 색 */
+.verdict-card .tl-targets .tl-rs { color: var(--text, #e6edf3); }
+.verdict-card .tl-targets .tl-rs.rs-top { color: #22d3ee; }  /* 발굴 카드 RS 칩과 같은 색 (Top 6) */
+.verdict-card .tl-targets .tl-rs-sub { color: var(--text2, #a8b0bb); }
+.verdict-card .tl-targets .tl-rs-sub { white-space: nowrap; }
+@media (max-width: 480px) { .verdict-card .tl-targets .tl-rs-w { display: none; } }
+.trend-guide .tg-a { display: block; margin-top: 4px; color: var(--text2, #a8b0bb); font-size: 11.5px; word-break: keep-all; }
+.trend-guide .tg-a b { color: var(--text, #e6edf3); font-weight: 600; }
 /* 매매 전략 탭 — 중장기 추세(55/20) 가격 구간 맵: 차트 돈치안 선과 같은 색 */
 .st-mode { margin-left: 6px; font-size: 11.5px; font-weight: 700; color: #22d3ee; background: rgba(34,211,238,.12);
   padding: 2px 8px; border-radius: 999px; vertical-align: 2px; white-space: nowrap; }
