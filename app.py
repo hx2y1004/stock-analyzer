@@ -8264,14 +8264,16 @@ def _bot_summary(st, p):
     if st.kind == "b4":
         # v2 B4: 공격형 모멘텀 (AI) 과 기준선 정량은 같은 정량 규칙 — 차이는 AI 검증 유무 하나
         en, g = p.get("entry", {}), bot_risk.entry_guard(st.key, p)
-        ai = (f" + AI 검증 통과(최종 신뢰도 {p.get('ai_conf_min', 75)}↑ = 0.6×AI + 0.4×정량)" if st.use_ai
-              else " (AI 미적용 — 공격형 모멘텀 (AI)과 같은 규칙의 대조군)")
+        ai = (" + AI Veto 필터(피인수 · 유증 · 악재 · 루머만 차단, 과열 · 밸류 · 신뢰도 컷 없음) + 촉매 차등 비중(0.75x~1.25x)" if st.use_ai
+              else " (AI 미적용 — 공격형 모멘텀 (AI)과 같은 규칙의 대조군 · 비중 1.0x 고정)")
         return {"rule": (f"종가 > 직전 {en.get('breakout_days', 20)}거래일 고가 돌파 + RS 상위 {en.get('rs_pct_max', 15):g}%"
                          f"(0.6×60일 + 0.4×20일 수익률, 거래대금 하한 통과 종목 중){ai}"),
                 "exit": (f"손절 -{ex.get('stop_pct', 7):g}%(장중 5분 체크) · +{ex.get('trail_trigger_pct', 15):g}% 도달 뒤 고점 대비 "
                          f"-{ex.get('trail_pct', 10):g}% 트레일링 · 종가 20일선 이탈 시 청산 · 목표가 · 최대 보유 기간 없음"),
-                "limits": (f"종목당 최대 {r.get('max_weight', 0.16) * 100:g}% · 최대 {r.get('max_positions', 6)}종목 · "
-                           f"하루 신규 {r.get('max_new_per_day', 3)}건"),
+                "limits": ((f"촉매 차등 비중 0.75x~1.25x(무촉매 · 일반 · 강한 촉매) — 종목당 "
+                            f"{r.get('max_weight', 0.16) * 75:g}~{r.get('max_weight', 0.16) * 125:g}% · ") if st.use_ai
+                           else f"종목당 {r.get('max_weight', 0.16) * 100:g}% 고정(1.0x) · ") + (
+                           f"최대 {r.get('max_positions', 6)}종목 · 하루 신규 {r.get('max_new_per_day', 3)}건"),
                 "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
                 "macro": "매크로 Risk-Off · 강세장 완화 · 현금 버퍼 미적용 (두 봇 동일)",
                 "guard": (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 또는 기대수익 {g['gap_upside_ratio'] * 100:g}% 소진 시 보류 · "

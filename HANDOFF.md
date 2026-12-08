@@ -5,6 +5,10 @@
 
 ---
 
+## 🛡️ StockAnalyzer v2 — 공격형 모멘텀 (AI) Veto 필터 + 촉매 차등 비중 (2026-12-08, `sa-v193`)
+
+- DB 마이그레이션 · 추가 LLM 호출 · 계좌 리셋 없음. `bot_engine.get_or_create_assessment` 1회 호출을 모멘텀 리스크 검증관 프롬프트(temperature 0.1)로 교체: 입력 `assess_facts`(종가 · 등락률 · 거래량 배수 · 20일돌파폭 · RS상위% · 펀더멘탈 점수 — RSI · BB · MA 배열 · 구름대 · DCF · 애널리스트 목표가 제거) + 뉴스 6 · 공시 14일 유지, 출력 `bull_case` · `bear_case` · `veto` · `veto_code`(mna_cap · dilution · fatal_event · rumor_only) · `catalyst_grade`. `veto_mapping` 이 결정적으로 `size_mult`(Veto 0 / strong 1.25 · normal 1.0 · none 0.75) · 기존 컬럼(verdict reject/pass/caution · confidence 25/92/85/75 · fatal_risk · catalyst) 산출, payload `out` 에 저장. 진입(`_final_check` kind `b4` + AI)은 Veto 만 기각(`AI Veto (code) · 요약`) · 신뢰도 75 컷 제외, evidence `ai_veto` · `catalyst_grade` · `size_mult` · `bull_case` · `bear_case`. `bot_trader.buy_weight` → `catalyst_mult`(공격형만 [0.75, 1.25] 클램프 → 12 / 16 / 20%), 기준선 정량 1.0x(16%) 고정. 개편 전 형식 평가 재사용분은 컬럼 판정 · 1.0x. `_bot_summary` b4 문구 · SW `sa-v193`. 테스트 `tests/test_bot_ai_veto.py`.
+
 ## 🧹 StockAnalyzer v2 마무리 정리 패치 (2026-12-07, `sa-v192`)
 
 - v1 잔여 3건 정리(레이아웃 · 5개 봇 계좌 · 포지션 무변경): ① 앱 기동 때 `bot_report.clean_v1_postmortem` 이 v1 주간 손절 오답노트 캐시(`bot_weekly_postmortem`)를 1회 삭제(표시 `bot_v2_clean_postmortem`, 같은 커밋 · 멱등, 주차 표시 `bot_pm_done:*` 는 유지 → 다음 주 토요일 배치가 새로 생성) ② 스크리너 9번째 프리셋 `📈 55일 돌파` → `📈 20일 돌파 + RS`(키 `trend_long` 유지 · `screener.rs20_map`: TrendSetup 종가 > `high20` · `rs_pct` ≤ 15, `rs_score` 내림차순, 배지 `20일 돌파` · `RS 상위 N%`, `dc55_high` 컬럼 유지) ③ `/ai-bots` 부제 '왕복 거래비용 반영'. 캐시 `screener.js?v=36` · SW `sa-v192`. 테스트 `tests/test_trend_fund_gate.py` [3][5].
