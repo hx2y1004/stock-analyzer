@@ -5,6 +5,10 @@
 
 ---
 
+## ⚡ 초단기 모멘텀 부분 리밸런싱 실현손익 즉시 반영 (2026-12-08, `sa-v197`)
+
+- `bot_trader.stats` 의 `realized_pnl_krw` = CLOSED 포지션 합 + **OPEN 포지션만** 신호 evidence `rebalance.realized_pnl_krw`(`_rebal`) — CLOSED 는 청산 때 `_sync` 가 이미 합산하므로 중복 없음. 승률 · 거래 수 · 손익비는 CLOSED 기준 그대로. SW `sa-v197`. 테스트 `tests/test_bot_scalp.py` [3-4] stats.
+
 ## ⚡ 초단기 모멘텀 구 25% 포지션 절반 리밸런싱 (2026-12-08, `sa-v196`)
 
 - app 시작 `bot_scalp.rebalance_half_125`(ai_cache `bot_v2_scalp_rebalance_half_125` 1회, `fix_slot_125` 다음): 이 봇 OPEN 포지션 중 max(매수원가, 평가금) ≥ 시작 자본 18% · 2주 이상만 `qty // 2` 매도(현재가 = 토스 묶음 시세, 없으면 진입가 · 미국 원화 환산 · 수수료 `fee_rate`) → 포지션 · 보유 수량 축소(OPEN · ACTIVE 유지) · 현금 복원 · 매도 거래(note '비중 리밸런싱 (25%→12.5%)') · 신호 evidence `weight` 0.125 + `rebalance`(판 몫 원가 · 매도대금) · 표시 행 한 커밋 → 오늘 자산 스냅샷 갱신. 나중에 남은 몫이 청산되면 `bot_trader._sync` 가 `rebalance` 몫을 포지션 실현손익 · 수익률에 합산. 다른 봇 · 12.5% 포지션 무변경. SW `sa-v196`. 테스트 `tests/test_bot_scalp.py` [3-4].
