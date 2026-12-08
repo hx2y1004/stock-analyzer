@@ -9048,3 +9048,48 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .ab-racc-chev { grid-area: chev; }
   .ab-racc-sum { grid-area: sum; justify-content: flex-start; overflow: hidden; }
 }
+
+/* ══ 추세 셋업 카드 시안 A (sa-v199): 강세 순위 칩 · 보조 배지 · 액션 존(2줄 + 기준선 게이지) ══ */
+.tr-st-row { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: nowrap; }
+.tr-sub { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; word-break: keep-all; }
+.tr-sub.warn { color: #fbbf24; background: rgba(245,158,11,.12); border-color: rgba(245,158,11,.32); }
+.tr-sub.good { color: #60a5fa; background: rgba(59,130,246,.12); border-color: rgba(59,130,246,.30); }
+.tr-act { display: flex; flex-direction: column; gap: 7px; padding: 10px 12px; border-radius: 8px; min-width: 0;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.05); font-variant-numeric: tabular-nums; }
+.tr-act.st-up { background: rgba(245,158,11,0.08); border-color: rgba(245,158,11,0.18); }
+.tr-act.st-on { background: rgba(34,197,94,0.08); border-color: rgba(34,197,94,0.18); }
+.tr-act.st-down { background: rgba(239,68,68,0.09); border-color: rgba(239,68,68,0.22); }
+.tr-act-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; line-height: 1.35; }
+.tr-act-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: keep-all; }
+.tr-act-r { flex: 0 0 auto; white-space: nowrap; text-align: right; }
+.tr-act-1 { font-size: 13px; color: var(--text); }
+.tr-act-1 b { font-size: 14px; font-weight: 700; }
+.tr-act-2 { font-size: 11.5px; color: var(--text2); }
+.tr-act-2 b { font-weight: 700; color: var(--text); }
+.tr-act small { font-size: 11px; color: var(--text2); font-weight: 500; }
+.tr-act.st-up .tr-act-1 .tr-act-r b { color: #fbbf24; }
+.tr-act-why { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-act.st-down .tr-act-2 .tr-act-l { color: #fca5a5; }
+.tr-act b.warn { color: #fbbf24; }
+.sc-main .tr-act b.up { color: var(--up); }
+.sc-main .tr-act b.down { color: var(--down); }
+.tr-gauge { position: relative; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.tr-gauge i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; }
+.tr-act.st-up .tr-gauge i { background: #f59e0b; }
+.tr-act.st-on .tr-gauge i { background: #22c55e; }
+.tr-act.st-down .tr-gauge i { background: #ef4444; }
+.tr-guide { margin: 0; display: grid; gap: 8px; }
+.tr-guide-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.tr-guide dt { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.tr-guide dd { margin: 0; font-size: 12.5px; color: var(--text2); line-height: 1.6; word-break: keep-all; }
+.tr-guide-row.st-up dt { color: #fbbf24; }
+.tr-guide-row.st-on dt { color: #34d399; }
+.tr-guide-row.st-down dt { color: #fb7185; }
+.tr-criteria .tr-guide + p { margin-top: 10px; }
+@media (max-width: 420px) {
+  .tr-act { padding: 9px 10px; }
+  .tr-act-1 { font-size: 12.5px; }
+  .tr-act-1 b { font-size: 13.5px; }
+  .tr-st-row { flex-direction: column-reverse; align-items: flex-end; gap: 3px; }
+  .tr-guide-row { grid-template-columns: 1fr; gap: 2px; }
+}
