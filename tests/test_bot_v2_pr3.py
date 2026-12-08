@@ -283,7 +283,7 @@ with A.app.app_context():
     sm = {b["key"]: b for b in ov.get("bots", [])}
     check({"aggressive_momentum", "balanced_swing", "intraday_scalp", "trend_long", "baseline_quant"} <= set(sm),
           "overview 5개 봇 (은퇴한 안정형 숨김)")
-    check("20" in sm["aggressive_momentum"]["summary"]["rule"] and "AI 검증" in sm["aggressive_momentum"]["summary"]["rule"]
+    check("20" in sm["aggressive_momentum"]["summary"]["rule"] and "AI Veto" in sm["aggressive_momentum"]["summary"]["rule"]
           and "AI 미적용" in sm["baseline_quant"]["summary"]["rule"]
           and sm["aggressive_momentum"]["summary"]["exit"] == sm["baseline_quant"]["summary"]["exit"],
           "요약: B4 두 봇 청산 문구 동일 · 진입은 AI 유무만 다름")

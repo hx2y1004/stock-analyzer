@@ -258,14 +258,10 @@ def _sync(prices):
             tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
             # Phase 3: 공격형 ⚡ 장중 진입은 일반 1종목 비중의 50% · 눌림 재돌파 / 당일 +8% 초과는 35% (evidence_json size_mult 우선)
-            import bots.bot_intraday as bot_intraday
             import bots.bot_scalp as bot_scalp
-            if bot_scalp.is_scalp(sig):                  # ⚡ 장중 단타: 정규장 1.0 · 시간외 0.5 (기본 비중 18%), 비용은 신호별
-                mult, fee = bot_scalp.size_mult(sig), bot_scalp.fee_rate(sig, fee)
-            else:
-                mult = bot_intraday.size_mult(sig)
-            w = signal_weight(sig)                       # v2 코어-위성: 코어 ETF 25% · 위성 12.5% (evidence weight 우선)
-            qty = math.floor(tot * (w if w is not None and not bot_scalp.is_scalp(sig) else risk.get("max_weight", 0.1) * mult) / px_krw)
+            if bot_scalp.is_scalp(sig):                  # ⚡ 장중 단타: 비용은 신호별
+                fee = bot_scalp.fee_rate(sig, fee)
+            qty = math.floor(tot * buy_weight(sig, risk) / px_krw)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
                 reason = "현금 또는 종목당 비중 한도로 1주도 살 수 없음"
@@ -331,6 +327,39 @@ def _sync(prices):
     if any(out.values()):
         log(f"sync {out}")
     return out
+
+
+CATALYST_KEYS = ("aggressive_momentum",)          # 촉매 차등 비중 대상 (기준선 정량은 항상 1.0x)
+
+
+def catalyst_mult(sig):
+    """공격형 모멘텀 (AI) 장 마감 신호의 evidence size_mult 를 [0.75, 1.25] 로 클램프. 그 외 · 값 없음 · 장중 진입은 1.0."""
+    if getattr(sig, "strategy_key", None) not in CATALYST_KEYS:
+        return 1.0
+    try:
+        ev = json.loads(sig.evidence_json) if sig.evidence_json else {}
+        if ev.get("entry_source") == "intraday_breakout":
+            return 1.0
+        v = float(ev.get("size_mult"))
+    except (TypeError, ValueError, AttributeError):
+        return 1.0
+    if v != v:
+        return 1.0
+    return max(0.75, min(1.25, v))
+
+
+def buy_weight(sig, risk):
+    """1종목 매수 비중 (총자산 대비). 단타 = max_weight × 단타 배수 · v2 코어-위성 = evidence weight ·
+    그 밖 = max_weight × 장중 배수(Phase 3, 0.35~0.5) × 촉매 차등(공격형 모멘텀 (AI) 0.75~1.25, 기준선 정량 1.0)."""
+    import bots.bot_intraday as bot_intraday
+    import bots.bot_scalp as bot_scalp
+    mw = (risk or {}).get("max_weight", 0.1)
+    if bot_scalp.is_scalp(sig):
+        return mw * bot_scalp.size_mult(sig)
+    w = signal_weight(sig)                               # v2 코어-위성: 코어 ETF 25% · 위성 12.5% (evidence weight 우선)
+    if w is not None:
+        return w
+    return mw * bot_intraday.size_mult(sig) * catalyst_mult(sig)
 
 
 def signal_weight(sig):

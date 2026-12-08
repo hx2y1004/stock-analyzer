@@ -898,6 +898,61 @@ def disclosure_context(lines):
             "이 목록에 없는 공시를 지어내지 마세요.\n")
 
 
+VETO_SYSTEM = ("당신은 모멘텀 돌파 전략의 리스크 검증관입니다. 차트 과열이나 밸류에이션 부담을 이유로 돌파 종목을 기각하지 마세요. "
+               "오직 주어진 뉴스·공시에서 확인되는 치명적 함정(피인수 가격 고정, 유상증자·CB 희석, 대주주 대량 매도, "
+               "분식·횡령·대형 소송·규제 타격, 근거 없는 루머 급등)만 차단하고, 돌파 촉매의 강도를 분류하세요. "
+               "순수 한글로 쓰고 한자는 쓰지 않으며 반드시 JSON 객체 하나만 출력합니다.")
+VETO_CODES = ("mna_cap", "dilution", "fatal_event", "rumor_only")
+CATALYST_MULT = {"strong": 1.25, "normal": 1.0, "none": 0.75}     # 공격형 모멘텀 (AI) 촉매 차등 비중 (max_weight 16% 기준 20 / 16 / 12%)
+CATALYST_CONF = {"strong": 92, "normal": 85, "none": 75}
+SIZE_MULT_MIN, SIZE_MULT_MAX = 0.75, 1.25
+
+
+def assess_facts(x, fund):
+    """AI Veto 입력 — 모멘텀 문맥만 (RSI · BB · MA 배열 · 구름대 · DCF · 애널리스트 목표가 같은 과열 · 밸류 지표는 넣지 않음)."""
+    c, h20, rp = x.get("close"), x.get("high20"), x.get("rs_pct")
+    f = {"종가": c, "등락률": round(x.get("chg_pct") or 0, 2), "거래량_평균대비": round(x.get("vol_ratio") or 0, 2)}
+    if c and h20:
+        f["20일돌파폭"] = round((c / h20 - 1) * 100, 2)
+    if rp is not None:
+        f["RS상위%"] = rp
+    f["펀더멘탈점수"] = (fund or {}).get("fund_score")
+    return f
+
+
+def veto_mapping(out):
+    """LLM 출력 → 결정적 판정 (size_mult 는 LLM 이 아니라 여기서 정함). 기존 AiStockAssessment 컬럼에 그대로 매핑 (마이그레이션 없음)."""
+    out = out if isinstance(out, dict) else {}
+    code = str(out.get("veto_code") or "none").strip().lower()
+    code = code if code in VETO_CODES else "none"
+    v = out.get("veto")
+    v = v.strip().lower() in ("true", "1", "yes") if isinstance(v, str) else bool(v)
+    veto = v or code in VETO_CODES
+    grade = str(out.get("catalyst_grade") or "none").strip().lower()
+    grade = grade if grade in CATALYST_MULT else "none"
+    return {"veto": veto, "veto_code": code, "catalyst_grade": grade,
+            "size_mult": 0.0 if veto else CATALYST_MULT[grade],
+            "verdict": "reject" if veto else ("pass" if grade in ("strong", "normal") else "caution"),
+            "fatal_risk": veto, "catalyst": (not veto) and grade == "strong",
+            "confidence": 25 if veto else CATALYST_CONF[grade]}
+
+
+def assessment_veto(a):
+    """저장된 평가 → {veto, veto_code, catalyst_grade, size_mult, bull_case, bear_case}. 개편 전 형식 평가(같은 날 재사용)는
+    컬럼으로 판정하고 비중은 1.0x."""
+    try:
+        out = (json.loads(a.payload_json) or {}).get("out") or {} if a.payload_json else {}
+    except Exception:
+        out = {}
+    if "catalyst_grade" in out:
+        m = veto_mapping(out)
+    else:
+        veto = a.verdict == "reject" or bool(a.fatal_risk)
+        m = {"veto": veto, "veto_code": "fatal_event" if veto else "none", "catalyst_grade": None, "size_mult": 0.0 if veto else 1.0}
+    return {"veto": m["veto"], "veto_code": m["veto_code"], "catalyst_grade": m["catalyst_grade"], "size_mult": m["size_mult"],
+            "bull_case": out.get("bull_case"), "bear_case": out.get("bear_case")}
+
+
 def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None, disclosures=None):
     """같은 종목·날짜 평가가 있으면 재사용. 없으면 예산 안에서 1회 생성. 예산 초과·실패면 None.
     disclosures: 최근 14일 공시·내부자 요약 줄(DB 조회 결과, 최대 5건) — 있으면 프롬프트 보조 섹션으로."""
@@ -914,39 +969,32 @@ def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None
         if again:
             return again.id
         heads = [{"t": n.get("title_orig") or n.get("title"), "s": (n.get("desc") or "")[:140]} for n in (news or [])[:6]]
-        facts = {
-            "종가": x.get("close"), "등락률": round(x.get("chg_pct") or 0, 2), "RSI": round(x.get("rsi") or 0, 1),
-            "거래량_평균대비": round(x.get("vol_ratio") or 0, 2), "MA5>MA20": bool(x.get("ma5") and x.get("ma20") and x["ma5"] > x["ma20"]),
-            "구름대위": x.get("above_cloud"), "BB위치": round(x.get("bb_pos") or 0, 1),
-            "펀더멘탈점수": (fund or {}).get("fund_score"), "팩터": (fund or {}).get("factors"),
-            "DCF적정가": (fund or {}).get("dcf_fair"), "애널리스트목표가": (fund or {}).get("analyst_target"),
-        }
-        ctx_line = (f"[시장 국면 — 보조 컨텍스트] {macro_line}\n"
-                    "국면이 Risk-Off(경계)면 신규 매수 근거를 더 엄격하게 보고, 그 외에는 종목 자체 근거를 우선하세요.\n") if macro_line else ""
+        facts = assess_facts(x, fund)
+        ctx_line = (f"[시장 국면 — 참고용] {macro_line}\n"
+                    "국면이나 차트 과열을 이유로 기각하지 말고, 아래 치명적 함정 판단과 촉매 분류에만 쓰세요.\n") if macro_line else ""
         disc_ctx = disclosure_context(disclosures)
-        user = (f"종목: {name} ({ticker})\n[정량 지표]\n{json.dumps(facts, ensure_ascii=False)}\n"
+        user = (f"종목: {name} ({ticker})\n[모멘텀 문맥]\n{json.dumps(facts, ensure_ascii=False)}\n"
                 f"[최근 뉴스]\n{json.dumps(heads, ensure_ascii=False)}\n{disc_ctx}{ctx_line}\n"
-                "이 종목에 대해 앞으로 2~8주 매수 관점의 위험·호재를 평가하세요. 숫자를 새로 만들지 말고 주어진 정보만 쓰세요.\n"
-                '출력 JSON: {"confidence": 0~100 정수(매수 근거의 신뢰도), "verdict": "pass"|"caution"|"reject", '
-                '"catalyst": 단기 호재·모멘텀 근거가 뉴스에 있으면 true, "fatal_risk": 상장폐지·분식·대규모 소송·급격한 실적 붕괴 등 치명적 악재면 true, '
-                '"structural_risk": 사업 구조적 악화(점유율 상실·규제·장기 역성장)면 true, '
-                '"summary": 한국어 한 줄 근거(60자 안팎), "positives": [최대 3개 짧은 문장], "risks": [최대 3개 짧은 문장]}')
+                "이 종목의 20일 고가 돌파가 가짜 돌파(치명적 함정)인지 검증하고 돌파 촉매의 강도를 분류하세요. "
+                "숫자를 새로 만들지 말고 주어진 뉴스·공시만 근거로 쓰세요.\n"
+                "veto_code: mna_cap(피인수 · 공개매수로 가격 고정) | dilution(유상증자 · CB · BW 희석) | "
+                "fatal_event(대주주 대량 매도 · 분식 · 횡령 · 대형 소송 · 규제 타격) | rumor_only(근거 없는 루머 급등) | none\n"
+                "catalyst_grade: strong(실적 서프라이즈 · 가이던스 상향 · 대형 수주 · 신제품/규제 승인) | "
+                "normal(일반 업황/테마 호재 · 목표가 상향) | none(뉴스 · 재료 없는 순수 기술적 돌파)\n"
+                '출력 JSON: {"bull_case": "돌파가 이어질 핵심 근거 1문장", "bear_case": "가장 큰 단기 리스크 1문장", '
+                '"veto": true|false, "veto_code": "none|mna_cap|dilution|fatal_event|rumor_only", '
+                '"catalyst_grade": "strong|normal|none", "summary": "한국어 한 줄 근거(60자 안팎)", '
+                '"positives": [최대 3개 짧은 문장], "risks": [최대 3개 짧은 문장]}')
         _ai_pace()
-        out = D["ai_json"]("당신은 리스크 관리가 엄격한 증권 애널리스트입니다. 순수 한글로 쓰고 한자는 쓰지 않습니다. "
-                           "반드시 JSON 객체 하나만 출력합니다.", user, max_tokens=500, label="bot_assess", ticker=ticker)
+        out = D["ai_json"](VETO_SYSTEM, user, max_tokens=500, temperature=0.1, label="bot_assess", ticker=ticker)
         _budget_add(kst_day)
         if not out:
             return None
-        conf = out.get("confidence")
-        try:
-            conf = max(0, min(100, int(conf)))
-        except Exception:
-            conf = None
-        verdict = str(out.get("verdict") or "").lower()
-        row = Model(ticker=ticker, as_of=as_of, confidence=conf,
-                    verdict=verdict if verdict in ("pass", "caution", "reject") else "caution",
-                    catalyst=bool(out.get("catalyst")), fatal_risk=bool(out.get("fatal_risk")),
-                    structural_risk=bool(out.get("structural_risk")),
+        m = veto_mapping(out)
+        out = dict(out, **{k: m[k] for k in ("veto", "veto_code", "catalyst_grade", "size_mult")})
+        out["bull_case"], out["bear_case"] = str(out.get("bull_case") or "")[:200], str(out.get("bear_case") or "")[:200]
+        row = Model(ticker=ticker, as_of=as_of, confidence=m["confidence"], verdict=m["verdict"],
+                    catalyst=m["catalyst"], fatal_risk=m["fatal_risk"], structural_risk=False,
                     summary=str(out.get("summary") or "")[:300],
                     payload_json=json.dumps({"out": out, "facts": facts, "news": heads,
                                              "disclosures": [l for l in (disclosures or [])][:5]}, ensure_ascii=False),
@@ -1734,7 +1782,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     disc = D["recent_disclosures"](t) or []          # 최근 14일 공시·내부자 (DB 만)
                 except Exception:
                     db.session.rollback()
-            a = get_or_create_assessment(t, names.get(t, t), as_of, feats[t], fund.get(t), news, _ctx_line(market, t, macro, lead_by_sector, theme_by_t), disc)
+            a = get_or_create_assessment(t, names.get(t, t), as_of, b4x.get(t, feats[t]), fund.get(t), news, _ctx_line(market, t, macro, lead_by_sector, theme_by_t), disc)
             if a is not None:
                 assess[t] = a
         summary["ai_calls_used"] = _budget_used(datetime.now(_tz("KR")).date()) - before
@@ -1789,7 +1837,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                     continue
                 a = assess.get(t)
                 conf = round(0.6 * a.confidence + 0.4 * qs) if (st["use_ai"] and a and a.confidence is not None) else qs
-                if st["use_ai"] and conf < p["ai_conf_min"]:
+                if st["use_ai"] and st["kind"] != "b4" and conf < p["ai_conf_min"]:   # b4 AI 는 Veto 만 (무촉매 돌파 = 0.75x 로 통과)
                     raised = p["ai_conf_min"] > st0["params"]["ai_conf_min"]
                     if raised and conf >= st0["params"]["ai_conf_min"]:
                         summary["holds"]["macro"] += 1          # 평소 기준이면 통과했을 신호
@@ -2038,6 +2086,11 @@ def _final_check(st, path, x, fd, a, vix, as_of):
     if st["use_ai"]:
         if a is None:
             return "AI 평가 없음 (예산 초과 또는 실패)"
+        if st["kind"] == "b4":                       # v2 공격형 모멘텀 (AI): Veto(치명적 함정)만 기각 — 과열 · 밸류 · 신뢰도 컷 없음
+            vm = assessment_veto(a)
+            if vm["veto"]:
+                return f"AI Veto ({vm['veto_code']})" + (f" · {a.summary}" if a.summary else "")
+            return None
         if a.verdict == "reject" or a.fatal_risk:
             return "AI 거부 / 치명적 악재"
         if st["kind"] == "value" and a.structural_risk:
@@ -2109,7 +2162,15 @@ def _evidence(st, z):
             "ai": ({"id": z["a"].id, "confidence": z["a"].confidence, "verdict": z["a"].verdict,
                     "summary": z["a"].summary} if (st["use_ai"] and z["a"]) else None),
             "levels": {"entry": z["e"], "stop": z["stop"], "target": z["target"], "rr": z["rr"]},
-            "params": st["params"]}
+            "params": st["params"],
+            **(_veto_evidence(z["a"]) if (st["use_ai"] and st["kind"] == "b4" and z["a"]) else {})}
+
+
+def _veto_evidence(a):
+    """공격형 모멘텀 (AI) 신호 evidence: ai_veto · catalyst_grade · size_mult(0.75 / 1.0 / 1.25 → bot_trader 비중) · bull/bear."""
+    vm = assessment_veto(a)
+    return {"ai_veto": False, "catalyst_grade": vm["catalyst_grade"], "size_mult": vm["size_mult"],
+            "bull_case": vm["bull_case"], "bear_case": vm["bear_case"]}
 
 
 # ── 스케줄러 (장 마감 후 하루 1회, 여러 프로세스여도 한 곳만 실행) ──────────────────
