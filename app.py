@@ -74,6 +74,7 @@ from analysis import earnings as earnings_mod
 from models import AppliedStockSplit, DropHoldState, DisclosureEvent, StockAlertRule, StockAlertLog, MarketBreadthDaily
 import market.market_breadth as market_breadth
 import market.market_regime as market_regime
+import market.us_names as us_names
 from analysis import theme_news
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
@@ -1122,7 +1123,7 @@ _MOVERS_BASE = {}                  # market → {ticker: row(전일 종가 포�
 
 @app.route("/api/market/movers")
 def market_movers():
-    """홈 대시보드용 급등/급락 랭킹 (대표주 유니버스, 10분 캐시)."""
+    """홈 '오늘의 시장 랭킹': 시장별 거래대금 Top 8(섹터맵 스냅샷) · 급등 · 급락(대표주 유니버스, 10분 캐시)."""
     now = time.time()
     c = _MOVERS_CACHE
     if c["data"] and (now - c["ts"]) < _MOVERS_TTL:
@@ -1147,6 +1148,7 @@ def market_movers():
                 prev = float(df["Close"].iloc[-2])
                 if not prev:
                     continue
+                vol = _last_volume(df)                       # 같은 다운로드의 Volume (추가 호출 0)
                 # 종목명: STOCK_DB 우선
                 name = t
                 for s in STOCK_DB:
@@ -1155,11 +1157,15 @@ def market_movers():
                         break
                 if name == t and market == "US":
                     name = _lookup_us_name(t) or t
+                if market == "US":
+                    name = us_names.format_display_name(t, name)
                 rows.append({
                     "ticker": t, "name": name, "market": market,
                     "price": round(cur, 2),
                     "change_pct": round((cur / prev - 1) * 100, 2),
                     "prev_close": prev,
+                    "volume": vol,
+                    "turnover": round(cur * vol, 2) if vol else None,   # 거래대금: KR 원 · US 달러
                 })
             except Exception:
                 continue
@@ -1186,13 +1192,84 @@ def market_movers():
     return jsonify(_movers_live(payload))
 
 
+def _last_volume(df):
+    """마지막 봉 Volume, NaN · 0 이면 직전 유효 봉 (미국 최신 봉은 Volume 이 비는 경우가 있음). 없으면 None."""
+    try:
+        vs = df["Volume"]
+    except Exception:
+        return None
+    for v in reversed(list(vs)):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f == f and f > 0:
+            return f
+    return None
+
+
+def _turnover_top(market, n=8):
+    """거래대금(가격 × 거래량) 상위 n — 섹터맵 스냅샷(메모리 → DB, 한국 350 · 미국 569종목)에서 계산, 외부 호출 0.
+    스냅샷이 없으면 급등락 대표주(_MOVERS_BASE) 중 상위로 폴백."""
+    rows = []
+    try:
+        snap = sector_map.get(market)
+    except Exception:
+        snap = None
+    seen = set()
+    for g in (snap or {}).get("groups") or []:
+        for r in g.get("members") or []:
+            t, p, v = r.get("ticker"), r.get("price"), r.get("volume")
+            if not t or t in seen or not p or not v or p <= 0 or v <= 0:
+                continue
+            seen.add(t)
+            rows.append({"ticker": t, "name": us_names.format_display_name(t, r.get("name") or t), "market": market,
+                         "price": p, "change_pct": r.get("change_pct"), "volume": v, "turnover": round(p * v, 2),
+                         "prev_close": r.get("prev_close"), "source": "sectormap"})
+    if not rows:
+        rows = [dict(r, source="movers") for r in (_MOVERS_BASE.get(market) or {}).values() if r.get("turnover")]
+    rows.sort(key=lambda r: -(r.get("turnover") or 0))
+    return rows[:n]
+
+
+def _live_row(r, info, prev):
+    """실시간가로 현재가 · 등락률 · 거래대금(가격 × 기존 거래량) 갱신 — volume · turnover 필드는 유지."""
+    px = round(float(info["price"]), 2)
+    out = {**r, "price": px, "change_pct": toss_api.change_pct(info["price"], prev), "live": True}
+    if r.get("volume"):
+        out["turnover"] = round(px * r["volume"], 2)
+    return out
+
+
 def _movers_live(payload):
     """급등락: 10분 캐시의 종목·전일 종가는 그대로 두고, 장이 열린 시장은 현재가·등락률을 토스 실시간(20초 공용 캐시)으로
-    다시 계산해 순위를 매긴다. 토스 미설정·실패면 캐시 그대로."""
+    다시 계산해 순위를 매긴다. 토스 미설정·실패면 캐시 그대로. 거래대금 Top 8(`turnover`)은 매번 섹터맵 스냅샷에서."""
     import copy
     out = copy.deepcopy(payload)
     for m in ("KR", "US"):
         blk = out.get(m) or {}
+        try:
+            tv = _turnover_top(m)
+        except Exception as e:
+            app.logger.debug(f"[movers {m}] turnover: {e}")
+            tv = []
+        if tv and _session_open(m):
+            try:
+                got = toss_api.get_prices_cached([r["ticker"] for r in tv]) or {}
+            except Exception:
+                got = {}
+            if got:
+                kp = prev_closes_today([r["ticker"] for r in tv]) if m == "KR" else {}
+                new = []
+                for r in tv:
+                    info = got.get(r["ticker"])
+                    prev = kp.get(r["ticker"]) or r.get("prev_close")
+                    if not prev and r.get("change_pct") is not None and r.get("price"):
+                        prev = r["price"] / (1 + r["change_pct"] / 100)     # 미국 스냅샷: 전일 종가 역산
+                    new.append(_live_row(r, info, prev) if info and info.get("price") and prev else r)
+                tv = sorted(new, key=lambda r: -(r.get("turnover") or 0))
+        blk["turnover"] = tv
+        out[m] = blk
         rows = (blk.get("gainers") or []) + (blk.get("losers") or [])
         if not rows or not _session_open(m):
             continue
@@ -1209,12 +1286,12 @@ def _movers_live(payload):
         for r in pool:
             info, prev = got.get(r["ticker"]), kprev.get(r["ticker"]) or r.get("prev_close")
             if info and info.get("price") and prev:
-                live.append({**r, "price": round(float(info["price"]), 2), "change_pct": toss_api.change_pct(info["price"], prev), "live": True})
+                live.append(_live_row(r, info, prev))
             else:
                 live.append(r)
         srt = sorted([r for r in live if r.get("change_pct") is not None], key=lambda r: r["change_pct"], reverse=True)
         n = min(8, len(srt) // 2)
-        out[m] = {"gainers": srt[:n], "losers": srt[-n:][::-1] if n else []}
+        out[m] = {"turnover": tv, "gainers": srt[:n], "losers": srt[-n:][::-1] if n else []}
         out["live"] = True
     return out
 
@@ -1803,11 +1880,29 @@ def search_local(query, limit=10):
             starts.append(s)
         elif q in name or q in sym:
             contains.append(s)
-    results = exact + starts + contains
+    # 미국 종목 한글명(data/us_name_ko.json, sa-v207): '엔비디아' · '팔란티어' 등. stock_db 에 없는 테마 대표주는 섹터 유니버스 이름으로
+    ko_hits = us_names.search_ko(query) if any('가' <= c <= '힣' for c in query) else []
+    if ko_hits:
+        by_sym = {s["symbol"]: s for s in STOCK_DB}
+        try:
+            su = sector_map.universe().get("US") or {}
+        except Exception:
+            su = {}
+        extra = []
+        for t in ko_hits:
+            if t in by_sym:
+                extra.append(by_sym[t])
+            elif t in su:
+                extra.append({"symbol": t, "name": su[t].get("name") or t, "exchange": "", "market": "US", "type": "EQUITY"})
+        kq = us_names._norm(query)
+        exact_ko = [x for x in extra if us_names._norm(us_names.get_ko_name(x["symbol"])) == kq]
+        results = exact + exact_ko + starts + [x for x in extra if x not in exact_ko] + contains
+    else:
+        results = exact + starts + contains
     seen, deduped = set(), []
     for s in results:
         if s["symbol"] not in seen:
-            deduped.append(s)
+            deduped.append(dict(s, name=us_names.format_display_name(s["symbol"], s.get("name"))))
             seen.add(s["symbol"])
     return deduped[:limit]
 
@@ -1838,7 +1933,7 @@ def search():
                 continue
             remote.append({
                 "symbol": sym,
-                "name": q.get("shortname") or q.get("longname") or sym,
+                "name": us_names.format_display_name(sym, q.get("shortname") or q.get("longname") or sym),
                 "exchange": q.get("exchange", ""),
                 "market": q.get("quoteType", ""),
                 "type": q.get("quoteType", ""),
@@ -5197,7 +5292,7 @@ def analyze():
             _vb = None
         stock_data = {
             "ticker": ticker,
-            "name": _display_name(ticker, info),
+            "name": us_names.format_display_name(ticker, _display_name(ticker, info)),   # 미국: 'NVIDIA (엔비디아)' (sa-v207)
             "current_price": current_price,
             "prev_close": prev_close,
             "price_change": price_change,

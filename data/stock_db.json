@@ -6210,35 +6210,35 @@
   },
   {
     "symbol": "TSM",
-    "name": "TSMC (대만반도체)",
+    "name": "TSMC",
     "exchange": "NASDAQ",
     "market": "NASDAQ",
     "type": "EQUITY"
   },
   {
     "symbol": "NVO",
-    "name": "Novo Nordisk (노보 노디스크)",
+    "name": "Novo Nordisk",
     "exchange": "NASDAQ",
     "market": "NASDAQ",
     "type": "EQUITY"
   },
   {
     "symbol": "SKHY",
-    "name": "SK hynix ADR (SK하이닉스 ADR)",
+    "name": "SK hynix ADR",
     "exchange": "NASDAQ",
     "market": "NASDAQ",
     "type": "EQUITY"
   },
   {
     "symbol": "SPCX",
-    "name": "SpaceX (스페이스X)",
+    "name": "SpaceX",
     "exchange": "NASDAQ",
     "market": "NASDAQ",
     "type": "EQUITY"
   },
   {
     "symbol": "ANT",
-    "name": "Anthropic (앤트로픽)",
+    "name": "Anthropic",
     "exchange": "NASDAQ",
     "market": "NASDAQ",
     "type": "EQUITY"

@@ -128,8 +128,8 @@ def fetch_nasdaq(top_n=300):
             ("BILI","Bilibili"),("NTES","NetEase"),("BABA","Alibaba"),
             ("SE","Sea Limited"),("GRAB","Grab"),("GOTO","GoTo"),
             ("ARM","Arm Holdings"),("SMCI","Super Micro Computer"),
-            # sa-v205: 2026 신규 대형 상장주 · 대형 ADR (검색 · 종목 분석 · 추세 셋업)
-            ("TSM","TSMC (대만반도체)"),("NVO","Novo Nordisk (노보 노디스크)"),("SKHY","SK hynix ADR (SK하이닉스 ADR)"),("SPCX","SpaceX (스페이스X)"),("ANT","Anthropic (앤트로픽)"),
+            # sa-v205: 2026 신규 대형 상장주 · 대형 ADR (한글명은 data/us_name_ko.json, sa-v207)
+            ("TSM","TSMC"),("NVO","Novo Nordisk"),("SKHY","SK hynix ADR"),("SPCX","SpaceX"),("ANT","Anthropic"),
         ]
         existing_symbols = {r["symbol"] for r in result}
         for sym, name in extra:

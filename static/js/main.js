@@ -850,29 +850,99 @@ async function loadMovers() {
   } catch (e) { /* 무시 */ }
 }
 
-// 시안 B: 급등 · 급락 좌우 2열 서브 카드 동시 비교 (모바일도 2열) — 행은 [종목명 | 등락률] 2요소.
-// PC · 모바일 모두 전체 종목을 바로 보여 준다 (접기 없음)
+// ── 홈 '오늘의 시장 랭킹' 시안 B (sa-v207): [거래대금 | 급등 | 급락] 세그먼트 탭 + 1단 리치 리스트 ──
+let _moversTab = 'turnover';                           // 'turnover' | 'gainers' | 'losers'
+
+// 거래대금: KR 1.82조 / 7,420억 / 8,500만 · US $28.4B / $840M / $520K
+function _fmtTurnover(val, mkt) {
+  const v = Number(val);
+  if (!isFinite(v) || v <= 0) return '—';
+  if (mkt === 'KR') {
+    if (v >= 1e12) return `${(v / 1e12).toFixed(2)}조`;
+    if (v >= 1e8) return `${Math.round(v / 1e8).toLocaleString('ko-KR')}억`;
+    return `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+  }
+  if (v >= 1e9) return `$${(v / 1e9).toFixed(1)}B`;
+  if (v >= 1e6) return `$${Math.round(v / 1e6).toLocaleString('en-US')}M`;
+  return `$${Math.round(v / 1e3).toLocaleString('en-US')}K`;
+}
+
+// 'NVIDIA (엔비디아)' → 영문은 기본 톤, 괄호 한글은 보조 톤
+function _fmtMoverName(name) {
+  const m = /^(.*\S)\s*(\([^()]*[가-힣][^()]*\))$/.exec(name || '');
+  if (!m) return `<span class="mv-nm-en">${escapeHtmlMain(name || '')}</span>`;
+  return `<span class="mv-nm-en">${escapeHtmlMain(m[1])}</span> <span class="mv-nm-ko">${escapeHtmlMain(m[2])}</span>`;
+}
+
+function _mvPrice(p, mkt) {
+  if (p == null || !isFinite(Number(p))) return '—';
+  return mkt === 'KR' ? `${Math.round(p).toLocaleString('ko-KR')}원`
+    : `$${Number(p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.mv-tab[data-mv]');
+  if (!b) return;
+  _moversTab = b.dataset.mv;
+  renderMovers();
+});
+document.addEventListener('keydown', (e) => {          // 탭 좌우 화살표 이동 (WAI-ARIA tabs)
+  const b = e.target.closest && e.target.closest('.mv-tab[data-mv]');
+  if (!b || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+  const tabs = [...document.querySelectorAll('.mv-tab[data-mv]')];
+  const nx = tabs[(tabs.indexOf(b) + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+  e.preventDefault();
+  _moversTab = nx.dataset.mv;
+  renderMovers();
+  nx.focus();
+});
+
 function renderMovers() {
   if (!_moversData) return;
   const d = _moversData[_dashMarket];
-  if (!d) return;
+  const list = document.getElementById('mdMoversList');
+  if (!d || !list) return;
+  const mkt = _dashMarket;
   const gs = d.gainers || [], ls = d.losers || [];
-  const rows = (arr) => arr.map((s) => {
-    const cls = s.change_pct > 0 ? 'up' : s.change_pct < 0 ? 'down' : '';
-    return `<button type="button" class="md-mover" onclick="gotoStock('${s.ticker}')" title="${escapeHtmlMain(s.name)} (${escapeHtmlMain(s.ticker)})">
-        <span class="md-mover-name">${escapeHtmlMain(s.name)}</span>
-        <span class="md-mover-chg ${cls}">${fmtPct(s.change_pct)}</span>
+  // 하락장에서 '급등'에 마이너스 종목이 섞이면 '상대 강세' (반대로 '급락'에 플러스가 섞이면 '상대 약세')
+  const gRel = gs.length && gs.some((s) => s.change_pct <= 0), lRel = ls.length && ls.some((s) => s.change_pct >= 0);
+  document.querySelectorAll('.mv-tab[data-mv]').forEach((b) => {
+    const on = b.dataset.mv === _moversTab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    const t = b.querySelector('.mv-tab-t');
+    if (t && b.dataset.mv === 'gainers') { t.textContent = gRel ? '상대 강세' : '급등'; b.title = gRel ? '오늘 오른 종목이 적어 덜 내린 순서로 보여 줍니다' : ''; }
+    if (t && b.dataset.mv === 'losers') { t.textContent = lRel ? '상대 약세' : '급락'; b.title = lRel ? '오늘 내린 종목이 적어 덜 오른 순서로 보여 줍니다' : ''; }
+  });
+  list.setAttribute('aria-labelledby', `mvTab-${_moversTab}`);
+  const tab = _moversTab;
+  const rows = (tab === 'turnover' ? d.turnover : tab === 'gainers' ? gs : ls) || [];
+  if (!rows.length) {
+    list.innerHTML = `<div class="empty-state">${tab === 'turnover' ? '거래대금 자료를 모으는 중이에요' : '—'}</div>`;
+    return;
+  }
+  const maxT = Math.max(...rows.map((s) => Number(s.turnover) || 0)) || 0;
+  const head = `<div class="mv-head" aria-hidden="true"><span>#</span><span>종목명</span><span class="r">현재가</span><span class="r">등락률</span><span class="r">거래대금</span></div>`;
+  list.classList.toggle('mv-list--turnover', tab === 'turnover');
+  list.innerHTML = head + rows.slice(0, 8).map((s, i) => {
+    const c = s.change_pct, cls = c > 0 ? 'up' : c < 0 ? 'down' : '';
+    const chg = c == null ? '—' : fmtPct(c), tv = _fmtTurnover(s.turnover, mkt);
+    const w = maxT && s.turnover ? Math.max(2, Math.round(s.turnover / maxT * 100)) : 0;
+    const tk = mkt === 'US' ? `<span class="mv-ticker">${escapeHtmlMain(s.ticker)}</span>` : '';
+    const label = `${i + 1}위 ${s.name} ${chg} 거래대금 ${tv}`;
+    // 모바일 우측 2줄: 거래대금 탭 = 거래대금 / 등락률, 급등·급락 탭 = 등락률 / 거래대금
+    const m1 = tab === 'turnover' ? `<b class="mv-m-tv">${tv}</b>` : `<b class="mv-m-chg ${cls}">${chg}</b>`;
+    const m2 = tab === 'turnover' ? `<span class="mv-m-chg ${cls}">${chg}</span>` : `<span class="mv-m-tv">${tv}</span>`;
+    return `<button type="button" class="mv-row" onclick="gotoStock('${escapeHtmlMain(s.ticker)}')" title="${escapeHtmlMain(s.name)} (${escapeHtmlMain(s.ticker)})" aria-label="${escapeHtmlMain(label)}">
+        <span class="mv-rank">${i + 1}</span>
+        <span class="mv-name"><span class="mv-nm">${_fmtMoverName(s.name)}</span>${tk}</span>
+        <span class="mv-px">${_mvPrice(s.price, mkt)}</span>
+        <span class="mv-chg ${cls}">${chg}</span>
+        <span class="mv-tv"><span class="mv-tv-num">${tv}</span><span class="mv-bar-track"><span class="mv-bar-fill" style="width:${w}%"></span></span></span>
+        <span class="mv-m-right">${m1}${m2}</span>
       </button>`;
   }).join('');
-  const g = document.getElementById('mdGainers');
-  const l = document.getElementById('mdLosers');
-  if (g) g.innerHTML = rows(gs) || '<div class="empty-state">—</div>';
-  if (l) l.innerHTML = rows(ls) || '<div class="empty-state">—</div>';
-  // 하락장에서 '급등' 열에 마이너스 종목이 섞이면 '상대 강세'로 (반대로 '급락' 열에 플러스가 섞이면 '상대 약세')
-  const gt = document.getElementById('mdGainTitle'), lt = document.getElementById('mdLoseTitle');
-  const gRel = gs.some(s => s.change_pct <= 0), lRel = ls.some(s => s.change_pct >= 0);
-  if (gt) { gt.textContent = gRel ? '상대 강세' : '급등'; gt.classList.toggle('rel', gRel); gt.title = gRel ? '오늘 오른 종목이 적어 덜 내린 순서로 보여 줍니다' : ''; }
-  if (lt) { lt.textContent = lRel ? '상대 약세' : '급락'; lt.classList.toggle('rel', lRel); lt.title = lRel ? '오늘 내린 종목이 적어 덜 오른 순서로 보여 줍니다' : ''; }
 }
 
 async function checkAuth() {

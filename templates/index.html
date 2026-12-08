@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=212" />
+  <link rel="stylesheet" href="/static/css/style.css?v=213" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -126,20 +126,16 @@
 
       <div class="card md-card">
         <div class="md-head">
-          <h3 class="card-title" style="margin:0">오늘의 급등락</h3>
+          <h3 class="card-title" style="margin:0">오늘의 시장 랭킹</h3>
           <a href="/screener?tab=trends" class="md-trends-link"><svg class="ui-ic" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false"><path d="M2 12 6 8l3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.5 5H14v3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>오늘의 추세 셋업 보러가기 →</a>
         </div>
-        <div class="md-movers" id="mdMovers">
-          <div class="md-movers-col">
-            <div class="md-movers-title up" id="mdGainTitle">급등</div>
-            <div id="mdGainers"><div class="pf-loading">—</div></div>
-          </div>
-          <div class="md-movers-col">
-            <div class="md-movers-title down" id="mdLoseTitle">급락</div>
-            <div id="mdLosers"><div class="pf-loading">—</div></div>
-          </div>
+        <div class="mv-tabs" role="tablist" aria-label="시장 랭킹 기준">
+          <button type="button" class="mv-tab active" role="tab" id="mvTab-turnover" data-mv="turnover" aria-selected="true" aria-controls="mdMoversList"><i class="mv-dot gold" aria-hidden="true"></i><span>거래대금</span></button>
+          <button type="button" class="mv-tab" role="tab" id="mvTab-gainers" data-mv="gainers" aria-selected="false" aria-controls="mdMoversList" tabindex="-1"><i class="mv-dot up" aria-hidden="true"></i><span class="mv-tab-t">급등</span></button>
+          <button type="button" class="mv-tab" role="tab" id="mvTab-losers" data-mv="losers" aria-selected="false" aria-controls="mdMoversList" tabindex="-1"><i class="mv-dot down" aria-hidden="true"></i><span class="mv-tab-t">급락</span></button>
         </div>
-        <p class="md-hint">대표 종목 기준 · 클릭하면 분석으로</p>
+        <div class="mv-list" id="mdMoversList" role="tabpanel" aria-labelledby="mvTab-turnover"><div class="pf-loading">—</div></div>
+        <p class="md-hint">섹터맵·대표주 기준 · 클릭하면 종목 분석으로</p>
       </div>
     </div>
 
@@ -505,6 +501,6 @@
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=16"></script>
   <script src="/static/js/alerts.js?v=2"></script>
-  <script src="/static/js/main.js?v=155"></script>
+  <script src="/static/js/main.js?v=156"></script>
 </body>
 </html>

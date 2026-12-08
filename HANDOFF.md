@@ -5,6 +5,16 @@
 
 ---
 
+## 🏷️ 미국 종목 `영문 (한글)` 표시 · 한글 검색 + 홈 '오늘의 시장 랭킹' 시안 B (2026-12-08, `sa-v207`)
+
+- **한글명**: 새 `data/us_name_ko.json`({티커: 한글명}, 282종목 — 급등락 대표주 30 · 미국 세부 테마 12개 구성 종목 전부 · S&P 500/나스닥 대형주) + `market/us_names.py`(`get_ko_name` · `format_display_name` · `search_ko`, 표준 라이브러리만). `format_display_name` 은 미국 티커 · 매핑 있음 · 이름에 한글 없음일 때만 `'Nvidia (엔비디아)'`(겹괄호 방지, 영문 = 한글이면 생략). `stock_db.json` · `scripts/build_stock_db.py` 의 sa-v205 5종목 이름은 영문 정식명으로 되돌림(한글은 매핑 파일 한 곳).
+- 적용: `search_local`(한글 질의면 `search_ko` 결과를 정확 일치 바로 뒤에 섞음 — stock_db 에 없는 테마 대표주(IONQ 등)는 sector_universe 이름으로 결과 생성, 반환 `name` 은 복사본에 표시명) · `/api/search` 원격(yfinance) 결과 · `market_movers` 미국 이름 · `sector_map.universe()` 미국 이름(섹터맵 · 테마 모달 · 스크리너 시드) · `/api/analyze` `stock.name`(종목 상세 헤더, 360px 에서 2줄로 정상 줄바꿈). 섹터맵 저장 스냅샷의 예전 이름은 다음 전체 갱신 때 바뀜(`_turnover_top` 은 출력 때 다시 적용).
+- **시장 랭킹 백엔드** (`/api/market/movers`, 외부 호출 추가 0): `_calc` 가 같은 `yf.download` 의 `Volume`(`_last_volume` — 마지막 봉 NaN/0 이면 직전 유효 봉)으로 행에 `volume` · `turnover`(KR 원 · US 달러). `_movers_live` 가 시장별 `turnover` Top 8 을 매번 `_turnover_top`(섹터맵 스냅샷 `price × volume`, 한국 350 · 미국 569 — 없으면 대표주 30 폴백)으로 붙이고, 장중엔 토스 `get_prices_cached` 로 가격 · 등락률 · 거래대금(가격 × 스냅샷 거래량) 갱신(`_live_row`, 미국 전일 종가는 등락률로 역산). 급등 · 급락 행도 `volume` · `turnover` 유지.
+- **화면** (`index.html` · `main.js` `renderMovers` · CSS `.mv-*`): 제목 '오늘의 시장 랭킹', 세그먼트 탭 `거래대금(골드 점, 기본) | 급등 | 급락`(하락장 '상대 강세' / 상승장 '상대 약세' 유지, 좌우 화살표 이동), PC = `# | 종목명 | 현재가 | 등락률 | 거래대금 + 상대 막대`, 640px 이하 = `순위 | 이름 | 우측 2줄`(거래대금 탭: 거래대금/등락률, 급등·급락 탭: 등락률/거래대금). `_fmtTurnover`(1.82조 · 7,420억 · 8,500만 / $28.4B · $840M · $520K) · `_fmtMoverName`(괄호 한글 보조 톤). 예전 `.md-movers` 2열 CSS 제거.
+- 캐시: `style.css?v=213` · `main.js?v=156` · SW `sa-v207`. 테스트 `tests/test_us_names.py`(16). 확인: pytest 41 통과, Playwright 360 · 390 · 1280 한국 · 미국 × 탭 전환 · 가로 스크롤 없음 · 검색 '엔비디아/팔란티어/브로드컴' 1순위.
+
+---
+
 ## 🔥 홈 테마맵(당일) ↔ 종목 상세 주도 배지(20일) 기준 동기화 · 슬림 배지 + 팝오버 (2026-12-08, `sa-v206`)
 
 - 문제: 홈 '테마' 버블맵은 당일 등락률, 종목 상세 `🔥 강세 테마` 배지는 20일 주도 Top 2 기준이라 주도 테마가 당일 조정되면 두 화면이 모순돼 보임 + 배지가 `title` 툴팁뿐이라 모바일에서 설명을 못 봄.

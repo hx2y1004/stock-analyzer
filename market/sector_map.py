@@ -26,6 +26,7 @@ from datetime import datetime, timedelta
 
 import market.market_hours as market_hours
 from market.market_regime import weighted_avg      # 대섹터 집계 공용 가중(한 종목 20% 상한 · 5종목↓ 동일 가중) — 20일 집계와 같은 식
+import market.us_names as us_names
 
 D = {}
 _MEM = {}                      # market → payload
@@ -74,6 +75,8 @@ def universe():
         for m in ("KR", "US"):
             for t, v in _UNIV[m].items():
                 v["name"] = names.get(t) or v.get("name") or t   # stock_db 에 없는 테마 대표주(sa-v204)는 sector_universe name
+                if m == "US":                                    # 'NVIDIA (엔비디아)' — data/us_name_ko.json (sa-v207)
+                    v["name"] = us_names.format_display_name(t, v["name"])
     return _UNIV
 
 
