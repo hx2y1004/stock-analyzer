@@ -433,14 +433,22 @@ def stats(strategy_key):
         mdd = round(worst, 2)
     avg_w = sum(wins) / len(wins) if wins else None
     avg_l = sum(losses) / len(losses) if losses else None
+    open_rows = P.query.filter_by(strategy_key=strategy_key, status="OPEN").all()
+    # sa-v197: 아직 OPEN 인 포지션의 부분 매도(초단기 1회 절반 리밸런싱) 실현손익. CLOSED 는 청산 때 이미 포함 → OPEN 만 더함
+    partial = 0.0
+    sig_ids = [p.signal_id for p in open_rows if p.signal_id is not None]
+    if sig_ids:
+        Sig = D["AiSignal"]
+        for sig in Sig.query.filter(Sig.id.in_(sig_ids)).all():
+            partial += _rebal(sig, "realized_pnl_krw")
     return {
         "trades": len(closed),
-        "open": P.query.filter_by(strategy_key=strategy_key, status="OPEN").count(),
+        "open": len(open_rows),
         "skipped": P.query.filter_by(strategy_key=strategy_key, status="SKIPPED").count(),
         "win_rate": round(len(wins) / len(closed) * 100, 1) if closed else None,
         "avg_win_pct": round(avg_w, 2) if avg_w is not None else None,
         "avg_loss_pct": round(avg_l, 2) if avg_l is not None else None,
         "payoff": round(avg_w / abs(avg_l), 2) if (avg_w is not None and avg_l) else None,
-        "realized_pnl_krw": round(sum(p.realized_pnl_krw or 0 for p in closed)),
+        "realized_pnl_krw": round(sum(p.realized_pnl_krw or 0 for p in closed) + partial),
         "mdd_pct": mdd,
     }

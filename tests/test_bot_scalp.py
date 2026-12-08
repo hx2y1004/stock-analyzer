@@ -353,6 +353,37 @@ with app3.app_context():
     r2 = SC.rebalance_half_125(rb_deps, quotes_fn=_qf, fx_fn=lambda: 1400.0, today=date(2026, 12, 8))
     check(r2 == {"status": "skipped", "trimmed": []} and usc.cash_balance == cash1 and pq["AAA.KS"].quantity == 50
           and MD.AiCache.query.filter_by(cache_key=SC.REBAL_FLAG).count() == 1, "리밸런싱 멱등: 2번째 호출 skipped")
+
+    # ── sa-v197: stats 실현손익 = CLOSED 합 + OPEN 포지션의 리밸런싱 부분 실현손익 (중복 없음) ──
+    BTm = __import__("bots.bot_trader", fromlist=["stats"])
+    _saved_D = dict(BTm.D)
+    BTm.D.clear()
+    BTm.D.update({"db": MD.db, "User": MD.User, "BotStrategy": MD.BotStrategy, "AiSignal": MD.AiSignal,
+                  "BotPosition": MD.BotPosition, "AssetSnapshot": MD.AssetSnapshot, "fx": lambda: 1400.0,
+                  "paper_sell": lambda u, t, q, px, fee_rate=0, note=None, fx=None, commit=False: (object(), None)})
+    try:
+        part = {t: _j.loads(rb_sigs[t].evidence_json)["rebalance"]["realized_pnl_krw"] for t in ("AAA.KS", "BBB.KS", "CCC.KQ", "DDD")}
+        st0 = BTm.stats("intraday_scalp")
+        check(st0["trades"] == 0 and st0["win_rate"] is None and st0["open"] == 6
+              and st0["realized_pnl_krw"] == round(sum(part.values())) and st0["realized_pnl_krw"] != 0,
+              f"stats: OPEN 상태에서도 부분 매도 실현손익 반영 ({st0['realized_pnl_krw']:,}원) · 승률 · 거래 수는 CLOSED 기준")
+        check(BTm.stats("trend_long")["realized_pnl_krw"] == 0, "stats: 리밸런싱 없는 다른 봇은 0 그대로")
+        # AAA.KS 남은 50주를 270,000 원에 청산 → _sync 가 rebalance 몫을 포지션 실현손익에 합산
+        rb_sigs["AAA.KS"].status, rb_sigs["AAA.KS"].exit_price = "TRAILING_STOP", 270_000.0
+        MD.db.session.commit()
+        BTm._sync(None)
+        pa = MD.BotPosition.query.filter_by(ticker="AAA.KS").first()
+        fee_ = 0.0015
+        rest = 270_000 * 50 * (1 - fee_) - 250_000 * 50 * (1 + fee_)
+        check(pa.status == "CLOSED" and abs(pa.realized_pnl_krw - round(rest + part["AAA.KS"])) <= 1,
+              f"청산: 포지션 실현손익 = 남은 몫 + 리밸런싱 몫 ({pa.realized_pnl_krw:,.0f})")
+        st1 = BTm.stats("intraday_scalp")
+        exp1 = round(pa.realized_pnl_krw + part["BBB.KS"] + part["CCC.KQ"] + part["DDD"])
+        check(st1["trades"] == 1 and st1["open"] == 5 and abs(st1["realized_pnl_krw"] - exp1) <= 1,
+              f"stats: 청산 뒤 리밸런싱 몫 중복 합산 없음 ({st1['realized_pnl_krw']:,} = {exp1:,})")
+    finally:
+        BTm.D.clear()
+        BTm.D.update(_saved_D)
     MD.db.session.remove()
 
 # ── 4) run_tick 통합 · API ────────────────────────────────────────────────────
