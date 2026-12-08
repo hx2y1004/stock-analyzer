@@ -228,10 +228,10 @@ with A.app.app_context():
             ks2 = [x["id"] for x in j2["themes"] if x["id"] in IDS]
             check(ks2[0] == "kr_ship", f"sort=count: 기사 수 큰 순 ({ks2})")
             j3 = c.get("/api/screener/theme-news?market=US").get_json()
-            check(all(x["market"] == "US" for x in j3["themes"]) and len(j3["themes"]) == 11 and j3["themes"][0]["id"] == "us_ai_chip", "market=US → 미국 11개, 기록 있는 테마가 위")
+            check(all(x["market"] == "US" for x in j3["themes"]) and len(j3["themes"]) == 12 and j3["themes"][0]["id"] == "us_ai_chip", "market=US → 미국 12개, 기록 있는 테마가 위")
             j4 = c.get("/api/screener/theme-news?market=ALL&sort=sector").get_json()
             keys = [(x["market"], x["sector"]) for x in j4["themes"]]
-            check(len(j4["themes"]) == 31 and keys == sorted(keys), "market=ALL · sort=sector → 시장 · 섹터 순으로 묶음")
+            check(len(j4["themes"]) == 32 and keys == sorted(keys), "market=ALL · sort=sector → 시장 · 섹터 순으로 묶음")
             j5 = c.get("/api/screener/theme-news?market=XX&sort=zzz").get_json()
             check(j5["market"] == "KR" and j5["sort"] == "ratio", "잘못된 파라미터 → 기본값(KR · ratio)")
         T._CACHE["metrics_ts"] = 0

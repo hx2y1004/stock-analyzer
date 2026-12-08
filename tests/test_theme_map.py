@@ -359,12 +359,12 @@ _ORIG_IDS = {
     "kr_ship", "kr_grid", "kr_obesity", "kr_autonomous", "kr_space", "kr_battery_mat", "kr_semi_equip",
     "kr_kbeauty", "kr_kfood", "kr_ent", "kr_cdmo", "kr_game",
     "us_ai_power", "us_smr", "us_humanoid", "us_quantum", "us_glp1", "us_robotaxi", "us_ssb", "us_cyber",
-    "us_space", "us_defense", "us_ai_chip",
+    "us_space", "us_defense", "us_ai_chip", "us_ai_software",
 }
 _ids = [t["id"] for t in _themes]
-check(_ORIG_IDS <= set(_ids) and len(_ids) == len(set(_ids)), f"기존 31개 테마 id 전부 유지 · id 중복 없음 ({len(_ids)}개)")
-check(sum(t["market"] == "KR" for t in _themes) == 20 and sum(t["market"] == "US" for t in _themes) == 11,
-      "한국 20 · 미국 11")
+check(_ORIG_IDS <= set(_ids) and len(_ids) == len(set(_ids)), f"기존 32개 테마 id 전부 유지 · id 중복 없음 ({len(_ids)}개)")
+check(sum(t["market"] == "KR" for t in _themes) == 20 and sum(t["market"] == "US" for t in _themes) == 12,
+      "한국 20 · 미국 12 (전체 32)")
 check(all(t.get("query") and t.get("name") for t in _themes), "모든 테마에 name · query")
 _missing = [(t["id"], x) for t in _themes for x in t["tickers"] if x not in _SU[t["market"]]]
 check(not _missing, f"모든 티커가 data/sector_universe.json[market] 안 (외부 시세 호출 증가 0) → 없는 것 {_missing}")
