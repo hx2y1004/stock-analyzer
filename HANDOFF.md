@@ -5,6 +5,10 @@
 
 ---
 
+## 🔌 LLM 호출 계층 안정화 · 티어 라우팅 · Structured Output (2026-12-08, `sa-v194`)
+
+- `app.py` AI 계층(호출처 · 기존 인자 그대로, 계좌 · UI 무변경): `_gemini_once` `response_schema`(json_mode 면 `responseSchema`) · 400 이면 thinkingConfig · temperature · responseSchema 중 해당 키만 빼고 최대 4회 / `_openai_compat_once` qwen3 추론 계열 · `<think>` 제거 / 스레드당 `requests.Session`(`_ai_http`) / 기본 목록 Gemini `flash-lite-latest · flash-latest · 3.5-flash-lite · 2.5-flash-lite`, Groq `gpt-oss-120b · qwen/qwen3.8-27b(프리뷰) · gpt-oss-20b` / 티어 `_ai_chat(tier=, response_schema=)` · `_ai_json(tier=, schema=)` — `fast`(기본) Flash-Lite 우선 · `smart` 정식 Flash 우선(`_pick_gemini_models(names, tier)`, gemini 모델 캐시는 목록 API 원본, `GEMINI_MODELS` 있으면 그 순서) / `_ai_json` 깨진 JSON 이면 다음 모델로 최대 2번 더(`_AI_PARSE_RETRY_MAX`) · `_extract_json_obj` · 중첩 문자열 한자 정화 `_strip_hanja_deep` / `_has_any_ai_key`(AI_BACKUP_* 포함) 로 기업 소개 · 코치 · 리뷰 · `_ai_status` · 진단 경고 통일, `/api/debug/ai` gemini `models_smart`. `bot_assess` = `tier="smart"` + `bot_engine.VETO_SCHEMA`. SW `sa-v194`. 테스트 `tests/test_ai_provider_layer.py`.
+
 ## 🛡️ StockAnalyzer v2 — 공격형 모멘텀 (AI) Veto 필터 + 촉매 차등 비중 (2026-12-08, `sa-v193`)
 
 - DB 마이그레이션 · 추가 LLM 호출 · 계좌 리셋 없음. `bot_engine.get_or_create_assessment` 1회 호출을 모멘텀 리스크 검증관 프롬프트(temperature 0.1)로 교체: 입력 `assess_facts`(종가 · 등락률 · 거래량 배수 · 20일돌파폭 · RS상위% · 펀더멘탈 점수 — RSI · BB · MA 배열 · 구름대 · DCF · 애널리스트 목표가 제거) + 뉴스 6 · 공시 14일 유지, 출력 `bull_case` · `bear_case` · `veto` · `veto_code`(mna_cap · dilution · fatal_event · rumor_only) · `catalyst_grade`. `veto_mapping` 이 결정적으로 `size_mult`(Veto 0 / strong 1.25 · normal 1.0 · none 0.75) · 기존 컬럼(verdict reject/pass/caution · confidence 25/92/85/75 · fatal_risk · catalyst) 산출, payload `out` 에 저장. 진입(`_final_check` kind `b4` + AI)은 Veto 만 기각(`AI Veto (code) · 요약`) · 신뢰도 75 컷 제외, evidence `ai_veto` · `catalyst_grade` · `size_mult` · `bull_case` · `bear_case`. `bot_trader.buy_weight` → `catalyst_mult`(공격형만 [0.75, 1.25] 클램프 → 12 / 16 / 20%), 기준선 정량 1.0x(16%) 고정. 개편 전 형식 평가 재사용분은 컬럼 판정 · 1.0x. `_bot_summary` b4 문구 · SW `sa-v193`. 테스트 `tests/test_bot_ai_veto.py`.

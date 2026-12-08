@@ -903,6 +903,21 @@ VETO_SYSTEM = ("당신은 모멘텀 돌파 전략의 리스크 검증관입니�
                "분식·횡령·대형 소송·규제 타격, 근거 없는 루머 급등)만 차단하고, 돌파 촉매의 강도를 분류하세요. "
                "순수 한글로 쓰고 한자는 쓰지 않으며 반드시 JSON 객체 하나만 출력합니다.")
 VETO_CODES = ("mna_cap", "dilution", "fatal_event", "rumor_only")
+# Gemini responseSchema (Structured Output, OpenAPI 부분집합 — 대문자 type). 다른 공급자는 json_object 만 쓰고 veto_mapping 이 보정
+VETO_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "bull_case": {"type": "STRING"},
+        "bear_case": {"type": "STRING"},
+        "veto": {"type": "BOOLEAN"},
+        "veto_code": {"type": "STRING", "enum": ["none", "mna_cap", "dilution", "fatal_event", "rumor_only"]},
+        "catalyst_grade": {"type": "STRING", "enum": ["strong", "normal", "none"]},
+        "summary": {"type": "STRING"},
+        "positives": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "risks": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["bull_case", "bear_case", "veto", "veto_code", "catalyst_grade", "summary", "positives", "risks"],
+}
 CATALYST_MULT = {"strong": 1.25, "normal": 1.0, "none": 0.75}     # 공격형 모멘텀 (AI) 촉매 차등 비중 (max_weight 16% 기준 20 / 16 / 12%)
 CATALYST_CONF = {"strong": 92, "normal": 85, "none": 75}
 SIZE_MULT_MIN, SIZE_MULT_MAX = 0.75, 1.25
@@ -986,7 +1001,8 @@ def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None
                 '"catalyst_grade": "strong|normal|none", "summary": "한국어 한 줄 근거(60자 안팎)", '
                 '"positives": [최대 3개 짧은 문장], "risks": [최대 3개 짧은 문장]}')
         _ai_pace()
-        out = D["ai_json"](VETO_SYSTEM, user, max_tokens=500, temperature=0.1, label="bot_assess", ticker=ticker)
+        out = D["ai_json"](VETO_SYSTEM, user, max_tokens=500, temperature=0.1, label="bot_assess", ticker=ticker,
+                           tier="smart", schema=VETO_SCHEMA)   # 핵심 매매 판정 → 정식 Flash 우선 · Structured Output
         _budget_add(kst_day)
         if not out:
             return None

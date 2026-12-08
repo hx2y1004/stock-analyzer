@@ -90,6 +90,10 @@ with A.app.app_context(), NoNetwork() as nn:
               "모멘텀 문맥 · 뉴스 · 공시 · 출력 스키마 포함")
         check(kw.get("temperature") == 0.1 and kw.get("max_tokens") == 500 and kw.get("label") == "bot_assess" and kw.get("ticker") == "ZZV1",
               f"ai_json 호출 인자 temperature 0.1 · max_tokens 500 {kw}")
+        check(kw.get("tier") == "smart" and kw.get("schema") is BE.VETO_SCHEMA
+              and kw["schema"]["properties"]["veto_code"]["enum"] == ["none", "mna_cap", "dilution", "fatal_event", "rumor_only"]
+              and set(kw["schema"]["required"]) == {"bull_case", "bear_case", "veto", "veto_code", "catalyst_grade", "summary", "positives", "risks"},
+              "sa-v194: tier='smart' · schema=VETO_SCHEMA (enum · required)")
         check("리스크 검증관" in sysm and "기각하지 마세요" in sysm, "시스템 페르소나: 모멘텀 돌파 리스크 검증관")
         po = json.loads(a.payload_json)["out"]
         check(a.verdict == "pass" and a.confidence == 92 and a.catalyst and not a.fatal_risk
