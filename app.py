@@ -1075,6 +1075,10 @@ def market_sectormap():
     out["sector_ret20"] = _sectormap_safe(lambda: market_regime.get_sector_returns_20d(market) or {}, {}, "섹터 20일 수익률")
     out["leading_sectors"] = out["leading_20d"]          # 예전 화면(캐시된 main.js) 호환
     out["themes"] = _sectormap_safe(lambda: market_regime.get_theme_map(market) or [], [], "세부 테마")   # 홈 '테마' 버블맵
+    # 20일 주도 테마 Top 2 (종목 상세 '20일 주도' 배지와 같은 기준) — 위 themes 로 메모리 계산만, 추가 조회 0
+    out["leading_themes"] = _sectormap_safe(lambda: [
+        {"id": x["id"], "rank": x["rank"], "name": x["name"], "ret20": x["ret20"]}
+        for x in market_regime.leading_themes(out["themes"])], [], "20일 주도 테마")
     return jsonify(out)
 
 

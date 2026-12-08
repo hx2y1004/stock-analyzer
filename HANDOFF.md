@@ -5,6 +5,16 @@
 
 ---
 
+## 🔥 홈 테마맵(당일) ↔ 종목 상세 주도 배지(20일) 기준 동기화 · 슬림 배지 + 팝오버 (2026-12-08, `sa-v206`)
+
+- 문제: 홈 '테마' 버블맵은 당일 등락률, 종목 상세 `🔥 강세 테마` 배지는 20일 주도 Top 2 기준이라 주도 테마가 당일 조정되면 두 화면이 모순돼 보임 + 배지가 `title` 툴팁뿐이라 모바일에서 설명을 못 봄.
+- 백엔드(표시 전용): `market_regime.leading_themes` 항목에 이미 계산된 `change_pct` · `adv_count` · `total_count` · `adv20_count` · `ret20_count` 추가(기존 키 · 선정 기준 · `combined_bonus` 불변). `/api/market/sectormap` 에 `leading_themes`(id · rank · name · ret20, 같은 응답의 `themes` 로 메모리 계산, 추가 조회 0).
+- 종목 상세: `#leadBadge` 를 `<button>` 으로, 라벨 `🔥 20일 주도 · {테마} ▾` / `주도 섹터 N위 ▾`(긴 이름은 말줄임, 360px 1줄). 탭/클릭 → `#leadPopover`(`main.js` `_renderLeadBadge` · `_placeLeadPop` · `_closeLeadPop`): 테마는 `최근 20일 | 오늘` 2칸 비교(상승 종목 수) + 안내 1줄, 섹터는 시총가중 수익률. 바깥 클릭 · Esc · 다른 종목 렌더 때 닫힘, 폭 `min(280px, 100vw-32px)` + 뷰포트 16px 안쪽 좌우 보정.
+- 홈 테마 버블: 20일 주도 Top 2 골드 링 `.hm-bub-lead-ring`(r-1, 채움 r-4 · 뉴스 급증과 겹치면 흰 링 r-3.6 · 채움 r-6), title/aria `· 20일 주도 N위`, 범례 `20일 주도 Top 2`(있을 때만), 안내 `당일 등락률 기준 · …`. 테마 모달 요약에 `🔥 20일 주도 N위` 칩 `.sm-lead-chip`.
+- 캐시: `style.css?v=212` · `main.js?v=155` · SW `sa-v206`. 확인: pytest 40 통과, Playwright 360 · 1280(가짜 sectormap · leading_theme 주입) — 배지 1줄 · 팝오버 화면 안(360px 에서 64~344px) · Esc/바깥 닫힘 · 골드 링 2개 · 모달 칩 · 콘솔 오류 0.
+
+---
+
 ## 🧠 미국 신규 대형주 · 나스닥 성장주 보강 + 'AI 소프트웨어·클라우드' 테마 (2026-12-08, `sa-v205`, 데이터만)
 
 - `data/sector_universe.json` `US` +20종목(549 → 569, 발행주식수 = yfinance `fast_info.shares` 2026-12-08, `name` 포함): semi SKHY(SK hynix ADR) · TSM · ALAB · CRDO / tech ANT(Anthropic) · CRWV · NBIS · MDB · TEAM / industrials SPCX(SpaceX) · AVAV · KTOS · JOBY · ACHR / health NVO · HIMS / comm RDDT / discretionary DUOL · CPNG / finance AFRM. SKHY · SPCX · ANT 는 yfinance `history_metadata` 로 실체 확인(NasdaqGS, 첫 봉 각각 2026-07-10 · 2026-06-12 · 2026-11-19).

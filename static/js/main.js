@@ -599,8 +599,11 @@ function _themeHint(d) {
   // 뉴스 급증 테마가 있을 때만 범례: 10px 인라인 SVG 이중 원 (이모지 · 유니코드 기호는 OS 글꼴마다 달라 쓰지 않음)
   const hot = th.some((x) => x.is_hot_news) ? ' · <span class="hm-hot-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
     + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
-  hint.innerHTML = _hmScale() + `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}`
-    + '<span class="md-hint-sub"> · 세부 테마 대표주 중앙값 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
+  // 20일 주도 Top 2 골드 링 범례 (종목 상세 '20일 주도' 배지와 같은 기준) — 있을 때만
+  const lead = (d.leading_themes || []).length ? ' · <span class="hm-lead-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
+    + '<circle cx="5" cy="5" r="4.2" fill="none" stroke="#fbbf24" stroke-width="1.4"/><circle cx="5" cy="5" r="2.2" fill="#fbbf24"/></svg>20일 주도 Top 2</span>' : '';
+  hint.innerHTML = _hmScale() + `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}${lead}`
+    + '<span class="md-hint-sub"> · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
 }
 
 function renderThemeBubbles(d, el, W, H) {
@@ -618,6 +621,7 @@ function renderThemeBubbles(d, el, W, H) {
   const minY = Math.min(...packed.map((p) => p.y - p.r)), maxY = Math.max(...packed.map((p) => p.y + p.r));
   const PAD = 4, s = Math.min((W - PAD * 2) / (maxX - minX), (H - PAD * 2) / (maxY - minY));
   const ox = (W - (maxX - minX) * s) / 2 - minX * s, oy = (H - (maxY - minY) * s) / 2 - minY * s;
+  const leadMap = Object.fromEntries((d.leading_themes || []).map((t) => [t.id, t]));   // 20일 주도 Top 2
   const defs = _bubFill(_hmMkt(d)).map(([k, , a, b]) =>
     `<radialGradient id="hmBg-${k}" cx="38%" cy="32%" r="78%"><stop offset="0%" stop-color="${a}"/><stop offset="100%" stop-color="${b}"/></radialGradient>`).join('');
   const nodes = packed.map((p) => {
@@ -626,13 +630,19 @@ function renderThemeBubbles(d, el, W, H) {
     const c = x.change_pct, cTxt = c == null ? '—' : fmtPct(c);
     const name = x.name;
     // 뉴스 급증: 원래 반지름 안에 이중 링 (바깥 링 + 2~2.5px 어두운 틈 + 줄인 채움 원) — 옆 원 · SVG 경계를 넘지 않게
-    const ring = !!x.is_hot_news && r >= 16, fr = ring ? r - 4 : r;
+    // 20일 주도 Top 2: 바깥 골드 링 (r-1). 뉴스 급증과 겹치면 골드(r-1) → 흰 링(r-3.6) → 채움(r-6)
+    const lead = leadMap[x.id];
+    const gold = !!lead && r >= 16, ring = !!x.is_hot_news && r >= 16;
+    const fr = gold && ring ? r - 6 : (gold || ring) ? r - 4 : r;
+    const wr = gold ? r - 3.6 : r - 0.75;
     const fs = Math.max(8, Math.min(17, fr * 0.3));
     const label = `${x.name} ${cTxt} · 대표주 ${x.total_count || 0}종목 중 상승 ${x.adv_count || 0}`
-      + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '');
+      + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '')
+      + (lead ? ` · 20일 주도 ${lead.rank}위` : '');
     return `<g class="hm-bub" tabindex="0" role="button" data-theme="${escapeHtmlMain(x.id)}" aria-label="${escapeHtmlMain(label)}">
       <title>${escapeHtmlMain(label)}</title>
-      ${ring ? `<circle class="hm-bub-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r - 0.75).toFixed(1)}" fill="none" stroke="rgba(241, 245, 249, 0.82)" stroke-width="1.5"/>` : ''}
+      ${gold ? `<circle class="hm-bub-lead-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r - 1).toFixed(1)}" fill="none" stroke="rgba(251, 191, 36, 0.92)" stroke-width="2"/>` : ''}
+      ${ring ? `<circle class="hm-bub-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${wr.toFixed(1)}" fill="none" stroke="rgba(241, 245, 249, 0.82)" stroke-width="1.5"/>` : ''}
       <circle class="hm-bub-fill" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${fr.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
       <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${fr.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
       <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${fr.toFixed(1)}">${cTxt}</text>
@@ -723,11 +733,13 @@ function openThemeDrill(id) {
     + `${x.change_pct > 0 && br < 50 ? '<span class="sm-skew"> · 일부 종목 편중</span>' : ''}</span>` : '';
   const unch = mem.length - adv - dec, n = mem.length || 1;
   const c = x.change_pct;
+  const lead = (_sectorMapData.leading_themes || []).find((t) => t.id === x.id);   // 20일 주도 Top 2 (종목 상세 배지와 같은 기준)
   title.textContent = `${mkt === 'KR' ? '🇰🇷' : '🇺🇸'} ${x.name}`;
   const g = { members: mem };
   desc.innerHTML = `
     <div class="sm-summary">
       <span class="sm-chg ${c > 0 ? 'up' : c < 0 ? 'down' : ''}">${c == null ? '—' : fmtPct(c)}</span>
+      ${lead ? `<span class="sm-lead-chip" title="최근 20일 주도 테마 ${lead.rank}위 (20일 ${fmtPct(lead.ret20)})">🔥 20일 주도 ${lead.rank}위</span>` : ''}
       ${breadthTxt}
       <span class="sm-basis">세부 테마 대표주 ${mem.length}종목 ${tot >= 7 ? '절사평균(최고·최저 제외)' : '중앙값'}${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
     </div>
@@ -1588,21 +1600,8 @@ function renderStockInfo(stock) {
   if (document.getElementById('notifyBell') && window.SAAlerts) SAAlerts.bindBell(document.getElementById('alertBell'), stock);
   document.getElementById('stockSector').textContent = sectorKo(stock.sector);
   document.getElementById('stockExchange').textContent = stock.exchange ? `· ${exchangeKo(stock.exchange)}` : '';
-  // 주도 섹터 Top 2 배지 (AI 봇과 같은 market_regime 기준: 시장별 20일 수익률 시총가중 상위 2개 섹터)
-  const _lb = document.getElementById('leadBadge'), _ls = stock.leading_sector, _lt = stock.leading_theme;
-  if (_lb) {
-    _lb.hidden = !_ls && !_lt;
-    _lb.classList.toggle('lead-theme', !_ls && !!_lt);
-    if (_ls) {
-      _lb.textContent = `주도 섹터 ${_ls.rank}위`;
-      _lb.title = `${_ls.market} 시장 주도 섹터 ${_ls.rank}위 · ${_ls.name} ${_ls.ret_pct >= 0 ? '+' : ''}${Number(_ls.ret_pct).toFixed(1)}% (${_ls.basis} 수익률 시총가중, 지주·기타 제외)`;
-      _lb.setAttribute('aria-label', _lb.title);
-    } else if (_lt) {                                   // 대분류 주도 섹터가 아니어도 세부 강세 테마 Top 2 대표주면 보조 배지
-      _lb.textContent = `🔥 강세 테마 · ${_lt.name}`;
-      _lb.title = `세부 강세 테마 ${_lt.rank}위 · ${_lt.name} 대표주 20일 평균 ${_lt.ret20 >= 0 ? '+' : ''}${Number(_lt.ret20).toFixed(1)}% (20일 상승 ${Number(_lt.adv20_ratio).toFixed(0)}%)`;
-      _lb.setAttribute('aria-label', _lb.title);
-    }
-  }
+  // 주도 배지 + 미니 팝오버 (AI 봇과 같은 market_regime 기준: 주도 섹터 Top 2 · 세부 주도 테마 Top 2 — 둘 다 20일 기준)
+  _renderLeadBadge(stock.leading_sector, stock.leading_theme);
 
   const cur = stock.currency;
   document.getElementById('currentPrice').textContent = fmt(stock.current_price, cur);
@@ -4487,4 +4486,81 @@ function _bindKrFlowChart(root, d) {
     b.addEventListener('click', show); b.addEventListener('focus', show);
     if (_kfHover) b.addEventListener('mouseenter', show);   // 터치 기기는 hover 없음 → 터치한 날짜만 강조 (남은 hover 가 강조를 뺏지 않게)
   });
+}
+
+// ── 종목 상세 주도 배지 · 팝오버 (sa-v206) ────────────────────────────────
+// 홈 테마맵은 당일 등락률, 이 배지는 20일 주도 기준 → 팝오버에서 20일 · 오늘을 나란히 보여 준다
+function _leadPct(v) {
+  if (v == null || !isFinite(Number(v))) return '<span class="lp-big">—</span>';
+  const n = Number(v);
+  return `<span class="lp-big ${n > 0 ? 'up' : n < 0 ? 'down' : ''}">${fmtPct(n)}</span>`;
+}
+function _closeLeadPop() {
+  const pop = document.getElementById('leadPopover'), b = document.getElementById('leadBadge');
+  if (pop) pop.hidden = true;
+  if (b) b.setAttribute('aria-expanded', 'false');
+}
+function _placeLeadPop() {
+  // 좌우 화면 밖으로 잘리지 않게: 배지 왼쪽에 맞추되 뷰포트 16px 안쪽으로 보정
+  const pop = document.getElementById('leadPopover'), b = document.getElementById('leadBadge');
+  if (!pop || !b || pop.hidden) return;
+  const host = pop.offsetParent || pop.parentElement;
+  const hr = host.getBoundingClientRect(), br = b.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth, w = pop.offsetWidth;
+  let left = br.left;
+  if (left + w > vw - 16) left = vw - 16 - w;
+  if (left < 16) left = 16;
+  pop.style.left = `${Math.round(left - hr.left)}px`;
+  pop.style.top = `${Math.round(br.bottom - hr.top + 6)}px`;
+}
+function _renderLeadBadge(ls, lt) {
+  const b = document.getElementById('leadBadge'), pop = document.getElementById('leadPopover');
+  if (!b) return;
+  _closeLeadPop();                                         // 다른 종목으로 넘어가면 닫힘
+  b.hidden = !ls && !lt;
+  b.classList.toggle('lead-theme', !ls && !!lt);
+  const caret = '<span class="lead-caret" aria-hidden="true">▾</span>';
+  const sg = (v) => (v == null || !isFinite(Number(v)) ? '—' : `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`);
+  let body = '';
+  if (ls) {
+    b.innerHTML = `<span class="lead-txt">주도 섹터 ${ls.rank}위</span>${caret}`;
+    b.title = `${ls.market} 시장 20일 주도 섹터 ${ls.rank}위 · ${ls.name} ${sg(ls.ret_pct)} (${ls.basis || '20일'} 수익률 시총가중, 지주·기타 제외)`;
+    body = `<div class="lp-head"><span class="lp-name">${escapeHtmlMain(ls.name)}</span><span class="lp-chip">20일 주도 섹터 ${ls.rank}위</span></div>
+      <div class="lp-sector"><span class="lp-lab">${escapeHtmlMain(ls.market)} 시장 ${escapeHtmlMain(ls.basis || '20일')} 시총가중 수익률</span>${_leadPct(ls.ret_pct)}</div>
+      <p class="lp-note">지주·기타 업종은 제외하고 시가총액 가중으로 계산해요.</p>`;
+  } else if (lt) {
+    b.innerHTML = `<span class="lead-txt">🔥 20일 주도 · ${escapeHtmlMain(lt.name)}</span>${caret}`;
+    b.title = `20일 주도 테마 ${lt.rank}위 · ${lt.name} (20일 ${sg(lt.ret20)}, 오늘 ${sg(lt.change_pct)})`;
+    const sub20 = lt.ret20_count ? `상승 ${lt.adv20_count || 0}/${lt.ret20_count}종목` : `상승 ${Math.round(Number(lt.adv20_ratio) || 0)}%`;
+    const subD = lt.total_count ? `상승 ${lt.adv_count || 0}/${lt.total_count}종목` : '당일 집계';
+    body = `<div class="lp-head"><span class="lp-name">🔥 ${escapeHtmlMain(lt.name)}</span><span class="lp-chip">20일 주도 ${lt.rank}위</span></div>
+      <div class="lp-tiles">
+        <div class="lp-tile"><span class="lp-lab">최근 20일</span>${_leadPct(lt.ret20)}<span class="lp-sub">${sub20}</span></div>
+        <div class="lp-tile"><span class="lp-lab">오늘</span>${_leadPct(lt.change_pct)}<span class="lp-sub">${subD}</span></div>
+      </div>
+      <p class="lp-note">홈 테마맵은 당일 등락률 기준이라 20일 주도 테마도 일시 조정될 수 있어요.</p>`;
+  }
+  b.setAttribute('aria-label', b.title || '');
+  if (pop) pop.innerHTML = body;
+  if (!b.dataset.bound) {                                  // 리스너는 한 번만
+    b.dataset.bound = '1';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = document.getElementById('leadPopover');
+      if (!p) return;
+      const open = p.hidden;
+      p.hidden = !open;
+      b.setAttribute('aria-expanded', String(open));
+      if (open) _placeLeadPop();
+    });
+    document.addEventListener('click', (e) => {
+      const p = document.getElementById('leadPopover');
+      if (p && !p.hidden && !p.contains(e.target) && e.target !== b) _closeLeadPop();
+    });
+    document.addEventListener('keydown', (e) => {
+      const p = document.getElementById('leadPopover');
+      if (e.key === 'Escape' && p && !p.hidden) { _closeLeadPop(); b.focus(); }
+    });
+    window.addEventListener('resize', _placeLeadPop);
+  }
 }

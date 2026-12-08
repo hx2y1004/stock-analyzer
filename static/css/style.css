@@ -9183,3 +9183,33 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .an-firm { grid-area: firm; } .an-op { grid-area: op; } .an-target { grid-area: target; } .an-date { grid-area: date; }
   .an-tgt { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
 }
+
+/* ── sa-v206: 주도 배지 슬림화 + 20일/오늘 미니 팝오버 · 테마맵 20일 주도 골드 링 ── */
+.stock-meta { position: relative; align-items: center; min-width: 0; }
+button.lead-badge { font-family: inherit; cursor: pointer; gap: 4px; max-width: 100%; min-width: 0; flex: 0 1 auto; }
+button.lead-badge:focus-visible { outline: 2px solid rgba(251, 191, 36, .6); outline-offset: 2px; }
+.lead-badge .lead-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; word-break: keep-all; }
+.lead-badge .lead-caret { font-size: 9px; opacity: .75; flex: none; transition: transform .15s; }
+.lead-badge[aria-expanded="true"] .lead-caret { transform: rotate(180deg); }
+.lead-popover { position: absolute; z-index: 60; top: 100%; left: 0; width: min(280px, calc(100vw - 32px)); box-sizing: border-box;
+  padding: 12px; background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); color: var(--text); font-size: 12px; line-height: 1.45; word-break: keep-all; text-align: left; }
+.lead-popover[hidden] { display: none; }
+.lead-popover .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.lead-popover .lp-name { font-weight: 700; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-popover .lp-chip { flex: none; font-size: 11px; font-weight: 700; color: #fbbf24; background: rgba(251, 191, 36, .14);
+  border: 1px solid rgba(251, 191, 36, .35); border-radius: 999px; padding: 2px 7px; white-space: nowrap; }
+.lead-popover .lp-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lead-popover .lp-tile { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.lead-popover .lp-lab { font-size: 11px; color: var(--text2); }
+.lead-popover .lp-big { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+.lead-popover .lp-big.up { color: var(--up, #f04452); }
+.lead-popover .lp-big.down { color: var(--down, #3182f6); }
+.lead-popover .lp-sub { font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.lead-popover .lp-sector { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; }
+.lead-popover .lp-note { margin: 10px 0 0; font-size: 11px; color: var(--text2); }
+.hm-bub .hm-bub-lead-ring { stroke: rgba(251, 191, 36, 0.92); stroke-width: 2; }
+.hm-lead-legend { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: #fbbf24; }
+.hm-lead-legend svg { flex: none; }
+.sm-lead-chip { font-size: 11.5px; font-weight: 700; color: #fbbf24; background: rgba(251, 191, 36, .14);
+  border: 1px solid rgba(251, 191, 36, .35); border-radius: 999px; padding: 2px 8px; white-space: nowrap; align-self: center; }
