@@ -136,6 +136,52 @@ def _gzip_large_json(resp):
     except Exception:
         pass
     return resp
+
+
+# 미국 종목 표시명 `영문 (한글)` — DB name 컬럼은 그대로 두고 응답 직렬화 시점에만 변환한다.
+# after_request 는 등록 역순으로 실행되므로 gzip 훅보다 아래에 둬야 압축 전에 돈다.
+_US_NAME_PREFIXES = ("/api/ai-bots", "/api/bots/", "/api/stock-bots/", "/api/trading/", "/api/leaderboard",
+                     "/api/portfolio", "/api/screener", "/api/trends", "/api/watchlist", "/api/alerts/")
+_US_NAME_KEYS = ("name", "stock_name")
+
+
+def _us_name_walk(o):
+    """dict 에 ticker/symbol 문자열이 있으면 같은 dict 의 name · stock_name 을 표시명으로 바꾼다. 바뀌면 True."""
+    changed = False
+    if isinstance(o, dict):
+        tk = o.get("ticker") or o.get("symbol")
+        if isinstance(tk, str) and tk:
+            for k in _US_NAME_KEYS:
+                v = o.get(k)
+                if isinstance(v, str) and v:
+                    nv = us_names.format_display_name(tk, v)
+                    if nv != v:
+                        o[k] = nv
+                        changed = True
+        for v in o.values():
+            if isinstance(v, (dict, list)) and _us_name_walk(v):
+                changed = True
+    elif isinstance(o, list):
+        for v in o:
+            if isinstance(v, (dict, list)) and _us_name_walk(v):
+                changed = True
+    return changed
+
+
+@app.after_request
+def _us_display_names(resp):
+    try:
+        if (resp.status_code != 200 or resp.direct_passthrough
+                or resp.mimetype != "application/json"
+                or "Content-Encoding" in resp.headers
+                or not request.path.startswith(_US_NAME_PREFIXES)):
+            return resp
+        obj = json.loads(resp.get_data())
+        if _us_name_walk(obj):
+            resp.set_data(app.json.dumps(obj))
+    except Exception:
+        pass
+    return resp
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 CORS(app)
 

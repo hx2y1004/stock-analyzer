@@ -29,6 +29,10 @@ def _load(name):
 KO, DB, SU, TU = _load("us_name_ko.json"), _load("stock_db.json"), _load("sector_universe.json"), _load("theme_universe.json")
 syms = {s["symbol"] for s in DB}
 check(len(KO) >= 180, f"한글명 180개 이상 ({len(KO)}개)")
+US_ALL = set(SU["US"]) | {s["symbol"] for s in DB if not s["symbol"].endswith((".KS", ".KQ"))}
+check(len(US_ALL) >= 569 and not (US_ALL - set(KO)), f"미국 유니버스 전체 {len(US_ALL)}종목 매핑 → 빠짐 {sorted(US_ALL - set(KO))[:10]}")
+check(all(v.strip() and re.search("[가-힣]", v) for v in KO.values()), "모든 한글명이 비어 있지 않고 한글 포함")
+check(not [t for t, v in KO.items() if "(" in v or ")" in v], "한글명 값에 괄호 없음 (표시 때 겹괄호 방지)")
 check(all(t in syms or t in SU["US"] for t in KO), "모든 티커가 stock_db 또는 sector_universe US 안")
 check(all(re.search("[가-힣A-Z0-9]", v) for v in KO.values()), "값이 비어 있지 않음")
 us_theme = {t for th in TU["themes"] if th["market"] == "US" for t in th["tickers"]}
@@ -38,11 +42,17 @@ check(not [s["symbol"] for s in DB if not s["symbol"].endswith((".KS", ".KQ")) a
       "stock_db 미국 종목 이름에 한글 직접 기입 없음 (한글명은 us_name_ko.json 한 곳)")
 
 f = us_names.format_display_name
+check(not [t for t in US_ALL if "((" in f(t, (SU["US"].get(t) or {}).get("name") or t)], "전 종목 표시명 겹괄호 0건")
 check(f("NVDA", "Nvidia") == "Nvidia (엔비디아)", "NVDA → 'Nvidia (엔비디아)'")
+US_DB = [s for s in DB if not s["symbol"].endswith((".KS", ".KQ"))]
+check(not [s["symbol"] for s in US_DB if f(s["symbol"], s["name"]).count("(") > 1], "stock_db 미국 이름 표시명 괄호 1쌍 이하 ('Lilly (Eli)' 등 정리)")
+check(f("LLY", "Lilly (Eli)") == "Eli Lilly (일라이 릴리)", "'Lilly (Eli)' → 'Eli Lilly (일라이 릴리)'")
+check(f("HD", "Home Depot (The)") == "The Home Depot (홈디포)", "'Home Depot (The)' → 'The Home Depot (홈디포)'")
+check(f("GOOGL", "Alphabet Inc. (Class A)") == "Alphabet Inc. Class A (알파벳)", "'(Class A)' 괄호 풀기")
 check(f("005930.KS", "삼성전자") == "삼성전자", "국내 종목은 그대로")
 check(f("NVDA", "Nvidia (엔비디아)") == "Nvidia (엔비디아)", "이미 한글 포함이면 그대로 (겹괄호 방지)")
 check(f("ZZZZ", "Foo") == "Foo", "매핑 없는 티커는 그대로")
-check(f("IBM", "IBM") == "IBM", "영문명과 한글명이 같으면 괄호 생략")
+check(f("IBM", "IBM") == "IBM (아이비엠)", "약어 종목도 한글 읽기 병기 (IBM → 'IBM (아이비엠)')")
 check(f("nvda", None) == "nvda (엔비디아)", "이름 없으면 티커 + 한글, 소문자 티커도 매칭")
 check(us_names.search_ko("엔비디아")[:1] == ["NVDA"], "'엔비디아' → NVDA")
 check(us_names.search_ko("팔 란티어")[:1] == ["PLTR"], "공백 무시: '팔 란티어' → PLTR")

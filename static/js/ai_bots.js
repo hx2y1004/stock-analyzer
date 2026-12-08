@@ -424,7 +424,7 @@
   const SCALP_Q = '?chart=5m&overlay=scalp';
   const stockHref = (t, scalp) => `/stock/${encodeURIComponent(t)}${scalp ? SCALP_Q : ''}`;
   const logoId = (t, n, extra = '', below = '', href = '', sub = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
-    + `<a href="${href || stockHref(t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${sub ? `<span class="ab-tk">${sub}</span>` : ''}${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
+    + `<a href="${href || stockHref(t)}" title="${esc(n || t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${sub ? `<span class="ab-tk">${sub}</span>` : ''}${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
   const sortSel = (id, opts) => `<label class="ab-sort"><span class="sr-only">정렬</span><select id="${id}">${opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`;
   let CUR = null;                                   // 지금 열린 봇 key (빠른 전환 시 늦게 온 응답 무시)
   let SHOW_GAP = false;                             // '신호 사후 검증' 보류 포함 토글 (기본 OFF, 봇을 바꿔도 유지)
@@ -438,7 +438,7 @@
   // 시안 A (2026-12-06): PC 표와 같은 리듬의 2줄 행 — 1줄 [24px 로고 · 종목명 · 꼬리(일수/배지)] | 수치, 2줄(31px 들여쓰기) 보조 정보 | 액션
   const mItem = (t, n, tail, right, meta, act, extra = '', href = '') => `<div class="ab-mrow">
       <div class="ab-mr1">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}
-        <div class="ab-mr-name"><a href="${href || stockHref(t)}" title="${esc(t)}">${esc(n || t)}</a>${tail ? `<span class="ab-mr-tail">${tail}</span>` : ''}</div>
+        <div class="ab-mr-name"><a href="${href || stockHref(t)}" title="${esc(n || t)} · ${esc(t)}">${esc(n || t)}</a>${tail ? `<span class="ab-mr-tail">${tail}</span>` : ''}</div>
         <div class="ab-mr-val">${right}</div></div>
       <div class="ab-mr2"><div class="ab-mr-meta">${meta}</div>${act ? `<div class="ab-mr-act">${act}</div>` : ''}</div>${extra}</div>`;
   const nw = (h) => `<span class="ab-nw">${h}</span>`;   // 2줄 보조 정보: 조각 단위로만 줄바꿈
@@ -596,7 +596,7 @@
       <div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
         const cur = ss.market === 'KR' ? 'KRW' : 'USD';
         return `<a class="ab-rd" href="${stockHref(x.ticker, true)}" title="${esc((x.why ? x.why + ' · ' : '') + '5분봉 VWAP · ORB 차트로 보기')}">
-          <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name">${esc(x.name || x.ticker)}</span>
+          <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name" title="${esc(x.name || x.ticker)}">${esc(x.name || x.ticker)}</span>
             <b class="${dirCls(x.change_pct)}">${pct(x.change_pct)}</b></div>
           <div class="ab-rd-2"><span class="ab-sc-track">${esc(x.track_label || '—')}</span><span>점수 <b>${x.score != null ? Math.round(x.score) : '—'}</b></span>
             <span>RVOL ${x.rvol5 != null ? Number(x.rvol5).toFixed(1) + '배' : (x.vol_ratio != null ? Number(x.vol_ratio).toFixed(1) + '배' : '—')}</span>
