@@ -402,6 +402,7 @@
    "query": "GLP-1 obesity drug",
    "tickers": [
     "LLY",
+    "NVO",
     "AMGN",
     "REGN",
     "PFE",
@@ -465,6 +466,7 @@
    "sector": "산업재",
    "query": "space launch satellite",
    "tickers": [
+    "SPCX",
     "RKLB",
     "ASTS",
     "LUNR",
@@ -486,10 +488,11 @@
     "RTX",
     "GD",
     "LHX",
+    "PLTR",
+    "AVAV",
+    "KTOS",
     "HII",
-    "LDOS",
-    "TXT",
-    "PLTR"
+    "LDOS"
    ]
   },
   {
@@ -500,13 +503,34 @@
    "query": "\"AI chip\" demand",
    "tickers": [
     "NVDA",
+    "TSM",
+    "SKHY",
     "AMD",
     "AVGO",
     "MU",
-    "MRVL",
     "ARM",
-    "QCOM",
-    "INTC"
+    "MRVL",
+    "ALAB",
+    "CRDO"
+   ]
+  },
+  {
+   "id": "us_ai_software",
+   "name": "AI 소프트웨어·클라우드",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "\"AI software\" OR \"cloud SaaS\" OR \"Anthropic\"",
+   "tickers": [
+    "ANT",
+    "CRWV",
+    "PLTR",
+    "MSFT",
+    "NOW",
+    "CRM",
+    "SNOW",
+    "DDOG",
+    "MDB",
+    "TEAM"
    ]
   }
  ]

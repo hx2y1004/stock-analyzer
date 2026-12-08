@@ -5,6 +5,16 @@
 
 ---
 
+## 🧠 미국 신규 대형주 · 나스닥 성장주 보강 + 'AI 소프트웨어·클라우드' 테마 (2026-12-08, `sa-v205`, 데이터만)
+
+- `data/sector_universe.json` `US` +20종목(549 → 569, 발행주식수 = yfinance `fast_info.shares` 2026-12-08, `name` 포함): semi SKHY(SK hynix ADR) · TSM · ALAB · CRDO / tech ANT(Anthropic) · CRWV · NBIS · MDB · TEAM / industrials SPCX(SpaceX) · AVAV · KTOS · JOBY · ACHR / health NVO · HIMS / comm RDDT / discretionary DUOL · CPNG / finance AFRM. SKHY · SPCX · ANT 는 yfinance `history_metadata` 로 실체 확인(NasdaqGS, 첫 봉 각각 2026-07-10 · 2026-06-12 · 2026-11-19).
+- `data/theme_universe.json` 32개(한국 20 · 미국 12): 신규 `us_ai_software` 'AI 소프트웨어·클라우드'(ANT · CRWV · PLTR · MSFT · NOW · CRM · SNOW · DDOG · MDB · TEAM, 미국 테마 맨 뒤) · 교체 `us_ai_chip`(NVDA · TSM · SKHY · AMD · AVGO · MU · ARM · MRVL · ALAB · CRDO — QCOM · INTC 빠짐) · `us_space`(SPCX 맨 앞) · `us_glp1`(NVO 추가) · `us_defense`(AVAV · KTOS 추가, TXT 빠짐). 한 종목 최대 3개 테마 유지(PLTR = 방산 · AI SW 등).
+- `data/stock_db.json` +5(TSM · NVO · SKHY · SPCX · ANT, 형식은 기존 미국 추가 종목과 같은 NASDAQ/NASDAQ/EQUITY, 검색용 한글 병기 이름 예: `Anthropic (앤트로픽)`) + `scripts/build_stock_db.py` `extra` 목록에도 추가(재생성 때 유지). 나머지 15종목은 sector_universe 에만 둠.
+- 영향: 5종목은 stock_db 에 들어가 **AI 봇 유니버스 · 추세 셋업 후보**(`bot_engine.universe`)에도 포함 — ANT 는 일봉 70개 미만(`download_daily` `min_rows=70`)이라 2027-03 무렵까지 자동 제외. 섹터맵 미국 다운로드 +20, 스크리너 빈 행 +20, SEC 공시 대상 +20. 매매 로직 · DB 스키마 · 프론트 무변경.
+- 확인: test_theme_map 66/66, `/api/search` SKHY · SPCX · ANT · TSM · NVO 1순위 + 한글(앤트로픽 · 스페이스X · 대만반도체 · 노보 · 하이닉스) 검색, `/api/analyze?ticker=ANT` · `SKHY` 200.
+
+---
+
 ## 🧪 미국 세부 테마 4종 순수 대표주 현실화 (2026-12-08, `sa-v204`, 데이터 + 이름 폴백 1줄)
 
 - `data/sector_universe.json` `US` 에 S&P 500 밖 순수 테마주 12종목 추가(537 → 549, 발행주식수 = yfinance `fast_info.shares` 2026-12-08, 항목에 `name` 추가): 양자 IONQ · RGTI · QBTS · QUBT(`tech`) / SMR OKLO · SMR(`utilities`) · CCJ(`energy`) / 우주 RKLB · ASTS · LUNR(`industrials`) / 전고체 QS · SLDP(`discretionary`). `gics` 칸은 실제 분류(NuScale = Industrials, AST SpaceMobile = Communication Services) — 섹터맵 묶음 키는 요청 분류대로.
