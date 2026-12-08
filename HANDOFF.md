@@ -5,6 +5,15 @@
 
 ---
 
+## 🧾 AI 봇 진입 근거 모달 v2 (2026-12-08, `sa-v200`, DB · 매매 로직 · LLM 호출 변경 없음)
+
+- API `GET /api/bots/signals/<id>` 의 `ai` 에 `a.payload_json` 에서 `veto`(없으면 `verdict == reject` 또는 `fatal_risk` 폴백) · `veto_code` · `catalyst_grade` · `size_mult` · `bull_case` · `bear_case` · `news`(헤드라인 `t` 최대 6) · `disclosures`(최대 5) 추가. payload 가 깨져도 기본값(`veto` 폴백 · 빈 목록)으로 응답.
+- 모달 `openWhy`(`static/js/ai_bots.js`): ① 상단 배너 — Veto 빨강 `AI 진입 차단 (Veto)` 0.0x (0%) / strong 초록 1.25x (20%) / normal 파랑 1.0x (16%) / none 회색 `재료 없음` 0.75x (12%) / 개편 전 평가는 `AI 판정 {통과·주의·제외}` + AI 확신도 / AI 미사용 봇은 `정량 규칙 진입` + 기존 안내. 본문은 AI 요약, `reason` 끝 AI 요약 중복은 제거. ② 진입 경로 한국어(`WHY_PATH`: b4_breakout `20일 돌파 모멘텀 (B4)` · rs_leader `주도주 Top 6 (B2)` · core_etf/rs_satellite `코어-위성` · 초단기는 `scalp_track`). ③ 2×2 칸(진입가 · 손절선 % / 목표가 · 손익비 또는 `트레일링 청산`·`규칙 청산` + 봇별 청산 규칙 / 시장 강세 N위 · 거래량 · RSI / 신뢰도 · 정량 · 펀더멘탈). ④ Bull / Bear 카드(Veto 면 `치명적 차단 사유` 빨강, 모바일 1열). ⑤ 접이식 `<details>`(기본 닫힘) — 4대 함정 2×2(해당 코드만 `차단 사유`), 긍정 · 위험, 참고 뉴스 · 공시(있을 때만), `모델 · 판단일`.
+- CSS `.ab-wb*` · `.ab-wg`/`.ab-wc*` · `.ab-wcase*` · `.ab-wf*` · `.ab-wv*`(style.css 끝). `ai_bots.js?v=55` · `style.css?v=209`(ai_bots.html) · SW `sa-v200`.
+- 확인: Playwright 1280 · 390px 에서 v2 AI(강한 호재) · Veto · 개편 전 평가 · 기준선 정량 · 중장기 주도주 5종(테스트 데이터 주입) — 콘솔 오류 0 · 가로 넘침 0 · 접이식 열기/닫기 정상.
+
+---
+
 ## 🧭 발굴 추세 셋업 카드 시안 A · 용어 · 정렬 직관화 (2026-12-08, `sa-v199`, 프론트 전용)
 
 - 라벨만 교체(내부 키 · API 불변): 상승 임박 → **진입 대기** · 상승 지속 → **추세 진행** · 하락 임박 → **이탈 임박**, RS → **강세**(`trRsWord` 로 `trend_note` 표시 치환). 정렬 `시장 강세순`(rs) · `진입 임박순`(early: 진입 대기 |20일 고가 거리| → 추세 진행 경과일) · **`이탈 위험순`**(risk 신규: 이탈 임박 → 추세 진행, 20일선 여유 적은 순) · `진입 후 수익률순` · `점수순`, URL `sort=risk`. `점수 기준` → `매매 기준 안내`(v2 3단계 · 강세 순위 · 보조 배지 설명, 실제 기준 값 그대로 — 진입 대기는 강세 상위 20% 또는 15위 안 · 20일 고가 -3% 이내).
