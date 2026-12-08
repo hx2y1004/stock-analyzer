@@ -5,6 +5,15 @@
 
 ---
 
+## 📝 애널리스트 의견 최신순 · 목표가 미제시 하향 포함 · 한·미 통일 리스트 (2026-12-08, `sa-v202`)
+
+- `app.py` `fetch_analysts`(미국 하단 리스트만, 상단 `summary` 컨센서스 계산 · 펀더멘탈 · AI 봇 무변경): 예전 '목표가 있는 것만 · 등급 점수순 5건' → 최근 90일(없으면 최근 20건)에서 `ToGrade` 또는 양수 목표가가 있는 행 → 날짜(일) 내림차순 · 같은 날은 `down`/`up` 먼저 · 시각 내림차순 → `Firm` 중복 제거(keep first) → **최근 8건**. 항목에 `from_grade` 추가, `target` · `prior_target` 은 양수일 때만 숫자(아니면 None), `action` 소문자. 한국 `fetch_kr_analysts` 는 무변경(이미 최신순 · 최대 6).
+- `static/js/main.js` `renderAnalysts`: 카드 헤더 오른쪽 `최신 리포트순 · 최근 N건`, 행은 `_anRow`(시안 A) — 미국 영문 등급을 한글 뱃지(`_AN_GRADE_KO`: 매수 · 중립 · 매도, 목록 밖은 원문, 원문은 title 툴팁), `down` 파란 `하향` 칩 + 좌측 2px `--down` 라인 / `up` 빨간 `상향` 칩 + `--up` 라인(이전 등급이 다르면 `Buy → Neutral` 보조 텍스트) / `init` 회색 `신규` 칩 / `main` · `reit` · 한국은 칩 · 라인 없음. 목표가 없거나 0 이하 → muted `목표가 —`(NaN 없음), 이전 목표가와 다를 때만 ▲/▼ · `(이전 …)`.
+- `static/css/style.css` 끝 `.an-*`: 기본 4열(증권사 | 의견·변동 | 목표가 | 날짜), 목록 폭 560px 이하(컨테이너 쿼리 — PC 1280 의 좁은 왼쪽 열 포함) · 화면 680px 이하는 2줄(증권사 · 목표가 / 의견·변동 · 날짜). `main.js?v=154` · `style.css?v=211`(index.html) · SW `sa-v202`.
+- 확인: 합성 `upgrades_downgrades` 로 정렬 · 중복 제거 · 목표가 None · from_grade 검증(클라우드 세션은 Yahoo 429 로 실데이터 불가), Playwright GEV(합성 analysts 주입) · 005930.KS(네이버 실데이터) 1280 · 390px — 콘솔 오류 0 · 가로 넘침 0 · NaN 없음.
+
+---
+
 ## 🧹 종목 상세 기술적 분석 탭 구버전 돈치안 카드 제거 (2026-12-08, `sa-v201`, 프론트 전용)
 
 - `static/js/main.js`: 기술적 분석 탭 6개 지표 그리드 아래 '최근 55일 가격 위치' 카드(`_taDonchianBar`, `#taCardDc` · `#taHelpDc`) 호출과 함수 정의 삭제. `static/css/style.css`: 전용 `.tc-dc` · `.tc-dc .dc-track` 블록 삭제. 백엔드 `trend_long_plan`(high55 · low20 등) 응답 · 6축 점수 · 차트 `20일 돌파` 오버레이 · 매매 전략 탭은 그대로.
