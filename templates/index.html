@@ -226,10 +226,10 @@
                 <button type="button" class="ind-chip" data-ind="ma" aria-pressed="true">MA</button>
                 <button type="button" class="ind-chip" data-ind="bb" aria-pressed="false">BB</button>
                 <button type="button" class="ind-chip" data-ind="ichimoku" aria-pressed="false">일목</button>
-                <button type="button" class="ind-chip" data-ind="donchian" aria-pressed="false" title="20일 고가(돌파) · 20일선(청산)">돈치안</button>
               </div>
-              <span class="ct-sep" aria-hidden="true" hidden></span>
+              <span class="ct-sep" aria-hidden="true" id="chartStratSep" hidden></span>
               <button type="button" class="ind-chip ct-scalp" id="chartScalpBtn" data-ov="scalp" aria-pressed="false" hidden title="개장 15분 ORB (A1) · 당일 고점 HOD (A5)">VWAP · ORB</button>
+              <button type="button" class="ind-chip" id="chartBreakoutBtn" data-ind="donchian" aria-pressed="false" hidden title="20일 고가(돌파) · 20일선(청산)">20일 돌파</button>
               <span class="ct-sep" aria-hidden="true"></span>
               <div class="ct-group" role="group" aria-label="보조 지표">
                 <button type="button" class="ind-chip" data-sub="rsi" aria-pressed="false">RSI</button>
@@ -499,7 +499,7 @@
   </div>
 
   {% include "_footer.html" %}
-  <script src="/static/js/chart.js?v=9"></script>
+  <script src="/static/js/chart.js?v=10"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=16"></script>

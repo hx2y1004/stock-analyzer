@@ -5,6 +5,10 @@
 
 ---
 
+## 📈 차트 전략 오버레이 정리: 돈치안 → 20일 돌파 (2026-12-08, `sa-v198`)
+
+- 종목 상세 차트 지표 바: `돈치안` 칩을 `MA · BB · 일목` 그룹에서 빼 `VWAP · ORB` 옆 전략 오버레이 자리로(`#chartBreakoutBtn` '20일 돌파', `data-ind="donchian"` 저장 키 유지). `chart.js` `brkAvail`(일봉만) · `ovAvail`(5분 · 10분 · 1시간) → 분봉 = VWAP · ORB / 일봉 = 20일 돌파 / 주봉 · 월봉 = 둘 다 숨김, 둘 다 숨으면 앞 구분선 `#chartStratSep` 도 숨김. 20일 고가 · 20일선은 일봉에서만 그림. 1시간봉은 VWAP 만(ORB · HOD 는 15분 구간이라 1시간 봉으로 계산 불가 → `orb` null). `chart.js?v=10` · SW `sa-v198`.
+
 ## ⚡ 초단기 모멘텀 부분 리밸런싱 실현손익 즉시 반영 (2026-12-08, `sa-v197`)
 
 - `bot_trader.stats` 의 `realized_pnl_krw` = CLOSED 포지션 합 + **OPEN 포지션만** 신호 evidence `rebalance.realized_pnl_krw`(`_rebal`) — CLOSED 는 청산 때 `_sync` 가 이미 합산하므로 중복 없음. 승률 · 거래 수 · 손익비는 CLOSED 기준 그대로. SW `sa-v197`. 테스트 `tests/test_bot_scalp.py` [3-4] stats.
