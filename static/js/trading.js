@@ -434,7 +434,7 @@ function _tptRowHTML(p, rate) {
   const gauge = p.stop_loss_price != null && p.target_price != null && p.target_price > p.stop_loss_price && p.current_price != null;
   return `
     <div class="pft-row tpt-row pf-${cls}${gauge ? ' tpt-g' : ''}" role="row" tabindex="0" data-t="${tk}" data-href="${href}" aria-label="${nm} 종목 분석 보기">
-      <div class="pft-stock">${logo}<div class="pft-id"><div class="pft-name">${nm}${note}</div><div class="pft-tk">${tk}<span class="tpt-mq"> · ${p.quantity}주</span></div></div></div>
+      <div class="pft-stock">${logo}<div class="pft-id"><div class="pft-name" title="${nm}">${nm}${note}</div><div class="pft-tk">${tk}<span class="tpt-mq"> · ${p.quantity}주</span></div></div></div>
       <div class="pft-qty"><div class="tpt-q">${p.quantity}주</div><div class="pft-sub"><em class="tpt-ml">매입 </em>${fmtNative(p.purchase_price, p.currency)} → <em class="tpt-ml">현재 </em><b class="pf-${cls}">${fmtNative(p.current_price, p.currency)}</b></div></div>
       <div class="tpt-xs${xs ? '' : ' none'}">${xs || '<span class="tpt-none">손절·익절 미설정</span>'}</div>
       <div class="pft-val">${_fmtCur(value, _posCur)}</div>

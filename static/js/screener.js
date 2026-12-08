@@ -333,7 +333,7 @@
       <thead><tr><th>종목</th><th class="num">현재가</th><th class="num">등락률</th><th class="num">펀더멘탈</th><th class="num">RSI</th>
         <th class="num">PER (TTM)</th><th class="num">상승여력</th>${bKind ? '<th class="sc-sig-h">근거</th>' : ''}<th class="sc-act-h"><span class="sr-only">관심 · 비교</span></th></tr></thead>
       <tbody>${d.items.map((r) => `<tr>
-        <td data-label="종목"><div class="lg-id">${(window.renderStockLogo ? renderStockLogo(r.ticker, r.name, 'md') : '')}<div class="lg-id-text"><a href="/stock/${encodeURIComponent(r.ticker)}" class="sc-name">${esc(r.name)}</a>
+        <td data-label="종목"><div class="lg-id">${(window.renderStockLogo ? renderStockLogo(r.ticker, r.name, 'md') : '')}<div class="lg-id-text"><a href="/stock/${encodeURIComponent(r.ticker)}" class="sc-name" title="${esc(r.name)}">${esc(r.name)}</a>
           <span class="ab-muted">${esc(r.ticker)}${r.sector_name ? ' · ' + esc(r.sector_name) : ''}</span>
           ${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div></div></td>
         <td class="num" data-label="현재가">${px(r.price, r.ticker)}</td>
@@ -1034,7 +1034,7 @@
     const warn = i.intraday_drop || i.earnings_dday != null || i.caution || i.overheated;
     return `<a class="card tr-card2 ${TR_STATE_CLS[s] || 'st-none'}${warn ? ' has-warn' : ''}" href="/stock/${encodeURIComponent(i.ticker)}" title="${esc(trTip(i))}" aria-label="${rank}위 ${esc(i.name || i.ticker)}">
       <div class="tr-r1">
-        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong>${esc(i.name || i.ticker)}</strong><span>${esc(tk)}${trRsChip(i)}</span></div></div>
+        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong title="${esc(i.name || i.ticker)}">${esc(i.name || i.ticker)}</strong><span>${esc(tk)}${trRsChip(i)}</span></div></div>
         <div class="tr-st"><div class="tr-st-row">${trSubBadge(i)}${trStatePill(i)}</div>${i.breakout ? '<span class="tr-brk2">장중 돌파</span>' : ''}</div>
       </div>
       <div class="tr-r2">

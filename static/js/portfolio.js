@@ -161,7 +161,7 @@
     if (!top.length) { el.innerHTML = '<div class="pa-wempty">보유 종목을 추가하면 비중이 큰 순서로 보여 드려요.</div>'; return; }
     el.innerHTML = top.slice(0, 5).map((t, i) => `
       <a class="pa-wrow" href="/stock/${encodeURIComponent(t.ticker)}">
-        <span class="pa-wname">${esc(t.name || t.ticker)}</span>
+        <span class="pa-wname" title="${esc(t.name || t.ticker)}">${esc(t.name || t.ticker)}</span>
         <span class="pa-wbar"><i style="width:${Math.max(2, Math.min(100, t.pct))}%;opacity:${(1 - i * 0.14).toFixed(2)}"></i></span>
         <span class="pa-wpct">${(+t.pct).toFixed(1)}%</span></a>`).join('');
   }
@@ -190,7 +190,7 @@
     const wTxt = w == null ? '—' : `${w.toFixed(1)}%`;
     return `
       <div class="pa-row" role="row" tabindex="0" data-t="${tk}" aria-label="${nm} 종목 분석 보기">
-        <div class="pa-c-stock" role="cell">${logo}<div class="pa-id"><div class="pa-nm"><span class="pa-nm-t">${nm}</span>${mk}</div><div class="pa-tk">${tk}</div></div></div>
+        <div class="pa-c-stock" role="cell">${logo}<div class="pa-id"><div class="pa-nm"><span class="pa-nm-t" title="${nm}">${nm}</span>${mk}</div><div class="pa-tk">${tk}</div></div></div>
         <div class="pa-c-mk" role="cell">${mk}</div>
         <div class="pa-c-qty" role="cell"><div>${qtyTxt(q)}</div><div class="pa-sub">평균 ${money(h.purchase_price, cur, false, true)}</div></div>
         <div class="pa-c-w" role="cell">${wTxt}</div>

@@ -5,6 +5,16 @@
 
 ---
 
+## 🇺🇸 미국 종목 한글명 전 종목 569개 + 전 페이지 API 응답 일괄 적용 (2026-12-08, `sa-v208`)
+
+- **데이터**: `data/us_name_ko.json` 282 → 569종목(sector_universe US 569 ∪ stock_db 미국 542 = 569, 누락 · 빈 값 0). 약어만 있던 28종목은 한글 읽기로(ADP 에이디피 · IBM 아이비엠 · MMM 쓰리엠 · PG 피앤지 · T 에이티앤티 · TJX 티제이엑스 등) — 모든 값에 한글 포함, 괄호 없음.
+- **표시명 정리**: `us_names._clean_en` — S&P 500 표기 괄호를 풀어 겹괄호 방지(`Lilly (Eli)` → `Eli Lilly (일라이 릴리)`, `Home Depot (The)` → `The Home Depot (홈디포)`, `Alphabet Inc. (Class A)` → `Alphabet Inc. Class A (알파벳)`).
+- **응답 직렬화 훅** `app._us_display_names`(after_request · DB UPDATE · 마이그레이션 없음): AI 봇(`/api/ai-bots/*` · `/api/bots/*` · `/api/stock-bots/*`), 모의투자(`/api/trading/*` · `/api/leaderboard`), 내 자산(`/api/portfolio*`), 발굴(`/api/screener*` · `/api/trends*`), 관심종목 · 알림(`/api/watchlist*` · `/api/alerts/*`)의 200 JSON 에서 `ticker`/`symbol` 이 있는 dict 의 `name` · `stock_name` 만 변환. 바뀐 게 없으면 원문 그대로, gzip 훅보다 먼저 실행(등록 역순). ticker · 봇 매매 로직 · 외부 호출 변화 0. 화면에서 이름을 되돌려 보내는 경우(알림 규칙 `stock_name` 등) 표시명이 그대로 저장될 수 있으나 표시용 필드라 동작 영향 없음.
+- **화면**: 긴 이름 말줄임은 기존 CSS 로 이미 적용(360 · 1280 가로 스크롤 없음 확인), 전체 이름 `title` 툴팁만 추가 — AI 봇 보유/신호/매매 이력(`logoId` · `mItem` · 레이더), 내 자산(`pa-nm-t` · `pa-wname`), 모의투자 보유(`pft-name`), 발굴 표(`sc-name`) · 추세 카드(`tr-nm strong`). 캐시 `ai_bots.js?v=56` · `portfolio.js?v=2` · `screener.js?v=38` · `trading.js?v=74` · SW `sa-v208`.
+- 테스트: `tests/test_us_names.py` 24(569 커버리지 · 한글 포함 · 겹괄호 0 · 괄호 정리) · 새 `tests/test_us_display_hook.py` 20(경로별 적용 · 국내/미매핑/이미 한글 그대로 · 경로 밖 미적용 · gzip 순서). pytest 42 통과. 복사 DB 에 CHTR · RBLX · REGN · LLY · NET · SNDK 를 넣어 `/api/ai-bots/aggressive_momentum` · `/api/bots/signals` · `/api/portfolio` · `/api/trading/dashboard` · `/api/trading/transactions` · `/api/watchlist` · `/api/screener` 응답 확인(`/api/trends/setups` 는 로컬 데이터에 6종목이 없어 다른 미국 종목으로 확인).
+
+---
+
 ## 🏷️ 미국 종목 `영문 (한글)` 표시 · 한글 검색 + 홈 '오늘의 시장 랭킹' 시안 B (2026-12-08, `sa-v207`)
 
 - **한글명**: 새 `data/us_name_ko.json`({티커: 한글명}, 282종목 — 급등락 대표주 30 · 미국 세부 테마 12개 구성 종목 전부 · S&P 500/나스닥 대형주) + `market/us_names.py`(`get_ko_name` · `format_display_name` · `search_ko`, 표준 라이브러리만). `format_display_name` 은 미국 티커 · 매핑 있음 · 이름에 한글 없음일 때만 `'Nvidia (엔비디아)'`(겹괄호 방지, 영문 = 한글이면 생략). `stock_db.json` · `scripts/build_stock_db.py` 의 sa-v205 5종목 이름은 영문 정식명으로 되돌림(한글은 매핑 파일 한 곳).
