@@ -71,8 +71,8 @@ import bots.bot_engine as _BE
 _sp = next(x for x in _BE.DEFAULT_STRATEGIES if x["key"] == "intraday_scalp")["params"]
 check("intraday_scalp" in R.KILL_KEYS and R.kill_threshold(_sp) == -15.0 and R.kill_triggered("intraday_scalp", -15.0, R.kill_threshold(_sp))
       and not R.kill_triggered("intraday_scalp", -2.6, R.kill_threshold(_sp)), "초단기 모멘텀: 누적 MDD -15% 공용 킬 스위치 (일일 -2.5% 아님)")
-check("daily_loss_limit_pct" not in (_sp.get("risk") or {}) and _sp["risk"]["max_weight"] == 0.25 and _sp["risk"]["max_positions"] == 4,
-      "초단기 모멘텀 params: 4 × 25% 슬롯 · 일일 손실 한도 없음")
+check("daily_loss_limit_pct" not in (_sp.get("risk") or {}) and _sp["risk"]["max_weight"] == 0.125 and _sp["risk"]["max_positions"] == 4,
+      "초단기 모멘텀 params: 시장별 4 × 12.5% 슬롯 · 일일 손실 한도 없음")
 
 # ── 2) 정규 배치 신선도 가드 ───────────────────────────────────────────────────────
 AS_OF = date(2026, 11, 19)

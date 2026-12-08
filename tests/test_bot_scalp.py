@@ -2,7 +2,7 @@
 
 ① 후보 선정(유동성 · 섹터 3종목 · 악재 · 실적 · 쿨다운) · 분봉 지표(15분 ORB · 시가 · 당일 고점)
 ② A1(오전 갭 +3% · 15분 ORB 돌파) · A5(오후 20일선 위 · 당일 고점 재돌파) 진입 판정과 경계
-③ 초기 손절 · 트레일링 · 최대 5거래일(MAX_HOLD_5D) · 시간 손절 / 마감 청산 없음 · 4×25% 슬롯 · 누적 MDD -15% · 1억 리셋 멱등
+③ 초기 손절 · 트레일링 · 최대 5거래일(MAX_HOLD_5D) · 시간 손절 / 마감 청산 없음 · 시장별 4×12.5% 슬롯 · 미체결 신호 취소 · slot125 1회 정리 · 누적 MDD -15% · 1억 리셋 멱등
 ④ run_tick 통합(가짜 시세 · 오버나잇 · 5번째 종목 차단) · API 스키마
 
 로컬 DB 에 'ZZS' 시험 신호를 만들었다가 끝나면 지운다. 계좌 동기화(bot_trader.sync)는 가짜로 바꾼다.
@@ -158,7 +158,7 @@ check(SC.trading_days_held("KR", date(2026, 12, 4), date(2026, 12, 4)) == 1
       and SC.trading_days_held("KR", date(2026, 12, 4), date(2026, 12, 10)) == 5, "보유 거래일: 금 진입 → 다음 주 목 = 5일 (주말 제외)")
 check(SC.entry_gate(3)[0] and SC.entry_gate(4) == (False, "슬롯 4종목 가득") and not SC.entry_gate(0, True)[0]
       and "MDD" in SC.entry_gate(0, True)[1], "게이트: 4종목 슬롯 · 누적 MDD 킬 스위치만")
-check(SC.MAX_POSITIONS == 4 and SC.BASE_WEIGHT == 0.25 and SC.size_mult(None) == 1.0, "4종목 × 25% 슬롯 · 배수 1.0 고정")
+check(SC.MAX_POSITIONS == 4 and SC.BASE_WEIGHT == 0.125 and SC.size_mult(None) == 1.0, "시장별 4종목 × 12.5% 슬롯 · 배수 1.0 고정")
 check(not hasattr(SC, "MAX_TRADES") and not hasattr(SC, "TIME_LIMIT") and SC.KILL_PCT == -15.0, "일일 횟수 · 시간 손절 · -2.5% 상수 제거")
 import bots.bot_risk as BR
 check("intraday_scalp" in BR.KILL_KEYS and BR.kill_triggered("intraday_scalp", -15.0, -15.0)
@@ -224,6 +224,49 @@ with app2.app_context():
     st_.name = "장중 단타"
     MD.db.session.commit()
     check(SC.sync_name(deps) and st_.name == "초단기 모멘텀" and not SC.sync_name(deps), "시작 시 표시명 동기화 (이미 같으면 그대로)")
+
+    # ── 3-3) sa-v195 slot125 1회 정리: max_weight 0.125 · 계좌 미체결 ACTIVE 만 취소 ──
+    st_.params_json = _j.dumps({"risk": {"max_weight": 0.25, "max_positions": 4, "max_sector_weight": 0.5}, "fee_pct": 0.15})
+    def _sig(key, t, mk="KR"):
+        x = MD.AiSignal(strategy_key=key, ticker=t, market=mk, signal_date=date(2026, 12, 8), price_at_signal=100,
+                        status="ACTIVE", fill_price=100, evidence_json=_j.dumps({"scalp_track": "A1_GAP_ORB"}))
+        MD.db.session.add(x)
+        MD.db.session.flush()
+        return x
+    held_ = _sig("intraday_scalp", "HELD.KS")           # 실제 보유 (OPEN 포지션)
+    MD.db.session.add(MD.BotPosition(signal_id=held_.id, strategy_key="intraday_scalp", user_id=us.id, ticker="HELD.KS",
+                                     quantity=10, status="OPEN", currency="KRW"))
+    skip_ = _sig("intraday_scalp", "SKIP.KS")           # 현금 부족으로 SKIPPED 포지션
+    MD.db.session.add(MD.BotPosition(signal_id=skip_.id, strategy_key="intraday_scalp", user_id=us.id, ticker="SKIP.KS",
+                                     quantity=0, status="SKIPPED", skip_reason="현금 부족"))
+    none_ = _sig("intraday_scalp", "NONE.KS")           # 포지션 행 없음
+    other_ = _sig("trend_long", "OTHER.KS")             # 다른 봇 · 포지션 없음 → 손대지 않음
+    MD.db.session.query(MD.AiSignal).filter_by(ticker="NEW").update({"status": "STOP_LOSS"})   # 위 리셋 검사의 잔여 신호
+    MD.db.session.commit()
+    cash0 = us.cash_balance
+    f1 = SC.fix_slot_125(deps)
+    p_ = _j.loads(st_.params_json)
+    check(f1["status"] == "done" and sorted(f1["cancelled"]) == ["NONE.KS", "SKIP.KS"], f"slot125: 미체결 ACTIVE 만 취소 {f1}")
+    check(p_["risk"]["max_weight"] == 0.125 and p_["risk"]["max_positions"] == 4 and p_["risk"]["max_sector_weight"] == 0.5
+          and p_["fee_pct"] == 0.15, f"slot125: params max_weight 0.125 (다른 값 유지) {p_}")
+    check(held_.status == "ACTIVE" and MD.BotPosition.query.filter_by(signal_id=held_.id).first().status == "OPEN"
+          and other_.status == "ACTIVE" and us.cash_balance == cash0, "slot125: 보유 종목 · 다른 봇 · 계좌 현금 무변경")
+    check(skip_.status == "CANCELLED" and _j.loads(skip_.evidence_json)["cancel_reason"] == "unfilled"
+          and _j.loads(skip_.evidence_json)["scalp_track"] == "A1_GAP_ORB" and none_.status == "CANCELLED",
+          "slot125: CANCELLED · evidence cancel_reason unfilled (기존 evidence 유지)")
+    late_ = _sig("intraday_scalp", "LATE.KS")
+    MD.db.session.commit()
+    f2 = SC.fix_slot_125(deps)
+    check(f2["status"] == "skipped" and late_.status == "ACTIVE" and MD.AiCache.query.filter_by(cache_key=SC.SLOT125_FLAG).count() == 1,
+          "slot125 멱등: 2번째 호출은 아무것도 안 함")
+    dd_ = {"AiSignal": MD.AiSignal, "BotPosition": MD.BotPosition, "db": MD.db}
+    check([x.ticker for x in SC._open_signals(dd_, "KR")] == ["HELD.KS", "LATE.KS"]
+          and len(SC._open_signals({"AiSignal": MD.AiSignal}, "KR")) == 2,
+          "_open_signals: SKIPPED 포지션 신호 제외 · 포지션 전(행 없음)은 셈 · BotPosition 없으면 ACTIVE 전부")
+    MD.db.session.add(MD.BotPosition(signal_id=late_.id, strategy_key="intraday_scalp", user_id=us.id, ticker="LATE.KS",
+                                     quantity=0, status="SKIPPED"))
+    MD.db.session.commit()
+    check([x.ticker for x in SC._open_signals(dd_, "KR")] == ["HELD.KS"], "_open_signals: SKIPPED 된 신호는 슬롯에서 빠짐")
     MD.db.session.remove()
 
 # ── 4) run_tick 통합 · API ────────────────────────────────────────────────────
@@ -235,6 +278,7 @@ S = A.AiSignal
 
 
 def cleanup():
+    A.BotPosition.query.filter(A.BotPosition.ticker.like("ZZS%")).delete(synchronize_session=False)
     S.query.filter(S.ticker.like("ZZS%")).delete(synchronize_session=False)
     A.TrendSetup.query.filter(A.TrendSetup.ticker.like("ZZS%")).delete(synchronize_session=False)
     A.DisclosureEvent.query.filter(A.DisclosureEvent.ticker.like("ZZS%")).delete(synchronize_session=False)
@@ -252,7 +296,27 @@ with A.app.app_context():
     A.db.session.commit()
     cleanup()
     saved_sync, saved_kill = BT.sync, SC.kill_latched
-    BT.sync = lambda prices=None: {"bought": 0, "sold": 0, "skipped": 0}
+    SCALP_UID = BT.bot_users()[SC.KEY].id
+    FAIL_FILL = set()                                  # 계좌에서 못 산 것으로 칠 종목 (SKIPPED)
+
+    def fake_sync(prices=None):
+        """가짜 계좌 동기화: 포지션 행이 없는 ZZS ACTIVE 신호 → OPEN (FAIL_FILL 이면 SKIPPED)."""
+        P_ = A.BotPosition
+        for s_ in S.query.filter(S.strategy_key == SC.KEY, S.status == "ACTIVE", S.ticker.like("ZZS%")).all():
+            old = P_.query.filter_by(signal_id=s_.id).first()
+            if old is not None and old.ticker == s_.ticker:
+                continue
+            if old is not None:                         # SQLite 가 지운 신호 id 를 재사용 → 다른 테스트가 남긴 고아 포지션 행
+                A.db.session.delete(old)
+                A.db.session.flush()
+            bad = s_.ticker in FAIL_FILL
+            A.db.session.add(P_(signal_id=s_.id, strategy_key=SC.KEY, user_id=SCALP_UID, ticker=s_.ticker,
+                                currency="KRW" if s_.market == "KR" else "USD", quantity=0 if bad else 1,
+                                entry_price=None if bad else s_.fill_price, entry_fx=1.0,
+                                status="SKIPPED" if bad else "OPEN", skip_reason="현금 부족" if bad else None))
+        A.db.session.commit()
+        return {"bought": 0, "sold": 0, "skipped": 0}
+    BT.sync = fake_sync
     SC._STATE.clear()
     IB.clear_ticks()
     try:
@@ -271,8 +335,8 @@ with A.app.app_context():
         sig = S.query.filter_by(ticker="ZZS1.KS", strategy_key=SC.KEY).first()
         ev = json.loads(sig.evidence_json) if sig else {}
         check(r1["entries"] == 1 and sig and sig.status == "ACTIVE" and ev["scalp_track"] == "A1_GAP_ORB" and ev["size_mult"] == 1.0
-              and ev["weight"] == 0.25 and ev["gap_pct"] == 3.5 and ev["max_hold_days"] == 5,
-              f"run_tick: A1 진입 → ACTIVE · evidence(트랙 · 25% · 갭 · 5일) {r1}")
+              and ev["weight"] == 0.125 and ev["gap_pct"] == 3.5 and ev["max_hold_days"] == 5,
+              f"run_tick: A1 진입 → ACTIVE · evidence(트랙 · 12.5% · 갭 · 5일) {r1}")
         check(abs(sig.stop_price - 105.5 * 0.97) < 1e-6 and sig.target_price is None, "초기 손절 -3% 저장 · 목표가 없음(트레일링)")
         # 45분 · 장 마감 · 다음 날: 강제 청산 없음
         SC.run_tick("KR", k(10, 46, d0), D=BE.D, quotes_fn=qf)
@@ -292,8 +356,31 @@ with A.app.app_context():
         open_now = S.query.filter(S.strategy_key == SC.KEY, S.status == "ACTIVE", S.ticker.like("ZZS%")).count()
         check(r4["entries"] == 3 and open_now == 4 and "슬롯 4종목" in (r4["rejects"].get("ZZS5.KS") or ""),
               f"슬롯 4종목: 5번째 종목 진입 차단 {r4['rejects']}")
+        # sa-v195: 계좌에서 못 산 신규 신호는 sync 직후 CANCELLED(unfilled) → 슬롯 차지 안 함
+        A.BotPosition.query.filter(A.BotPosition.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).delete(synchronize_session=False)
+        S.query.filter(S.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).delete(synchronize_session=False)
+        A.db.session.commit()
+        FAIL_FILL.update({"ZZS2.KS", "ZZS3.KS"})
+        SC._STATE["KR"] = {"slot": (d0 + timedelta(days=1), 10, 0, "regular"), "items": items[:3]}
+        r4b = SC.run_tick("KR", k(10, 2, d0 + timedelta(days=1)), D=BE.D, quotes_fn=qf)
+        st4 = {x.ticker: x for x in S.query.filter(S.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).all()}
+        check(r4b["entries"] == 3 and r4b.get("unfilled") == 2 and st4["ZZS2.KS"].status == "CANCELLED"
+              and st4["ZZS3.KS"].status == "CANCELLED" and json.loads(st4["ZZS2.KS"].evidence_json)["cancel_reason"] == "unfilled"
+              and st4["ZZS4.KS"].status == "ACTIVE", f"run_tick: 계좌 미체결 2건 → CANCELLED(unfilled), 체결 1건 ACTIVE {r4b}")
+        check(len(SC._open_signals(BE.D, "KR")) == 2 and SC.market_daily(BE.D, "KR", dd=(0.0, -15.0))["open_positions"] == 2,
+              "미체결 취소분은 슬롯 카운트에서 빠짐 (2/4)")
+        FAIL_FILL.clear()
+        # 계좌 최대 보유는 초단기만 시장별로 셈 (한국 4종목이 차 있어도 미국 신호는 막히지 않음)
+        BT_sig = lambda mk: type("Sg", (), {"strategy_key": SC.KEY, "market": mk, "ticker": "ZZSX" if mk == "US" else "ZZSX.KS"})()
+        su = A.User.query.get(SCALP_UID)
+        n_kr, n_us = BT.open_count(su, BT_sig("KR")), BT.open_count(su, BT_sig("US"))
+        check(n_kr >= 2 and n_us == A.BotPosition.query.filter_by(user_id=SCALP_UID, status="OPEN", currency="USD").count(),
+              f"bot_trader.open_count: 초단기는 같은 시장(통화) 포지션만 (KR {n_kr} · US {n_us})")
+        mw = next(s_ for s_ in BE.DEFAULT_STRATEGIES if s_["key"] == SC.KEY)["params"]["risk"]["max_weight"]
+        check(mw == 0.125 and BT.buy_weight(BT_sig("KR"), {"max_weight": mw}) == 0.125, "기본 params max_weight 0.125 → 매수 비중 12.5%")
         # 킬 스위치 잠금 → 신규 중단
         SC.kill_latched = lambda: True
+        A.BotPosition.query.filter(A.BotPosition.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).delete(synchronize_session=False)
         S.query.filter(S.ticker.in_(["ZZS2.KS", "ZZS3.KS", "ZZS4.KS"])).delete(synchronize_session=False)
         A.db.session.commit()
         SC._STATE["KR"] = {"slot": (d0 + timedelta(days=1), 10, 1, "regular"), "items": items}
@@ -358,7 +445,7 @@ with A.app.app_context():
         oss = ob["intraday_scalp"].get("scalp_status") or {}
         dfields = {"market", "session", "open_positions", "max_positions", "slot_weight_pct", "mdd_pct", "kill_switch_pct",
                    "kill_switch_active", "max_hold_days"}
-        check(dfields <= set(oss) and oss["kill_switch_pct"] == -15.0 and oss["max_positions"] == 4 and oss["slot_weight_pct"] == 25
+        check(dfields <= set(oss) and oss["kill_switch_pct"] == -15.0 and oss["max_positions"] == 4 and oss["slot_weight_pct"] == 12.5
               and oss["max_hold_days"] == 5 and set(oss.get("markets") or {}) == {"KR", "US"}, f"overview scalp_status v2 {sorted(dfields - set(oss))}")
         check(not any(x in oss for x in ("max_trades", "daily_pnl_pct", "reg_max_trades", "watchlist")), "overview: 일일 횟수 · 일일 손익 필드 제거")
         d = cl.get("/api/ai-bots/intraday_scalp").get_json()

@@ -7510,6 +7510,7 @@ notifier.init({
 bot_engine.init({
     "app": app, "db": db, "ai_cache": ai_cache, "STOCK_DB": STOCK_DB,
     "BotStrategy": BotStrategy, "AiStockAssessment": AiStockAssessment, "AiSignal": AiSignal, "AiCache": AiCache,
+    "BotPosition": BotPosition,       # sa-v195: 초단기 모멘텀 계좌 미체결 신호 취소 · 슬롯 카운트 (bot_scalp 가 bot_engine.D 를 씀)
     "ai_json": _ai_json, "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None),
     "compute_dcf": compute_dcf, "get_financials": _get_financials, "get_risk_free_rate": _get_risk_free_rate,
     "fetch_upcoming_events": fetch_upcoming_events, "fetch_kr_news": fetch_kr_news, "fetch_news": fetch_news,
@@ -7550,6 +7551,16 @@ with app.app_context():
                                   params=next(s_["params"] for s_ in bot_engine.DEFAULT_STRATEGIES if s_["key"] == _bot_scalp.KEY))
         if _rs == "done":
             app.logger.warning("[BOT] 초단기 모멘텀 v2 전환: 계좌 1억 원 리셋 완료 (1회)")
+        # sa-v195: 초단기 모멘텀 시장별 4 × 12.5% — 전략 max_weight 0.125 + 계좌 미체결 ACTIVE 잔여 신호 취소
+        # (ai_cache bot_v2_scalp_slot125_fix 로 1회, 보유 포지션 · 현금 무변경)
+        try:
+            _fx125 = _bot_scalp.fix_slot_125({"db": db, "BotStrategy": BotStrategy, "AiSignal": AiSignal,
+                                               "BotPosition": BotPosition, "AiCache": AiCache})
+            if _fx125["status"] == "done":
+                app.logger.warning(f"[BOT] 초단기 모멘텀 슬롯 12.5% 전환 · 미체결 신호 취소 {_fx125['cancelled']}")
+        except Exception as _e125:
+            db.session.rollback()
+            app.logger.warning(f"[BOT] 초단기 모멘텀 슬롯 정리 실패: {_e125}")
         # v2 PR 3: 나머지 4개 봇(B2 주도주 · B5 코어-위성 · B4 공격형(AI) · B4 기준선) 이름·규칙 동기화 + 1억 1회 리셋
         # (ai_cache bot_v2_reset_pr3_4bots 로 멱등, 초단기 모멘텀 · 은퇴 전략은 건드리지 않음)
         _r3 = bot_engine.reset_v2_pr3({"db": db, "User": User, "BotStrategy": BotStrategy, "AiSignal": AiSignal,
@@ -8336,7 +8347,9 @@ def _bot_summary(st, p):
                 "exit": (f"초기 손절 -{bot_scalp.STOP_PCT:g}% · +{bot_scalp.TRAIL_TRIGGER:g}% 도달 뒤 고점 대비 -{bot_scalp.TRAIL_PCT:g}% 트레일링 · "
                          f"최대 {bot_scalp.MAX_HOLD_DAYS}거래일 보유(만료일 정규장 마감 {bot_scalp.HOLD_EXIT_BEFORE_CLOSE}분 전 청산) — "
                          "오버나잇 허용 · 시간 손절 · 당일 마감 청산 없음"),
-                "limits": (f"{bot_scalp.MAX_POSITIONS}종목 × {int(bot_scalp.BASE_WEIGHT * 100)}% 슬롯 고정 · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · "
+                "limits": (f"시장별 {bot_scalp.MAX_POSITIONS}종목 × {bot_scalp.BASE_WEIGHT * 100:g}% 슬롯 "
+                           f"(한국 {bot_scalp.MAX_POSITIONS * bot_scalp.BASE_WEIGHT * 100:g}% · 미국 {bot_scalp.MAX_POSITIONS * bot_scalp.BASE_WEIGHT * 100:g}%) · "
+                           f"계좌 미체결 신호는 자동 취소 · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · "
                            f"누적 MDD {bot_scalp.KILL_PCT:g}%면 신규 매수 정지(다른 봇과 같은 킬 스위치)"),
                 "fee": "왕복 비용 국내 0.30% · 미국 0.20%",
                 "macro": None,

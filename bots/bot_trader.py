@@ -244,7 +244,7 @@ def _sync(prices):
         params = json.loads(st.params_json)
         risk = params.get("risk", {})
         fee = params.get("fee_pct", 0.15) / 100
-        open_n = P.query.filter_by(user_id=u.id, status="OPEN").count()
+        open_n = open_count(u, sig)
         reason, qty = None, 0
         mp = bot_risk.max_positions(sig.strategy_key, risk)
         if sig.strategy_key not in kills:                # 계좌 MDD 킬 스위치 — 신규 매수만 차단 (아래 매도는 그대로)
@@ -327,6 +327,17 @@ def _sync(prices):
     if any(out.values()):
         log(f"sync {out}")
     return out
+
+
+def open_count(u, sig):
+    """최대 보유 판정용 열린 포지션 수. 초단기 모멘텀은 시장별 슬롯(한국 4 · 미국 4)이라 같은 시장(통화) 포지션만 센다."""
+    P = D["BotPosition"]
+    q = P.query.filter_by(user_id=u.id, status="OPEN")
+    import bots.bot_scalp as bot_scalp
+    if bot_scalp.is_scalp(sig):
+        mk = sig.market or ("KR" if sig.ticker.upper().endswith((".KS", ".KQ")) else "US")
+        q = q.filter(P.currency == ("KRW" if mk == "KR" else "USD"))
+    return q.count()
 
 
 CATALYST_KEYS = ("aggressive_momentum",)          # 촉매 차등 비중 대상 (기준선 정량은 항상 1.0x)

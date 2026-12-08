@@ -9,7 +9,8 @@
                   그 고점이 HOD_MIN_AGE 분 이상 지난 것 = 쉬었다가 다시 뚫는 재돌파)
 - 청산(정규장 1분): 초기 손절 -STOP_PCT% → 고점 +TRAIL_TRIGGER% 도달 뒤 고점 대비 -TRAIL_PCT% 트레일링 →
   보유 MAX_HOLD_DAYS 거래일째 장 마감 HOLD_EXIT_BEFORE_CLOSE 분 전 청산(TIME_STOP · MAX_HOLD_5D). 시간 손절 · 당일 마감 청산 없음.
-- 계좌: 4종목 × 25% 슬롯 고정 (size_mult 1.0), 같은 종목 60분 쿨다운, 하루 진입 횟수 제한 없음.
+- 계좌: 시장별 4종목 × 12.5% 슬롯 (한국 50% · 미국 50% = 최대 8종목 100%, sa-v195), size_mult 1.0, 같은 종목 60분 쿨다운.
+  계좌에서 못 산(현금 부족 · 1주 미만 · 리스크 가드 · 킬 스위치) 신규 신호는 sync 직후 CANCELLED(cancel_reason unfilled) — 슬롯을 차지하지 않는다.
   킬 스위치 = 다른 봇과 같은 누적 MDD -15% (bot_trader.check_killswitch · ai_cache bot_killswitch:intraday_scalp).
 - DB 마이그레이션 없음: 메타는 ai_signals.evidence_json. 최대 보유 만료는 status TIME_STOP · evidence exit_reason 'MAX_HOLD_5D'.
 - v2 전환 1회 리셋 reset_v2(): 이 봇 신호 · 포지션 · 거래 내역 · 자산 스냅샷 정리 → 현금 1억, 킬 스위치 해제, 전략 params 교체.
@@ -44,12 +45,13 @@ TRAIL_PCT = 3.0              # 고점 대비 하락 폭
 MAX_HOLD_DAYS = 5            # 진입일 포함 5거래일째 마감 전 청산
 HOLD_EXIT_BEFORE_CLOSE = 10  # 만료일 정규장 마감 10분 전부터 청산
 # 계좌
-MAX_POSITIONS, BASE_WEIGHT, COOLDOWN_MIN = 4, 0.25, 60
+MAX_POSITIONS, BASE_WEIGHT, COOLDOWN_MIN = 4, 0.125, 60   # 시장별 4슬롯 × 12.5% (두 시장 합계 8종목 · 100%)
 KILL_PCT = -15.0             # 표시용 — 실제 판정은 bot_risk.kill_threshold(params) (다른 봇과 같은 누적 MDD)
 # 비용 (왕복 %) — 매수 · 매도 각 절반
 FEE_RT = {"KR": 0.30, "US": 0.20}
 
 RESET_FLAG = "bot_v2_reset_intraday_scalp"
+SLOT125_FLAG = "bot_v2_scalp_slot125_fix"
 
 _LOCK = threading.Lock()
 _STATE = {}                          # market → {slot, session, day, items, built_at, last_tick, note}
@@ -240,8 +242,25 @@ def _entry_day(sig, ev=None):
 
 
 def _open_signals(D, market):
+    """시장의 보유 신호(ACTIVE). BotPosition 모델이 주입돼 있으면 계좌에서 못 산 잔여 행(포지션 행이 있는데 OPEN 이 아님 —
+    sync 가 SKIPPED 로 기록)은 슬롯에서 뺀다. 아직 sync 전이라 포지션 행이 없는 신호는 그대로 센다 (중복 진입 방지).
+    BotPosition 이 없는 순수 단위 테스트 환경은 예전처럼 ACTIVE 전부."""
     S = D["AiSignal"]
-    return S.query.filter(S.strategy_key == KEY, S.market == market, S.status == "ACTIVE").all()
+    rows = S.query.filter(S.strategy_key == KEY, S.market == market, S.status == "ACTIVE").all()
+    P = D.get("BotPosition")
+    if P is None or not rows:
+        return rows
+    pos = dict(P.query.with_entities(P.signal_id, P.status).filter(P.signal_id.in_([s.id for s in rows])).all())
+    return [s for s in rows if pos.get(s.id) in (None, "OPEN")]
+
+
+def _cancel_unfilled(D, sig):
+    """계좌에서 못 산 신호 → CANCELLED · evidence cancel_reason 'unfilled' (커밋은 호출한 쪽)."""
+    ev = _ev(sig)
+    ev["cancel_reason"] = "unfilled"
+    sig.evidence_json = json.dumps(ev, ensure_ascii=False)
+    sig.status = "CANCELLED"
+    sig.status_reason = "계좌 미체결 (현금 · 슬롯 · 리스크 가드)"
 
 
 def _today_entries(D, market, day):
@@ -445,6 +464,7 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
     held = {s.ticker for s in _open_signals(D, market)}
     cool = _cooldown(D, market, now.timestamp())
     mo, mc = IB.minutes_since_open(market, now), IB.minutes_to_close(market, now)
+    created = []
     for c in items:
         ok, why = entry_gate(open_n, killed)
         if not ok:
@@ -460,7 +480,7 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
         if not track:
             out["rejects"][c["ticker"]] = why
             continue
-        _new_signal(D, market, c, track, float(px), session, now, day)
+        created.append(_new_signal(D, market, c, track, float(px), session, now, day))
         D["db"].session.commit()
         open_n += 1
         held.add(c["ticker"])
@@ -470,11 +490,64 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
         try:
             import bots.bot_trader as bot_trader
             bot_trader.sync()
+            out["unfilled"] = cancel_unfilled_new(D, created)
         except Exception as e:
             D["db"].session.rollback()
             _be().log(f"[scalp] {market} 계좌 동기화 실패: {e}")
     S["last_result"] = {k: v for k, v in out.items() if k != "rejects"}
     return out
+
+
+def cancel_unfilled_new(D, created):
+    """sync 직후: 이번 틱에 만든 신호 중 OPEN 포지션이 안 생긴 것(SKIPPED · 행 없음)을 CANCELLED 로 → 취소 수.
+    sync 가 예외로 끝났으면 부르지 않는다 (다음 sync 에서 살 수 있으므로)."""
+    P = D.get("BotPosition")
+    if P is None or not created:
+        return 0
+    ids = [s.id for s in created if s.id is not None]
+    opened = {i for (i,) in P.query.with_entities(P.signal_id).filter(P.signal_id.in_(ids), P.status == "OPEN").all()} if ids else set()
+    n = 0
+    for sig in created:
+        if sig.id in opened or sig.status != "ACTIVE":
+            continue
+        _cancel_unfilled(D, sig)
+        n += 1
+        _be().log(f"[scalp] {sig.market} 계좌 미체결 → 취소 {sig.ticker} (#{sig.id})")
+    if n:
+        D["db"].session.commit()
+    return n
+
+
+def fix_slot_125(deps, max_weight=BASE_WEIGHT):
+    """sa-v195 1회 정리 (멱등, ai_cache SLOT125_FLAG): ① 전략 params risk.max_weight → 0.125
+    ② ACTIVE 인데 OPEN 포지션이 없는 이 봇 신호(계좌 미체결 잔여)만 CANCELLED · cancel_reason unfilled.
+    보유 중(OPEN 포지션) 신호 · 포지션 · 계좌 현금은 건드리지 않는다. → {'status': 'done'|'skipped', 'cancelled': [ticker…]}"""
+    db, A = deps["db"], deps["AiCache"]
+    if A.query.filter_by(cache_key=SLOT125_FLAG).first():
+        return {"status": "skipped", "cancelled": []}
+    St, Sig, P = deps["BotStrategy"], deps["AiSignal"], deps["BotPosition"]
+    try:
+        st = St.query.filter_by(key=KEY).first()
+        if st is not None:
+            p = json.loads(st.params_json or "{}")
+            p.setdefault("risk", {})["max_weight"] = max_weight
+            st.params_json = json.dumps(p, ensure_ascii=False)
+        rows = Sig.query.filter(Sig.strategy_key == KEY, Sig.status == "ACTIVE").all()
+        opened = {i for (i,) in P.query.with_entities(P.signal_id).filter(
+            P.strategy_key == KEY, P.status == "OPEN").all()}
+        cancelled = []
+        for s in rows:
+            if s.id not in opened:
+                _cancel_unfilled({"db": db}, s)
+                cancelled.append(s.ticker)
+        db.session.add(A(cache_key=SLOT125_FLAG, ticker=None, cache_type="bot_reset",
+                         payload_json=json.dumps({"at": datetime.utcnow().isoformat() + "Z", "max_weight": max_weight,
+                                                  "cancelled": cancelled}, ensure_ascii=False), expires_at=None))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return {"status": "done", "cancelled": cancelled}
 
 
 # ── v2 전환 1회 리셋 ─────────────────────────────────────────────────────────────
@@ -604,7 +677,7 @@ def market_daily(D, market, now=None, dd=None):
     return {
         "market": market, "day": n.date().isoformat(), "session": session,
         "session_label": IB.SESSION_LABEL.get(session, session),
-        "open_positions": open_n, "max_positions": MAX_POSITIONS, "slot_weight_pct": int(BASE_WEIGHT * 100),
+        "open_positions": open_n, "max_positions": MAX_POSITIONS, "slot_weight_pct": round(BASE_WEIGHT * 100, 1),
         "trades_today": _today_entries(D, market, n.date()),
         "mdd_pct": dd_pct, "kill_switch_pct": thr, "kill_switch_active": kill_latched(),
         "max_hold_days": MAX_HOLD_DAYS, "trail_trigger_pct": TRAIL_TRIGGER, "trail_pct": TRAIL_PCT, "stop_pct": STOP_PCT,

@@ -5,6 +5,10 @@
 
 ---
 
+## ⚡ 초단기 모멘텀 시장별 4슬롯 × 12.5% + 미체결 슬롯 점유 버그 수정 (2026-12-08, `sa-v195`)
+
+- 원인: 한 계좌(1억)에서 시장별 4슬롯 × 25% → 미국 3 + 한국 1 로 현금 소진 뒤에도 한국 신호가 ACTIVE 로 생겨 계좌에선 SKIPPED(미체결)인데 슬롯 4/4 점유. 또 bot_engine.D 에 BotPosition 이 없었고, bot_trader 최대 보유는 두 시장 합산 4였다. 수정: `bot_scalp.BASE_WEIGHT` 0.125 · 기본 params `risk.max_weight` 0.125 · `slot_weight_pct` 12.5(소수) / `run_tick` 이 sync 직후 이번 틱 신호 중 OPEN 포지션 없는 것 CANCELLED(`cancel_reason` unfilled, sync 예외면 안 함) / `_open_signals` SKIPPED 포지션 신호 제외(포지션 행 없음 = sync 전은 그대로 셈) / `bot_trader.open_count` 초단기만 같은 시장(통화) 포지션 수 / app 시작 `fix_slot_125`(ai_cache `bot_v2_scalp_slot125_fix` 1회: DB params max_weight 0.125 + OPEN 포지션 없는 이 봇 ACTIVE 신호만 취소 — 보유 · 현금 · 다른 봇 무변경, 기존 보유분은 자연 청산까지 25% 그대로). 문구 `_bot_summary` · `ai_bots.js?v=54`(시장별 4×12.5%) · SW `sa-v195`. 테스트 `tests/test_bot_scalp.py` [3-3] · run_tick 미체결.
+
 ## 🔌 LLM 호출 계층 안정화 · 티어 라우팅 · Structured Output (2026-12-08, `sa-v194`)
 
 - `app.py` AI 계층(호출처 · 기존 인자 그대로, 계좌 · UI 무변경): `_gemini_once` `response_schema`(json_mode 면 `responseSchema`) · 400 이면 thinkingConfig · temperature · responseSchema 중 해당 키만 빼고 최대 4회 / `_openai_compat_once` qwen3 추론 계열 · `<think>` 제거 / 스레드당 `requests.Session`(`_ai_http`) / 기본 목록 Gemini `flash-lite-latest · flash-latest · 3.5-flash-lite · 2.5-flash-lite`, Groq `gpt-oss-120b · qwen/qwen3.8-27b(프리뷰) · gpt-oss-20b` / 티어 `_ai_chat(tier=, response_schema=)` · `_ai_json(tier=, schema=)` — `fast`(기본) Flash-Lite 우선 · `smart` 정식 Flash 우선(`_pick_gemini_models(names, tier)`, gemini 모델 캐시는 목록 API 원본, `GEMINI_MODELS` 있으면 그 순서) / `_ai_json` 깨진 JSON 이면 다음 모델로 최대 2번 더(`_AI_PARSE_RETRY_MAX`) · `_extract_json_obj` · 중첩 문자열 한자 정화 `_strip_hanja_deep` / `_has_any_ai_key`(AI_BACKUP_* 포함) 로 기업 소개 · 코치 · 리뷰 · `_ai_status` · 진단 경고 통일, `/api/debug/ai` gemini `models_smart`. `bot_assess` = `tier="smart"` + `bot_engine.VETO_SCHEMA`. SW `sa-v194`. 테스트 `tests/test_ai_provider_layer.py`.

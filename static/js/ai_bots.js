@@ -80,7 +80,7 @@
             <li><b>공격형 모멘텀 (AI) vs 기준선 정량 (B4)</b> 종가가 직전 20거래일 고가 돌파 + RS 상위 15% → 공격형만 AI 검증(최종 신뢰도 75↑) · 손절 -7%(장중 5분 체크) · +15% 뒤 고점 대비 -10% 트레일링 · 종가 20일선 이탈 청산 · 최대 6종목 × 16% · 하루 신규 3건 — 같은 규칙에서 AI 유무만 다름</li>
             <li><b>중장기 주도주 (B2)</b> 지수(KOSPI · S&amp;P 500) 종가 &gt; 120일선일 때 RS 순위 6위 안 종목으로 빈 슬롯 채움 · 최대 6종목 × 17% · RS 15위 밖 또는 지수 120일선 이탈 시 종가 청산 · 고정 손절 없음 · AI 호출 0회</li>
             <li><b>코어-위성 안정형 (B5)</b> 코어 50%: QQQ · KODEX 200 각 25%(그 시장 지수 120일선 위일 때 보유) · 위성 50%: RS 4위 안 종목 각 12.5%(최대 4) · RS 15위 밖 또는 지수 120일선 이탈 시 청산 · AI 호출 0회</li>
-            <li><b>초단기 모멘텀 (A5+A1, 1분 감시)</b> A1 오전 갭 15분 ORB (갭 +3% 이상 · 개장 15분 고가 돌파) · A5 오후 HOD 재돌파 (20일선 위 · 당일 고가 재돌파) · 4×25% 슬롯 · 손절 -3% · +3% 이후 고점 대비 -3% 트레일링 · 최대 5거래일 보유(오버나잇 허용) · 누적 MDD -15% 킬 스위치 · AI 호출 0회</li>
+            <li><b>초단기 모멘텀 (A5+A1, 1분 감시)</b> A1 오전 갭 15분 ORB (갭 +3% 이상 · 개장 15분 고가 돌파) · A5 오후 HOD 재돌파 (20일선 위 · 당일 고가 재돌파) · 시장별 4×12.5% 슬롯 (한국 50% · 미국 50%) · 손절 -3% · +3% 이후 고점 대비 -3% 트레일링 · 최대 5거래일 보유(오버나잇 허용) · 누적 MDD -15% 킬 스위치 · AI 호출 0회</li>
             <li><b>RS 순위</b> 0.6 × 60일 + 0.4 × 20일 수익률 — 20일 평균 거래대금 국내 30억 · 미국 $5M 이상 종목 중 시장별 순위 (장 마감 배치 확정)</li>
           </ul></section>
       </div>
@@ -109,7 +109,7 @@
   // 전략 성격 키워드 칩 (긴 규칙 문장은 'ⓘ 실행 로그 · 규칙'과 상세 패널에서)
   const CHIPS = {
     aggressive_momentum: ['B4 돌파', 'AI 검증'], balanced_swing: ['코어50·위성50', '순수 정량'],
-    intraday_scalp: ['A5+A1 돌파', '4×25% · 5일'], baseline_quant: ['B4 순수 정량', 'AI 미적용'],
+    intraday_scalp: ['A5+A1 돌파', '시장별 4×12.5%'], baseline_quant: ['B4 순수 정량', 'AI 미적용'],
     trend_long: ['B2 주도주', 'RS Top 6'],
   };
   // UI 통일 2차: 봇 이름은 이모지 없이 표시 (DB 이름 · emoji 필드는 그대로, 색 막대가 구분 역할)
@@ -566,7 +566,7 @@
   ];
   const scalpRules = () => `<div class="ab-sc-rules"><span>진입 2트랙</span><ol>${SC_TRACKS.map(([n, d]) => `<li><b>${n}</b> ${d}</li>`).join('')}</ol></div>
     <div><span>청산</span>손절 -3% · +3% 이후 고점 대비 -3% 트레일링 · 최대 5거래일 보유 + 트레일링 (오버나잇 허용 · 5일째 마감 10분 전 정리)</div>
-    <div><span>한도</span>4×25% 슬롯 (최대 4종목 · 종목당 25%) · 누적 MDD -15% 킬 스위치 · 같은 종목 60분 쿨다운</div>`;
+    <div><span>한도</span>시장별 4×12.5% 슬롯 (한국 · 미국 각 최대 4종목 · 종목당 12.5%) · 누적 MDD -15% 킬 스위치 · 같은 종목 60분 쿨다운</div>`;
   const SC_SES = { regular: 'live', premarket: 'ext', overnight: 'ext', afterhours: 'ext', closed: 'off' };
   const SC_MKTS = [['KR', '한국'], ['US', '미국']];
   // 한국 | 미국 세그먼트: 세션이 열린 시장은 라벨 옆 청록 점
@@ -585,7 +585,7 @@
     const flag = ss.market === 'US' ? '🇺🇸' : '🇰🇷';
     return `${Object.keys(all).length ? scalpMktToggle(all, sel) : ''}<div class="ab-sc-bar" role="status" aria-live="polite">
         <span class="ab-sc-ses ${SC_SES[ss.session] || 'off'}"><i aria-hidden="true"></i>${flag} ${esc(ss.session_label)}${ss.session === 'regular' ? ' · 1분 감시' : ''}</span>
-        <span class="ab-sc-kv ab-sc-trades" title="동시 보유 최대 ${ss.max_positions ?? 4}종목 · 종목당 ${ss.slot_weight_pct ?? 25}%"><span>슬롯</span><b>${ss.open_positions ?? 0}/${ss.max_positions ?? 4}종목</b><em>(종목당 ${ss.slot_weight_pct ?? 25}%)</em></span>
+        <span class="ab-sc-kv ab-sc-trades" title="이 시장 동시 보유 최대 ${ss.max_positions ?? 4}종목 · 종목당 ${ss.slot_weight_pct ?? 12.5}%"><span>슬롯</span><b>${ss.open_positions ?? 0}/${ss.max_positions ?? 4}종목</b><em>(종목당 ${ss.slot_weight_pct ?? 12.5}%)</em></span>
         <span class="ab-sc-kv"><span>누적 MDD</span><b class="${dirCls(mdd)}">${mdd == null ? '—' : `${Number(mdd).toFixed(1)}%`}</b><em>/ ${ss.kill_switch_pct ?? -15}%</em></span>
         <span class="ab-sc-kv"><span>보유</span><b>최대 ${ss.max_hold_days ?? 5}거래일</b><em>· 트레일링</em></span>
         ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 신규 중단</span>' : ''}
@@ -652,7 +652,7 @@
   const scElapsedPc = (m) => `<span class="ab-nowrap" title="보유 ${m.held_days ?? 1}거래일 · 최대 ${m.max_hold_days ?? 5}거래일">${m.held_days ?? 1}일</span><div class="ab-muted ab-sc-lim">/${m.max_hold_days ?? 5}일</div>`;
   const scBadges = (m, trackOnly) => {
     if (!m || !m.track_label) return '';
-    let h = ` <span class="ab-sc-track" title="정규장 진입 · 종목당 25%">${esc(m.track_label)}</span>`;
+    let h = ` <span class="ab-sc-track" title="정규장 진입 · 종목당 12.5%">${esc(m.track_label)}</span>`;
     if (!trackOnly) {
       if (m.trailing_active) h += ' <span class="ab-sc-prot">트레일링</span>';
     }

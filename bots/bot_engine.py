@@ -77,7 +77,7 @@ DEFAULT_STRATEGIES = [
             "entry": {"tracks": ["A1_GAP_ORB", "A5_HOD_REBREAK"], "a1_gap_min_pct": 3.0, "orb_minutes": 15,
                       "afternoon_after_min": 180, "a5_ma20": True},
             "exit": {"stop_pct": 3.0, "trail_trigger_pct": 3.0, "trail_pct": 3.0, "max_hold_days": 5, "rr_min": 0},
-            "risk": {"max_weight": 0.25, "max_positions": 4, "max_sector_weight": 0.50, "mdd_kill_pct": -15.0},
+            "risk": {"max_weight": 0.125, "max_positions": 4, "max_sector_weight": 0.50, "mdd_kill_pct": -15.0},   # 시장별 4 × 12.5%
             "fee_pct": 0.15,          # 실제 비용은 신호 evidence fee_pct (왕복 국내 0.30% · 미국 0.20% 의 절반씩)
         },
     },
