@@ -5,6 +5,16 @@
 
 ---
 
+## 🧪 미국 세부 테마 4종 순수 대표주 현실화 (2026-12-08, `sa-v204`, 데이터 + 이름 폴백 1줄)
+
+- `data/sector_universe.json` `US` 에 S&P 500 밖 순수 테마주 12종목 추가(537 → 549, 발행주식수 = yfinance `fast_info.shares` 2026-12-08, 항목에 `name` 추가): 양자 IONQ · RGTI · QBTS · QUBT(`tech`) / SMR OKLO · SMR(`utilities`) · CCJ(`energy`) / 우주 RKLB · ASTS · LUNR(`industrials`) / 전고체 QS · SLDP(`discretionary`). `gics` 칸은 실제 분류(NuScale = Industrials, AST SpaceMobile = Communication Services) — 섹터맵 묶음 키는 요청 분류대로.
+- `data/theme_universe.json`(id · name · market · sector · query 유지): `us_quantum` IONQ · RGTI · QBTS · QUBT · IBM · HON · **GOOGL** / `us_smr` OKLO · SMR · CCJ · CEG · GEV · VST / `us_space` RKLB · ASTS · LUNR · LMT · NOC · LHX · SATS / `us_ssb` QS · SLDP · ALB · TSLA · F. 양자에 GOOGL(기존 구성원 · Google Quantum AI)을 남긴 이유: 요청 목록 그대로면 7종목↑ 테마가 19개로 줄어 `tests/test_theme_map.py` [6] '20개↑ 테마 7종목 이상(절사평균)' 규칙이 깨짐.
+- `market/sector_map.py` `universe()`: 이름 = `stock_db` → (없으면) `sector_universe` 의 `name` → 티커. 신규 12종목은 `stock_db.json` 에 없어 이름이 티커로 보이던 것 보완 — `stock_db` 는 안 건드려 AI 봇 유니버스(`bot_engine.universe` = stock_db) · 추세 셋업 · 종목 검색은 불변.
+- 영향: 섹터맵 미국 다운로드 +12종목(40개 묶음 1개 추가), 스크리너 스냅샷 빈 행 12개(`seed_rows`), 미국 공시(SEC) 대상 +12. 매매 로직 · DB 스키마 · 프론트 무변경.
+- 확인: test_theme_map 66/66, 로컬에서 `fetch_us` 같은 경로로 12종목 시세 · 시총 정상(예: IONQ $31.11 · 시총 $14.4B) → `build_theme_map` 'US 양자컴퓨팅' 구성에 IONQ · RGTI · QBTS · QUBT 표시. 운영 반영은 배포 후 섹터맵 다음 전체 갱신(15분 슬롯 · 장중 토스 경량 갱신이면 1시간 안 전체 받기) 때.
+
+---
+
 ## 📈 AI 봇 누적 수익률 차트 기준일 왜곡 수정 (2026-12-08, `sa-v203`, `app.py` 만 · 정적 파일 · SW 무변경)
 
 - 원인: `ai_bots_chart()` 가 시작일을 봇 유저 `created_at`(v1 생성일)으로 잡음 → v2 리셋으로 스냅샷은 지워졌는데 `start` 가 리셋 전(예: 12/2)이라 봇은 0% 평선, KOSPI · S&P 500 만 리셋 전 등락이 누적.
