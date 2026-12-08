@@ -5,6 +5,10 @@
 
 ---
 
+## ⚡ 초단기 모멘텀 구 25% 포지션 절반 리밸런싱 (2026-12-08, `sa-v196`)
+
+- app 시작 `bot_scalp.rebalance_half_125`(ai_cache `bot_v2_scalp_rebalance_half_125` 1회, `fix_slot_125` 다음): 이 봇 OPEN 포지션 중 max(매수원가, 평가금) ≥ 시작 자본 18% · 2주 이상만 `qty // 2` 매도(현재가 = 토스 묶음 시세, 없으면 진입가 · 미국 원화 환산 · 수수료 `fee_rate`) → 포지션 · 보유 수량 축소(OPEN · ACTIVE 유지) · 현금 복원 · 매도 거래(note '비중 리밸런싱 (25%→12.5%)') · 신호 evidence `weight` 0.125 + `rebalance`(판 몫 원가 · 매도대금) · 표시 행 한 커밋 → 오늘 자산 스냅샷 갱신. 나중에 남은 몫이 청산되면 `bot_trader._sync` 가 `rebalance` 몫을 포지션 실현손익 · 수익률에 합산. 다른 봇 · 12.5% 포지션 무변경. SW `sa-v196`. 테스트 `tests/test_bot_scalp.py` [3-4].
+
 ## ⚡ 초단기 모멘텀 시장별 4슬롯 × 12.5% + 미체결 슬롯 점유 버그 수정 (2026-12-08, `sa-v195`)
 
 - 원인: 한 계좌(1억)에서 시장별 4슬롯 × 25% → 미국 3 + 한국 1 로 현금 소진 뒤에도 한국 신호가 ACTIVE 로 생겨 계좌에선 SKIPPED(미체결)인데 슬롯 4/4 점유. 또 bot_engine.D 에 BotPosition 이 없었고, bot_trader 최대 보유는 두 시장 합산 4였다. 수정: `bot_scalp.BASE_WEIGHT` 0.125 · 기본 params `risk.max_weight` 0.125 · `slot_weight_pct` 12.5(소수) / `run_tick` 이 sync 직후 이번 틱 신호 중 OPEN 포지션 없는 것 CANCELLED(`cancel_reason` unfilled, sync 예외면 안 함) / `_open_signals` SKIPPED 포지션 신호 제외(포지션 행 없음 = sync 전은 그대로 셈) / `bot_trader.open_count` 초단기만 같은 시장(통화) 포지션 수 / app 시작 `fix_slot_125`(ai_cache `bot_v2_scalp_slot125_fix` 1회: DB params max_weight 0.125 + OPEN 포지션 없는 이 봇 ACTIVE 신호만 취소 — 보유 · 현금 · 다른 봇 무변경, 기존 보유분은 자연 청산까지 25% 그대로). 문구 `_bot_summary` · `ai_bots.js?v=54`(시장별 4×12.5%) · SW `sa-v195`. 테스트 `tests/test_bot_scalp.py` [3-3] · run_tick 미체결.

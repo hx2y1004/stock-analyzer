@@ -7561,6 +7561,18 @@ with app.app_context():
         except Exception as _e125:
             db.session.rollback()
             app.logger.warning(f"[BOT] 초단기 모멘텀 슬롯 정리 실패: {_e125}")
+        # sa-v196: 구 25% 슬롯으로 들어간 열린 포지션만 수량 절반 매도 → 현금 확보 (ai_cache bot_v2_scalp_rebalance_half_125 로 1회,
+        # 포지션 OPEN · 신호 ACTIVE 유지, 다른 봇 무변경)
+        try:
+            _rb = _bot_scalp.rebalance_half_125({"db": db, "User": User, "BotPosition": BotPosition,
+                                                 "PaperHolding": PaperHolding, "AiSignal": AiSignal,
+                                                 "Transaction": Transaction, "AiCache": AiCache,
+                                                 "AssetSnapshot": AssetSnapshot}, fx_fn=_get_usd_krw_rate)
+            if _rb["status"] == "done":
+                app.logger.warning(f"[BOT] 초단기 모멘텀 25%→12.5% 절반 리밸런싱 {_rb['trimmed']}")
+        except Exception as _erb:
+            db.session.rollback()
+            app.logger.warning(f"[BOT] 초단기 모멘텀 절반 리밸런싱 실패: {_erb}")
         # v2 PR 3: 나머지 4개 봇(B2 주도주 · B5 코어-위성 · B4 공격형(AI) · B4 기준선) 이름·규칙 동기화 + 1억 1회 리셋
         # (ai_cache bot_v2_reset_pr3_4bots 로 멱등, 초단기 모멘텀 · 은퇴 전략은 건드리지 않음)
         _r3 = bot_engine.reset_v2_pr3({"db": db, "User": User, "BotStrategy": BotStrategy, "AiSignal": AiSignal,

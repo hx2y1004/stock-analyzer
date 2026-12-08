@@ -269,6 +269,92 @@ with app2.app_context():
     check([x.ticker for x in SC._open_signals(dd_, "KR")] == ["HELD.KS"], "_open_signals: SKIPPED 된 신호는 슬롯에서 빠짐")
     MD.db.session.remove()
 
+# ── 3-4) sa-v196 구 25% 포지션 절반 리밸런싱 (별도 메모리 DB) ─────────────────────────────
+app3 = Flask("rebal_test")
+app3.config.update(SQLALCHEMY_DATABASE_URI="sqlite:///:memory:", SQLALCHEMY_TRACK_MODIFICATIONS=False)
+MD.db.init_app(app3)
+with app3.app_context():
+    MD.db.create_all()
+    rb_users = {}
+    for key in ("intraday_scalp", "trend_long"):
+        u_ = MD.User(provider="bot", provider_id=key, name=key, nickname=f"{key} 봇", cash_balance=630_000,
+                     initial_capital=100_000_000)
+        MD.db.session.add(u_)
+        MD.db.session.flush()
+        rb_users[key] = u_
+    rb_sigs = {}
+    def _hold(key, t, qty, px, mk="KR", fx=1.0):
+        u_ = rb_users[key]
+        x = MD.AiSignal(strategy_key=key, ticker=t, market=mk, signal_date=date(2026, 12, 7), price_at_signal=px,
+                        status="ACTIVE", fill_price=px,
+                        evidence_json=_j.dumps({"scalp_track": "A1_GAP_ORB", "weight": 0.25, "fee_pct": 0.15 if mk == "KR" else 0.1}))
+        MD.db.session.add(x)
+        MD.db.session.flush()
+        cur = "KRW" if mk == "KR" else "USD"
+        MD.db.session.add(MD.BotPosition(signal_id=x.id, strategy_key=key, user_id=u_.id, ticker=t, quantity=qty,
+                                         entry_price=px, entry_fx=fx, currency=cur, status="OPEN"))
+        MD.db.session.add(MD.PaperHolding(user_id=u_.id, ticker=t, name=t, quantity=qty, purchase_price=px, currency=cur))
+        rb_sigs[t] = x
+    _hold("intraday_scalp", "AAA.KS", 100, 250_000)                 # 25%
+    _hold("intraday_scalp", "BBB.KS", 100, 250_000)                 # 25% · 시세 없음 → 진입가
+    _hold("intraday_scalp", "CCC.KQ", 101, 247_000)                 # 홀수 101 → 50 매도 · 51 남김
+    _hold("intraday_scalp", "DDD", 100, 185.0, "US", 1350.0)        # 미국 25%
+    _hold("intraday_scalp", "NEW.KS", 50, 250_000)                  # 이미 12.5% → 그대로
+    _hold("intraday_scalp", "ONE.KS", 1, 25_000_000)                # 1주 → 건드리지 않음
+    _hold("trend_long", "TL.KS", 100, 250_000)                      # 다른 봇 25% → 그대로
+    MD.db.session.add(MD.AssetSnapshot(user_id=rb_users["intraday_scalp"].id, date=date(2026, 12, 8),
+                                       total_assets_krw=100e6, cash_krw=630_000, positions_value_krw=99.4e6))
+    MD.db.session.commit()
+    rb_deps = {"db": MD.db, "User": MD.User, "BotPosition": MD.BotPosition, "PaperHolding": MD.PaperHolding,
+               "AiSignal": MD.AiSignal, "Transaction": MD.Transaction, "AiCache": MD.AiCache, "AssetSnapshot": MD.AssetSnapshot}
+    rb_q = {"AAA.KS": {"price": 260_000.0}, "CCC.KQ": {"price": 240_000.0}, "DDD": {"price": 190.0},
+            "NEW.KS": {"price": 251_000.0}, "TL.KS": {"price": 1.0}}
+    asked = []
+    def _qf(ts):
+        asked.extend(ts)
+        return rb_q
+    usc, utl = rb_users["intraday_scalp"], rb_users["trend_long"]
+    r1 = SC.rebalance_half_125(rb_deps, quotes_fn=_qf, fx_fn=lambda: 1400.0, today=date(2026, 12, 8))
+    tr = {x["ticker"]: x for x in r1["trimmed"]}
+    check(r1["status"] == "done" and sorted(tr) == ["AAA.KS", "BBB.KS", "CCC.KQ", "DDD"] and "TL.KS" not in asked,
+          f"리밸런싱: 구 25% 포지션 4종목만 (12.5% · 1주 · 다른 봇 제외) {sorted(tr)}")
+    pq = {p.ticker: p for p in MD.BotPosition.query.all()}
+    hq = {h.ticker: h for h in MD.PaperHolding.query.all()}
+    check([pq[t].quantity for t in ("AAA.KS", "BBB.KS", "CCC.KQ", "DDD")] == [50, 50, 51, 50]
+          and [hq[t].quantity for t in ("AAA.KS", "BBB.KS", "CCC.KQ", "DDD")] == [50, 50, 51, 50]
+          and pq["NEW.KS"].quantity == 50 and pq["ONE.KS"].quantity == 1 and pq["TL.KS"].quantity == 100 and hq["TL.KS"].quantity == 100,
+          "리밸런싱: 100주 → 50주 · 101주 → 51주 (포지션 · 보유 같이), 나머지 그대로")
+    check(all(p.status == "OPEN" for p in pq.values()) and all(x.status == "ACTIVE" for x in rb_sigs.values()),
+          "리밸런싱: 포지션 OPEN · 신호 ACTIVE 유지")
+    exp = (260_000 * 50 * (1 - 0.0015) + 250_000 * 50 * (1 - 0.0015) + 240_000 * 50 * (1 - 0.0015)
+           + 190.0 * 50 * 1400 * (1 - 0.001))
+    gain = usc.cash_balance - 630_000
+    check(abs(gain - exp) < 5 and 48e6 < gain < 52e6 and utl.cash_balance == 630_000,
+          f"리밸런싱: 현금 약 5,000만 원 복원 (+{gain:,.0f}) · 다른 봇 현금 무변경")
+    check(tr["BBB.KS"]["price"] == 250_000 and tr["BBB.KS"]["price_src"] == "entry" and tr["DDD"]["price"] == 190.0,
+          "리밸런싱: 시세 없으면 진입가 폴백 · 미국은 달러 가격")
+    txs = MD.Transaction.query.filter_by(user_id=usc.id).all()
+    check(len(txs) == 4 and all(x.type == "sell" and x.note == SC.REBAL_MEMO for x in txs)
+          and next(x for x in txs if x.ticker == "DDD").exchange_rate == 1400.0
+          and next(x for x in txs if x.ticker == "AAA.KS").realized_pnl_krw == 500_000,
+          "리밸런싱: 매도 거래 4건 · 메모 · 환율 · 실현손익")
+    ev_ = _j.loads(rb_sigs["AAA.KS"].evidence_json)
+    check(ev_["weight"] == 0.125 and ev_["rebalance"]["sold_qty"] == 50 and ev_["scalp_track"] == "A1_GAP_ORB"
+          and _j.loads(rb_sigs["NEW.KS"].evidence_json)["weight"] == 0.25 and _j.loads(rb_sigs["TL.KS"].evidence_json)["weight"] == 0.25,
+          "리밸런싱: 대상 신호 evidence weight 0.125 · rebalance 기록 (나머지 그대로)")
+    snap = MD.AssetSnapshot.query.filter_by(user_id=usc.id, date=date(2026, 12, 8)).first()
+    check(MD.AssetSnapshot.query.filter_by(user_id=usc.id).count() == 1 and round(snap.cash_krw) == round(usc.cash_balance)
+          and abs(snap.total_assets_krw - snap.cash_krw - snap.positions_value_krw) <= 1,
+          "리밸런싱: 오늘 자산 스냅샷 현금 갱신")
+    BT_rebal = __import__("bots.bot_trader", fromlist=["_rebal"])._rebal
+    check(BT_rebal(rb_sigs["AAA.KS"], "proceeds_krw") == ev_["rebalance"]["proceeds_krw"] and BT_rebal(rb_sigs["NEW.KS"], "cost_krw") == 0,
+          "청산 합산용 rebalance 값 (없으면 0)")
+    cash1 = usc.cash_balance
+    r2 = SC.rebalance_half_125(rb_deps, quotes_fn=_qf, fx_fn=lambda: 1400.0, today=date(2026, 12, 8))
+    check(r2 == {"status": "skipped", "trimmed": []} and usc.cash_balance == cash1 and pq["AAA.KS"].quantity == 50
+          and MD.AiCache.query.filter_by(cache_key=SC.REBAL_FLAG).count() == 1, "리밸런싱 멱등: 2번째 호출 skipped")
+    MD.db.session.remove()
+
 # ── 4) run_tick 통합 · API ────────────────────────────────────────────────────
 import app as A
 import bots.bot_engine as BE
