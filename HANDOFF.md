@@ -5,6 +5,13 @@
 
 ---
 
+## 🧹 종목 상세 기술적 분석 탭 구버전 돈치안 카드 제거 (2026-12-08, `sa-v201`, 프론트 전용)
+
+- `static/js/main.js`: 기술적 분석 탭 6개 지표 그리드 아래 '최근 55일 가격 위치' 카드(`_taDonchianBar`, `#taCardDc` · `#taHelpDc`) 호출과 함수 정의 삭제. `static/css/style.css`: 전용 `.tc-dc` · `.tc-dc .dc-track` 블록 삭제. 백엔드 `trend_long_plan`(high55 · low20 등) 응답 · 6축 점수 · 차트 `20일 돌파` 오버레이 · 매매 전략 탭은 그대로.
+- `main.js?v=153` · `style.css?v=210`(index.html) · SW `sa-v201`. 확인: Playwright /stock/AAPL 1280px 3×2 · 390px 1×6, 55일 카드 없음, 콘솔 오류 0 · 가로 넘침 0.
+
+---
+
 ## 🧾 AI 봇 진입 근거 모달 v2 (2026-12-08, `sa-v200`, DB · 매매 로직 · LLM 호출 변경 없음)
 
 - API `GET /api/bots/signals/<id>` 의 `ai` 에 `a.payload_json` 에서 `veto`(없으면 `verdict == reject` 또는 `fatal_risk` 폴백) · `veto_code` · `catalyst_grade` · `size_mult` · `bull_case` · `bear_case` · `news`(헤드라인 `t` 최대 6) · `disclosures`(최대 5) 추가. payload 가 깨져도 기본값(`veto` 폴백 · 빈 목록)으로 응답.
