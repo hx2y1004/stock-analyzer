@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=207" />
+  <link rel="stylesheet" href="/static/css/style.css?v=208" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -113,7 +113,7 @@
         </div>
         <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
           <div class="tr-kpi-top">
-            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(상승 지속 · 하락 임박)의 추세 시작 다음 거래일 시가 대비 수익률">추세 시작 후 수익률 <span>(익일 시가 기준)</span></p>
+            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률">추세 시작 후 수익률 <span>(익일 시가 기준)</span></p>
             <div class="tr-kpi-mode" id="trKpiMode" role="group" aria-label="수익률 기준">
               <button type="button" data-k="live" aria-pressed="true">진행 중</button>
               <button type="button" data-k="fwd" aria-pressed="false">누적 검증</button>
@@ -130,20 +130,21 @@
         </section>
         <div class="tr-states" id="trStates" role="group" aria-label="추세 상태">
           <button type="button" data-s="all" class="active" aria-pressed="true">전체 <span class="tr-n">-</span></button>
-          <button type="button" data-s="turning_up" class="st-up" aria-pressed="false">상승 임박 <span class="tr-n">-</span></button>
-          <button type="button" data-s="uptrend" class="st-on" aria-pressed="false">상승 지속 <span class="tr-n">-</span></button>
-          <button type="button" data-s="turning_down" class="st-down" aria-pressed="false">하락 임박 <span class="tr-n">-</span></button>
+          <button type="button" data-s="turning_up" class="st-up" aria-pressed="false">진입 대기 <span class="tr-n">-</span></button>
+          <button type="button" data-s="uptrend" class="st-on" aria-pressed="false">추세 진행 <span class="tr-n">-</span></button>
+          <button type="button" data-s="turning_down" class="st-down" aria-pressed="false">이탈 임박 <span class="tr-n">-</span></button>
         </div>
         <div class="tr-util">
           <div class="tr-util-l">
             <button type="button" class="tr-tg" id="trMoreBtn" aria-expanded="false" aria-controls="trMore">세부 패턴 <svg class="tr-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            <button type="button" class="tr-tg" id="trCritBtn" aria-expanded="false" aria-controls="trCriteria">점수 기준 <svg class="tr-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" class="tr-tg" id="trCritBtn" aria-expanded="false" aria-controls="trCriteria">매매 기준 안내 <svg class="tr-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
           <label class="tr-sort"><span class="sr-only">정렬</span>
             <select id="trSort" aria-label="정렬">
-              <option value="rs">RS 주도주순</option>
-              <option value="early">추세 초입순</option>
-              <option value="return">수익률순</option>
+              <option value="rs">시장 강세순</option>
+              <option value="early">진입 임박순</option>
+              <option value="risk">이탈 위험순</option>
+              <option value="return">진입 후 수익률순</option>
               <option value="score">점수순</option>
             </select>
           </label>
@@ -155,31 +156,23 @@
             <button type="button" data-p="breakout" aria-pressed="false">장중 돌파</button>
             <button type="button" data-p="stage2" aria-pressed="false">Stage2</button>
             <button type="button" data-p="high52" aria-pressed="false">52주 신고가</button>
-            <button type="button" data-p="b2" aria-pressed="false" title="시장별 RS 순위 6위 이내">주도주 Top 6 (B2)</button>
-            <button type="button" data-p="b4" aria-pressed="false" title="현재가가 직전 20일 고가 위 · RS 상위 15% 이내">20일 돌파 · RS 15% (B4)</button>
+            <button type="button" data-p="b2" aria-pressed="false" title="시장 강세 순위 6위 이내">주도주 Top 6 (B2)</button>
+            <button type="button" data-p="b4" aria-pressed="false" title="현재가가 직전 20일 고가 위 · 시장 강세 상위 15% 이내">20일 돌파 · 강세 15% (B4)</button>
           </div>
         </div>
         <div class="tr-panel tr-criteria" id="trCriteria" hidden>
-          <p><strong>기술 35</strong> Stage2(5단계) · BB 수축/상단 돌파 · OBV · 베이스 돌파 ·
-            <strong>모멘텀 40</strong> 1·3·6개월 · 시장 대비 상대강도 · 52주 신고가 ·
-            <strong>펀더멘탈 25</strong> 스크리너 4팩터 점수(종합·성장성·수익성)</p>
-          <p><strong>유효 셋업</strong> 선행지표 가산 후 총점 60점 이상 · 최근 20일 평균 거래대금 국내 30억 / 미국 $5M 이상 · 종가 &gt; 60일선만 목록에 올려요.
-            <strong>선행지표 가산</strong> 주도 섹터 Top 2 +5 · 외인·기관 5일 쌍끌이(한국) +5 · 3연속 어닝 Beat +4.
-            <strong>경고</strong> 실적 발표 D-3 ~ D+1 · 최근 14일 유상증자/내부자 대량 매도 공시.
-            <strong>⚡ 돌파 초입</strong>은 전일 대비 +1% ~ +6%(우선 정렬), +6% 초과는 과열 주의. 방어선은 현재가 대비 20일선 · 20일 저점이에요.</p>
-          <p>변동성(ATR 5% 초과) 감점 · 약세장(지수 200일선 아래) -15%, 핵심 신호 3개 이상이면 Perfect Setup 가산(20일선 이격 +10% 이상 과열은 배지 제외).
-            패턴은 하루 한 번 장 마감 뒤 확정하고, 장중에는 섹터맵 15분 시세로 <strong>전날 BB 수축 또는 52주 고점 -3% 이내</strong> 종목이
-            돌파 기준가를 넘는지만 봅니다.</p>
-          <p><strong>RS 점수</strong> 0.6 × 60일 수익률 + 0.4 × 20일 수익률. 시장별로 최근 20일 평균 거래대금 하한을 넘는 종목만 줄 세워 순위 · 상위 백분위를 매겨요.</p>
-          <p><strong>추세 상태 (v2)</strong> 상승 지속 = 종가 &gt; 20일선이면서 <strong>B2 주도주</strong>(RS 6위 안 진입 · 15위까지 유지) 또는
-            <strong>B4 모멘텀</strong>(RS 상위 15% · 최근 20거래일 안 직전 20일 고가 돌파).
-            상승 임박 = RS 상위 20%(또는 15위 안) · 종가 ≥ 20일선 · 직전 20일 고가 -3% 이내로 다가선 돌파 전 종목.
-            하락 임박 = 최근 5거래일 안 상승 지속이었는데 20일선 이탈(한국은 2일 연속 또는 거래량 1.3배 음봉, 미국 1일) ·
-            +15% 도달 뒤 고점 대비 -10% · RS 15위 밖으로 밀려남 중 하나.
-            추세 시작일은 20일선 위로 이어진 구간의 첫 20일 고가 돌파일(돌파 없는 주도주는 20일선 위 첫날), 수익률은 그 다음 거래일 시가 기준이에요.
-            상태 목록은 최근 20일 평균 거래대금 하한만 통과하면 포함하고, 상태별 상위 40개까지 보여 줍니다.</p>
-          <p><strong>국면 필터</strong> 지수(한국 KOSPI · 미국 S&amp;P 500) 종가가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로).
-            <strong>청산 기준</strong> 종가 &lt; 20일선 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 — 누적 검증 기록도 같은 규칙이에요.</p>
+          <dl class="tr-guide">
+            <div class="tr-guide-row st-up"><dt>진입 대기</dt>
+              <dd>시장 강세 상위 20%(또는 15위 안) · 종가가 20일선 위 · <strong>직전 20일 고가 -3% 이내</strong>로 다가선 돌파 전 종목. 20일 고가를 넘으면 진입 신호예요.</dd></div>
+            <div class="tr-guide-row st-on"><dt>추세 진행</dt>
+              <dd>종가가 20일선 위이면서 <strong>강세 Top 6 진입 후 15위까지 유지</strong>, 또는 강세 상위 15% · 최근 20거래일 안 <strong>20일 고가 돌파</strong>. 카드의 수익률은 추세 시작 다음 거래일 시가 기준이에요.</dd></div>
+            <div class="tr-guide-row st-down"><dt>이탈 임박</dt>
+              <dd>최근 5거래일 안 추세 진행이었는데 <strong>20일선 이탈</strong>(한국 2일 연속 또는 거래량 1.3배 음봉 · 미국 1일) · <strong>+15% 도달 뒤 고점 -10%</strong> 트레일링 · <strong>강세 15위 밖</strong> 중 하나.</dd></div>
+          </dl>
+          <p><strong>시장 강세 순위</strong> 최근 3개월(60일) 수익률 60% + 1개월(20일) 수익률 40%로 만든 상대강도 점수로, 시장별로 최근 20일 평균 거래대금 하한(국내 30억 · 미국 $5M)을 넘는 종목만 줄 세운 순위 · 상위 %예요.</p>
+          <p><strong>카드 보조 배지</strong> 꺾임 직전 = 매도선(20일선) 여유 2.5% 이하 또는 +15% 뒤 고점 대비 -7% 이상 하락 · 진입 적기 = 추세 시작 D+5 이내 또는 20일선 여유 2.5~5%. 참고용이며 매매 신호는 아니에요.</p>
+          <p><strong>목록 기준</strong> 상태 종목은 거래대금 하한만 통과하면 상태별 상위 40개까지, 상태 없는 종목은 총점 60점↑ · 종가 &gt; 60일선 유효 셋업만 보여요.
+            지수(한국 KOSPI · 미국 S&amp;P 500)가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로). 누적 검증 기록도 같은 청산 기준(종가 &lt; 20일선 · +15% 뒤 고점 -10%)이에요.</p>
         </div>
       </div>
       <div id="trList" class="tr-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
@@ -314,6 +307,6 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=16"></script>
-  <script src="/static/js/screener.js?v=36"></script>
+  <script src="/static/js/screener.js?v=37"></script>
 </body>
 </html>
