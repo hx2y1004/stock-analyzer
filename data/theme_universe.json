@@ -355,14 +355,12 @@
    "sector": "유틸리티",
    "query": "\"small modular reactor\" OR \"nuclear power\" deal",
    "tickers": [
+    "OKLO",
+    "SMR",
+    "CCJ",
     "CEG",
     "GEV",
-    "DUK",
-    "SO",
-    "PEG",
-    "D",
-    "ETR",
-    "NEE"
+    "VST"
    ]
   },
   {
@@ -387,11 +385,13 @@
    "sector": "정보기술",
    "query": "\"quantum computing\"",
    "tickers": [
+    "IONQ",
+    "RGTI",
+    "QBTS",
+    "QUBT",
     "IBM",
-    "GOOGL",
     "HON",
-    "MSFT",
-    "AMZN"
+    "GOOGL"
    ]
   },
   {
@@ -433,11 +433,11 @@
    "sector": "소재",
    "query": "\"solid-state battery\"",
    "tickers": [
+    "QS",
+    "SLDP",
     "ALB",
     "TSLA",
-    "F",
-    "GM",
-    "NIO"
+    "F"
    ]
   },
   {
@@ -465,13 +465,13 @@
    "sector": "산업재",
    "query": "space launch satellite",
    "tickers": [
-    "BA",
+    "RKLB",
+    "ASTS",
+    "LUNR",
     "LMT",
     "NOC",
     "LHX",
-    "SATS",
-    "TDY",
-    "HWM"
+    "SATS"
    ]
   },
   {

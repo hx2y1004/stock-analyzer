@@ -73,7 +73,7 @@ def universe():
         names = {s["symbol"]: s.get("name") for s in json.load(open(os.path.join(HERE, "data", "stock_db.json"), encoding="utf-8"))}
         for m in ("KR", "US"):
             for t, v in _UNIV[m].items():
-                v["name"] = names.get(t) or t
+                v["name"] = names.get(t) or v.get("name") or t   # stock_db 에 없는 테마 대표주(sa-v204)는 sector_universe name
     return _UNIV
 
 
