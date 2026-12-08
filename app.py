@@ -3296,10 +3296,11 @@ def _get_risk_free_rate(currency):
 #   2) 없으면 각 제공사의 모델 목록 API 로 "지금 쓸 수 있는" 모델을 골라 6시간 캐시하고
 #   3) 목록 조회도 실패하면 아래 기본 목록을 쓴다.
 # 요약·번역·짧은 해설 위주라 빠르고 무료 한도가 넉넉한 Flash-Lite 를 먼저 쓴다
+# (2026-12: gemini-2.5-flash 종료 예정 제외 · Groq Llama 3.x 무료 플랜 종료 → qwen 프리뷰 · gpt-oss-20b)
 _GEMINI_FALLBACK_MODELS = ["gemini-flash-lite-latest", "gemini-flash-latest",
-                           "gemini-2.5-flash-lite", "gemini-2.5-flash"]
-_GROQ_FALLBACK_MODELS   = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-_AI_MODEL_CACHE = {}          # provider → (ts, [models], source)
+                           "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+_GROQ_FALLBACK_MODELS   = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+_AI_MODEL_CACHE = {}          # provider → (ts, [모델 이름 — gemini 는 목록 API 원본, 티어별로 _pick_gemini_models], source)
 _AI_MODEL_TTL = 6 * 3600
 _AI_LAST_ERROR = {}           # provider → (ts, message)  (진단용, 키 값은 넣지 않음)
 
@@ -3329,10 +3330,23 @@ def _ai_error_kind(msg):
     return "unknown"
 
 
+def _backup_ai_configured():
+    return bool(os.environ.get("AI_BACKUP_BASE_URL", "").strip() and os.environ.get("AI_BACKUP_API_KEY", "").strip()
+                and any(m.strip() for m in os.environ.get("AI_BACKUP_MODEL", "").split(",")))
+
+
+def _has_any_ai_key():
+    """AI 공급자가 하나라도 설정됐는지: GEMINI_API_KEY · GROQ_API_KEY · 또는 AI_BACKUP_BASE_URL + _API_KEY + _MODEL."""
+    return bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GROQ_API_KEY", "").strip()
+                or _backup_ai_configured())
+
+
 def _ai_status():
     """화면용 AI 상태 요약: ok / no_key / auth / quota / model / network / unknown."""
     providers = [p for p, env in (("gemini", "GEMINI_API_KEY"), ("groq", "GROQ_API_KEY"))
                  if os.environ.get(env, "").strip()]
+    if _backup_ai_configured():
+        providers.append("backup")
     if not providers:
         return {"state": "no_key", "providers": []}
     last_ok = max((_AI_LAST_OK.get(p, 0) for p in providers), default=0)
@@ -3344,18 +3358,30 @@ def _ai_status():
     return {"state": _ai_error_kind(last_err[1]), "providers": providers}
 
 
-def _pick_gemini_models(names):
-    """정식 Flash 계열(gemini-<버전>-flash[-lite])만. Flash-Lite 우선(빠르고 한도 넉넉) → 같은 종류 안에선 최신 버전 먼저."""
+def _pick_gemini_models(names, tier="fast"):
+    """정식 Flash 계열(gemini-<버전>-flash[-lite])만 → 같은 종류 안에선 최신 버전 먼저, 상위 3개 + 별칭(-latest) 보험.
+    tier="fast"(기본 — 기업 소개 · 뉴스 요약 등): Flash-Lite 우선(빠르고 한도 넉넉) → Flash.
+    tier="smart"(bot_assess 등 핵심 매매 판정): 정식 Flash 우선 → Flash-Lite."""
+    smart = tier == "smart"
     picked = []
     for n in names:
         m = re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?", n)
         if m:
-            picked.append((0 if m.group(2) else 1, -float(m.group(1)), n))
+            lite = bool(m.group(2))
+            picked.append(((1 if lite else 0) if smart else (0 if lite else 1), -float(m.group(1)), n))
     picked.sort()
     out = [n for _, _, n in picked][:3]
     # 별칭(-latest)이 있으면 마지막 보험으로
-    out += [n for n in ("gemini-flash-lite-latest", "gemini-flash-latest") if n in names and n not in out]
+    aliases = ("gemini-flash-latest", "gemini-flash-lite-latest") if smart else ("gemini-flash-lite-latest", "gemini-flash-latest")
+    out += [n for n in aliases if n in names and n not in out]
     return out
+
+
+def _tier_order(models, tier="fast"):
+    """고정 목록(기본 목록)의 티어 순서: smart 면 Flash-Lite 가 아닌 모델을 앞으로 (안정 정렬). fast 는 그대로."""
+    if tier != "smart":
+        return list(models)
+    return sorted(models, key=lambda n: "lite" in n)
 
 
 def _pick_groq_models(ids):
@@ -3370,13 +3396,25 @@ def _pick_groq_models(ids):
     return out[:3]
 
 
-def _ai_models(provider, api_key):
+def _ai_models(provider, api_key, tier="fast"):
+    """공급자 모델 순서. 환경변수 GEMINI_MODELS / GROQ_MODELS 가 있으면 그 순서 그대로 (티어 무시).
+    gemini 는 목록 API 원본 이름을 캐시하고 tier 마다 _pick_gemini_models 로 고른다."""
     env = os.environ.get("GEMINI_MODELS" if provider == "gemini" else "GROQ_MODELS", "").strip()
     if env:
         return [m.strip() for m in env.split(",") if m.strip()]
     hit = _AI_MODEL_CACHE.get(provider)
-    if hit and (time.time() - hit[0]) < _AI_MODEL_TTL:
-        return hit[1]
+    if not (hit and (time.time() - hit[0]) < _AI_MODEL_TTL):
+        _ai_discover(provider, api_key)
+        hit = _AI_MODEL_CACHE.get(provider)
+    names, source = hit[1], hit[2]
+    if provider == "gemini":
+        return (_pick_gemini_models(names, tier) if source == "discovered" else _tier_order(names, tier)) \
+            or _tier_order(_GEMINI_FALLBACK_MODELS, tier)
+    return list(names)
+
+
+def _ai_discover(provider, api_key):
+    """모델 목록 API 1회 → _AI_MODEL_CACHE (6시간). gemini 는 원본 이름, groq 는 골라 둔 목록."""
     models, source = [], "fallback"
     try:
         if provider == "gemini":
@@ -3385,7 +3423,7 @@ def _ai_models(provider, api_key):
             if r.status_code == 200:
                 names = [m.get("name", "").split("/", 1)[-1] for m in r.json().get("models", [])
                          if "generateContent" in (m.get("supportedGenerationMethods") or [])]
-                models = _pick_gemini_models(names)
+                models = names if _pick_gemini_models(names) else []
             else:
                 _ai_note_error(provider, f"models list HTTP {r.status_code}: {r.text[:150]}")
         else:
@@ -3403,7 +3441,8 @@ def _ai_models(provider, api_key):
     if not models:
         models = list(_GEMINI_FALLBACK_MODELS if provider == "gemini" else _GROQ_FALLBACK_MODELS)
     _AI_MODEL_CACHE[provider] = (time.time(), models, source)
-    app.logger.info(f"[ai] {provider} models ({source}): {models}")
+    app.logger.info(f"[ai] {provider} models ({source}): "
+                    f"{_pick_gemini_models(models) if (provider == 'gemini' and source == 'discovered') else models}")
     return models
 
 
@@ -3420,7 +3459,7 @@ _HANJA_MAP = {
     "供給": "공급", "需要": "수요", "金融": "금융", "證券": "증권",
     "株式": "주식", "株價": "주가", "去來": "거래", "報告": "보고",
     "發表": "발표", "豫想": "예상", "戰略": "전략", "技術": "기술",
-    "産業": "산업", "革新": "혁신", "規制": "규제", "海外": "해외",
+    "革新": "혁신", "規制": "규제", "海外": "해외",
     "國內": "국내", "全世界": "전세계", "世界": "세계",
 }
 
@@ -3446,6 +3485,35 @@ def _strip_hanja(text: str, label: str = "") -> str:
         # 남은 한자도 제거 (괄호 등은 살리고)
         cleaned = _HANJA_RE.sub("", cleaned)
     return cleaned
+
+
+def _strip_hanja_deep(obj, label=""):
+    """JSON 파싱 결과(dict · list · str 중첩)의 문자열 값에 _strip_hanja 를 재귀 적용. 키 · 숫자 · bool 은 그대로."""
+    if isinstance(obj, str):
+        return _strip_hanja(obj, label=label)
+    if isinstance(obj, list):
+        return [_strip_hanja_deep(v, label) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _strip_hanja_deep(v, label) for k, v in obj.items()}
+    return obj
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+
+def _strip_think(text):
+    """추론 모델(qwen3 등)이 본문에 섞는 <think>...</think> 제거."""
+    return _THINK_RE.sub("", text).strip() if (text and "<think>" in text) else text
+
+
+def _extract_json_obj(text):
+    """<think> 제거 → 첫 '{' ~ 마지막 '}' → json.loads → dict 면 반환, 아니면 None."""
+    try:
+        t = _strip_think(text or "")
+        obj = json.loads(t[t.index("{"): t.rindex("}") + 1])
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
 
 
 # ── AI 공급자 호출 (공통) ────────────────────────────────────────────────────
@@ -3501,23 +3569,45 @@ def _cooldown_active(provider, model):
         return None
 
 
-def _gemini_once(api_key, model, system_msg, user_msg, max_tokens, temperature, json_mode, timeout):
-    """Gemini 1회 호출 → (text, status, http_status, body, headers)."""
+_AI_HTTP = threading.local()
+
+
+def _ai_http():
+    """스레드당 requests.Session 1개 재사용 (gthread 8개 — 세션을 스레드끼리 공유하지 않는다)."""
+    s = getattr(_AI_HTTP, "s", None)
+    if s is None:
+        s = _AI_HTTP.s = requests.Session()
+    return s
+
+
+def _gemini_once(api_key, model, system_msg, user_msg, max_tokens, temperature, json_mode, timeout,
+                 response_schema=None):
+    """Gemini 1회 호출 → (text, status, http_status, body, headers).
+    json_mode + response_schema 면 generationConfig.responseSchema (Structured Output).
+    400 이 모르는/지원 안 하는 선택 파라미터 때문이면 그 키만 빼고 다시 (최대 4회): thinkingConfig · temperature · responseSchema."""
     gen_cfg = {"temperature": temperature, "maxOutputTokens": max(max_tokens, 256),
                "thinkingConfig": {"thinkingBudget": 0}}
     if json_mode:
         gen_cfg["responseMimeType"] = "application/json"
-    for _ in range(2):      # thinkingConfig 를 모르는 모델이면 빼고 한 번 더
-        resp = requests.post(
+        if response_schema:
+            gen_cfg["responseSchema"] = response_schema
+    for _ in range(4):
+        resp = _ai_http().post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             params={"key": api_key},
             json={"system_instruction": {"parts": [{"text": system_msg}]},
                   "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
                   "generationConfig": gen_cfg},
             timeout=timeout)
-        if resp.status_code == 400 and "thinking" in resp.text.lower() and "thinkingConfig" in gen_cfg:
-            gen_cfg.pop("thinkingConfig")
-            continue
+        if resp.status_code != 400:
+            break
+        low = resp.text.lower()
+        if "thinking" in low and "thinkingConfig" in gen_cfg:
+            gen_cfg.pop("thinkingConfig"); continue
+        if "temperature" in low and "temperature" in gen_cfg:
+            gen_cfg.pop("temperature"); continue
+        if "schema" in low and "responseSchema" in gen_cfg:
+            gen_cfg.pop("responseSchema"); continue
         break
     if resp.status_code != 200:
         return None, None, resp.status_code, resp.text[:400], resp.headers
@@ -3529,9 +3619,11 @@ def _gemini_once(api_key, model, system_msg, user_msg, max_tokens, temperature, 
 
 
 def _openai_compat_once(base_url, api_key, model, system_msg, user_msg, max_tokens, temperature,
-                        json_mode, timeout):
-    """OpenAI 호환 Chat Completions 1회 호출 (Groq / 백업 공급자)."""
-    is_reasoning = "gpt-oss" in model
+                        json_mode, timeout, response_schema=None):
+    """OpenAI 호환 Chat Completions 1회 호출 (Groq / 백업 공급자). response_schema 는 쓰지 않음(json_object 만).
+    추론 계열(gpt-oss · qwen3)은 출력 한도를 넉넉히, 본문에 섞인 <think>…</think> 는 지운다."""
+    ml = (model or "").lower()
+    is_reasoning = "gpt-oss" in ml or "qwen3" in ml or "qwq" in ml
     body = {"model": model,
             "messages": [{"role": "system", "content": system_msg},
                          {"role": "user", "content": user_msg}],
@@ -3543,7 +3635,7 @@ def _openai_compat_once(base_url, api_key, model, system_msg, user_msg, max_toke
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     for _ in range(3):      # 모르는 선택 파라미터면 빼고 재시도
-        resp = requests.post(f"{base_url.rstrip('/')}/chat/completions",
+        resp = _ai_http().post(f"{base_url.rstrip('/')}/chat/completions",
                              headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                              json=body, timeout=timeout)
         low = resp.text.lower() if resp.status_code == 400 else ""
@@ -3557,38 +3649,46 @@ def _openai_compat_once(base_url, api_key, model, system_msg, user_msg, max_toke
     data = resp.json()
     ch = data.get("choices") or []
     text = ((ch[0].get("message") or {}).get("content") or "").strip() if ch else ""
+    text = _strip_think(text) or ""
     return (text or None), ("ok" if text else "error"), 200, "" if text else str(data)[:300], resp.headers
 
 
-def _ai_providers():
-    """설정된 공급자 목록 [(이름, 호출함수, 모델들)]."""
+def _ai_providers(tier="fast"):
+    """설정된 공급자 목록 [(이름, 호출함수, 모델들)]. tier 는 Gemini 모델 순서에만 쓴다."""
     out = []
     g = os.environ.get("GEMINI_API_KEY", "").strip()
     if g:
-        out.append(("gemini", lambda m, *a: _gemini_once(g, m, *a), _ai_models("gemini", g)))
+        out.append(("gemini", lambda m, *a, **k: _gemini_once(g, m, *a, **k), _ai_models("gemini", g, tier)))
     q = os.environ.get("GROQ_API_KEY", "").strip()
     if q:
-        out.append(("groq", lambda m, *a: _openai_compat_once("https://api.groq.com/openai/v1", q, m, *a),
-                    _ai_models("groq", q)))
+        out.append(("groq", lambda m, *a, **k: _openai_compat_once("https://api.groq.com/openai/v1", q, m, *a, **k),
+                    _ai_models("groq", q, tier)))
     bu, bk = os.environ.get("AI_BACKUP_BASE_URL", "").strip(), os.environ.get("AI_BACKUP_API_KEY", "").strip()
     bm = [m.strip() for m in os.environ.get("AI_BACKUP_MODEL", "").split(",") if m.strip()]
     if bu and bk and bm:
-        out.append(("backup", lambda m, *a: _openai_compat_once(bu, bk, m, *a), bm))
+        out.append(("backup", lambda m, *a, **k: _openai_compat_once(bu, bk, m, *a, **k), bm))
     return out
 
 
+_AI_PARSE_RETRY_MAX = 2      # 응답은 왔는데 JSON 이 깨졌을 때 다음 모델로 더 시도하는 횟수 (논리 호출 1번당)
+
+
 def _ai_chat(system_msg, user_msg, max_tokens=800, temperature=0.4, label="generic",
-             ticker=None, json_mode=False, timeout=25):
-    """모든 AI 기능의 공통 진입점. 공급자/모델을 차례로 시도하고 텍스트(또는 None)를 돌려준다."""
+             ticker=None, json_mode=False, timeout=25, tier="fast", response_schema=None, _parse=None):
+    """모든 AI 기능의 공통 진입점. 공급자/모델을 차례로 시도하고 텍스트(또는 None)를 돌려준다.
+    tier: "fast"(기본) | "smart" — Gemini 모델 순서. response_schema: json_mode 일 때 Gemini responseSchema.
+    _parse(내부용, _ai_json): 성공 응답을 변환 — None 이면 '파싱 실패'로 보고 다음 모델로 (최대 _AI_PARSE_RETRY_MAX 번 더)."""
     task = label.split(":")[0]
-    for provider, call, models in _ai_providers():
+    parse_fails = 0
+    for provider, call, models in _ai_providers(tier):
         for model in models:
             if _cooldown_active(provider, model):
                 continue
             t0 = time.time()
             try:
                 text, status, http, body, headers = call(model, system_msg, user_msg, max_tokens,
-                                                         temperature, json_mode, timeout)
+                                                         temperature, json_mode, timeout,
+                                                         **({"response_schema": response_schema} if response_schema else {}))
             except requests.exceptions.Timeout:
                 _ai_log(ticker, task, False, provider, model, (time.time() - t0) * 1000, "error")
                 _ai_note_error(provider, f"{model} timeout")
@@ -3600,6 +3700,19 @@ def _ai_chat(system_msg, user_msg, max_tokens=800, temperature=0.4, label="gener
                 continue
             ms = (time.time() - t0) * 1000
             if status == "ok":
+                if _parse is not None:
+                    val = _parse(text)
+                    if val is None:
+                        parse_fails += 1
+                        _ai_log(ticker, task, False, provider, model, ms, "parse_error")
+                        _ai_note_error(provider, f"{model} JSON parse error")
+                        if parse_fails > _AI_PARSE_RETRY_MAX:
+                            return None
+                        continue
+                    _ai_log(ticker, task, False, provider, model, ms, "ok")
+                    _ai_note_ok(provider)
+                    _AI_LAST_MODEL.v = f"{provider}/{model}"
+                    return val
                 _ai_log(ticker, task, False, provider, model, ms, "ok")
                 _ai_note_ok(provider)
                 _AI_LAST_MODEL.v = f"{provider}/{model}"
@@ -3624,18 +3737,17 @@ def _ai_chat(system_msg, user_msg, max_tokens=800, temperature=0.4, label="gener
     return None
 
 
-def _ai_json(system_msg, user_msg, max_tokens, label, ticker=None, temperature=0.3):
-    """JSON 객체를 돌려받는 호출. 파싱 실패면 None."""
-    text = _ai_chat(system_msg, user_msg, max_tokens=max_tokens, temperature=temperature,
-                    label=label, ticker=ticker, json_mode=True)
-    if not text:
-        return None
-    try:
-        body = text[text.index("{"): text.rindex("}") + 1]
-        return json.loads(body)
-    except Exception as e:
-        app.logger.warning(f"[AI] ticker={ticker or '-'} task={label} JSON 파싱 실패: {e}")
-        return None
+def _ai_json(system_msg, user_msg, max_tokens, label, ticker=None, temperature=0.3, tier="fast", schema=None):
+    """JSON 객체를 돌려받는 호출. 응답 JSON 이 깨졌으면 다음 모델/공급자로 최대 2번 더 시도, 그래도 실패면 None.
+    문자열 값(중첩 포함)은 한자 정화. schema: Gemini responseSchema (다른 공급자는 json_object 만)."""
+    def _parse(text):
+        obj = _extract_json_obj(text)
+        if obj is None:
+            app.logger.warning(f"[AI] ticker={ticker or '-'} task={label} JSON 파싱 실패 — 다음 모델로")
+        return obj
+    obj = _ai_chat(system_msg, user_msg, max_tokens=max_tokens, temperature=temperature,
+                   label=label, ticker=ticker, json_mode=True, tier=tier, response_schema=schema, _parse=_parse)
+    return _strip_hanja_deep(obj, label=label) if obj is not None else None
 
 
 _PROFILE_TTL = 30 * 24 * 3600     # 기업 소개는 자주 안 바뀐다 → 30일 (DB 영구 캐시)
@@ -3664,8 +3776,8 @@ def fetch_company_overview(ticker, name, info, revenue_quarters, currency):
 
 def _generate_company_overview(ticker, name, info, revenue_quarters, currency):
     now = time.time()
-    if not (os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GROQ_API_KEY", "").strip()):
-        app.logger.warning(f"[company_overview] {ticker}: GEMINI_API_KEY / GROQ_API_KEY 미설정")
+    if not _has_any_ai_key():
+        app.logger.warning(f"[company_overview] {ticker}: AI 키 미설정 (GEMINI_API_KEY / GROQ_API_KEY / AI_BACKUP_*)")
         return None
 
     is_krw = (currency == "KRW")
@@ -6835,8 +6947,7 @@ def trading_coach():
             return jsonify({"ok": True, "feedback": cached["text"],
                             "generated_at": cached["iso"], "cached": True})
 
-    if not (os.environ.get("GEMINI_API_KEY", "").strip()
-            or os.environ.get("GROQ_API_KEY", "").strip()):
+    if not _has_any_ai_key():
         return jsonify({"error": "AI 분석을 사용할 수 없습니다 (API 키 미설정)"}), 503
 
     stats_block = _coach_stats_block(txs)
@@ -6941,8 +7052,7 @@ def portfolio_review():
         return jsonify({"error": "보유 종목이 2개 이상일 때 점검할 수 있어요 "
                                  f"(현재 {len(holdings)}개)"}), 400
 
-    if not (os.environ.get("GEMINI_API_KEY", "").strip()
-            or os.environ.get("GROQ_API_KEY", "").strip()):
+    if not _has_any_ai_key():
         return jsonify({"error": "AI 분석을 사용할 수 없습니다 (API 키 미설정)"}), 503
 
     # 현재가 + 평가액 계산
@@ -7303,6 +7413,8 @@ def debug_ai():
         info = {"key_set": bool(key)}
         if key:
             info["models"] = _ai_models(provider, key)
+            if provider == "gemini":
+                info["models_smart"] = _ai_models(provider, key, "smart")
             hit = _AI_MODEL_CACHE.get(provider)
             info["source"] = hit[2] if hit else ("env" if os.environ.get(provider.upper() + "_MODELS") else None)
         err = _AI_LAST_ERROR.get(provider)
@@ -7321,7 +7433,7 @@ def debug_ai():
             ("FLASK_SECRET_KEY 미설정: 재시작·배포 때마다 모든 사용자 로그인이 풀립니다",
              IS_PRODUCTION and not _has("FLASK_SECRET_KEY")),
             ("AI 키가 하나도 없음: AI 해설·번역·AI 봇 평가가 동작하지 않습니다",
-             not (_has("GEMINI_API_KEY") or _has("GROQ_API_KEY") or _has("AI_BACKUP_API_KEY"))),
+             not _has_any_ai_key()),
         ) if bad],
         "bot": {"scheduler": os.environ.get("BOT_SCHEDULER", "1") != "0", "ai_daily_budget": bot_engine.ai_budget_limit()},
         "push": {"enabled": webpush.status()[0], "reason": webpush.status()[1],
