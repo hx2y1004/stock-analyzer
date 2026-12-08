@@ -9144,3 +9144,42 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .ab-wc { padding: 9px 10px; }
   .ab-wc-v { font-size: 13px; }
 }
+
+/* ══ 애널리스트 의견 리포트 리스트 — 시안 A 한·미 통일 (sa-v202) ══════════════════ */
+#analystCardTitle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+#analystCardTitle .an-title-main { min-width: 0; }
+.an-sort { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--text3); white-space: nowrap; }
+#analystTargets.analyst-targets { gap: 0; container-type: inline-size; }
+.an-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) minmax(0, 1.4fr) 84px; align-items: center; column-gap: 12px;
+  padding: 11px 4px 11px 10px; border-bottom: 1px solid var(--border); border-left: 2px solid transparent; word-break: keep-all; }
+.an-row:last-child { border-bottom: none; }
+.an-row--down { border-left-color: var(--down); }
+.an-row--up { border-left-color: var(--up); }
+.an-firm { min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-op { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.an-grade { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.an-grade--buy { background: rgba(63,185,80,0.14); color: var(--green); }
+.an-grade--hold { background: rgba(210,153,34,0.14); color: var(--yellow); }
+.an-grade--sell { background: rgba(248,81,73,0.14); color: var(--red); }
+.an-grade--none { background: var(--bg3); color: var(--text2); }
+.an-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.an-chip--down { background: rgba(49,130,246,0.15); color: #60a5fa; }
+.an-chip--up { background: rgba(240,68,82,0.15); color: #f87171; }
+.an-chip--init { background: var(--bg3); color: var(--text2); border: 1px solid var(--border); }
+.an-from { font-size: 11px; color: var(--text3); white-space: nowrap; }
+.an-target { min-width: 0; text-align: right; }
+.an-tgt { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.an-tgt .analyst-prior { font-weight: 500; }
+.an-tgt--none { font-size: 13px; font-weight: 500; color: var(--text3); }
+.an-date { font-size: 12px; color: var(--text2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 좁은 열 · 모바일: 2줄 (1줄 증권사 · 목표가 / 2줄 의견·변동 · 날짜) */
+@container (max-width: 560px) {
+  .an-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "firm target" "op date"; row-gap: 6px; }
+  .an-firm { grid-area: firm; } .an-op { grid-area: op; } .an-target { grid-area: target; } .an-date { grid-area: date; }
+  .an-tgt { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 680px) {
+  .an-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "firm target" "op date"; row-gap: 6px; padding-left: 8px; }
+  .an-firm { grid-area: firm; } .an-op { grid-area: op; } .an-target { grid-area: target; } .an-date { grid-area: date; }
+  .an-tgt { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+}

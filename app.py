@@ -2648,32 +2648,49 @@ def fetch_analysts(stock, info):
 
         ud = ud.reset_index()
         ud["GradeDate"] = pd.to_datetime(ud["GradeDate"], utc=True)
-        # 최근 90일 이내, 목표가 있는 것만
+        # 최근 90일 이내 (sa-v202: 목표가 없는 투자의견 상향·하향 리포트도 포함)
         cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=90)
         recent = ud[ud["GradeDate"] >= cutoff].copy()
         if recent.empty:
             recent = ud.head(20).copy()
 
-        # 회사별 가장 최근 의견만
-        recent = recent.sort_values("GradeDate", ascending=False)
-        recent = recent.drop_duplicates(subset=["Firm"], keep="first")
-        recent = recent[recent["currentPriceTarget"].notna() & (recent["currentPriceTarget"] > 0)]
+        def _col(name):
+            return recent[name] if name in recent.columns else pd.Series([None] * len(recent), index=recent.index)
+
+        # 등급(ToGrade)도 목표가도 없는 행은 제외
+        to_grade = _col("ToGrade").fillna("").astype(str).str.strip()
+        tgt_num = pd.to_numeric(_col("currentPriceTarget"), errors="coerce")
+        recent = recent[(to_grade != "") | (tgt_num > 0)].copy()
+
+        # 최신 날짜순 · 같은 날짜는 등급 변동(down / up) 먼저 → 회사별 가장 최근 의견만 → 최근 8건
+        recent["_act"] = _col("Action").fillna("").astype(str).str.strip().str.lower()
+        recent["_day"] = recent["GradeDate"].dt.normalize()
+        recent["_chg"] = recent["_act"].isin(["down", "up"]).astype(int)
+        recent = recent.sort_values(["_day", "_chg", "GradeDate"], ascending=[False, False, False], kind="mergesort")
+        recent = recent.drop_duplicates(subset=["Firm"], keep="first").head(8)
 
         # 등급 점수 계산
         def grade_score(g):
             return GRADE_SCORE.get(str(g).lower().strip(), 3)
 
         recent["score"] = recent["ToGrade"].apply(grade_score)
-        recent = recent.sort_values("score", ascending=False).head(5)
+
+        def _txt(v):
+            return "" if (v is None or (isinstance(v, float) and np.isnan(v))) else str(v).strip()
+
+        def _pos(v):
+            f = safe_float(v)
+            return f if (f is not None and f > 0) else None
 
         targets = []
         for _, row in recent.iterrows():
             targets.append({
                 "firm": row["Firm"],
-                "grade": row["ToGrade"],
-                "target": safe_float(row["currentPriceTarget"]),
-                "prior_target": safe_float(row["priorPriceTarget"]),
-                "action": row["Action"],
+                "grade": _txt(row.get("ToGrade")),
+                "from_grade": _txt(row.get("FromGrade")),
+                "target": _pos(row.get("currentPriceTarget")),
+                "prior_target": _pos(row.get("priorPriceTarget")),
+                "action": row["_act"],
                 "date": row["GradeDate"].strftime("%Y-%m-%d"),
                 "score": int(row["score"]),
             })

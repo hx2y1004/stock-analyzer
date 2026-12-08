@@ -3747,8 +3747,10 @@ function renderAnalysts(analysts, stock) {
   const titleEl = document.getElementById('analystCardTitle');
   if (titleEl) {
     const kr = isKRW || /\.(KS|KQ)$/i.test((stock && stock.ticker) || '');
-    titleEl.innerHTML = '애널리스트 의견 <span class="card-title-src">' +
-      (kr ? '국내 증권사 최근 리포트 기준' : 'Yahoo Finance 집계') + '</span>';
+    const n = (analysts && Array.isArray(analysts.targets)) ? analysts.targets.length : 0;
+    titleEl.innerHTML = '<span class="an-title-main">애널리스트 의견 <span class="card-title-src">' +
+      (kr ? '국내 증권사 최근 리포트 기준' : 'Yahoo Finance 집계') + '</span></span>' +
+      (n ? `<span class="an-sort">최신 리포트순 · 최근 ${n}건</span>` : '');
   }
 
   if (!analysts) {
@@ -3806,20 +3808,57 @@ function renderAnalysts(analysts, stock) {
     return;
   }
 
-  document.getElementById('analystTargets').innerHTML = targets.map(t => {
-    const diff = t.prior_target ? t.target - t.prior_target : 0;
-    const arrow = diff > 0 ? '▲' : diff < 0 ? '▼' : '─';
-    const cls   = diff > 0 ? 'analyst-target-up' : diff < 0 ? 'analyst-target-down' : 'analyst-target-same';
-    const prior = t.prior_target ? `<span class="analyst-prior">(이전 ${fmt(t.prior_target, currency)})</span>` : '';
-    return `
-      <div class="analyst-row">
-        <div class="analyst-firm">${t.firm}</div>
-        <div class="analyst-grade grade-${t.score}">${t.grade}</div>
-        <div class="analyst-target ${cls}">${arrow} ${fmt(t.target, currency)}${prior}</div>
-        <div class="analyst-date">${t.date}</div>
-      </div>
-    `;
-  }).join('');
+  document.getElementById('analystTargets').innerHTML = targets.map(t => _anRow(t, currency)).join('');
+}
+
+// ── 애널리스트 리포트 행 (sa-v202 시안 A: 한·미 통일) ──
+// 미국 영문 등급 → 한국과 같은 한글 뱃지 (원문은 title 툴팁). 목록에 없는 등급은 원문 그대로
+const _AN_GRADE_KO = {
+  'buy': '매수', 'strong buy': '매수', 'outperform': '매수', 'overweight': '매수',
+  'hold': '중립', 'neutral': '중립', 'equal-weight': '중립', 'equal weight': '중립',
+  'market perform': '중립', 'sector perform': '중립',
+  'sell': '매도', 'underperform': '매도', 'underweight': '매도',
+};
+const _AN_TONE_KO = {          // 한국 의견(점수 없음 대비) → 톤
+  '강력매수': 'buy', '매수': 'buy', '비중확대': 'buy',
+  '중립': 'hold', '보유': 'hold', '시장수익률': 'hold',
+  '비중축소': 'sell', '매도': 'sell',
+};
+const _AN_ACT = {
+  down: ['an-chip--down', '하향'], up: ['an-chip--up', '상향'], init: ['an-chip--init', '신규'],
+};
+function _anEsc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function _anRow(t, currency) {
+  const raw = String(t.grade || '').trim();
+  const ko = _AN_GRADE_KO[raw.toLowerCase()] || raw || '의견 없음';
+  const tone = _AN_TONE_KO[ko] || (t.score >= 4 ? 'buy' : t.score === 3 ? 'hold' : (t.score != null && t.score <= 2) ? 'sell' : 'none');
+  const tip = raw && ko !== raw ? ` title="${_anEsc(raw)}"` : '';
+  const act = String(t.action || '').toLowerCase();
+  const chip = _AN_ACT[act];
+  const from = String(t.from_grade || '').trim();
+  const moved = (act === 'down' || act === 'up') && from && raw && from.toLowerCase() !== raw.toLowerCase()
+    ? `<span class="an-from">${_anEsc(from)} → ${_anEsc(raw)}</span>` : '';
+  const tgt = Number(t.target), pri = Number(t.prior_target);
+  let target;
+  if (!(t.target != null && tgt > 0)) {
+    target = '<span class="an-tgt an-tgt--none">목표가 —</span>';
+  } else {
+    const diff = (t.prior_target != null && pri > 0) ? tgt - pri : 0;
+    const cls = diff > 0 ? 'analyst-target-up' : diff < 0 ? 'analyst-target-down' : 'analyst-target-same';
+    const arrow = diff > 0 ? '▲ ' : diff < 0 ? '▼ ' : '';
+    const prior = (t.prior_target != null && pri > 0 && diff !== 0) ? `<span class="analyst-prior">(이전 ${fmt(pri, currency)})</span>` : '';
+    target = `<span class="an-tgt ${cls}">${arrow}${fmt(tgt, currency)}${prior}</span>`;
+  }
+  const rowCls = act === 'down' ? ' an-row--down' : act === 'up' ? ' an-row--up' : '';
+  return `
+    <div class="an-row${rowCls}">
+      <div class="an-firm">${_anEsc(t.firm)}</div>
+      <div class="an-op"><span class="an-grade an-grade--${tone}"${tip}>${_anEsc(ko)}</span>${chip ? `<span class="an-chip ${chip[0]}">${chip[1]}</span>` : ''}${moved}</div>
+      <div class="an-target">${target}</div>
+      <div class="an-date">${_anEsc(t.date || '')}</div>
+    </div>`;
 }
 
 // ── 뉴스 ──────────────────────────────────────────────
