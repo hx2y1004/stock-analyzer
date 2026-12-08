@@ -52,6 +52,9 @@ FEE_RT = {"KR": 0.30, "US": 0.20}
 
 RESET_FLAG = "bot_v2_reset_intraday_scalp"
 SLOT125_FLAG = "bot_v2_scalp_slot125_fix"
+REBAL_FLAG = "bot_v2_scalp_rebalance_half_125"
+REBAL_MIN_SHARE = 0.18       # 시작 자본 대비 이 비중 이상(구 25% 슬롯)인 열린 포지션만 절반 매도
+REBAL_MEMO = "비중 리밸런싱 (25%→12.5%)"
 
 _LOCK = threading.Lock()
 _STATE = {}                          # market → {slot, session, day, items, built_at, last_tick, note}
@@ -548,6 +551,122 @@ def fix_slot_125(deps, max_weight=BASE_WEIGHT):
         db.session.rollback()
         raise
     return {"status": "done", "cancelled": cancelled}
+
+
+def rebalance_half_125(deps, quotes_fn=None, fx_fn=None, today=None):
+    """sa-v196 1회 부분 리밸런싱 (멱등, ai_cache REBAL_FLAG): sa-v195 이전 구 25% 슬롯으로 들어간 열린 포지션만
+    수량의 절반(qty // 2)을 매도해 현금을 돌려준다. 포지션 · 신호 상태(OPEN · ACTIVE)는 그대로, 다른 봇 무변경.
+    대상 = 이 봇 OPEN 포지션 중 max(매수원가, 평가금) ≥ 시작 자본 × 18% 이고 수량 2주 이상.
+    매도가 = 현재가(quotes_fn, 기본 토스 묶음 시세) → 없으면 포지션 진입가 → 보유 평균가. 미국은 fx_fn 환율로 원화 환산.
+    수수료 = fee_rate(sig, 0.0015). 포지션 · 보유 · 현금 · 매도 거래 · 신호 evidence(weight 0.125 · rebalance) ·
+    표시 행을 한 커밋에 넣고, 커밋 뒤 오늘(KST) 자산 스냅샷을 갱신한다.
+    deps: db · User · BotPosition · PaperHolding · AiSignal · Transaction · AiCache · AssetSnapshot(선택).
+    → {'status': 'done'|'skipped'|'no_account', 'trimmed': [{ticker, sold, remain, price, proceeds_krw}…]}"""
+    db, A = deps["db"], deps["AiCache"]
+    if A.query.filter_by(cache_key=REBAL_FLAG).first():
+        return {"status": "skipped", "trimmed": []}
+    U, P, H, Sig, T = deps["User"], deps["BotPosition"], deps["PaperHolding"], deps["AiSignal"], deps["Transaction"]
+    u = U.query.filter_by(provider="bot", provider_id=KEY).first()
+    if not u:
+        return {"status": "no_account", "trimmed": []}
+    rows = P.query.filter(P.strategy_key == KEY, P.user_id == u.id, P.status == "OPEN").order_by(P.id).all()
+    try:
+        quotes = ((quotes_fn or _quotes)([p.ticker for p in rows]) or {}) if rows else {}
+    except Exception:
+        quotes = {}
+    fx = None
+    if any((p.currency or "USD") != "KRW" for p in rows):
+        try:
+            fx = float((fx_fn or (lambda: None))() or 0) or None
+        except Exception:
+            fx = None
+        if fx is None:
+            fx = 1350.0
+    base = float(u.initial_capital or 100_000_000)
+    trimmed = []
+    try:
+        for pos in rows:
+            qty = int(pos.quantity or 0)
+            if qty < 2:
+                continue
+            sig = Sig.query.get(pos.signal_id)
+            hold = H.query.filter_by(user_id=u.id, ticker=pos.ticker).first()
+            if sig is None or hold is None:
+                continue
+            usd = (pos.currency or hold.currency or "USD") != "KRW"
+            rate = fx if usd else 1.0
+            px, src = _quote_px(quotes, pos.ticker), "quote"
+            if px <= 0:
+                px, src = float(pos.entry_price or hold.purchase_price or 0), "entry"
+            if px <= 0:
+                continue
+            cost_all = float(pos.entry_price or hold.purchase_price) * qty * (pos.entry_fx or rate)
+            if max(cost_all, px * qty * rate) < base * REBAL_MIN_SHARE:
+                continue                                       # 이미 12.5% 로 들어간 포지션
+            sell = qty // 2
+            remain = qty - sell
+            fee = fee_rate(sig, 0.0015)
+            amount_krw = px * sell * rate
+            fee_krw = round(amount_krw * fee)
+            proceeds = amount_krw - fee_krw
+            buy_cost = float(pos.entry_price or hold.purchase_price) * sell * (pos.entry_fx or rate) * (1 + fee)
+            pos.quantity = remain                              # status OPEN 유지
+            hold.quantity = max(1, round(hold.quantity - sell, 6))
+            u.cash_balance = (u.cash_balance or 0) + proceeds
+            db.session.add(T(user_id=u.id, ticker=pos.ticker, name=hold.name or pos.ticker, type="sell", price=px,
+                             quantity=sell, currency="USD" if usd else "KRW", exchange_rate=rate, fee_krw=fee_krw,
+                             amount_krw=round(amount_krw),
+                             realized_pnl_krw=round((px - hold.purchase_price) * sell * rate), note=REBAL_MEMO))
+            ev = _ev(sig)
+            ev["weight"] = BASE_WEIGHT
+            ev["rebalance"] = {"at": datetime.utcnow().isoformat() + "Z", "sold_qty": sell, "remain_qty": remain,
+                               "price": px, "price_src": src, "fx": rate, "fee": fee,
+                               "proceeds_krw": round(proceeds), "cost_krw": round(buy_cost),
+                               "realized_pnl_krw": round(proceeds - buy_cost)}
+            sig.evidence_json = json.dumps(ev, ensure_ascii=False)
+            trimmed.append({"ticker": pos.ticker, "sold": sell, "remain": remain, "price": px,
+                            "price_src": src, "proceeds_krw": round(proceeds)})
+        db.session.add(A(cache_key=REBAL_FLAG, ticker=None, cache_type="bot_reset",
+                         payload_json=json.dumps({"at": datetime.utcnow().isoformat() + "Z", "trimmed": trimmed},
+                                                 ensure_ascii=False), expires_at=None))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    if trimmed and deps.get("AssetSnapshot") is not None:
+        try:
+            _snapshot_user(deps, u, quotes, fx or 1350.0, today)
+        except Exception:
+            db.session.rollback()
+    return {"status": "done", "trimmed": trimmed}
+
+
+def _quote_px(quotes, ticker):
+    """시세 묶음({t: {'price': …}} 또는 {t: 숫자})에서 가격 → 없거나 이상하면 0."""
+    x = (quotes or {}).get(ticker)
+    try:
+        v = float((x or {}).get("price") if isinstance(x, dict) else x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v > 0 and v == v else 0.0
+
+
+def _snapshot_user(deps, u, quotes, fx, today=None):
+    """이 봇 계좌의 오늘(KST) 자산 스냅샷 upsert — 시세 없는 종목은 보유 평균가."""
+    S, H, db = deps["AssetSnapshot"], deps["PaperHolding"], deps["db"]
+    if today is None:
+        today = (datetime.utcnow() + timedelta(hours=9)).date()
+    pos_val = 0.0
+    for h in H.query.filter_by(user_id=u.id).all():
+        px = _quote_px(quotes, h.ticker) or float(h.purchase_price or 0)
+        pos_val += px * h.quantity * (1.0 if (h.currency or "USD") == "KRW" else fx)
+    cash = float(u.cash_balance or 0)
+    snap = S.query.filter_by(user_id=u.id, date=today).first()
+    if snap is None:
+        snap = S(user_id=u.id, date=today, total_assets_krw=0, cash_krw=0, positions_value_krw=0)
+        db.session.add(snap)
+    snap.total_assets_krw, snap.cash_krw, snap.positions_value_krw = round(cash + pos_val), round(cash), round(pos_val)
+    db.session.commit()
 
 
 # ── v2 전환 1회 리셋 ─────────────────────────────────────────────────────────────
