@@ -8675,19 +8675,20 @@ def ai_bots_chart():
     days = {"7D": 7, "30D": 30, "90D": 90}.get(period)
     users = bot_trader.bot_users()
     today = datetime.now(bot_engine._tz("KR")).date()
-    starts = [u.created_at.date() for u in users.values() if u.created_at]
-    first = min(starts) if starts else today
+    live = [(st, users.get(st.key)) for st in _live_strategies() if users.get(st.key)]
+    # sa-v203: 시작일 = 실제 스냅샷 최초일. v2 리셋으로 스냅샷은 지워졌지만 User.created_at 은 v1 생성일 그대로라
+    # created_at 을 쓰면 봇은 0% 평선인데 지수만 리셋 전 구간 등락이 누적되는 비교 왜곡이 생긴다.
+    bot_snaps = {st.key: AssetSnapshot.query.filter_by(user_id=u.id).order_by(AssetSnapshot.date).all() for st, u in live}
+    snap_dates = [snp.date for lst in bot_snaps.values() for snp in lst]
+    first = min(snap_dates) if snap_dates else today
     start = max(first, today - _td(days=days)) if days else first
     fx = _get_usd_krw_rate()
     series = []
-    for st in _live_strategies():
-        u = users.get(st.key)
-        if not u:
-            continue
+    for st, u in live:
         init = u.initial_capital or bot_trader.INITIAL
-        pts = {(u.created_at.date() if u.created_at else first): init}
-        for snp in AssetSnapshot.query.filter_by(user_id=u.id).order_by(AssetSnapshot.date).all():
-            pts[snp.date] = snp.total_assets_krw
+        pts = {snp.date: snp.total_assets_krw for snp in bot_snaps[st.key]}
+        if first not in pts:
+            pts[first] = init                                 # 스냅샷이 늦게 시작한 봇도 first 에서 출발
         pts[today] = _bot_account(u, fx)["total_krw"]       # 마지막 점: 카드·상세와 같은 60초 스냅샷
         ordered = sorted(pts.items())
         base = next((v for d_, v in reversed(ordered) if d_ <= start), ordered[0][1])
@@ -8697,10 +8698,9 @@ def ai_bots_chart():
                        "kind": "bot", "data": data})
     for label, sym in (("KOSPI", "^KS11"), ("S&P 500", "^GSPC")):
         hist = _fetch_benchmark_history(sym, lookback_days=max(30, (today - start).days + 10))
-        # 시작일 직전 거래일 종가를 0%로 (시작일이 휴장일이어도 기준이 생기게)
-        prior = [h for h in hist if h["date"] <= start.isoformat()]
-        base_date = prior[-1]["date"] if prior else start.isoformat()
-        data = [{"date": x["date"], "return_pct": x["return_pct"]} for x in _normalize_benchmark(hist, base_date)]
+        # 시작일 당일(휴장일이면 직전 거래일) 종가를 0%로 — _normalize_benchmark 가 기준점이 시작일보다 앞이면
+        # start 에 0% 점을 넣고 start 이후 점만 반환 (X축이 리셋일 이전으로 늘어지지 않게, sa-v203)
+        data = [{"date": x["date"], "return_pct": x["return_pct"]} for x in _normalize_benchmark(hist, start.isoformat())]
         series.append({"key": label, "name": label, "color": BENCH_COLORS[label], "kind": "benchmark", "data": data})
     return jsonify({"period": period, "start": start.isoformat(), "series": series,
                     "points": max((len(s["data"]) for s in series if s["kind"] == "bot"), default=0)})
