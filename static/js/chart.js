@@ -23,7 +23,7 @@
   const DEFAULT_RANGE = { '5m': 'BARS', '10m': 'BARS', '1h': 'BARS', '1d': '6M', '1wk': '1Y', '1mo': 'ALL' };
   const INTRA_IVS = ['5m', '10m', '1h'];
   // VWAP · ORB 오버레이: 개장 15분 레인지를 봉으로 나눌 수 있는 분봉만 (5분봉 정확 · 10분봉은 첫 2봉 근사, 1시간봉 · 일봉 이상 제외)
-  const OV_IVS = ['5m', '10m'];
+  const OV_IVS = ['5m', '10m', '1h'];   // 1시간봉은 VWAP 만 (ORB · HOD 는 15분 구간이라 1시간 봉으로는 계산 불가)
   const OV_KEY = 'sa_chart_scalp_ov';
   const ORB_MIN = 15;                 // v2 A1: 개장 15분 ORB
   // 정규장 (거래소 현지 분, 봉 시작 시각 기준). 한국 15:30 은 장 마감 동시호가 체결 봉까지 포함
@@ -273,7 +273,7 @@
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.4)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_mid));
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_lower));
     }
-    if (S.ind.donchian && data.high && data.high.length > 20) {
+    if (brkOn() && data.high && data.high.length > 20) {   // 일봉에서만 (분봉 · 주봉 · 월봉엔 20봉 고가가 '20일'이 아님)
       // v2 추세 기준선: 직전 20봉 고가(오늘 제외) = 돌파선(계단형), 20일선 = 추세 청산선. 받은 봉으로 계산 (추가 호출 0)
       const h20 = data.high.map((_, i) => {
         if (i < 20) return null;
@@ -304,6 +304,8 @@
   // ── VWAP · ORB (장중 단타 오버레이) ─────────────────────────────────────
   const ovAvail = () => !!S.intra && OV_IVS.includes(S.interval) && !!REG_SESSION[S.tz];
   const ovOn = () => S.ov && ovAvail();
+  const brkAvail = () => !S.intra && S.interval === '1d';   // 20일 돌파 오버레이: 일봉 전용
+  const brkOn = () => !!S.ind.donchian && brkAvail();
   const wallMin = (t) => { const x = new Date(t * 1000); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
 
   // 판정은 거래소 현지 벽시계(ex = _exDates), 그리는 time 은 화면용 d.dates(KST). 마지막 정규장 봉이 있는 날 = '당일' (장 전 · 휴장일엔 직전 거래일)
@@ -332,7 +334,7 @@
         orbN++;
       } else done = true;
     });
-    const orb = orbN && isFinite(hi) && isFinite(lo) ? { high: hi, low: lo, done } : null;
+    const orb = S.interval !== '1h' && orbN && isFinite(hi) && isFinite(lo) ? { high: hi, low: lo, done } : null;
     return { day, from: idx[0], to: idx[idx.length - 1], times: idx.map((i) => d.dates[i]), vwap, orb,
       hod: isFinite(hod) ? hod : null,
       vwapLast: vwap.length ? vwap[vwap.length - 1].value : null };
@@ -611,15 +613,19 @@
   function paintToolbar() {
     const press = (el, on) => { if (!el) return; el.classList.toggle('active', on); el.setAttribute('aria-pressed', on ? 'true' : 'false'); };
     document.querySelectorAll('[data-ctype]').forEach((b) => press(b, b.dataset.ctype === S.type));
-    ['ma', 'bb', 'ichimoku', 'donchian'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
+    ['ma', 'bb', 'ichimoku'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
+    // 전략 오버레이 자리: 분봉 = VWAP · ORB, 일봉 = 20일 돌파, 주봉 · 월봉 = 없음 (둘 다 숨으면 앞 구분선도 숨김)
+    const bb = $('chartBreakoutBtn');
+    const bav = brkAvail();
+    if (bb) { bb.hidden = !bav; press(bb, bav && !!S.ind.donchian); }
+    const ssep = $('chartStratSep');
+    if (ssep) ssep.hidden = !(ovAvail() || (bb && bav));
     ['rsi', 'macd'].forEach((k) => press(document.querySelector(`[data-sub="${k}"]`), !!S.subs[k]));
     const ob = $('chartScalpBtn');
     if (ob) {
       const av = ovAvail();
       ob.hidden = !av;
       press(ob, av && S.ov);
-      const sep = ob.previousElementSibling;
-      if (sep && sep.classList.contains('ct-sep')) sep.hidden = !av;
       // 켜진 채 들어오면(레이더 링크 등) 가로 스크롤 줄에서 토글이 보이게 한 번만 옮긴다 (세로 스크롤 없음)
       const row = ob.closest('.ct-scroll');
       if (av && S.ov && !S._ovShown && row && row.scrollWidth > row.clientWidth) {
