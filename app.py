@@ -7928,10 +7928,23 @@ def bot_signal_detail(sid):
         if a:
             out["ai"] = {"confidence": a.confidence, "verdict": a.verdict, "summary": a.summary,
                          "catalyst": a.catalyst, "fatal_risk": a.fatal_risk, "structural_risk": a.structural_risk,
-                         "model": a.model_used, "as_of": a.as_of.isoformat()}
+                         "model": a.model_used, "as_of": a.as_of.isoformat(),
+                         # payload 를 못 읽어도 화면이 그릴 수 있게 기본값 (Veto 는 판정 · 치명적 악재로 폴백)
+                         "veto": a.verdict == "reject" or bool(a.fatal_risk), "news": [], "disclosures": []}
             try:
-                payload = json.loads(a.payload_json or "{}").get("out") or {}
-                out["ai"]["positives"], out["ai"]["risks"] = payload.get("positives"), payload.get("risks")
+                payload_raw = json.loads(a.payload_json or "{}") or {}
+                out_data = payload_raw.get("out") or {}
+                if not isinstance(out_data, dict):
+                    out_data = {}
+                out["ai"]["positives"], out["ai"]["risks"] = out_data.get("positives"), out_data.get("risks")
+                # sa-v200 진입 근거 모달 v2: Veto · 촉매 등급 · Bull/Bear · 참고 뉴스/공시 (개편 전 평가는 없음 → 화면 폴백)
+                veto = out_data.get("veto")
+                out["ai"]["veto"] = bool(veto) if veto is not None else (a.verdict == "reject" or bool(a.fatal_risk))
+                for k in ("veto_code", "catalyst_grade", "size_mult", "bull_case", "bear_case"):
+                    out["ai"][k] = out_data.get(k)
+                out["ai"]["news"] = [n.get("t") for n in (payload_raw.get("news") or [])
+                                     if isinstance(n, dict) and n.get("t")][:6]
+                out["ai"]["disclosures"] = [str(x) for x in (payload_raw.get("disclosures") or []) if x][:5]
             except Exception:
                 pass
     return jsonify(out)

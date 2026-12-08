@@ -1019,30 +1019,153 @@ async function openWhy(id) {
         ? `고점 ${px(pb.peak_price, cur)} → 눌림(${Number(pb.pullback_pct).toFixed(1)}%) → 재돌파 ${px(d.fill_price, cur)} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.35) * 100)}%</span>`
         : `${ev.track === 'leading_momentum' ? `주도 모멘텀${ev.leading_theme ? ` · ${esc(ev.leading_theme.name)}` : ''}` : '추세 셋업 돌파'} <span class="ab-muted">· 비중 ${Math.round((ev.size_mult || 0.5) * 100)}%</span>`)
       : '';
-    const path = { momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등', leading_pullback: '주도 섹터 눌림목', donchian_breakout: '55일 신고가 돌파' }[ev.path] || ev.path || '—';
+    const path = WHY_PATH[ev.path] || (ev.scalp_track ? `초단기 · ${SCALP_TRACK[ev.scalp_track] || ev.scalp_track}` : (ev.path || '—'));
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
     const st = (STATUS[d.status] || [d.status])[0];
+    // 상단 요약: reason 끝이 AI 요약과 같으면 요약은 배너 본문에만 (중복 제거)
+    let sum = String(d.reason || '');
+    if (ai && ai.summary) {
+      const tail = ' · ' + ai.summary;
+      if (sum.endsWith(tail)) sum = sum.slice(0, -tail.length);
+      else if (sum.trim() === String(ai.summary).trim()) sum = '';
+    }
     body.innerHTML = `
       ${d.status_reason ? `<div class="ab-why-status"><b>${esc(st)} 사유</b><span>${esc(d.status_reason)}</span></div>` : ''}
-      <div class="ab-why-sum">${esc(d.reason || '')}</div>
-      <div class="ab-kpis ab-kpis-sm">
-        ${statLine('경로', esc(path))}
-        ${ibLine}
-        ${statLine('신뢰도', `${d.confidence ?? '—'} <span class="ab-muted">(정량 ${d.quant_score ?? '—'})</span>`)}
-        ${statLine('진입 / 목표 / 손절', `${px(lv.entry, cur)} / ${px(d.target_price, cur)} / ${px(d.stop_price, cur)}`)}
-        ${statLine('계획 손익비', d.rr != null ? d.rr.toFixed(2) : '—')}
-        ${statLine('RSI · 거래량', `${f.rsi != null ? Number(f.rsi).toFixed(0) : '—'} · 평균의 ${f.vol_ratio != null ? Number(f.vol_ratio).toFixed(1) : '—'}배`)}
-        ${statLine('펀더멘탈', fd.fund_score != null ? fd.fund_score + '점' : '—')}
+      ${whyBanner(d, ai)}
+      <div class="ab-why-path"><span>진입 경로</span><b>${esc(path)}</b></div>
+      ${sum ? `<div class="ab-why-sum">${esc(sum)}</div>` : ''}
+      <div class="ab-wg">
+        ${whyEntryCell(d, ev, lv, cur)}
+        ${whyExitCell(d, ev, cur)}
+        ${whyStrengthCell(ev, f)}
+        ${whyScoreCell(d, fd)}
       </div>
-      ${ai ? `<h3 class="ab-h3">AI 평가 <span class="ab-muted">${esc(ai.as_of)} · ${esc(ai.model || '')}</span></h3>
-        <p>${esc(ai.summary || '')}</p>
-        <div class="ab-why-cols">
-          <div><strong>긍정</strong><ul>${(ai.positives || []).map((t) => `<li>${esc(t)}</li>`).join('') || '<li>—</li>'}</ul></div>
-          <div><strong>위험</strong><ul>${(ai.risks || []).map((t) => `<li>${esc(t)}</li>`).join('') || '<li>—</li>'}</ul></div>
-        </div>
-        <p class="ab-muted">판정 ${esc(verdictLabel(ai.verdict))} · AI 확신도 ${ai.confidence ?? '—'} · 단기 호재 ${ai.catalyst ? '있음' : '없음'} · 치명적 악재 ${ai.fatal_risk ? '있음' : '없음'}</p>`
-        : `<p class="ab-muted">${esc(noAiNote(d))}</p>`}
+      ${ibLine ? `<div class="ab-kpis ab-kpis-sm">${ibLine}</div>` : ''}
+      ${whyCases(ai, ev)}
+      ${ai ? whyFold(ai) : ''}
       ${(fd.missing || []).length ? `<p class="ab-muted">당시 비어 있던 데이터: ${esc(fd.missing.map(missingLabel).join(', '))}</p>` : ''}`;
+  }
+
+  // ── 진입 근거 모달 v2 (sa-v200) ─────────────────────────────────────────
+  const WHY_PATH = {
+    momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등',
+    leading_pullback: '주도 섹터 눌림목', donchian_breakout: '55일 신고가 돌파',
+    b4_breakout: '20일 돌파 모멘텀 (B4)', rs_leader: '주도주 Top 6 (B2)',
+    core_etf: '코어-위성 · 코어 ETF (B5)', rs_satellite: '코어-위성 · 위성 (B5)',
+  };
+  const SCALP_TRACK = { A1_GAP_ORB: 'A1 15분 ORB 돌파', A5_HOD_REBREAK: 'A5 당일 고가 재돌파' };
+  const BASE_W = 16;   // 공격형 모멘텀 (AI) 기본 비중 % (촉매 배수 1.0x)
+  const GRADE = {
+    strong: ['ok', 'AI 검증 통과 · 강한 호재', 1.25],
+    normal: ['info', 'AI 검증 통과 · 일반 재료', 1.0],
+    none: ['mute', 'AI 검증 통과 · 재료 없음', 0.75],
+  };
+  const VETO_ITEMS = [
+    ['mna_cap', '피인수·가격고정'], ['dilution', '유상증자·CB 희석'],
+    ['fatal_event', '대주주 매도·소송·규제'], ['rumor_only', '근거 없는 루머 급등'],
+  ];
+  const num = (v) => (v == null || v === '' || !isFinite(Number(v))) ? null : Number(v);
+  function multTxt(m) {
+    const x = m === 0 ? '0.0' : m === 1 ? '1.0' : String(m);
+    return `적용 비중 ${x}x (${Math.round(BASE_W * m)}%)`;
+  }
+
+  function whyBanner(d, ai) {
+    if (!ai) {
+      return `<div class="ab-wb ab-wb--mute"><div class="ab-wb-head"><b>${NO_AI_STRATEGIES.has(d.strategy) ? '정량 규칙 진입' : 'AI 평가 없음'}</b></div>
+        <p>${esc(noAiNote(d))}</p></div>`;
+    }
+    const conf = ai.confidence != null ? ` · AI 확신도 ${ai.confidence}` : '';
+    let tone, title, mult = null;
+    if (ai.veto) { tone = 'bad'; title = 'AI 진입 차단 (Veto)'; mult = 0; }
+    else if (GRADE[ai.catalyst_grade]) {
+      const g = GRADE[ai.catalyst_grade];
+      tone = g[0]; title = g[1]; mult = num(ai.size_mult) ?? g[2];
+    } else {                                              // 개편 전 평가: 판정 + 확신도
+      const v = String(ai.verdict || '').toLowerCase();
+      tone = v === 'pass' ? 'info' : v === 'reject' ? 'bad' : 'warn';
+      title = `AI 판정 ${verdictLabel(ai.verdict)}`;
+    }
+    const right = mult != null ? `<span class="ab-wb-mult">${esc(multTxt(mult))}</span>` : (conf ? `<span class="ab-wb-mult">${esc(conf.slice(3))}</span>` : '');
+    return `<div class="ab-wb ab-wb--${tone}"><div class="ab-wb-head"><b>${esc(title)}</b>${right}</div>
+      ${ai.summary ? `<p>${esc(ai.summary)}</p>` : ''}</div>`;
+  }
+
+  function whyCell(k, v, sub) {
+    return `<div class="ab-wc"><span class="ab-wc-k">${k}</span><strong class="ab-wc-v">${v}</strong>${sub ? `<span class="ab-wc-s">${sub}</span>` : ''}</div>`;
+  }
+  function whyEntryCell(d, ev, lv, cur) {
+    const e = num(lv.entry) ?? num(d.fill_price) ?? num(d.entry_price) ?? num(d.price_at_signal);
+    const s = num(d.stop_price) ?? num(lv.stop);
+    const sp = (e && s) ? ((s - e) / e) * 100 : null;
+    return whyCell('진입가 · 손절선', `${px(e, cur)} <span class="ab-wc-sep">/</span> ${px(s, cur)}`,
+      sp != null ? `손절 <em class="ab-neg">${sp.toFixed(1)}%</em>` : (s == null ? '손절선 없음 (규칙 청산)' : ''));
+  }
+  function exitRule(d, ev) {
+    if (ev.path === 'b4_breakout') return '손절 -7% · +15% 뒤 고점 -10% · 20일선 이탈';
+    if (ev.path === 'rs_leader' || ev.path === 'rs_satellite') return '강세 15위 밖 · 지수 120일선 이탈';
+    if (ev.path === 'core_etf') return '지수 120일선 이탈';
+    if (ev.scalp_track || d.strategy === 'intraday_scalp') return '+3% 뒤 고점 -3% · 최대 5거래일';
+    if (ev.path === 'donchian_breakout') return '20일 저점 이탈';
+    const p = ev.params && ev.params.exit;
+    if (p && p.mode === 'ma20') return '20일선 이탈';
+    return '규칙 청산';
+  }
+  function whyExitCell(d, ev, cur) {
+    const t = num(d.target_price), rr = num(d.rr);
+    if (t == null || !rr) {
+      const trail = ev.path === 'b4_breakout' || !!ev.scalp_track || d.strategy === 'intraday_scalp';
+      return whyCell('청산 규칙', trail ? '트레일링 청산' : '규칙 청산', esc(exitRule(d, ev)));
+    }
+    return whyCell('목표가 · 손익비', `${px(t, cur)}`, `손익비 ${rr.toFixed(2)}`);
+  }
+  function whyStrengthCell(ev, f) {
+    const rank = num(ev.rs_rank) ?? num(f.rs_rank), rp = num(ev.rs_pct) ?? num(f.rs_pct);
+    const vr = num(f.vol_ratio) ?? num(ev.rvol5), rsi = num(f.rsi);
+    const main = rank != null ? `시장 강세 ${rank}위${rp != null ? ` <span class="ab-muted">(상위 ${rp}%)</span>` : ''}`
+      : (rp != null ? `시장 강세 상위 ${rp}%` : '강세 순위 —');
+    const sub = [vr != null ? `거래량 ${vr.toFixed(1)}배` : null, rsi != null ? `RSI ${rsi.toFixed(0)}` : null].filter(Boolean).join(' · ');
+    return whyCell('강세 · 수급', main, sub || '');
+  }
+  function whyScoreCell(d, fd) {
+    const fs = num(fd.fund_score);
+    return whyCell('신뢰도', `${d.confidence ?? '—'} <span class="ab-muted">(정량 ${d.quant_score ?? '—'})</span>`,
+      `펀더멘탈 ${fs != null ? fs + '점' : '—'}`);
+  }
+
+  function whyCases(ai, ev) {
+    const bull = (ai && ai.bull_case) || ev.bull_case, bear = (ai && ai.bear_case) || ev.bear_case;
+    if (!bull && !bear) return '';
+    const veto = !!(ai && ai.veto);
+    return `<div class="ab-wcase">
+      ${bull ? `<div class="ab-wcase-c ab-wcase--bull"><b>돌파 지속 근거 (Bull)</b><p>${esc(bull)}</p></div>` : ''}
+      ${bear ? `<div class="ab-wcase-c ${veto ? 'ab-wcase--veto' : 'ab-wcase--bear'}"><b>${veto ? '치명적 차단 사유' : '단기 핵심 리스크 (Bear)'}</b><p>${esc(bear)}</p></div>` : ''}
+    </div>`;
+  }
+
+  function whyFold(ai) {
+    const news = ai.news || [], disc = ai.disclosures || [];
+    const code = ai.veto ? String(ai.veto_code || '').toLowerCase() : 'none';
+    const hasV2 = ai.veto_code != null || ai.catalyst_grade != null;
+    const vgrid = hasV2 || ai.veto ? `<div class="ab-wv">${VETO_ITEMS.map(([k, lbl]) => {
+      const hit = ai.veto && code === k;
+      return `<div class="ab-wv-i ${hit ? 'is-hit' : ''}"><span>${esc(lbl)}</span><b>${hit ? '차단 사유' : '해당 없음'}</b></div>`;
+    }).join('')}</div>${ai.veto && !VETO_ITEMS.some(([k]) => k === code) ? '<p class="ab-muted">개편 전 평가라 차단 항목 구분이 없습니다 (치명적 악재 · 제외 판정).</p>' : ''}`
+      : '<p class="ab-muted">개편 전 AI 평가라 4대 함정 항목별 점검 기록이 없습니다.</p>';
+    const li = (a) => a.map((t) => `<li>${esc(t)}</li>`).join('');
+    return `<details class="ab-wf">
+      <summary>세부 근거 · 4대 함정(Veto) 점검 · 참고 뉴스 (${news.length}건)</summary>
+      <div class="ab-wf-body">
+        <h4>4대 함정(Veto) 점검</h4>${vgrid}
+        <div class="ab-why-cols">
+          <div><strong>긍정</strong><ul>${li(ai.positives || []) || '<li>—</li>'}</ul></div>
+          <div><strong>위험</strong><ul>${li(ai.risks || []) || '<li>—</li>'}</ul></div>
+        </div>
+        ${news.length ? `<h4>참고 뉴스</h4><ul class="ab-wf-list">${li(news)}</ul>` : ''}
+        ${disc.length ? `<h4>참고 공시</h4><ul class="ab-wf-list">${li(disc)}</ul>` : ''}
+        <p class="ab-wf-foot">모델: ${esc(ai.model || '—')} · 판단일 ${esc(ai.as_of || '—')}</p>
+      </div>
+    </details>`;
   }
 
   // ── 시작 ──────────────────────────────────────────────────────────────
