@@ -6592,12 +6592,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .st-map.st-tl .st-lab-sup .st-lab-n { color: #f59e0b; }
 .st-map.st-tl .st-lab-up .st-lab-n { color: #22d3ee; }
 #strategyPanel .st-k { word-break: keep-all; }   /* '추세 청산선 (20일 저점)' 같은 라벨이 낱말 중간에서 끊기지 않게 */
-/* 기술적 분석 탭 — 돈치안 채널(55/20): 6개 지표 카드와 같은 3단 카드 (tc-card), 그리드 아래 한 장 */
-.tc-dc { margin-top: 12px; }
-.tc-dc .tc-dc-main { align-items: center; }
-.tc-dc .dc-track { position: relative; flex: 1 1 auto; max-width: 160px; min-width: 56px; height: 6px; margin-left: auto; border-radius: 3px;
-  background: linear-gradient(90deg, rgba(245,158,11,.6), rgba(34,211,238,.6)); overflow: visible; }
-.tc-dc .dc-track i { position: absolute; top: -3px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
 /* 20일선 추세 보유 기준 1줄 (R:R 요약 바 아래) */
 .verdict-card .trend-guide { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 8px;
   font-size: 12px; line-height: 1.45; color: var(--text2); background: var(--bg3); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }

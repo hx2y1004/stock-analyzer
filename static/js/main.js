@@ -2585,8 +2585,7 @@ function renderDetail(details, analysis) {
         ${_taRadar(cards)}
       </section>
     </div>
-    <div class="tc-grid">${cards.map(_taCard).join('')}</div>
-    ${_taDonchianBar(analysis)}`;
+    <div class="tc-grid">${cards.map(_taCard).join('')}</div>`;
 }
 
 // ── 지표 설명 (툴팁) ──────────────────────────────────────
@@ -3502,37 +3501,6 @@ function _renderTrendStrategy(el, analysis, stock) {
       ${scen(hTitle, '기존 보유자 대응', hTone, hLines)}
     </div>
     <p class="st-note">RS 점수(60일 수익률 0.6 + 20일 0.4) 순위 · 직전 20거래일 고가(오늘 봉 제외) · 20일선으로 계산한 참고용 기준이에요. RS 순위는 장 마감 배치 기준이에요. 투자 판단의 책임은 본인에게 있어요.</p>`;
-}
-
-// 기술적 분석 탭 — 돈치안 채널(55일/20일) 1줄 요약 (6축 점수와 별개 · 표시만)
-function _taDonchianBar(analysis) {
-  // 기술적 분석 탭 — 돈치안 채널(55일/20일): 위 6개 지표 카드와 같은 3단 카드 (6축 점수와 별개 · 표시만)
-  const tl = analysis && analysis.trend_long_plan;
-  if (!tl || !tl.high55 || !tl.low20 || !tl.price) return '';
-  const krw = tl.currency === 'KRW', f = (v) => _stFmt(v, krw);
-  const fromHi = (tl.price / tl.high55 - 1) * 100, fromLo = (tl.price / tl.low20 - 1) * 100;
-  const span = tl.high55 - tl.low20;
-  const pos = span > 0 ? (tl.price - tl.low20) / span * 100 : null;
-  const posBar = pos == null ? 50 : Math.max(0, Math.min(100, pos));
-  const tone = tl.signal_state === 'breakout' ? 'bull' : tl.signal_state === 'below' ? 'bear' : 'neu';
-  const state = tl.signal_state === 'breakout' ? '55일 최고가 돌파 (상승 신호)'
-    : tl.signal_state === 'below' ? '20일 최저가 이탈 (추세 약화)'
-    : tl.signal_state === 'near' ? '55일 최고가 근접 (돌파 임박)' : '20일 저점 위 유지 중 (고점 돌파 대기)';
-  return `
-    <article class="tc-card tc-dc" id="taCardDc" data-tone="${tone}">
-      <div class="tc-row1">
-        <h4 class="tc-name">최근 55일 가격 위치</h4>
-        <span class="tc-stat tc-${tone}"><i></i>${_TA_WORD[tone]}</span>
-        <button type="button" class="tc-info" aria-expanded="false" aria-controls="taHelpDc" aria-label="최근 55일 가격 위치 설명 보기" onclick="_taToggleHelp(this)">${_INFO_SVG}</button>
-      </div>
-      <div class="tc-main tc-dc-main"><b>${pos == null ? '—' : pos.toFixed(0) + '%'}</b><span>저점~고점 사이</span>
-        <span class="dc-track" aria-hidden="true"><i style="left:${posBar.toFixed(1)}%"></i></span></div>
-      <div class="tc-sub">55일 고점 ${f(tl.high55)} (${_stPct(fromHi)}) · 20일 저점 ${f(tl.low20)} (${_stPct(fromLo)})</div>
-      <div class="tc-help" id="taHelpDc" hidden>
-        <p class="tc-state">${state}</p>
-        <p class="tc-tip">최근 20일 최저가(0%)부터 55일 최고가(100%) 사이에서 현재 주가가 어디쯤 있는지 보여줘요. 100%를 넘으면 상승 돌파 신호, 0% 아래로 내려가면 추세 이탈로 봐요.</p>
-      </div>
-    </article>`;
 }
 
 // ── 수익률 트래커 ─────────────────────────────────────────
