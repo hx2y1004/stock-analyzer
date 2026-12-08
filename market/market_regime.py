@@ -464,7 +464,10 @@ def leading_themes(items, top_n=TOP_N, min_adv=THEME_MIN_ADV, min_n=THEME_MIN_N)
     return [{"rank": i + 1, "id": x["id"], "name": x["name"], "sector": x.get("sector"), "market": x.get("market"),
              "ret20": x["ret20"], "adv20_ratio": round(x["adv20_count"] / x["ret20_count"] * 100, 1),
              "strength": round(theme_strength(x), 2),
-             "tickers": [m["ticker"] for m in x["members"]]} for i, x in enumerate(ok[:top_n])]
+             "tickers": [m["ticker"] for m in x["members"]],
+             # 화면 표시용(sa-v206): 이미 계산된 당일 · 20일 집계 — 선정 기준 · 가산 무관
+             "change_pct": x.get("change_pct"), "adv_count": x.get("adv_count"), "total_count": x.get("total_count"),
+             "adv20_count": x.get("adv20_count"), "ret20_count": x.get("ret20_count")} for i, x in enumerate(ok[:top_n])]
 
 
 def theme_by_ticker(leading):
