@@ -5,6 +5,16 @@
 
 ---
 
+## 🧩 /ai-bots 상세 패널 공통 상태 스트립 · 시안 B (2026-12-09, `sa-v211`)
+
+- **범위**: 화면 + API 필드 추가만. `bots/*` 매매 로직 · DB 스키마 · 스레드 · `/api/realtime-price` 무변경.
+- **API** (`app._market_slots`, `_b3_slots` 는 호환 별칭): 5봇 모두 overview · 상세에 `active_by_market`(봇 계좌 BotPosition OPEN 수, currency USD → US · 나머지 KR — 상세 `positions` 길이와 합이 같음) · `pending_by_market`(AiSignal PENDING) · `open_by_market`(보유 + 대기) · `market_max_positions`(params 우선, 없으면 b4 5/5 · scalp 4/4 · core · leader 3/3). 주의: sa-v210 의 `open_by_market` 은 PENDING + ACTIVE 신호 수였는데, 이제 계좌 보유 + 대기로 바뀜.
+- **화면** (`ai_bots.js` `botStatusStrip`): 탭바 바로 위 `#abStatusStrip` 한 줄 — 왼쪽 KR(`#38bdf8`) · US(`#a78bfa`) 칩(라벨: 공격형 · 기준선 `단기RS`/`B4돌파`, 코어-위성 `코어·위성`, 중장기 `중장기 RS`) 굵게 `보유/상한` + 대기 있으면 주황 `(+대기 N)`, 오른쪽 규칙 요약(`US_META`). 초단기는 칩이 시장 토글 버튼(점 = 세션 상태) · 오른쪽 누적 MDD · 킬 스위치 배지 · 감시 레이더 버튼, `#abRadar` 는 스트립 안. 1분 자동 갱신 · 포커스 유지 · 전략 규칙 ▾ · 사후 검증 `scalpStrip` 그대로.
+- 제거: `b3Ribbon` · `scalpBar` · `scalpMktToggle`(→ `scalpStatusStrip` · `scalpRadar`), CSS `.ab-b3-*` · `.ab-sc-mkt*` · `.ab-scalp`. 새 CSS `.ab-ustrip*` · `.ab-us-*`(640px 이하 패딩 7px 10px · 12px, 레이더 버튼 전체 폭). 캐시 `style.css?v=216` · `ai_bots.js?v=59` · SW `sa-v211`.
+- 확인: py_compile · node --check · `import app` · pytest 43 통과. 로컬 API 5봇 모두 4필드 · `KR+US == positions.length`. Playwright 1280 에서 5봇 전환 시 탭바 위치 동일(209px), 360 가로 넘침 없음, 초단기 KR/US 클릭 → aria-pressed · 포커스 · 레이더 전환, 가짜 감시 목록으로 레이더 펼침 · 정규장 펄스 · 킬 스위치 배지 확인, 콘솔 오류 0.
+
+---
+
 ## 🔀 B3 변형 — 공격형 모멘텀 (AI) · 기준선 정량 한 · 미 분리 + 무리셋 재판단 + 시안 A (2026-12-09, `sa-v210`)
 
 - **범위**: `aggressive_momentum` · `baseline_quant` 만. 코어-위성 · 중장기 주도주 · 초단기 · 종목 상세(main.js · `/api/stock-bots/<t>`)는 변경 없음. 마이그레이션 · 새 스레드 없음(params_json · evidence_json · ai_cache 만).

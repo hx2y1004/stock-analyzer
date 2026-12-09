@@ -8758,7 +8758,7 @@ def ai_bots_overview():
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
             "killswitch": _killswitch_info(st.key, p),
             **({"scalp_status": _scalp_daily()} if st.key == "intraday_scalp" else {}),
-            **(_b3_slots(st.key, p) if st.kind == "b4" else {}),
+            **_market_slots(st.key, p, u.id if u else None, st.kind),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
                         "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0),
                         "skipped_gap": sig_counts.get("SKIPPED_GAP", 0)},
@@ -9018,18 +9018,42 @@ def ai_bots_detail(key):
                     "account": account, "stats": bot_trader.stats(key),
                     "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER,
                     "us_gap_stats_14d": gap_stats, **({"scalp_status": _scalp_status()} if is_scalp else {}),
-                    **(_b3_slots(key, p) if st.kind == "b4" else {})})
+                    **_market_slots(key, p, u.id if u else None, st.kind)})
 
 
-def _b3_slots(key, p):
-    """sa-v210 B3: 시장별 열린 신호(PENDING + ACTIVE) 수 · 시장별 슬롯 상한."""
-    rows = (db.session.query(AiSignal.market, db.func.count(AiSignal.id))
-            .filter(AiSignal.strategy_key == key, AiSignal.status.in_(["PENDING", "ACTIVE"]))
-            .group_by(AiSignal.market).all())
-    got = {m: n for m, n in rows}
-    mmp = (p.get("risk") or {}).get("market_max_positions") or {"KR": 5, "US": 5}
-    return {"open_by_market": {"KR": int(got.get("KR", 0)), "US": int(got.get("US", 0))},
+_MARKET_SLOT_DEFAULTS = {"b4": {"KR": 5, "US": 5}, "scalp": {"KR": 4, "US": 4},
+                         "core": {"KR": 3, "US": 3}, "leader": {"KR": 3, "US": 3}}
+
+
+def _market_slots(key, p, user_id=None, kind=None):
+    """sa-v211 상태 스트립: 시장별 보유(계좌 OPEN) · 대기(PENDING 신호) · 합계 · 슬롯 상한 (DB 조회만).
+    보유는 BotPosition(user_id, OPEN) — currency USD 면 US, 그 외 KR. 실패하면 0 으로."""
+    active = {"KR": 0, "US": 0}
+    pending = {"KR": 0, "US": 0}
+    try:
+        if user_id:
+            for cur, n in (db.session.query(BotPosition.currency, db.func.count(BotPosition.id))
+                           .filter(BotPosition.user_id == user_id, BotPosition.status == "OPEN")
+                           .group_by(BotPosition.currency).all()):
+                active["US" if cur == "USD" else "KR"] += int(n)
+        for m, n in (db.session.query(AiSignal.market, db.func.count(AiSignal.id))
+                     .filter(AiSignal.strategy_key == key, AiSignal.status == "PENDING")
+                     .group_by(AiSignal.market).all()):
+            pending["US" if m == "US" else "KR"] += int(n)
+    except Exception as e:
+        print(f"[ai-bots] market slots {key}: {e}")
+    if kind is None:
+        st = BotStrategy.query.filter_by(key=key).first()
+        kind = st.kind if st else None
+    mmp = (p.get("risk") or {}).get("market_max_positions") or _MARKET_SLOT_DEFAULTS.get(kind) or {"KR": 5, "US": 5}
+    return {"active_by_market": active, "pending_by_market": pending,
+            "open_by_market": {k: active[k] + pending[k] for k in ("KR", "US")},
             "market_max_positions": {k: int(v) for k, v in mmp.items()}}
+
+
+def _b3_slots(key, p, user_id=None):
+    """sa-v210 호환 별칭."""
+    return _market_slots(key, p, user_id, "b4")
 
 
 def _scalp_daily():

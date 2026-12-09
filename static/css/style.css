@@ -8732,31 +8732,34 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 
 /* ── ⚡ 장중 단타 (시안 A, 2026-12-07): 소프트 teal 배지 · 실시간 상태 바 · 접이식 감시 레이더 · 사후 검증 미니 스트립 ── */
 .ab-tag.scalp { color: #2dd4bf; background: rgba(20,184,166,.14); }
-.ab-scalp { margin: 2px 0 10px; }
-/* sa-v210 B3 시안 A: 공격형 · 기준선 한국 | 미국 슬롯 리본 (보유 표 위, 모바일 1열) */
-.ab-b3-ribbon { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 8px; }
-.ab-b3-card { min-width: 0; padding: 9px 11px 10px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--border);
-  border-left: 3px solid var(--b3c); font-size: 12.5px; color: var(--text2); }
-.ab-b3-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.ab-b3-top > b { color: var(--text); font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ab-b3-slot { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ab-b3-slot b { color: var(--b3c); font-weight: 800; font-size: 14px; }
-.ab-b3-bar { height: 5px; margin: 7px 0 8px; border-radius: 3px; background: var(--bg3); overflow: hidden; }
-.ab-b3-bar i { display: block; height: 100%; border-radius: 3px; background: var(--b3c); }
-.ab-b3-rule { display: flex; flex-direction: column; gap: 3px; line-height: 1.4; }
-.ab-b3-rule em { display: inline-block; min-width: 30px; margin-right: 6px; font-style: normal; font-weight: 700; color: var(--b3c); }
-@media (max-width: 640px) { .ab-b3-ribbon { grid-template-columns: 1fr; } }
-.ab-sc-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 9px 12px; border-radius: 12px;
-  background: rgba(20,184,166,.07); border: 1px solid rgba(20,184,166,.22); font-size: 13px; }
-/* 장중 단타 한국 | 미국 세그먼트 (상태 바 위, 세션이 열린 시장은 청록 점) */
-.ab-sc-mkt { display: inline-flex; gap: 2px; padding: 2px; margin: 0 0 6px; border-radius: 9px; background: var(--bg2); border: 1px solid var(--border); }
-.ab-sc-mkt button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 12px; border: 0; border-radius: 7px;
-  background: transparent; color: var(--text2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.ab-sc-mkt button:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--text); }
-.ab-sc-mkt button[aria-pressed="true"] { background: var(--bg3); color: var(--text); box-shadow: inset 0 0 0 1px rgba(20,184,166,.35); }
-.ab-sc-mkt button:disabled { opacity: .45; cursor: default; }
-.ab-sc-mkt button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ab-sc-mkt i { width: 6px; height: 6px; border-radius: 50%; background: #14b8a6; flex: 0 0 auto; }
+/* sa-v211 상세 패널 공통 상태 스트립 (5봇 · 탭바 바로 위) */
+.ab-ustrip-wrap { margin: 4px 0 10px; }
+.ab-ustrip { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ab-us-slots { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ab-us-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; background: var(--bg2); border: 1px solid var(--border); color: var(--text2); white-space: nowrap; }
+.ab-us-chip b { color: var(--text); font-weight: 700; }
+.ab-us-chip em { font-style: normal; font-size: 11.5px; color: var(--text2); }
+.ab-us-pend { font-size: 11.5px; color: #f59e0b; font-weight: 600; }
+.ab-us-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--mc); flex: 0 0 auto; }
+.ab-us-chip.is-btn { cursor: pointer; font: inherit; }
+.ab-us-chip.is-btn[aria-pressed="true"] { background: var(--bg3); border-color: rgba(20,184,166,.45); color: var(--text); }
+.ab-us-chip.is-btn:hover:not([aria-pressed="true"]):not(:disabled) { color: var(--text); }
+.ab-us-chip.is-btn:disabled { opacity: .45; cursor: default; }
+.ab-us-chip.is-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ab-us-dot.live { background: #14b8a6; box-shadow: 0 0 0 2px rgba(20,184,166,.22); animation: abScPulse 1.6s ease-in-out infinite; }
+.ab-us-dot.ext { background: #f59e0b; }
+.ab-us-dot.off { background: var(--text2); opacity: .6; }
+.ab-us-meta { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; color: var(--text2); font-size: 12px; }
+.ab-us-meta b { color: var(--text); font-weight: 700; }
+.ab-us-meta b.up { color: var(--up); } .ab-us-meta b.down { color: var(--down); }
+.ab-us-meta .ab-sc-radar-btn { margin-left: 0; height: 28px; }
+@media (prefers-reduced-motion: reduce) { .ab-us-dot.live { animation: none; } }
+@media (max-width: 640px) {
+  .ab-ustrip { padding: 7px 10px; font-size: 12px; }
+  .ab-us-slots, .ab-us-meta { min-width: 0; max-width: 100%; }
+  .ab-us-chip { white-space: normal; }
+  .ab-us-meta .ab-sc-radar-btn { width: 100%; justify-content: center; }
+}
 .ab-sc-ses { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text); white-space: nowrap; }
 .ab-sc-ses i { width: 8px; height: 8px; border-radius: 50%; background: var(--text2); flex: 0 0 auto; }
 .ab-sc-ses.live i { background: #14b8a6; box-shadow: 0 0 0 3px rgba(20,184,166,.22); animation: abScPulse 1.6s ease-in-out infinite; }
