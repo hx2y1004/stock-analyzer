@@ -453,9 +453,14 @@
       ? ' <span class="ab-ib" title="과열 뒤 고점에서 눌렸다가 다시 오를 때 35% 비중 · 타이트 손절로 진입"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>눌림 재돌파</span>'
       : ' <span class="ab-ib" title="장중 돌파로 분할 진입 (기본 50% · 당일 +8% 초과는 35%)"><svg class="ui-ic" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9 1.5 3.5 9h4l-1 5.5L12.5 7h-4z" fill="currentColor"/></svg>장중 돌파</span>') : '');
   const pnl2 = (p, v) => `<b class="${dirCls(p)}">${pct(p)}</b><span class="ab-pnl2 ${dirCls(v)}">${won(v)}</span>`;   // 수익률 + 손익 금액 2줄
+  // sa-v212: 트랙 · 장중 돌파 배지는 가격 줄 위 별도 줄 (모바일 좁은 폭에서 배지 · 가격이 섞여 줄바꿈되지 않게)
+  const posBadges = (p) => {
+    const h = `${p.scalp ? scBadges(p.scalp).trim() : ''}${ibBadge(p) ? ' ' + ibBadge(p).trim() : ''}`.trim();
+    return h ? `<div class="ab-mi-badges">${h}</div>` : '';
+  };
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
     pnl2(p.unrealized_pnl_pct ?? p.return_pct, p.unrealized_pnl_krw),   // % 도 원화 기준 — 금액과 부호 · 색 일치
-    `${p.scalp ? scBadges(p.scalp).trim() + ' ' : ''}${ibBadge(p) ? ibBadge(p).trim() + ' ' : ''}${nw(`평가 ${krw(p.value_krw)}`)} · ${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(posVal(p, b))}`,
+    `${posBadges(p)}${nw(`평가 ${krw(p.value_krw)}`)} · ${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(posVal(p, b))}`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
@@ -596,7 +601,13 @@
           ${x.near ? `<div class="ab-rd-3">${esc(x.near)}</div>` : ''}</a>`;
       }).join('')}</div>`;
   }
-  function scalpStatusStrip(ss0) {
+  // 손익비: 상단 카드와 같은 OV stats 우선 (repaintScalp 때도 SCALP 로 다시 계산)
+  const payoffTxt = (b) => {
+    const ov = (OV && OV.bots.find((x) => x.key === b.key)) || {};
+    const s = ov.stats || b.stats || {};
+    return `<span title="평균 수익 ÷ 평균 손실">손익비 <b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>`;
+  };
+  function scalpStatusStrip(ss0, pf = '') {
     if (!ss0) return '<p class="ab-muted">초단기 상태를 불러오지 못했습니다.</p>';
     const all = ss0.markets || {};
     const sel = SC_MKT && all[SC_MKT] ? SC_MKT : ss0.market;
@@ -607,16 +618,16 @@
     const chips = mk.map((m) => {
       const x = m === sel ? ss : all[m];
       const lab = SC_MKTS.find((y) => y[0] === m)[1];
-      if (!x) return `<button type="button" class="ab-us-chip is-btn" data-scm="${m}" aria-pressed="false" disabled style="--mc:${MK_COLOR[m]}"><i class="ab-us-dot off" aria-hidden="true"></i>${m} · 상태 없음</button>`;
+      if (!x) return `<button type="button" class="ab-us-chip is-btn" data-scm="${m}" aria-pressed="false" disabled style="--mc:${MK_COLOR[m]}"><span class="ab-us-chip-l"><i class="ab-us-dot off" aria-hidden="true"></i>${m} · 상태 없음</span></button>`;
       const cls = SC_SES[x.session] || 'off';
       return `<button type="button" class="ab-us-chip is-btn" data-scm="${m}" aria-pressed="${m === sel}" style="--mc:${MK_COLOR[m]}"
         title="${esc(`${lab} · ${x.session_label || ''} · 동시 보유 최대 ${x.max_positions ?? 4}종목 · 종목당 ${x.slot_weight_pct ?? 12.5}%`)}">
-        <i class="ab-us-dot ${cls}" aria-hidden="true"></i>${m} <em>${esc(x.session_label || '—')}</em> <b>${x.open_positions ?? 0}/${x.max_positions ?? 4}</b></button>`;
+        <span class="ab-us-chip-l"><i class="ab-us-dot ${cls}" aria-hidden="true"></i>${m} <em>${esc(x.session_label || '—')}</em></span><span class="ab-us-chip-r"><b>${x.open_positions ?? 0}/${x.max_positions ?? 4}</b></span></button>`;
     }).join('');
     return `<div class="ab-ustrip" role="status" aria-live="polite">
         <div class="ab-us-slots" role="group" aria-label="초단기 시장 선택">${chips}</div>
         <div class="ab-us-meta">
-          <span>누적 MDD <b class="${dirCls(mdd)}">${mdd == null ? '—' : `${Number(mdd).toFixed(1)}%`}</b> / ${ss.kill_switch_pct ?? -15}% · 최대 ${ss.max_hold_days ?? 5}거래일</span>
+          <span class="ab-us-rule">${pf ? pf + ' · ' : ''}누적 MDD <b class="${dirCls(mdd)}">${mdd == null ? '—' : `${Number(mdd).toFixed(1)}%`}</b> / ${ss.kill_switch_pct ?? -15}% · 최대 ${ss.max_hold_days ?? 5}거래일</span>
           ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 신규 중단</span>' : ''}
           <button type="button" class="ab-sc-radar-btn" id="abRadarBtn" aria-expanded="${RADAR_OPEN}" aria-controls="abRadar" ${w.length ? '' : 'disabled'}>
             감시 중 <b>${w.length}</b>종목 ${RADAR_OPEN ? '접기' : '보기'}
@@ -625,17 +636,17 @@
       </div>${scalpRadar(ss)}`;
   }
   function botStatusStrip(b) {
-    if (b.kind === 'scalp') return scalpStatusStrip(b.scalp_status);
+    if (b.kind === 'scalp') return scalpStatusStrip(b.scalp_status, payoffTxt(b));
     const ac = b.active_by_market || {}, pe = b.pending_by_market || {}, mx = b.market_max_positions || {};
     const labs = US_LABELS[b.key] || { KR: '', US: '' };
     const chip = (m) => {
       const n = ac[m] || 0, p = pe[m] || 0, cap = mx[m] ?? '—';
       return `<span class="ab-us-chip" style="--mc:${MK_COLOR[m]}" title="${m} 보유 ${n} / 상한 ${cap}${p ? ` · 체결 대기 ${p}` : ''}">
-        <i class="ab-us-dot" aria-hidden="true"></i>${m}${labs[m] ? ` <em>${esc(labs[m])}</em>` : ''} <b>${n}/${cap}</b>${p ? ` <span class="ab-us-pend">(+대기 ${p})</span>` : ''}</span>`;
+        <span class="ab-us-chip-l"><i class="ab-us-dot" aria-hidden="true"></i>${m}${labs[m] ? ` <em>${esc(labs[m])}</em>` : ''}</span><span class="ab-us-chip-r"><b>${n}/${cap}</b>${p ? `<span class="ab-us-pend">(+대기 ${p})</span>` : ''}</span></span>`;
     };
     return `<div class="ab-ustrip" aria-label="시장별 슬롯 · 핵심 규칙">
       <div class="ab-us-slots">${chip('KR')}${chip('US')}</div>
-      <div class="ab-us-meta"><span>${esc(US_META[b.key] || '')}</span></div>
+      <div class="ab-us-meta"><span class="ab-us-rule">${payoffTxt(b)} · ${esc(US_META[b.key] || '')}</span></div>
     </div>`;
   }
   function wireScalp(box) {
@@ -668,7 +679,7 @@
   function repaintScalp(ss) {
     const box = $('#abStatusStrip');
     if (!box) return;
-    box.innerHTML = botStatusStrip({ kind: 'scalp', scalp_status: ss });
+    box.innerHTML = botStatusStrip({ ...(SCALP || {}), kind: 'scalp', scalp_status: ss });
     wireScalp(box);
   }
   const winTxt = (x) => x && x.count ? `${x.win_rate != null ? Number(x.win_rate).toFixed(0) + '%' : '—'}` : '—';
@@ -729,7 +740,9 @@
         <div class="ab-botchips" role="group" aria-label="봇 선택">${(OV ? OV.bots : []).map((x) =>
           `<button type="button" class="ab-chipbtn" data-key="${esc(x.key)}" style="--bot:${esc(x.color)}"><i aria-hidden="true"></i>${esc(SHORT[x.key] || bname(x.name))}</button>`).join('')}</div>
       </div>
-      <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} ${tagHtml(b)}</h2></div>
+      <div class="ab-det-title" style="--bot:${esc(b.color)}"><h2 class="card-title">${esc(bname(b.name))} ${tagHtml(b)}</h2>
+        <button type="button" class="ab-rules-btn" id="abRulesBtn" aria-expanded="false" aria-controls="abRules">전략 규칙
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
       <div class="ab-kline">
         <div class="ab-sumbar" aria-label="계좌 손익 요약">
           <span class="ab-sb2"><span>총 자산</span><b>${krw(a.total_krw)}</b></span>
@@ -737,9 +750,6 @@
           <span class="ab-sb2" title="청산 ${s.trades || 0}건 누적 · 매수·매도 비용 반영"><span>실현손익</span><b class="${dirCls(rz)}">${won(rz)}</b></span>
           <span class="ab-sb2"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
         </div>
-        <span class="ab-payoff" title="평균 수익 ÷ 평균 손실">손익비 <b>${s.payoff == null ? '—' : Number(s.payoff).toFixed(2)}</b></span>
-        <button type="button" class="ab-rules-btn" id="abRulesBtn" aria-expanded="false" aria-controls="abRules">전략 규칙
-          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
       <div class="ab-rules" id="abRules" hidden>
         ${scalp ? scalpRules() : `<div><span>진입</span>${esc(b.summary.rule)}</div><div><span>청산</span>${esc(b.summary.exit)}</div>`}
@@ -762,11 +772,7 @@
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
         <div class="ab-tot" aria-label="보유 포지션 합계">
           <span class="ab-tot-l">보유 평가금 <b>${krw(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
-          <span class="ab-tot-r">평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
-        </div>
-        <div class="ab-panel-bar">
-          <div class="ab-pb-l"></div>
-          <div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div>
+          <span class="ab-tot-r"><span>평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>${b.positions.length ? sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']]) : ''}</span>
         </div>
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
         <thead><tr><th>종목</th><th class="num">진입가</th><th class="num" title="원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)">수익률<span class="ab-th2">손익</span></th><th class="num">${posCol(b)}</th><th class="num">손절까지</th><th class="num">${scalp ? '보유일' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
@@ -848,7 +854,8 @@
       if (gt) gt.setAttribute('aria-pressed', SHOW_GAP ? 'true' : 'false');
       el.querySelectorAll('#abPanel-sig .ab-why, #abPanel-sig .ab-badge-info').forEach((btn) => btn.addEventListener('click', () => openWhy(btn.dataset.id)));
     };
-    $('#abSortPos', el).addEventListener('change', paintPos);
+    const sortPos = $('#abSortPos', el);                  // 보유 0종목이면 정렬 select 없음
+    if (sortPos) sortPos.addEventListener('change', paintPos);
     $('#abSortSig', el).addEventListener('change', paintSig);
     const gapBtn = $('#abGapToggle', el);
     if (gapBtn) gapBtn.addEventListener('click', () => { SHOW_GAP = !SHOW_GAP; paintSig(); });
