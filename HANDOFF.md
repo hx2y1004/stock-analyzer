@@ -5,6 +5,14 @@
 
 ---
 
+## 📱 /ai-bots 상세 폴드 · 모바일 균형 (2026-12-09, `sa-v212`, 프론트만)
+
+- `ai_bots.js`: `#abRulesBtn` 을 `.ab-det-title` 오른쪽으로(`.ab-kline` 에는 `.ab-sumbar` 만), `.ab-payoff` 제거 → 손익비는 상태 스트립 `.ab-us-rule` 맨 앞(`payoffTxt(b)` — OV stats 우선, `repaintScalp` 는 `{...SCALP}` 로 다시 그려 유지). 보유 탭의 정렬 전용 `.ab-panel-bar` 제거 → `#abSortPos` 는 `.ab-tot-r` 안(1개, 보유 0종목이면 없음 → 이벤트 바인딩 null 가드). 칩 안쪽 `.ab-us-chip-l`(점 · 시장 · 라벨) / `.ab-us-chip-r`(슬롯 · 대기). 모바일 보유 행 배지(`scBadges` · `ibBadge`)는 `posBadges` → `.ab-mi-badges` 별도 줄.
+- CSS: `.ab-det-title` flex, `.ab-tot-r` inline-flex + 작은 select, `.ab-mi-badges`, 767px 이하 스트립 세로 배치 · 칩 2등분 그리드 · 규칙 줄 위 구분선 · 레이더 버튼 오른쪽 컴팩트(예전 640px 100% 폭 규칙 제거), 360px 이하 칩 11.5px. 캐시 `style.css?v=217` · `ai_bots.js?v=60` · SW `sa-v212`.
+- 확인: node --check · import app. Playwright 390 · 450 · 620 · 1280 — 칩 2개 같은 폭, 전략 규칙 버튼 타이틀 오른쪽, `#abSortPos` 1개 · 수익률/평가금액/보유일 정렬 동작(PC 표 · 모바일 목록), 배지 줄 분리, 초단기 KR/US 전환 뒤에도 손익비 유지, 가로 넘침 · 콘솔 오류 0.
+
+---
+
 ## 🧩 /ai-bots 상세 패널 공통 상태 스트립 · 시안 B (2026-12-09, `sa-v211`)
 
 - **범위**: 화면 + API 필드 추가만. `bots/*` 매매 로직 · DB 스키마 · 스레드 · `/api/realtime-price` 무변경.
