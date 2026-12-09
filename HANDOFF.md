@@ -5,6 +5,16 @@
 
 ---
 
+## 🧭 /ai-bots 진입 근거 모달 시안 B · 세로 의사결정 타임라인 (2026-12-09, `sa-v209`, 프론트만)
+
+- `static/js/ai_bots.js` `openWhy` → 헤더 아래 `.ab-tl-sub`(`AI 검증 적용` 파랑 칩 / `순수 정량 · AI 미사용` 슬레이트 칩 — AI 봇의 갭 보류처럼 AI 기록이 없으면 `정량 단계 · AI 검증 전` + 진입 경로) + 상태 사유 + 타임라인.
+- `ai` 있음 → `tlAi` 4단계: ① 정량 1차 필터(`정량 N점`, 칩 `tlChips` = 경로 · 20일 돌파폭(`quant.breakout_pct` 또는 close/high20) · 시장 강세 N위(상위 X%) · 거래량 · 펀더멘털 · 목표 비중(회전형 `weight`) · RSI 참고) ② 4대 함정 2×2 바로 노출(`4개 항목 모두 통과` / `함정 적발 · 즉시 기각` / 구형 평가 `항목별 기록 없음`) + 검토 자료 줄 ③ 호재 등급 배지(strong/normal/none/Veto/구형 `AI 판정 …`) · `ai.summary` · Bull/Bear · 접힘 뉴스/공시/긍정·위험(데이터 없으면 생략) ④ `비중 N%` · 공식 `기본 16% × 배수 = N%`(Veto `0% (매수 차단)`) · 진입가/손절 · 청산 규칙(목표가 있으면 목표가 · 손익비 + 규칙 줄).
+- `ai` 없음 → `tlQuant` 2단계: 정량 칩 + `noAiNote` → `규칙 진입` 진입가/손절 · 청산 규칙. 예전 `whyBanner` · `whyFold` · `whyStrengthCell` · `whyScoreCell` · `multTxt` 제거.
+- CSS `.ab-tl*`(번호 노드 + 세로선, 상태 `is-ok/warn/bad/info`), 480px 이하 노드 24px · 함정/Bull-Bear/진입 칸 1열. 캐시 `style.css?v=214`(ai_bots.html) · `ai_bots.js?v=57` · SW `sa-v209`.
+- 확인: Playwright 360 · 1280 에서 신호 API 를 가짜 응답 7종(AI 강한 호재 · Veto · 구형 평가 · 코어 ETF · 주도주 · 초단기 · 기준선)으로 바꿔 열어 봄 — 4/2단계, 배지 문구, 모달 가로 넘침 없음, 콘솔 오류 0.
+
+---
+
 ## 🇺🇸 미국 종목 한글명 전 종목 569개 + 전 페이지 API 응답 일괄 적용 (2026-12-08, `sa-v208`)
 
 - **데이터**: `data/us_name_ko.json` 282 → 569종목(sector_universe US 569 ∪ stock_db 미국 542 = 569, 누락 · 빈 값 0). 약어만 있던 28종목은 한글 읽기로(ADP 에이디피 · IBM 아이비엠 · MMM 쓰리엠 · PG 피앤지 · T 에이티앤티 · TJX 티제이엑스 등) — 모든 값에 한글 포함, 괄호 없음.
