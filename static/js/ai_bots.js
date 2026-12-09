@@ -1022,28 +1022,101 @@ async function openWhy(id) {
     const path = WHY_PATH[ev.path] || (ev.scalp_track ? `초단기 · ${SCALP_TRACK[ev.scalp_track] || ev.scalp_track}` : (ev.path || '—'));
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
     const st = (STATUS[d.status] || [d.status])[0];
-    // 상단 요약: reason 끝이 AI 요약과 같으면 요약은 배너 본문에만 (중복 제거)
-    let sum = String(d.reason || '');
-    if (ai && ai.summary) {
-      const tail = ' · ' + ai.summary;
-      if (sum.endsWith(tail)) sum = sum.slice(0, -tail.length);
-      else if (sum.trim() === String(ai.summary).trim()) sum = '';
-    }
+    const kind = ai ? ['ai', 'AI 검증 적용'] : (NO_AI_STRATEGIES.has(d.strategy) ? ['quant', '순수 정량 · AI 미사용'] : ['quant', '정량 단계 · AI 검증 전']);
     body.innerHTML = `
+      <div class="ab-tl-sub"><span class="ab-tl-kind is-${kind[0]}">${kind[1]}</span><span class="ab-tl-path">${esc(path)}</span></div>
       ${d.status_reason ? `<div class="ab-why-status"><b>${esc(st)} 사유</b><span>${esc(d.status_reason)}</span></div>` : ''}
-      ${whyBanner(d, ai)}
-      <div class="ab-why-path"><span>진입 경로</span><b>${esc(path)}</b></div>
-      ${sum ? `<div class="ab-why-sum">${esc(sum)}</div>` : ''}
-      <div class="ab-wg">
-        ${whyEntryCell(d, ev, lv, cur)}
-        ${whyExitCell(d, ev, cur)}
-        ${whyStrengthCell(ev, f)}
-        ${whyScoreCell(d, fd)}
-      </div>
-      ${ibLine ? `<div class="ab-kpis ab-kpis-sm">${ibLine}</div>` : ''}
-      ${whyCases(ai, ev)}
-      ${ai ? whyFold(ai) : ''}
+      ${ai ? tlAi(d, ev, f, fd, lv, cur, ai, path, ibLine) : tlQuant(d, ev, f, fd, lv, cur, path, ibLine)}
       ${(fd.missing || []).length ? `<p class="ab-muted">당시 비어 있던 데이터: ${esc(fd.missing.map(missingLabel).join(', '))}</p>` : ''}`;
+  }
+
+  // ── 진입 근거 모달 시안 B · 세로 의사결정 타임라인 (sa-v209) ───────────────
+  // AI 봇 4단계(정량 → 4대 함정 → 호재·Bull/Bear → 비중·청산) / AI 미사용 2단계(정량 → 주문·청산)
+  function tlStep(n, tone, title, sub, badge, inner) {
+    return `<li class="ab-tl-step is-${tone}"><span class="ab-tl-node" aria-hidden="true">${n}</span>
+      <div class="ab-tl-box"><div class="ab-tl-head"><div class="ab-tl-ttl"><b>STEP ${n} · ${title}</b>${sub ? `<small>${sub}</small>` : ''}</div>
+      <span class="ab-tl-badge is-${tone}">${badge}</span></div>${inner}</div></li>`;
+  }
+  function tlChips(d, ev, f, fd, path) {
+    const q = ev.quant || {};
+    const close = num(f.close), h20 = num(f.high20) ?? num(q.high20);
+    const brk = num(q.breakout_pct) ?? ((close && h20) ? (close / h20 - 1) * 100 : null);
+    const rank = num(ev.rs_rank) ?? num(f.rs_rank) ?? num(q.rs_rank), rp = num(ev.rs_pct) ?? num(f.rs_pct) ?? num(q.rs_pct);
+    const vr = num(f.vol_ratio) ?? num(ev.rvol5), rsi = num(f.rsi);
+    const fs = num(fd.fund_score) ?? num(f.trend_fund), w = num(ev.weight);
+    const c = [`<span class="ab-tl-chip is-path">${esc(path)}</span>`];
+    if (ev.path === 'b4_breakout' && brk != null) c.push(`<span class="ab-tl-chip">20일 돌파 <b>${brk >= 0 ? '+' : ''}${brk.toFixed(1)}%</b></span>`);
+    if (rank != null || rp != null) c.push(`<span class="ab-tl-chip">시장 강세 <b>${rank != null ? `${rank}위` : ''}${rp != null ? `${rank != null ? ' ' : ''}(상위 ${rp}%)` : ''}</b></span>`);
+    if (vr != null) c.push(`<span class="ab-tl-chip">거래량 <b>${vr.toFixed(1)}배</b></span>`);
+    if (fs != null) c.push(`<span class="ab-tl-chip">펀더멘털 <b>${fs.toFixed(0)}점</b></span>`);
+    if (w != null) c.push(`<span class="ab-tl-chip">목표 비중 <b>${(w * 100).toFixed(1).replace(/\.0$/, '')}%</b></span>`);
+    if (rsi != null) c.push(`<span class="ab-tl-chip is-ref">RSI ${rsi.toFixed(0)} <i>참고</i></span>`);
+    return `<div class="ab-tl-chips">${c.join('')}</div>`;
+  }
+  function tlOrder(d, ev, lv, cur) {
+    return `<div class="ab-wg ab-tl-wg">${whyEntryCell(d, ev, lv, cur)}${whyExitCell(d, ev, cur)}</div>`
+      + (num(d.target_price) != null && num(d.rr) ? `<p class="ab-tl-meta">청산 규칙: ${esc(exitRule(d, ev))}</p>` : '');
+  }
+  function tlQuant(d, ev, f, fd, lv, cur, path, ibLine) {
+    return `<ol class="ab-tl">
+      ${tlStep(1, 'ok', '정량 조건 통과', '규칙 기반 자동 선별', `정량 ${esc(d.quant_score ?? '—')}점`,
+        `${tlChips(d, ev, f, fd, path)}${ibLine ? `<div class="ab-kpis ab-kpis-sm">${ibLine}</div>` : ''}<p class="ab-tl-meta">${esc(noAiNote(d))}</p>`)}
+      ${tlStep(2, 'info', '주문 · 청산 규칙 확정', '', '규칙 진입', tlOrder(d, ev, lv, cur))}
+    </ol>`;
+  }
+  function tlAi(d, ev, f, fd, lv, cur, ai, path, ibLine) {
+    const news = ai.news || [], disc = ai.disclosures || [];
+    const veto = !!ai.veto, hasV2 = ai.veto_code != null || ai.catalyst_grade != null;
+    const code = veto ? String(ai.veto_code || '').toLowerCase() : 'none';
+    // STEP 2 · 4대 함정
+    const vgrid = hasV2 || veto ? `<div class="ab-wv">${VETO_ITEMS.map(([k, lbl]) => {
+      const hit = veto && code === k;
+      return `<div class="ab-wv-i ${hit ? 'is-hit' : ''}"><span>${esc(lbl)}</span><b>${hit ? '차단 사유' : '해당 없음'}</b></div>`;
+    }).join('')}</div>${veto && !VETO_ITEMS.some(([k]) => k === code) ? '<p class="ab-muted">개편 전 평가라 차단 항목 구분이 없습니다 (치명적 악재 · 제외 판정).</p>' : ''}`
+      : '<p class="ab-muted">개편 전 AI 평가라 4대 함정 항목별 점검 기록이 없습니다.</p>';
+    const meta2 = `<p class="ab-tl-meta">검토 자료: 최근 뉴스 ${news.length}건 · 공시 ${disc.length}건 (${esc(ai.model || 'LLM')}, 과열 지표 제외 · 판단일 ${esc(ai.as_of || '—')})</p>`;
+    // STEP 3 · 호재 강도
+    let tone3, badge3, mult = null;
+    if (veto) { tone3 = 'bad'; badge3 = '차단됨 (Veto)'; mult = 0; }
+    else if (GRADE[ai.catalyst_grade]) {
+      const g = GRADE[ai.catalyst_grade];
+      tone3 = { strong: 'ok', normal: 'info', none: 'warn' }[ai.catalyst_grade];
+      badge3 = { strong: '강한 호재 (strong)', normal: '일반 재료 (normal)', none: '재료 없음 (none)' }[ai.catalyst_grade];
+      mult = num(ai.size_mult) ?? g[2];
+    } else {
+      const v = String(ai.verdict || '').toLowerCase();
+      tone3 = v === 'pass' ? 'info' : v === 'reject' ? 'bad' : 'warn';
+      badge3 = `AI 판정 ${esc(verdictLabel(ai.verdict))}`;
+    }
+    const li = (a) => a.map((t) => `<li>${esc(t)}</li>`).join('');
+    const pos = ai.positives || [], risk = ai.risks || [];
+    const fold = (news.length || disc.length || pos.length || risk.length) ? `<details class="ab-wf ab-tl-fold">
+      <summary>참고 뉴스 (${news.length}건) · 공시 (${disc.length}건) · 세부 긍정/위험 보기</summary>
+      <div class="ab-wf-body">
+        ${news.length ? `<h4>참고 뉴스</h4><ul class="ab-wf-list">${li(news)}</ul>` : ''}
+        ${disc.length ? `<h4>참고 공시</h4><ul class="ab-wf-list">${li(disc)}</ul>` : ''}
+        ${pos.length || risk.length ? `<div class="ab-why-cols">
+          <div><strong>긍정</strong><ul>${li(pos) || '<li>—</li>'}</ul></div>
+          <div><strong>위험</strong><ul>${li(risk) || '<li>—</li>'}</ul></div></div>` : ''}
+      </div></details>` : '';
+    const conf = ai.confidence != null ? `<span class="ab-muted"> · AI 확신도 ${esc(ai.confidence)}</span>` : '';
+    const inner3 = `${ai.summary ? `<p class="ab-tl-sum">${esc(ai.summary)}${hasV2 ? '' : conf}</p>` : ''}${whyCases(ai, ev)}${fold}`;
+    // STEP 4 · 비중
+    const pct = mult != null ? Math.round(BASE_W * mult) : null;
+    const badge4 = veto ? '0% 차단' : pct != null ? `비중 ${pct}%` : '기본 비중';
+    const formula = veto
+      ? `<div class="ab-tl-formula is-bad"><span>호재 등급 → 결정적 비중 매핑</span><b>Veto 적발 → 0% (매수 차단)</b></div>`
+      : pct != null
+        ? `<div class="ab-tl-formula"><span>호재 등급 → 결정적 비중 매핑</span><b>기본 ${BASE_W}% × ${mult} = ${pct}%</b></div>`
+        : `<div class="ab-tl-formula"><span>개편 전 평가 · 호재 등급 없음</span><b>기본 비중 규칙 적용</b></div>`;
+    return `<ol class="ab-tl">
+      ${tlStep(1, 'ok', '정량 1차 필터 통과', '코드 자동 선별', `정량 ${esc(d.quant_score ?? '—')}점`,
+        `${tlChips(d, ev, f, fd, path)}${ibLine ? `<div class="ab-kpis ab-kpis-sm">${ibLine}</div>` : ''}`)}
+      ${tlStep(2, veto ? 'bad' : (hasV2 ? 'ok' : 'info'), 'AI 4대 치명적 함정(Veto) 점검', '',
+        veto ? '함정 적발 · 즉시 기각' : (hasV2 ? '4개 항목 모두 통과' : '항목별 기록 없음'), vgrid + meta2)}
+      ${tlStep(3, tone3, 'AI 호재 강도 분류 · Bull/Bear 검토', '', badge3, inner3)}
+      ${tlStep(4, veto ? 'bad' : 'ok', '최종 비중 계산 · 주문/청산 규칙 확정', '', badge4, formula + tlOrder(d, ev, lv, cur))}
+    </ol>`;
   }
 
   // ── 진입 근거 모달 v2 (sa-v200) ─────────────────────────────────────────
@@ -1065,31 +1138,7 @@ async function openWhy(id) {
     ['fatal_event', '대주주 매도·소송·규제'], ['rumor_only', '근거 없는 루머 급등'],
   ];
   const num = (v) => (v == null || v === '' || !isFinite(Number(v))) ? null : Number(v);
-  function multTxt(m) {
-    const x = m === 0 ? '0.0' : m === 1 ? '1.0' : String(m);
-    return `적용 비중 ${x}x (${Math.round(BASE_W * m)}%)`;
-  }
 
-  function whyBanner(d, ai) {
-    if (!ai) {
-      return `<div class="ab-wb ab-wb--mute"><div class="ab-wb-head"><b>${NO_AI_STRATEGIES.has(d.strategy) ? '정량 규칙 진입' : 'AI 평가 없음'}</b></div>
-        <p>${esc(noAiNote(d))}</p></div>`;
-    }
-    const conf = ai.confidence != null ? ` · AI 확신도 ${ai.confidence}` : '';
-    let tone, title, mult = null;
-    if (ai.veto) { tone = 'bad'; title = 'AI 진입 차단 (Veto)'; mult = 0; }
-    else if (GRADE[ai.catalyst_grade]) {
-      const g = GRADE[ai.catalyst_grade];
-      tone = g[0]; title = g[1]; mult = num(ai.size_mult) ?? g[2];
-    } else {                                              // 개편 전 평가: 판정 + 확신도
-      const v = String(ai.verdict || '').toLowerCase();
-      tone = v === 'pass' ? 'info' : v === 'reject' ? 'bad' : 'warn';
-      title = `AI 판정 ${verdictLabel(ai.verdict)}`;
-    }
-    const right = mult != null ? `<span class="ab-wb-mult">${esc(multTxt(mult))}</span>` : (conf ? `<span class="ab-wb-mult">${esc(conf.slice(3))}</span>` : '');
-    return `<div class="ab-wb ab-wb--${tone}"><div class="ab-wb-head"><b>${esc(title)}</b>${right}</div>
-      ${ai.summary ? `<p>${esc(ai.summary)}</p>` : ''}</div>`;
-  }
 
   function whyCell(k, v, sub) {
     return `<div class="ab-wc"><span class="ab-wc-k">${k}</span><strong class="ab-wc-v">${v}</strong>${sub ? `<span class="ab-wc-s">${sub}</span>` : ''}</div>`;
@@ -1119,19 +1168,6 @@ async function openWhy(id) {
     }
     return whyCell('목표가 · 손익비', `${px(t, cur)}`, `손익비 ${rr.toFixed(2)}`);
   }
-  function whyStrengthCell(ev, f) {
-    const rank = num(ev.rs_rank) ?? num(f.rs_rank), rp = num(ev.rs_pct) ?? num(f.rs_pct);
-    const vr = num(f.vol_ratio) ?? num(ev.rvol5), rsi = num(f.rsi);
-    const main = rank != null ? `시장 강세 ${rank}위${rp != null ? ` <span class="ab-muted">(상위 ${rp}%)</span>` : ''}`
-      : (rp != null ? `시장 강세 상위 ${rp}%` : '강세 순위 —');
-    const sub = [vr != null ? `거래량 ${vr.toFixed(1)}배` : null, rsi != null ? `RSI ${rsi.toFixed(0)}` : null].filter(Boolean).join(' · ');
-    return whyCell('강세 · 수급', main, sub || '');
-  }
-  function whyScoreCell(d, fd) {
-    const fs = num(fd.fund_score);
-    return whyCell('신뢰도', `${d.confidence ?? '—'} <span class="ab-muted">(정량 ${d.quant_score ?? '—'})</span>`,
-      `펀더멘탈 ${fs != null ? fs + '점' : '—'}`);
-  }
 
   function whyCases(ai, ev) {
     const bull = (ai && ai.bull_case) || ev.bull_case, bear = (ai && ai.bear_case) || ev.bear_case;
@@ -1143,30 +1179,6 @@ async function openWhy(id) {
     </div>`;
   }
 
-  function whyFold(ai) {
-    const news = ai.news || [], disc = ai.disclosures || [];
-    const code = ai.veto ? String(ai.veto_code || '').toLowerCase() : 'none';
-    const hasV2 = ai.veto_code != null || ai.catalyst_grade != null;
-    const vgrid = hasV2 || ai.veto ? `<div class="ab-wv">${VETO_ITEMS.map(([k, lbl]) => {
-      const hit = ai.veto && code === k;
-      return `<div class="ab-wv-i ${hit ? 'is-hit' : ''}"><span>${esc(lbl)}</span><b>${hit ? '차단 사유' : '해당 없음'}</b></div>`;
-    }).join('')}</div>${ai.veto && !VETO_ITEMS.some(([k]) => k === code) ? '<p class="ab-muted">개편 전 평가라 차단 항목 구분이 없습니다 (치명적 악재 · 제외 판정).</p>' : ''}`
-      : '<p class="ab-muted">개편 전 AI 평가라 4대 함정 항목별 점검 기록이 없습니다.</p>';
-    const li = (a) => a.map((t) => `<li>${esc(t)}</li>`).join('');
-    return `<details class="ab-wf">
-      <summary>세부 근거 · 4대 함정(Veto) 점검 · 참고 뉴스 (${news.length}건)</summary>
-      <div class="ab-wf-body">
-        <h4>4대 함정(Veto) 점검</h4>${vgrid}
-        <div class="ab-why-cols">
-          <div><strong>긍정</strong><ul>${li(ai.positives || []) || '<li>—</li>'}</ul></div>
-          <div><strong>위험</strong><ul>${li(ai.risks || []) || '<li>—</li>'}</ul></div>
-        </div>
-        ${news.length ? `<h4>참고 뉴스</h4><ul class="ab-wf-list">${li(news)}</ul>` : ''}
-        ${disc.length ? `<h4>참고 공시</h4><ul class="ab-wf-list">${li(disc)}</ul>` : ''}
-        <p class="ab-wf-foot">모델: ${esc(ai.model || '—')} · 판단일 ${esc(ai.as_of || '—')}</p>
-      </div>
-    </details>`;
-  }
 
   // ── 시작 ──────────────────────────────────────────────────────────────
   document.querySelectorAll('.ab-period').forEach((b) => b.addEventListener('click', () => loadChart(b.dataset.p)));
