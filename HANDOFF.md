@@ -5,6 +5,14 @@
 
 ---
 
+## 📏 /ai-bots 보유 합계 배너 1줄 고정 · 슬림 정렬 줄 (2026-12-09, `sa-v213`, 프론트만)
+
+- `ai_bots.js`: `.ab-tot-r` 는 평가손익만, `#abSortPos` 는 `.ab-tot` 바로 아래 `.ab-panel-bar.ab-pos-sort`(보유 1종목↑일 때만, ID · `paintPos` 바인딩 · null 가드 그대로).
+- CSS: sa-v212 의 `.ab-tot-r` inline-flex · 작은 select 규칙 제거(`margin-left: auto` 만), `.ab-pos-sort` 오른쪽 정렬 26px. 명세 밖 추가 1건 — 명세 CSS 만으로는 360 · 390px 에서 실제 크기 금액(`-1,266,169원 (-3.42%)`)도 2줄이라, 480px 이하 `#abPanel-pos .ab-tot` nowrap · 12px · 왼쪽 말줄임, 400px 이하 `(N종목)` 숨김(탭 배지와 중복). 캐시 `style.css?v=218` · `ai_bots.js?v=61` · SW `sa-v213`.
+- 확인: node --check. Playwright 360 · 390 · 450 · 620 · 1280 모두 배너 1줄(높이 35~36px), `#abSortPos` 1개 · 보유일순 정렬 시 PC 표 · 모바일 목록 순서 변경, 보유 0종목 봇은 정렬 줄 없음, 가로 넘침 · 콘솔 오류 0.
+
+---
+
 ## 📱 /ai-bots 상세 폴드 · 모바일 균형 (2026-12-09, `sa-v212`, 프론트만)
 
 - `ai_bots.js`: `#abRulesBtn` 을 `.ab-det-title` 오른쪽으로(`.ab-kline` 에는 `.ab-sumbar` 만), `.ab-payoff` 제거 → 손익비는 상태 스트립 `.ab-us-rule` 맨 앞(`payoffTxt(b)` — OV stats 우선, `repaintScalp` 는 `{...SCALP}` 로 다시 그려 유지). 보유 탭의 정렬 전용 `.ab-panel-bar` 제거 → `#abSortPos` 는 `.ab-tot-r` 안(1개, 보유 0종목이면 없음 → 이벤트 바인딩 null 가드). 칩 안쪽 `.ab-us-chip-l`(점 · 시장 · 라벨) / `.ab-us-chip-r`(슬롯 · 대기). 모바일 보유 행 배지(`scBadges` · `ibBadge`)는 `posBadges` → `.ab-mi-badges` 별도 줄.
