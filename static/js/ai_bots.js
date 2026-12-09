@@ -19,6 +19,8 @@
     if (r === 0) return '0원';
     return (r > 0 ? '+' : '-') + Math.abs(r).toLocaleString('ko-KR') + '원';
   }
+  // sa-v214: 봇 상세 계좌 · 평가금 1원 단위 (상단 요약 카드는 krw() 축약 유지)
+  const krwExact = (n) => (n == null || !isFinite(n)) ? '—' : Math.round(n).toLocaleString('ko-KR') + '원';
   const px = (v, cur) => v == null ? '—' : cur === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원'
     : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -458,9 +460,13 @@
     const h = `${p.scalp ? scBadges(p.scalp).trim() : ''}${ibBadge(p) ? ' ' + ibBadge(p).trim() : ''}`.trim();
     return h ? `<div class="ab-mi-badges">${h}</div>` : '';
   };
+  const posRight = (p) => {
+    const rp = p.unrealized_pnl_pct ?? p.return_pct;
+    return `<b class="ab-mval">${krwExact(p.value_krw)}</b><span class="ab-pnl2 ${dirCls(p.unrealized_pnl_krw)}">${won(p.unrealized_pnl_krw)} <em>(${pct(rp)})</em></span>`;
+  };
   const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
-    pnl2(p.unrealized_pnl_pct ?? p.return_pct, p.unrealized_pnl_krw),   // % 도 원화 기준 — 금액과 부호 · 색 일치
-    `${posBadges(p)}${nw(`평가 ${krw(p.value_krw)}`)} · ${nw(`${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}`)} · ${nw(posVal(p, b))}`,
+    posRight(p),   // sa-v214 잔고형: 평가금 / 손익(%) — % 도 원화 기준, 금액과 부호 · 색 일치
+    `${posBadges(p)}<div class="ab-mpx">${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}</div><div class="ab-mcond">${esc(posVal(p, b))}</div>`,
     followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
@@ -525,9 +531,12 @@
   }
   const mReset = (root) => root.querySelectorAll('.ab-mlist.m-all').forEach((l) => { l.classList.remove('m-all'); if (l.onMore) l.onMore(false); if (l._mPaint) l._mPaint(); });
 
-  function posRows(list, b) {
-    return list.map((p) => `<tr>
-      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '', `평가 ${krw(p.value_krw)}`)}</td>
+  function posRows(list, b, totalKrw) {
+    return list.map((p) => {
+      const wt = totalKrw > 0 && p.value_krw != null ? (p.value_krw / totalKrw * 100).toFixed(1) + '%' : '—';
+      return `<tr>
+      <td>${logoId(p.ticker, p.name, ` · ${p.quantity}주${ibBadge(p)}`, scBadges(p.scalp).trim(), p.scalp ? stockHref(p.ticker, true) : '')}</td>
+      <td class="num ab-valcell"><b>${krwExact(p.value_krw)}</b><div class="ab-muted">${wt}</div></td>
       <td class="num">${px(p.entry_price, p.currency)}<div class="ab-muted">현재 ${px(p.current_price, p.currency)}</div></td>
       <td class="num ab-pnlcell">${pnl2(p.unrealized_pnl_pct ?? p.return_pct, p.unrealized_pnl_krw)}</td>
       ${ROT_KINDS.has(b.kind)
@@ -539,7 +548,8 @@
         : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
       <td class="num">${pct(p.to_stop_pct)}<div class="ab-muted">${px(p.stop_price, p.currency)}</div></td>
       <td class="num">${p.scalp ? scElapsedPc(p.scalp) : `${p.holding_days ?? 0}일`}</td>
-      <td>${followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name)}</td></tr>`).join('');
+      <td>${followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name)}</td></tr>`;
+    }).join('');
   }
 
   const mmdd = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[1]}.${m[2]}` : (d || '—'); };
@@ -745,10 +755,10 @@
           <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
       <div class="ab-kline">
         <div class="ab-sumbar" aria-label="계좌 손익 요약">
-          <span class="ab-sb2"><span>총 자산</span><b>${krw(a.total_krw)}</b></span>
+          <span class="ab-sb2"><span>총 자산</span><b>${krwExact(a.total_krw)}</b></span>
           <span class="ab-sb2" title="보유 종목 평가손익 (매입원가는 매수 수수료 포함)"><span>평가손익</span><b class="${dirCls(ua)}">${won(ua)}</b>${up != null && (b.positions || []).length ? `<em class="${dirCls(up)}">${pct(up)}</em>` : ''}</span>
           <span class="ab-sb2" title="청산 ${s.trades || 0}건 누적 · 매수·매도 비용 반영"><span>실현손익</span><b class="${dirCls(rz)}">${won(rz)}</b></span>
-          <span class="ab-sb2"><span>현금</span><b>${krw(a.cash_krw)}</b></span>
+          <span class="ab-sb2"><span>현금</span><b>${krwExact(a.cash_krw)}</b></span>
         </div>
       </div>
       <div class="ab-rules" id="abRules" hidden>
@@ -771,13 +781,13 @@
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
         <div class="ab-tot" aria-label="보유 포지션 합계">
-          <span class="ab-tot-l">보유 평가금 <b>${krw(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
-          <span class="ab-tot-r">평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
+          <span class="ab-tot-l"><span class="ab-tot-x">보유 </span>평가금 <b>${krwExact(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
+          <span class="ab-tot-r"><span class="ab-tot-x">평가</span>손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
         </div>
         ${b.positions.length ? `<div class="ab-panel-bar ab-pos-sort"><div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div></div>` : ''}
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
-        <thead><tr><th>종목</th><th class="num">진입가</th><th class="num" title="원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)">수익률<span class="ab-th2">손익</span></th><th class="num">${posCol(b)}</th><th class="num">손절까지</th><th class="num">${scalp ? '보유일' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
-        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '수익률 · 평가손익', '원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)')}<div class="ab-mlist" id="abPosList"></div>`
+        <thead><tr><th>종목</th><th class="num">평가금<span class="ab-th2">비중</span></th><th class="num">진입가</th><th class="num" title="원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)">수익률<span class="ab-th2">손익</span></th><th class="num">${posCol(b)}</th><th class="num">손절까지</th><th class="num">${scalp ? '보유일' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
+        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '평가금 · 손익', '원화 기준 평가금 · 평가손익 · 수익률 (환율·매수 수수료 반영)')}<div class="ab-mlist" id="abPosList"></div>`
         : `<p class="ab-empty">${scalp ? '지금 보유 중인 종목이 없습니다. 감시 종목이 A1 · A5 조건을 채우면 1분 안에 매수하고, 손절 · 트레일링 · 최대 5거래일 보유 규칙으로 청산합니다.'
           : '지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.'}</p>`}
       </div>
@@ -832,7 +842,7 @@
       const tb = $('#abPosBody', el);
       if (!tb) return;
       const list = sorted(b.positions, $('#abSortPos', el).value);
-      tb.innerHTML = posRows(list, b);
+      tb.innerHTML = posRows(list, b, a.total_krw || posVal);
       $('#abPosList', el).innerHTML = posItems(list, b);
       mMore($('#abPosList', el), list.length);
     };

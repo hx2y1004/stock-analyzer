@@ -8539,7 +8539,20 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   #abPanel-pos .ab-tot-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #abPanel-pos .ab-tot-r { flex: 0 0 auto; }
 }
-@media (max-width: 400px) { #abPanel-pos .ab-tot-l em { display: none; } }   /* (N종목) 은 탭 배지와 중복 */
+@media (max-width: 480px) {   /* (N종목) 은 탭 배지와 중복 — sa-v214 1원 단위 금액이 길어 480px 부터 숨김 */
+  #abPanel-pos .ab-tot-l em { display: none; }
+  .ab-sumbar .ab-sb2 b { font-size: 12.5px; }
+}
+@media (max-width: 380px) {   /* 360px 폰: 9자리 금액이 말줄임되지 않게 한 단계 더 축소 */
+  #abPanel-pos .ab-tot { gap: 6px; padding: 7px 8px; font-size: 11.5px; }
+  #abPanel-pos .ab-tot-x { display: none; }   /* '보유 평가금' → '평가금', '평가손익' → '손익' */
+}
+/* sa-v214 PC 평가금 · 비중 열 / 모바일 잔고형 3줄 */
+.ab-valcell b { display: block; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ab-mval { display: block; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ab-pnl2 em { font-style: normal; font-weight: 700; }
+.ab-mpx { font-size: 12px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-mcond { font-size: 11.5px; color: var(--text2); opacity: .8; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ab-pb-l { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .ab-pb-r { flex: none; display: flex; align-items: center; }
 .ab-pb-sum { font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
