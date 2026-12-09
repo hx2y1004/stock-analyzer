@@ -1195,6 +1195,8 @@ def market_movers():
                 if not prev:
                     continue
                 vol = _last_volume(df)                       # 같은 다운로드의 Volume (추가 호출 0)
+                last_ts = df.index[-1]                       # 마지막 봉 날짜 — 장중 오늘 봉이 아직 없으면 어제 (실시간 기준가 판단용)
+                last_day = last_ts.date().isoformat() if hasattr(last_ts, "date") else str(last_ts)[:10]
                 # 종목명: STOCK_DB 우선
                 name = t
                 for s in STOCK_DB:
@@ -1210,6 +1212,8 @@ def market_movers():
                     "price": round(cur, 2),
                     "change_pct": round((cur / prev - 1) * 100, 2),
                     "prev_close": prev,
+                    "last_bar_date": last_day,
+                    "last_close": cur,
                     "volume": vol,
                     "turnover": round(cur * vol, 2) if vol else None,   # 거래대금: KR 원 · US 달러
                 })
@@ -1281,10 +1285,44 @@ def _turnover_top(market, n=8):
 def _live_row(r, info, prev):
     """실시간가로 현재가 · 등락률 · 거래대금(가격 × 기존 거래량) 갱신 — volume · turnover 필드는 유지."""
     px = round(float(info["price"]), 2)
-    out = {**r, "price": px, "change_pct": toss_api.change_pct(info["price"], prev), "live": True}
+    out = {**r, "price": px, "change_pct": toss_api.change_pct(info["price"], prev), "live": True,
+           "prev_close": round(float(prev), 4)}                 # 계산에 실제로 쓴 기준가 (디버깅 · 일관성)
     if r.get("volume"):
         out["turnover"] = round(px * r["volume"], 2)
     return out
+
+
+def _movers_today(market):
+    """그 시장 현지 오늘 날짜(ISO). 실패하면 KST(한국) · 미국 동부(미국) 기준으로 폴백."""
+    try:
+        import bots.intraday_bars as intraday_bars
+        return intraday_bars.local(market).date().isoformat()
+    except Exception:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Asia/Seoul" if market == "KR" else "America/New_York")).date().isoformat()
+
+
+def _toss_prev(info):
+    """토스 시세 응답의 유효한 전일 종가 (없거나 0 이하면 None)."""
+    try:
+        v = info.get("prev_close") if info else None
+        return float(v) if v and float(v) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _movers_prev(r, info, kprev, market, today_iso):
+    """급등락 실시간 등락률의 전일 종가: 한국 KRX 공식 전일 종가 → 토스 전일 종가 → yfinance 일봉
+    (마지막 봉이 오늘보다 과거 = 오늘 봉 미포함이면 그 봉 종가가 곧 전일 종가, 오늘 봉이 있으면 iloc[-2])."""
+    if market == "KR" and kprev.get(r["ticker"]):
+        return kprev[r["ticker"]]
+    tp = _toss_prev(info)
+    if tp:
+        return tp
+    lb = r.get("last_bar_date")
+    if lb and today_iso and lb < today_iso:
+        return r.get("last_close") or r.get("price")
+    return r.get("prev_close")
 
 
 def _movers_live(payload):
@@ -1309,7 +1347,7 @@ def _movers_live(payload):
                 new = []
                 for r in tv:
                     info = got.get(r["ticker"])
-                    prev = kp.get(r["ticker"]) or r.get("prev_close")
+                    prev = kp.get(r["ticker"]) or _toss_prev(info) or r.get("prev_close")
                     if not prev and r.get("change_pct") is not None and r.get("price"):
                         prev = r["price"] / (1 + r["change_pct"] / 100)     # 미국 스냅샷: 전일 종가 역산
                     new.append(_live_row(r, info, prev) if info and info.get("price") and prev else r)
@@ -1328,9 +1366,11 @@ def _movers_live(payload):
             continue
         pool = list(base.values()) or rows
         kprev = prev_closes_today([r["ticker"] for r in pool]) if m == "KR" else {}
+        today_iso = _movers_today(m)
         live = []
         for r in pool:
-            info, prev = got.get(r["ticker"]), kprev.get(r["ticker"]) or r.get("prev_close")
+            info = got.get(r["ticker"])
+            prev = _movers_prev(r, info, kprev, m, today_iso)
             if info and info.get("price") and prev:
                 live.append(_live_row(r, info, prev))
             else:
