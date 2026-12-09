@@ -5,6 +5,12 @@
 
 ---
 
+## 🩹 홈 '오늘의 시장 랭킹' 장중 전일 종가 기준 수정 (2026-12-09, 백엔드만)
+
+- 원인: `market_movers._calc` 가 `Close.iloc[-2]` 를 무조건 전일 종가로 저장 → 미국 장중 yfinance 에 오늘 봉이 아직 없으면 이틀 전 종가가 되어 `_movers_live` 실시간 등락률이 2일 누적(예: -2.31% 대신 -13%대)으로 표시.
+- 수정: `_calc` 행에 `last_bar_date` · `last_close` 추가. 급등락 기준가 `_movers_prev` = 한국 KRX 공식 전일 종가 → 토스 `prev_close` → yfinance(마지막 봉 날짜 < 시장 현지 오늘이면 `last_close`, 아니면 `prev_close`). 거래대금 Top 8 은 KRX → 토스 → 스냅샷 `prev_close` → 역산. `_live_row` 응답 `prev_close` = 실제 쓴 기준가. 장 마감 상태는 기존 그대로.
+- 테스트 `tests/test_movers_prev.py` 7건(장중 오늘 봉 없음 · 포함 · 장 마감 · 토스 우선 · 예전 캐시 · 한국 KRX · 토스 0 무시). 봇 · DB · 프론트 무변경.
+
 ## 📱 /ai-bots 모바일 보유 행 수평 기준선 정렬 (2026-12-09, `sa-v215`, 프론트만)
 
 - `ai_bots.js` `posItems`: `mItem` 대신 보유 전용 `.ab-mrow.ab-pos-mrow` — 상단 `.ab-mr1.ab-pm-top`(로고 · `.ab-pm-mid`[이름 / 가격 → 현재가 · 보유일 / 배지] · `.ab-mr-val` `posRight`), 하단 `.ab-mr2.ab-pm-bot`(`.ab-mcond` 청산 기준 · 따라사기). 헤더 `종목 · 가격`.
