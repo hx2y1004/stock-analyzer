@@ -8610,6 +8610,18 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .ab-mrow > .ab-gap-prev { margin: 8px 0 0 31px; }
   .ab-mlist.m-cut:not(.m-all) > .ab-mrow:nth-child(n+6) { display: none; }
   .ab-mlist.m-cut:not(.m-all) > .ab-mrow:nth-child(5) { border-bottom: 0; }
+  /* sa-v215 보유 포지션 행: 종목명 · 평가금 상단 기준선 일치, 가격 · 보유일은 이름 바로 아래 */
+  .ab-mr1.ab-pm-top { align-items: flex-start; gap: 9px; }
+  .ab-mr1.ab-pm-top > .sa-logo { margin-top: 2px; }
+  .ab-pm-mid { flex: 1 1 auto; min-width: 0; }
+  .ab-pm-name { line-height: 1.3; min-width: 0; }
+  .ab-pm-name a { display: block; color: var(--text); font-weight: 700; font-size: 13.8px; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ab-pm-mid .ab-mpx { margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .ab-pm-day { color: var(--text2); opacity: .75; }
+  .ab-pos-mrow .ab-mr-val { line-height: 1.3; }
+  .ab-pos-mrow .ab-pnl2 { margin-top: 2px; }
+  .ab-mr2.ab-pm-bot { margin-top: 6px; padding-left: 33px; }
+  .ab-pm-bot .ab-mcond { flex: 1 1 auto; min-width: 0; margin-top: 0; }
   .ab-panel-bar { gap: 6px; }
   .ab-pb-l { gap: 6px 8px; }
 }
