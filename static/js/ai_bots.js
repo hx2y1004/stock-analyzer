@@ -130,21 +130,6 @@
   const isKrB3 = (p) => p.role === 'kr_short_rs' || /\.(KS|KQ)$/i.test(p.ticker || '');
   const b3Main = (p) => isKrB3(p) ? (p.short_rs_rank == null ? '단기RS 순위 밖' : `단기RS ${p.short_rs_rank}위`) : `20일선 ${pct(p.to_ma20_pct)}`;
   const b3Sub = (p) => isKrB3(p) ? '20위 이탈 · KOSPI 120일선' : '손절 -7% · S&P500 120일선';
-  function b3Ribbon(b) {
-    const ob = b.open_by_market || {}, mx = b.market_max_positions || { KR: 5, US: 5 };
-    const card = (mk, color, title, n, cap, entry, exit) => {
-      const w = cap ? Math.min(100, Math.round((n / cap) * 100)) : 0;
-      return `<div class="ab-b3-card" style="--b3c:${color}">
-        <div class="ab-b3-top"><b>${title}</b><span class="ab-b3-slot"><b>${n}</b> / ${cap} 슬롯</span></div>
-        <div class="ab-b3-bar" role="progressbar" aria-label="${title} 슬롯 사용" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${n}"><i style="width:${w}%"></i></div>
-        <div class="ab-b3-rule"><span><em>진입</em>${entry}</span><span><em>청산</em>${exit}</span></div>
-      </div>`;
-    };
-    return `<div class="ab-b3-ribbon" aria-label="시장별 슬롯 · 규칙">
-      ${card('KR', '#38bdf8', '한국 · 단기 RS 모멘텀', ob.KR || 0, mx.KR || 5, '단기RS(20/5일) Top 6 · 100억↑', 'RS 20위 이탈 · KOSPI 120일선')}
-      ${card('US', '#a78bfa', '미국 · B4 20일 돌파', ob.US || 0, mx.US || 5, '20일 고가 돌파 · RS 15%', '손절 -7% · 트레일링 · 20일선 · SPY 120일선')}
-    </div>`;
-  }
   const sub2 = (k, v, cls = '') => `<div class="ab-sb"><span>${k}</span><b class="${cls}">${v}</b></div>`;
 
   function renderCards() {
@@ -588,31 +573,19 @@
     <div><span>한도</span>시장별 4×12.5% 슬롯 (한국 · 미국 각 최대 4종목 · 종목당 12.5%) · 누적 MDD -15% 킬 스위치 · 같은 종목 60분 쿨다운</div>`;
   const SC_SES = { regular: 'live', premarket: 'ext', overnight: 'ext', afterhours: 'ext', closed: 'off' };
   const SC_MKTS = [['KR', '한국'], ['US', '미국']];
-  // 한국 | 미국 세그먼트: 세션이 열린 시장은 라벨 옆 청록 점
-  const scalpMktToggle = (all, sel) => `<div class="ab-sc-mkt" role="group" aria-label="초단기 시장 선택">${SC_MKTS.map(([m, l]) => {
-    const x = all[m], open = x && x.session && x.session !== 'closed';
-    return `<button type="button" data-scm="${m}" aria-pressed="${m === sel}" ${x ? '' : 'disabled'}
-      title="${esc(x ? `${l} · ${x.session_label}${open ? ' · 감시 중' : ''}` : `${l} 상태 없음`)}">${l}${open ? '<i aria-label="감시 중"></i>' : ''}</button>`;
-  }).join('')}</div>`;
-  function scalpBar(ss0) {
-    if (!ss0) return '<p class="ab-muted">초단기 상태를 불러오지 못했습니다.</p>';
-    const all = ss0.markets || {};
-    const sel = SC_MKT && all[SC_MKT] ? SC_MKT : ss0.market;
-    const ss = all[sel] ? { ...all[sel], market: sel } : ss0;      // 예전 응답(markets 없음)이면 최상위 그대로
+  const MK_COLOR = { KR: '#38bdf8', US: '#a78bfa' };
+  // sa-v211 상세 패널 공통 상태 스트립: 왼쪽 시장별 슬롯 칩(보유/상한 + 대기) · 오른쪽 봇별 핵심 규칙
+  const US_LABELS = {
+    aggressive_momentum: { KR: '단기RS', US: 'B4돌파' }, baseline_quant: { KR: '단기RS', US: 'B4돌파' },
+    balanced_swing: { KR: '코어·위성', US: '코어·위성' }, trend_long: { KR: '중장기 RS', US: '중장기 RS' },
+  };
+  const US_META = {
+    aggressive_momentum: '종목당 10% · AI Veto · 120일선', baseline_quant: '종목당 10% · AI 미적용 · 120일선',
+    balanced_swing: '종목당 17% · 코어·위성 · 120일선', trend_long: '종목당 17% · 120일선 · 손절 없음',
+  };
+  function scalpRadar(ss) {
     const w = ss.watchlist || [];
-    const mdd = ss.mdd_pct;
-    const flag = ss.market === 'US' ? '🇺🇸' : '🇰🇷';
-    return `${Object.keys(all).length ? scalpMktToggle(all, sel) : ''}<div class="ab-sc-bar" role="status" aria-live="polite">
-        <span class="ab-sc-ses ${SC_SES[ss.session] || 'off'}"><i aria-hidden="true"></i>${flag} ${esc(ss.session_label)}${ss.session === 'regular' ? ' · 1분 감시' : ''}</span>
-        <span class="ab-sc-kv ab-sc-trades" title="이 시장 동시 보유 최대 ${ss.max_positions ?? 4}종목 · 종목당 ${ss.slot_weight_pct ?? 12.5}%"><span>슬롯</span><b>${ss.open_positions ?? 0}/${ss.max_positions ?? 4}종목</b><em>(종목당 ${ss.slot_weight_pct ?? 12.5}%)</em></span>
-        <span class="ab-sc-kv"><span>누적 MDD</span><b class="${dirCls(mdd)}">${mdd == null ? '—' : `${Number(mdd).toFixed(1)}%`}</b><em>/ ${ss.kill_switch_pct ?? -15}%</em></span>
-        <span class="ab-sc-kv"><span>보유</span><b>최대 ${ss.max_hold_days ?? 5}거래일</b><em>· 트레일링</em></span>
-        ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 신규 중단</span>' : ''}
-        <button type="button" class="ab-sc-radar-btn" id="abRadarBtn" aria-expanded="${RADAR_OPEN}" aria-controls="abRadar" ${w.length ? '' : 'disabled'}>
-          감시 중 <b>${w.length}</b>종목 ${RADAR_OPEN ? '접기' : '보기'}
-          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      </div>
-      <div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
+    return `<div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
         const cur = ss.market === 'KR' ? 'KRW' : 'USD';
         return `<a class="ab-rd" href="${stockHref(x.ticker, true)}" title="${esc((x.why ? x.why + ' · ' : '') + '5분봉 VWAP · ORB 차트로 보기')}">
           <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name" title="${esc(x.name || x.ticker)}">${esc(x.name || x.ticker)}</span>
@@ -623,6 +596,48 @@
           ${x.near ? `<div class="ab-rd-3">${esc(x.near)}</div>` : ''}</a>`;
       }).join('')}</div>`;
   }
+  function scalpStatusStrip(ss0) {
+    if (!ss0) return '<p class="ab-muted">초단기 상태를 불러오지 못했습니다.</p>';
+    const all = ss0.markets || {};
+    const sel = SC_MKT && all[SC_MKT] ? SC_MKT : ss0.market;
+    const ss = all[sel] ? { ...all[sel], market: sel } : ss0;      // 예전 응답(markets 없음)이면 최상위 그대로
+    const w = ss.watchlist || [];
+    const mdd = ss.mdd_pct;
+    const mk = Object.keys(all).length ? SC_MKTS.map(([m]) => m) : [ss.market];
+    const chips = mk.map((m) => {
+      const x = m === sel ? ss : all[m];
+      const lab = SC_MKTS.find((y) => y[0] === m)[1];
+      if (!x) return `<button type="button" class="ab-us-chip is-btn" data-scm="${m}" aria-pressed="false" disabled style="--mc:${MK_COLOR[m]}"><i class="ab-us-dot off" aria-hidden="true"></i>${m} · 상태 없음</button>`;
+      const cls = SC_SES[x.session] || 'off';
+      return `<button type="button" class="ab-us-chip is-btn" data-scm="${m}" aria-pressed="${m === sel}" style="--mc:${MK_COLOR[m]}"
+        title="${esc(`${lab} · ${x.session_label || ''} · 동시 보유 최대 ${x.max_positions ?? 4}종목 · 종목당 ${x.slot_weight_pct ?? 12.5}%`)}">
+        <i class="ab-us-dot ${cls}" aria-hidden="true"></i>${m} <em>${esc(x.session_label || '—')}</em> <b>${x.open_positions ?? 0}/${x.max_positions ?? 4}</b></button>`;
+    }).join('');
+    return `<div class="ab-ustrip" role="status" aria-live="polite">
+        <div class="ab-us-slots" role="group" aria-label="초단기 시장 선택">${chips}</div>
+        <div class="ab-us-meta">
+          <span>누적 MDD <b class="${dirCls(mdd)}">${mdd == null ? '—' : `${Number(mdd).toFixed(1)}%`}</b> / ${ss.kill_switch_pct ?? -15}% · 최대 ${ss.max_hold_days ?? 5}거래일</span>
+          ${ss.kill_switch_active ? '<span class="ab-sc-kill">킬 스위치 · 신규 중단</span>' : ''}
+          <button type="button" class="ab-sc-radar-btn" id="abRadarBtn" aria-expanded="${RADAR_OPEN}" aria-controls="abRadar" ${w.length ? '' : 'disabled'}>
+            감시 중 <b>${w.length}</b>종목 ${RADAR_OPEN ? '접기' : '보기'}
+            <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>${scalpRadar(ss)}`;
+  }
+  function botStatusStrip(b) {
+    if (b.kind === 'scalp') return scalpStatusStrip(b.scalp_status);
+    const ac = b.active_by_market || {}, pe = b.pending_by_market || {}, mx = b.market_max_positions || {};
+    const labs = US_LABELS[b.key] || { KR: '', US: '' };
+    const chip = (m) => {
+      const n = ac[m] || 0, p = pe[m] || 0, cap = mx[m] ?? '—';
+      return `<span class="ab-us-chip" style="--mc:${MK_COLOR[m]}" title="${m} 보유 ${n} / 상한 ${cap}${p ? ` · 체결 대기 ${p}` : ''}">
+        <i class="ab-us-dot" aria-hidden="true"></i>${m}${labs[m] ? ` <em>${esc(labs[m])}</em>` : ''} <b>${n}/${cap}</b>${p ? ` <span class="ab-us-pend">(+대기 ${p})</span>` : ''}</span>`;
+    };
+    return `<div class="ab-ustrip" aria-label="시장별 슬롯 · 핵심 규칙">
+      <div class="ab-us-slots">${chip('KR')}${chip('US')}</div>
+      <div class="ab-us-meta"><span>${esc(US_META[b.key] || '')}</span></div>
+    </div>`;
+  }
   function wireScalp(box) {
     if (!box) return;
     const btn = $('#abRadarBtn', box);
@@ -631,12 +646,12 @@
       if (b.getAttribute('aria-pressed') === 'true') return;
       SC_MKT = b.dataset.scm;
       repaintScalp(SCALP && SCALP.scalp_status);
-      const nb = $(`#abScalp [data-scm="${SC_MKT}"]`);
+      const nb = $(`#abStatusStrip [data-scm="${SC_MKT}"]`);
       if (nb) nb.focus();
     }));
   }
   function bindScalp(el) {
-    wireScalp($('#abScalp', el) || el);
+    wireScalp($('#abStatusStrip', el) || el);
     clearInterval(SCALP_TIMER);
     SCALP_TIMER = setInterval(async () => {                // 1분마다 상태 바 · 레이더만 새로 (표는 그대로)
       if (!SCALP || CUR !== SCALP.key || document.hidden) return;
@@ -651,9 +666,9 @@
     }, 60000);
   }
   function repaintScalp(ss) {
-    const box = $('#abScalp');
+    const box = $('#abStatusStrip');
     if (!box) return;
-    box.innerHTML = scalpBar(ss);
+    box.innerHTML = botStatusStrip({ kind: 'scalp', scalp_status: ss });
     wireScalp(box);
   }
   const winTxt = (x) => x && x.count ? `${x.win_rate != null ? Number(x.win_rate).toFixed(0) + '%' : '—'}` : '—';
@@ -735,7 +750,7 @@
         ${b.summary.lead ? `<div><span>주도 섹터</span>${esc(b.summary.lead)}</div>` : ''}
         ${b.summary.intraday ? `<div><span>장중</span>${esc(b.summary.intraday)}</div>` : ''}`}
         <div><span>성적</span>평균 수익 ${pct(s.avg_win_pct)} / 손실 ${pct(s.avg_loss_pct)} · 청산 ${s.trades || 0}회${s.skipped ? ` · 계좌 사정으로 건너뜀 ${s.skipped}` : ''}</div></div>
-      ${scalp ? `<div class="ab-scalp" id="abScalp">${scalpBar(b.scalp_status)}</div>` : ''}
+      <div class="ab-ustrip-wrap" id="abStatusStrip">${botStatusStrip(b)}</div>
       <div class="ab-tabbar">
         <div class="ab-tabs" role="tablist" aria-label="봇 상세">
           <button type="button" role="tab" class="ab-tab" id="abTab-pos" data-tab="pos" aria-controls="abPanel-pos">보유 포지션 <span class="ab-count">${b.positions.length}</span></button>
@@ -745,7 +760,6 @@
       </div>
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
-        ${b.kind === 'b4' ? b3Ribbon(b) : ''}
         <div class="ab-tot" aria-label="보유 포지션 합계">
           <span class="ab-tot-l">보유 평가금 <b>${krw(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
           <span class="ab-tot-r">평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
