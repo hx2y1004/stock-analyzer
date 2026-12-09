@@ -5,6 +5,21 @@
 
 ---
 
+## 🔀 B3 변형 — 공격형 모멘텀 (AI) · 기준선 정량 한 · 미 분리 + 무리셋 재판단 + 시안 A (2026-12-09, `sa-v210`)
+
+- **범위**: `aggressive_momentum` · `baseline_quant` 만. 코어-위성 · 중장기 주도주 · 초단기 · 종목 상세(main.js · `/api/stock-bots/<t>`)는 변경 없음. 마이그레이션 · 새 스레드 없음(params_json · evidence_json · ai_cache 만).
+- **파라미터** (`bot_engine.B4_PARAMS`): 종목당 10% · 최대 10종목(시장별 KR 5 · US 5 `market_max_positions`) · 하루 신규 시장별 3(`market_max_new` — 있으면 `market_slots` 가 한 · 미 독립) · `entry.kr_short_rs`(20일 60% + 5일 40%, 20일 평균 거래대금 100억↑, 6위 안) · `exit.kr_rs_exit_rank` 20 · `regime_exit`. 앱 시작 `sync_b3_params` 가 ai_cache `bot_v3_b3_params_202612` 로 1회 DB params(entry · exit · risk · horizon)를 덮어씀(다른 키 유지, 이후 튜닝 존중).
+- **한국 진입**(`kr_short_rs`): `local_short_rs`(배치 일봉만) → KOSPI > 120일선(`regime is True`)일 때만 단기 RS 6위 안, 순위 순. 손절 · 목표가 · 손익비 None(`plan_levels`) → `_bar_exit` · 장중 5분 체크 손절 없음. 공격형은 AI Veto + 촉매 7.5/10/12.5%, 기준선 10%. evidence 최상위 `path` · `short_rs_rank/pct/score` · `turnover20` · `regime{index: KOSPI}`. 마지막 한국 배치 순위는 ai_cache `bot_b3_short_rs:KR`(7일, `short_rs_ranks()`). AI 프롬프트 사실에 `단기RS순위`.
+- **미국 진입**(`b4_breakout`): S&P 500 > 120일선일 때만 기존 B4(20일 돌파 + RS 15%) + 손절 -7%, evidence `regime{index: S&P 500}`. 국면 자료 없음(None)이면 두 시장 모두 신규 보류.
+- **청산**: `b4_market_exits`(장 마감, 체결 당일 제외) — 지수 120일선 아래 `REGIME_EXIT`(한 · 미) · 한국 단기 RS 20위 밖 · 순위 밖 `RS_EXIT`(단기 RS 10종목 미만이면 생략). 한국 B4 신호는 `track_signals` 20일선 청산 제외(`is_kr_short_rs`), 미국은 손절 · 트레일링 · `MA20_EXIT` 그대로. 장중 돌파(`bot_intraday._run`)는 한국 즉시 건너뜀.
+- **1회 무리셋 재판단** `b3_rebalance`(시장별 첫 배치, 휴장 판정 뒤 · ai_cache `bot_v3_b3_rebalance_202612_{시장}`): PENDING 중 국면 · 한국 6위 · 시장 5슬롯 불충족 → CANCELLED `B3 전략 개편 재판단 취소 (…)`. ACTIVE 한국 → 120일선 아래 `REGIME_EXIT` / 단기 RS 순위 밖 · 20위 밖 `RS_EXIT`, 나머지 보유는 stop · target · rr None + evidence `path kr_short_rs` · `migrated_from b4_breakout`. ACTIVE 미국 → 120일선 아래 `REGIME_EXIT` / 종가 < 20일선 `MA20_EXIT`. 청산분은 `bot_trader.sync` 로 매도, 남은 보유 중 평가 비중 > 목표(10% × 촉매 배수) × 1.15 면 목표 수량(`max(1, int(총자산 × 목표 ÷ 종가))`)까지 부분 매도(수수료 0.15% · 환율, 거래 메모 `B3 비중 조절 부분 매도 (신호 #N)`, evidence `rebalance` 누적 → `bot_trader._rebal` 이 이제 모든 봇의 최종 청산 실현손익에 합산). 국면 자료 없음 · 한국 단기 RS 10종목 미만이면 표시 없이 다음 배치에서 재시도.
+- **API**: `_v2_pos_meta` b4 → 한국 `role kr_short_rs` · `short_rs_rank`(현재 → 순위표 없으면 진입 순위, 순위표에 없으면 None) / 미국 `role b4_breakout` · `to_ma20_pct`. overview · 상세에 `open_by_market` · `market_max_positions`(`_b3_slots`). `_bot_summary` b4 = `kr` · `us` 문구 + 기본 10%(AI 7.5~12.5%). `bot_report.TAG_LABEL.kr_short_rs`.
+- **화면** (`ai_bots.js` · CSS `.ab-b3-*`): 칩 `KR 단기RS · US 돌파` + `AI 검증`/`AI 미적용`, 보유 탭 위 리본 2카드(한국 `#38bdf8` · 미국 `#a78bfa`, `N / 5 슬롯` 막대 · 진입/청산 요약, 640px 이하 1열), 보유 표 열 `청산 기준`(한국 `단기RS N위` · `20위 이탈 · KOSPI 120일선` / 미국 `20일선 ±x%` · `손절 -7% · S&P500 120일선`). 진입 근거 모달: `WHY_PATH.kr_short_rs`, 칩 `단기RS N위 · 20일 거래대금 N억 · KOSPI > 120일선`(미국 `S&P 500 > 120일선`), 비중 공식 기본값 = 신호 당시 `params.risk.max_weight`(소수 1자리, 예전 16% 신호는 16%), 청산 칸 한국 `규칙 청산` · 미국 `트레일링 청산` 문구 갱신. 캐시 `style.css?v=215` · `ai_bots.js?v=58` · SW `sa-v210`.
+- 테스트: 새 `tests/test_bot_b3.py` 45(파라미터 · 동기화 · 단기 RS 식/100억 · 한국 배치 통합(6위 · 시장별 3 · 5슬롯 · 120일선 아래/자료 없음) · 청산 · 한국 20일선 미청산 · 재판단(청산 · 보유 이관 · 대기 취소 · 부분 매도 · 멱등) · API 헬퍼). `test_bot_v2_pr3` 리스크 값 갱신, `test_bot_phase2` 는 `regime=True` · 재판단 스텁. pytest 43 통과. Playwright 360 · 1280 리본 · 보유 표 · 모달 확인(가로 넘침 · 콘솔 오류 0).
+- 운영 첫 배치 때 로그 `[B3] KR 1회 재판단: 청산 N · 보유 N · 대기 취소 N · 부분 매도 N` 확인 권장. 미국 보유 중 120일선 · 20일선 판정은 미국 첫 배치에서.
+
+---
+
 ## 🧭 /ai-bots 진입 근거 모달 시안 B · 세로 의사결정 타임라인 (2026-12-09, `sa-v209`, 프론트만)
 
 - `static/js/ai_bots.js` `openWhy` → 헤더 아래 `.ab-tl-sub`(`AI 검증 적용` 파랑 칩 / `순수 정량 · AI 미사용` 슬레이트 칩 — AI 봇의 갭 보류처럼 AI 기록이 없으면 `정량 단계 · AI 검증 전` + 진입 경로) + 상태 사유 + 타임라인.

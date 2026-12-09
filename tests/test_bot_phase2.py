@@ -190,7 +190,7 @@ with A.app.app_context():
     SNAP = {"ZZTA": d(2), "ZZTB": d(-1), "ZZTC": d(4)}                      # D-2 · D+1 차단, D-4 · 없음 통과
     prompts, disc_calls = {}, []
     saved = {k: getattr(BE, k) for k in ("compute_features", "fundamentals", "_news_for", "_drop_unfinished_bar", "universe",
-                                          "_budget_add", "_budget_used", "_ai_pace")}
+                                          "_budget_add", "_budget_used", "_ai_pace", "b3_rebalance")}
     saved_d = {k: BE.D.get(k) for k in ("ai_json", "macro_ctx", "snapshot_earnings", "earnings_peek", "recent_disclosures", "on_features",
                                          "sync", "snapshot", "notify", "day_change", "split_market", "drop_decision")}
     saved_sleep = BE.time.sleep
@@ -205,6 +205,7 @@ with A.app.app_context():
         BE._budget_add = lambda day, n=1: None
         BE._budget_used = lambda day: 0
         BE._ai_pace = lambda: None
+        BE.b3_rebalance = lambda *a, **kw: {"status": "skipped"}      # 1회 재판단은 tests/test_bot_b3.py (로컬 DB 표시를 남기지 않게)
         BE.time.sleep = lambda s: None
 
         def ai_json(sysm, user, **k):
@@ -217,7 +218,7 @@ with A.app.app_context():
                     on_features=None, sync=lambda px: {}, snapshot=lambda px: None, notify=lambda a, b: 0, day_change=lambda k, px: 0.0,
                     split_market=None, drop_decision=None)
         with NoNetwork() as nn:
-            res = BE.run_market("US", tickers=tickers, data=data, vix=15.0, rs=RS)
+            res = BE.run_market("US", tickers=tickers, data=data, vix=15.0, rs=RS, regime=True)
         check(nn.calls == [], "배치(공시 조회 · 실적일 조회 · 프롬프트 생성): 외부 네트워크 호출 0건")
         check(res["earnings_blackout"] == {"ZZTA": "D-2", "ZZTB": "D+1"}, f"실적 블랙아웃 후보 {res['earnings_blackout']}")
         check(set(prompts) == {"ZZTC", "ZZTD"}, f"블랙아웃 종목은 AI 평가 호출 안 함 (AI 예산 절약) → 호출 {sorted(prompts)}")
@@ -229,7 +230,9 @@ with A.app.app_context():
         check(any(w == "실적 블랙아웃 D-2" for w in why) and any(w == "실적 블랙아웃 D+1" for w in why)
               and any(z["ticker"] == "ZZTA" and z["why"].startswith("실적 블랙아웃") for z in rej.get("baseline_quant", [])),
               "실행 로그(rejected)에 'D-2' · 'D+1' 사유 · 기준선 정량(미국)도 동일 적용")
-        check(res["holds"]["earnings"] >= 4 and not any(t in ("ZZTA", "ZZTB") for v in res["signals"].values() for t in v),
+        # (regime=True 라 회전형 봇도 신호를 낸다 — 실적 블랙아웃은 B4 쌍만 대상)
+        check(res["holds"]["earnings"] >= 4 and not any(t in ("ZZTA", "ZZTB") for k, v in res["signals"].items()
+                                                        if k in ("aggressive_momentum", "baseline_quant") for t in v),
               f"블랙아웃 종목 신규 신호 0 · 보류 집계 {res['holds']['earnings']}건")
         check(any(t in ("ZZTC", "ZZTD") for v in res["signals"].values() for t in v), "D-4 · 실적일 없음 종목은 정상 신호")
         check("ZZTC" in disc_calls and "ZZTA" not in disc_calls, "공시 조회는 AI 평가하는 종목만")

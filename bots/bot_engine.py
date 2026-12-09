@@ -37,16 +37,23 @@ _RUN_LOCK = threading.Lock()
 #   B2 중장기 주도주 — RS 순위 Top 6 회전 (지수 120일선 국면), B5 코어-위성 안정형 — 지수 ETF 50% + RS Top 4 위성 50%
 B4_PARAMS = {
     "horizon_days": 20,
-    # 진입: 장 마감 종가 > 직전 20거래일 고가(high20) + RS(0.6×60일 + 0.4×20일 수익률) 시장 상위 15% 이내 (+ AI 봇은 신뢰도 75↑)
-    "entry": {"breakout_days": 20, "rs_pct_max": 15.0},
+    # sa-v210 B3 변형: 한국 · 미국 분리
+    #   미국(b4_breakout): S&P 500 > 120일선 + 종가 > 직전 20거래일 고가 + RS(0.6×60일 + 0.4×20일) 상위 15%
+    #   한국(kr_short_rs): KOSPI > 120일선 + 단기 RS(0.6×20일 + 0.4×5일, 20일 평균 거래대금 100억↑) 6위 안
+    "entry": {"regime_ma": 120, "breakout_days": 20, "rs_pct_max": 15.0,
+              "kr_short_rs": {"ret_long_days": 20, "ret_short_days": 5, "w_long": 0.6, "w_short": 0.4,
+                              "min_turnover_krw": 10_000_000_000, "rs_rank_max": 6}},
     "ai_conf_min": 75,
     "entry_guard": {"max_gap_pct": 0.06, "gap_upside_ratio": 0.35},      # 목표가가 없어 갭 6% 상한만 쓰인다 (두 봇 동일)
-    # 청산: 초기 손절 -7%(장중 5분 체크) · +15% 도달 뒤 고점 대비 -10% 트레일링 · 장 마감 종가 < 20일선 · 최대 보유 기간 없음
-    "exit": {"mode": "b4", "stop_pct": 7.0, "trail_trigger_pct": 15.0, "trail_pct": 10.0, "rr_min": 0},
-    "risk": {"max_weight": 0.16, "max_positions": 6, "max_new_per_day": 3, "max_sector_weight": 0.35,
-             "mdd_kill_pct": -15.0},
+    # 청산 — 미국: 초기 손절 -7%(장중 5분) · +15% 뒤 고점 -10% 트레일링 · 종가 < 20일선 · 지수 120일선 이탈
+    #        한국: 장중 손절 없음 · 종가 기준 단기 RS 20위 밖 · KOSPI 120일선 이탈
+    "exit": {"mode": "b4", "stop_pct": 7.0, "trail_trigger_pct": 15.0, "trail_pct": 10.0,
+             "kr_rs_exit_rank": 20, "regime_exit": True, "rr_min": 0},
+    "risk": {"max_weight": 0.10, "max_positions": 10, "market_max_positions": {"KR": 5, "US": 5},
+             "max_new_per_day": 3, "market_max_new": {"KR": 3, "US": 3}, "max_sector_weight": 0.35, "mdd_kill_pct": -15.0},
     "fee_pct": 0.15,
 }
+B3_KEYS = ("aggressive_momentum", "baseline_quant")
 DEFAULT_STRATEGIES = [
     {
         "key": "aggressive_momentum", "name": "공격형 모멘텀 (AI)", "emoji": "🔥", "kind": "b4", "use_ai": True,
@@ -262,6 +269,18 @@ def b4_mode(ex):
 def rotation_mode(ex):
     """v2 회전형 (B2 중장기 주도주 · B5 코어-위성): 장중 손절 · 익절 없음, 장 마감 RS 순위 · 지수 120일선으로만 청산."""
     return (ex or {}).get("mode") == "rs"
+
+
+def is_kr_short_rs(sig, ex=None):
+    """sa-v210 B3: 한국 B4 신호(단기 RS 경로) — 장중 손절 · 20일선 청산 없이 RS 20위 · KOSPI 120일선으로만 청산."""
+    if ex is not None and not b4_mode(ex):
+        return False
+    if getattr(sig, "market", None) == "KR" or str(getattr(sig, "ticker", "") or "").upper().endswith((".KS", ".KQ")):
+        return True
+    try:
+        return (json.loads(getattr(sig, "evidence_json", None) or "{}") or {}).get("path") == "kr_short_rs"
+    except (ValueError, TypeError):
+        return False
 
 
 def ma20_close_exit(ex):
@@ -482,6 +501,39 @@ def reset_v2_pr3(deps=None, initial=100_000_000):
     return "done"
 
 
+
+B3_PARAMS_FLAG = "bot_v3_b3_params_202612"
+
+
+def sync_b3_params(deps=None):
+    """sa-v210 B3: 공격형 모멘텀 (AI) · 기준선 정량의 DB params 를 1회 새 B4_PARAMS 로 맞춘다 (리셋 없음, 멱등).
+    예전 6슬롯 · 16% 값이 남아 있으면(또는 kr_short_rs 가 없으면) entry · exit · risk 를 새 값으로 덮고,
+    표시(ai_cache B3_PARAMS_FLAG)를 같은 커밋에 넣는다. → 'done' | 'skipped' | 'missing'."""
+    deps = deps or D
+    db, A, St = deps["db"], deps["AiCache"], deps["BotStrategy"]
+    if A.query.filter_by(cache_key=B3_PARAMS_FLAG).first():
+        return "skipped"
+    rows = St.query.filter(St.key.in_(list(B3_KEYS))).all()
+    if not rows:
+        return "missing"
+    try:
+        for row in rows:
+            cur = json.loads(row.params_json or "{}")
+            new = strategy_params(row.key)
+            if row.key in CONTROL_KEYS:
+                new = _strip_ma20({k: v for k, v in new.items() if k != "macro"})
+            for k in ("entry", "exit", "risk", "horizon_days"):
+                cur[k] = json.loads(json.dumps(new[k]))
+            row.params_json = json.dumps(cur, ensure_ascii=False)
+        db.session.add(A(cache_key=B3_PARAMS_FLAG, ticker=None, cache_type="bot_reset",
+                         payload_json=json.dumps({"at": datetime.utcnow().isoformat() + "Z",
+                                                  "keys": [r.key for r in rows]}), expires_at=None))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    return "done"
+
 def load_strategies(include_retired=False):
     """배치 · 5분 장중 체크용 전략. 장중 단타(kind 'scalp')는 bot_scalp 가 따로 돌려 여기서 뺀다.
     include_retired=True 면 은퇴 전략(꺼져 있어도)을 "retired": True 로 넣는다 — 남은 신호 추적 · 청산 전용."""
@@ -677,6 +729,8 @@ def quant_pass(strat, x):
 
 
 def b4_pass(p, x):
+    if x.get("market") == "KR":                  # sa-v210 B3: 한국은 단기 RS(20일 60% + 5일 40%) 상위 6위
+        return kr_short_rs_pass(p, x)
     """v2 B4 (공격형 모멘텀 AI · 기준선 정량 공통): 종가 > 직전 20거래일 고가 + RS 상위 rs_pct_max% 이내.
     x 에 high20 · rs_pct · rs_rank 가 있어야 한다 (run_market 이 붙임). 정량 점수 = RS 백분위 · 돌파 폭 · 거래량 평균."""
     e = p.get("entry") or {}
@@ -688,6 +742,20 @@ def b4_pass(p, x):
                     min(100, 50 + (x.get("vol_ratio") or 0) * 25)])
     return all(conds.values()), "b4_breakout", score, {"conds": conds, "high20": h20, "rs_pct": rp,
                                                        "rs_rank": x.get("rs_rank"), "breakout_pct": round(brk, 2)}
+
+
+
+def kr_short_rs_pass(p, x):
+    """한국 B3 진입 정량: 단기 RS 순위 ≤ rs_rank_max(6) (local_short_rs 가 이미 거래대금 100억 하한을 적용). 120일선 국면은 호출 쪽."""
+    k = (p.get("entry") or {}).get("kr_short_rs") or {}
+    lim = int(k.get("rs_rank_max", 6))
+    rk, rp = x.get("short_rs_rank"), x.get("short_rs_pct")
+    conds = {"short_rs_top": rk is not None and rk <= lim}
+    score = _score([100 - (rp if rp is not None else 100), 100 - ((rk or lim) - 1) * 5,
+                    min(100, 50 + (x.get("vol_ratio") or 0) * 25)])
+    return all(conds.values()), "kr_short_rs", score, {"conds": conds, "short_rs_rank": rk, "short_rs_pct": rp,
+                                                       "short_rs_score": x.get("short_rs_score"),
+                                                       "turnover20": x.get("turnover20"), "rs_rank_max": lim}
 
 
 def high20_of(df):
@@ -721,6 +789,40 @@ def local_rs(data, market, exclude=()):
     n = len(pool)
     return {t: {"rs_rank": i, "rs_pct": round(i / n * 100, 1), "rs_score": round(sc, 2)} for i, (t, sc) in enumerate(pool, 1)}
 
+
+
+def local_short_rs(data, min_turnover_krw=10_000_000_000, exclude=(), cfg=None):
+    """sa-v210 B3: 한국 단기 RS. 이미 받은 일봉만 (네트워크 0).
+    20일 평균 거래대금(종가 × 거래량) ≥ min_turnover_krw 인 한국 종목만,
+    score = 0.6 × 20일 수익률(%) + 0.4 × 5일 수익률(%) → 높은 순 순위.
+    → {ticker: {"short_rs_rank", "short_rs_pct", "short_rs_score", "turnover20"}}"""
+    c = cfg or {}
+    nl, ns = int(c.get("ret_long_days", 20)), int(c.get("ret_short_days", 5))
+    wl, ws = float(c.get("w_long", 0.6)), float(c.get("w_short", 0.4))
+    floor = float(c.get("min_turnover_krw", min_turnover_krw))
+    pool = []
+    for t, df in (data or {}).items():
+        if t in exclude or market_of(t) != "KR":
+            continue
+        try:
+            if df is None or len(df) < nl + 1:
+                continue
+            cl, vol = df["Close"].astype(float), df["Volume"].astype(float)
+            to20 = float((cl * vol).iloc[-20:].mean())
+            if not (to20 == to20) or to20 < floor:
+                continue
+            last, pl, ps = float(cl.iloc[-1]), float(cl.iloc[-(nl + 1)]), float(cl.iloc[-(ns + 1)])
+            if not (last > 0 and pl > 0 and ps > 0):
+                continue
+            sc = wl * (last / pl - 1) * 100 + ws * (last / ps - 1) * 100
+        except Exception:
+            continue
+        if sc == sc:
+            pool.append((t, float(sc), to20))
+    pool.sort(key=lambda z: (-z[1], z[0]))
+    n = len(pool)
+    return {t: {"short_rs_rank": i, "short_rs_pct": round(i / n * 100, 1), "short_rs_score": round(sc, 2),
+                "turnover20": round(to20)} for i, (t, sc, to20) in enumerate(pool, 1)}
 
 def _score(vals):
     vals = [max(0.0, min(100.0, float(v))) for v in vals if v is not None]
@@ -931,6 +1033,9 @@ def assess_facts(x, fund):
         f["20일돌파폭"] = round((c / h20 - 1) * 100, 2)
     if rp is not None:
         f["RS상위%"] = rp
+    if x.get("short_rs_rank") is not None:      # 한국 B3: 단기 RS(20일 60% + 5일 40%) 순위
+        f["단기RS순위"] = x.get("short_rs_rank")
+        f.pop("20일돌파폭", None)
     f["펀더멘탈점수"] = (fund or {}).get("fund_score")
     return f
 
@@ -990,7 +1095,8 @@ def get_or_create_assessment(ticker, name, as_of, x, fund, news, macro_line=None
         disc_ctx = disclosure_context(disclosures)
         user = (f"종목: {name} ({ticker})\n[모멘텀 문맥]\n{json.dumps(facts, ensure_ascii=False)}\n"
                 f"[최근 뉴스]\n{json.dumps(heads, ensure_ascii=False)}\n{disc_ctx}{ctx_line}\n"
-                "이 종목의 20일 고가 돌파가 가짜 돌파(치명적 함정)인지 검증하고 돌파 촉매의 강도를 분류하세요. "
+                + ("이 종목의 단기 RS 상위 모멘텀(20일 · 5일 수익률)이 " if facts.get("단기RS순위") is not None else "이 종목의 20일 고가 돌파가 ")
+                + "가짜 돌파(치명적 함정)인지 검증하고 돌파 촉매의 강도를 분류하세요. "
                 "숫자를 새로 만들지 말고 주어진 뉴스·공시만 근거로 쓰세요.\n"
                 "veto_code: mna_cap(피인수 · 공개매수로 가격 고정) | dilution(유상증자 · CB · BW 희석) | "
                 "fatal_event(대주주 대량 매도 · 분식 · 횡령 · 대형 소송 · 규제 타격) | rumor_only(근거 없는 루머 급등) | none\n"
@@ -1037,6 +1143,8 @@ def plan_levels(strat, path, x, fund):
     ex = p["exit"]
     if kind == "trend":                        # 중장기 추세: 고정 손절 -7%, 목표가 없음(익절 상한 없음)
         return e, e * (1 - ex["stop_pct"] / 100), None, 0.0, None
+    if kind == "b4" and path == "kr_short_rs":  # sa-v210 B3 한국: 장중 손절 · 목표가 · 손익비 없음 (RS 20위 · KOSPI 120일선 종가 청산)
+        return e, None, None, None, None
     if kind == "b4":                           # v2 B4: 초기 손절 -7% · 목표가 없음 (트레일링 · 20일선 종가로 청산)
         return e, e * (1 - ex["stop_pct"] / 100), None, 0.0, None
     if kind == "momentum":
@@ -1104,7 +1212,8 @@ def track_signals(market, data, strategies, commit=True):
                 continue
         # 체결일 봉부터 매번 처음부터 다시 계산한다 (여러 번 돌아도 보유일·고점이 중복 누적되지 않음)
         sig.holding_days, sig.peak_price = 0, sig.fill_price
-        ma20 = df["Close"].rolling(20).mean() if ma20_close_exit(ex) else None     # indicators.moving_averages 와 같은 MA20
+        ma20 = (df["Close"].rolling(20).mean()                                      # indicators.moving_averages 와 같은 MA20
+                if (ma20_close_exit(ex) and not is_kr_short_rs(sig, ex)) else None)     # B3 한국은 20일선 청산 없음
         low20 = None
         if donchian_mode(ex):                  # 중장기 추세: 직전 20거래일 저가 (오늘 봉 제외) — indicators DC20_low 와 같은 식
             n = int(ex.get("exit_low_days", 20))
@@ -1393,6 +1502,262 @@ def rotation_exits(market, strategies, rs, regime_above, data, as_of):
     return out
 
 
+
+def b4_market_exits(market, strategies, short_rs, regime_above, data, as_of):
+    """sa-v210 B3: B4 쌍(공격형 모멘텀 AI · 기준선 정량) ACTIVE 신호 장 마감 청산 → [{strategy, ticker, status, rank}].
+    체결 당일 봉은 판정하지 않는다 (회전형과 같은 규칙).
+    ① 지수 종가 < 120일선(regime_above is False) → REGIME_EXIT (한 · 미 모두)
+    ② 한국(단기 RS 경로): 단기 RS 자료가 RS_MIN_UNIVERSE 이상이고 순위가 kr_rs_exit_rank(20) 밖 · 순위 밖이면 RS_EXIT
+    미국 손절 -7% · 트레일링 · 20일선 이탈은 track_signals(_advance_active) 가 그대로 처리한다."""
+    S = D["AiSignal"]
+    b4 = {s["key"]: s for s in strategies if s["kind"] == "b4"}
+    if not b4:
+        return []
+    rs_ok = len(short_rs or {}) >= RS_MIN_UNIVERSE
+    out = []
+    for sig in S.query.filter(S.market == market, S.status == "ACTIVE", S.strategy_key.in_(list(b4))).all():
+        st = b4[sig.strategy_key]
+        ex, fee = st["params"]["exit"], st["params"].get("fee_pct", 0.15)
+        df = data.get(sig.ticker)
+        if df is None or df.empty:
+            continue
+        d = df.index[-1].date()
+        if d != as_of or (sig.filled_date and d <= sig.filled_date):
+            continue
+        c = float(df["Close"].iloc[-1])
+        status = reason = rk = None
+        if market == "KR":
+            rk = (short_rs.get(sig.ticker) or {}).get("short_rs_rank") if short_rs else None
+        if ex.get("regime_exit", True) and regime_above is False:
+            status, reason = "REGIME_EXIT", f"{INDEX_NAME.get(market, '지수')} 120일선 하향 이탈 → 전량 청산"
+        elif market == "KR" and rs_ok:
+            lim = int(ex.get("kr_rs_exit_rank", 20))
+            if rk is None or rk > lim:
+                status = "RS_EXIT"
+                reason = (f"단기 RS {rk}위 > {lim}위 이탈" if rk is not None
+                          else f"단기 RS 순위 밖 (거래대금 100억 미만 등) — {lim}위 기준 이탈")
+        if status:
+            _close(sig, status, c, d, fee)
+            sig.status_reason = reason
+            out.append({"strategy": sig.strategy_key, "ticker": sig.ticker, "status": status, "rank": rk})
+            log(f"[B3] {sig.strategy_key} {market} {sig.ticker} {status} @ {c:,.2f} — {reason}")
+    return out
+
+
+# ── sa-v210 B3: 1회 무리셋 재판단 + 비중 조절 부분 매도 ──────────────────────────────────
+SHORT_RS_CACHE = "bot_b3_short_rs:KR"
+
+
+def short_rs_ranks():
+    """마지막 한국 장 마감 배치의 단기 RS 순위 {ticker: rank} (ai_cache 만). 없으면 {}."""
+    try:
+        hit = D["ai_cache"].get(SHORT_RS_CACHE)
+        return ((hit or (None,))[0] or {}).get("ranks") or {}
+    except Exception:
+        return {}
+
+
+B3_REBAL_FLAG = "bot_v3_b3_rebalance_202612_{}"
+B3_CANCEL_REASON = "B3 전략 개편 재판단 취소"
+B3_TRIM_TOL = 1.15
+
+
+def _set_ev(sig, **kw):
+    ev = _ev_of(sig)
+    ev.update(kw)
+    sig.evidence_json = json.dumps(ev, ensure_ascii=False, default=str)
+
+
+def b3_rebalance(market, data, strategies, short_rs, regime_above, as_of, deps=None, dry_run=False):
+    """시장별 첫 장 마감 배치에서 1번 (ai_cache B3_REBAL_FLAG.format(market) 로 멱등, 계좌 리셋 없음).
+    ① PENDING: B3 조건(지수 120일선 위 · 시장 5슬롯 · 한국 단기 RS 6위 안) 불충족이면 CANCELLED (B3_CANCEL_REASON)
+    ② ACTIVE 한국: KOSPI < 120일선 → REGIME_EXIT · 단기 RS 순위 밖/20위 밖 → RS_EXIT, 아니면 보유
+       (stop_price None · evidence path kr_short_rs · migrated_from b4_breakout)
+    ③ ACTIVE 미국: S&P 500 < 120일선 → REGIME_EXIT · 종가 < 20일선 → MA20_EXIT, 아니면 보유
+    ④ 청산분은 bot_trader.sync 로 계좌 매도, 남은 보유는 목표 비중(10% × 촉매 배수)의 1.15배를 넘으면 초과분 부분 매도.
+    국면 자료가 없거나(한국) 단기 RS 자료가 RS_MIN_UNIVERSE 미만이면 표시 없이 건너뛴다 (다음 배치에서 재시도).
+    → {'status': 'done'|'skipped'|'no_regime'|'no_rs'|'no_strategy', 'exits', 'held', 'cancelled', 'trimmed'}"""
+    deps = deps or D
+    db, A, S = deps["db"], deps["AiCache"], deps["AiSignal"]
+    flag = B3_REBAL_FLAG.format(market)
+    if A.query.filter_by(cache_key=flag).first():
+        return {"status": "skipped"}
+    b4 = {s["key"]: s for s in strategies if s["kind"] == "b4"}
+    if not b4:
+        return {"status": "no_strategy"}
+    if regime_above is None:
+        return {"status": "no_regime"}
+    if market == "KR" and len(short_rs or {}) < RS_MIN_UNIVERSE:
+        return {"status": "no_rs"}
+    out = {"status": "done", "exits": [], "held": [], "cancelled": [], "trimmed": []}
+    idx = INDEX_NAME.get(market, "지수")
+    try:
+        for key, st in b4.items():
+            p = st["params"]
+            ex, e, r = p.get("exit") or {}, p.get("entry") or {}, p.get("risk") or {}
+            fee = p.get("fee_pct", 0.15)
+            cap = int((r.get("market_max_positions") or {}).get(market, 5))
+            lim_in = int((e.get("kr_short_rs") or {}).get("rs_rank_max", 6))
+            lim_out = int(ex.get("kr_rs_exit_rank", 20))
+            rows = (S.query.filter(S.strategy_key == key, S.market == market, S.status.in_(["PENDING", "ACTIVE"]))
+                    .order_by(S.signal_date, S.id).all())
+            kept = 0
+            for sig in [x for x in rows if x.status == "ACTIVE"]:
+                df = data.get(sig.ticker)
+                rk = (short_rs.get(sig.ticker) or {}).get("short_rs_rank") if market == "KR" else None
+                status = reason = None
+                c = d = None
+                if df is not None and not df.empty:
+                    c, d = float(df["Close"].iloc[-1]), df.index[-1].date()
+                    if sig.filled_date and d <= sig.filled_date:
+                        c = None                                 # 체결 당일 봉은 판정하지 않는다
+                if c is not None:
+                    if regime_above is False:
+                        status, reason = "REGIME_EXIT", f"B3 재판단 · {idx} 120일선 아래 → 청산"
+                    elif market == "KR" and (rk is None or rk > lim_out):
+                        status = "RS_EXIT"
+                        reason = (f"B3 재판단 · 단기 RS {rk}위 > {lim_out}위" if rk is not None
+                                  else f"B3 재판단 · 단기 RS 순위 밖")
+                    elif market != "KR":
+                        m = df["Close"].rolling(20).mean().iloc[-1]
+                        if m == m and c < float(m):
+                            status, reason = "MA20_EXIT", f"B3 재판단 · 종가 {c:,.2f} < MA20 {float(m):,.2f}"
+                if status:
+                    _close(sig, status, c, d, fee)
+                    sig.status_reason = reason[:200]
+                    out["exits"].append({"strategy": key, "ticker": sig.ticker, "status": status, "rank": rk})
+                    continue
+                kept += 1
+                if market == "KR":
+                    ev = _ev_of(sig)
+                    sig.stop_price, sig.target_price, sig.rr = None, None, None
+                    upd = {"path": "kr_short_rs", "regime": {"index": idx, "above_ma120": True}}
+                    if ev.get("path") != "kr_short_rs":
+                        upd["migrated_from"] = ev.get("path") or "b4_breakout"
+                    z = short_rs.get(sig.ticker) or {}
+                    upd.update({k: z.get(k) for k in ("short_rs_rank", "short_rs_pct", "short_rs_score", "turnover20")})
+                    _set_ev(sig, **upd)
+                out["held"].append({"strategy": key, "ticker": sig.ticker, "rank": rk})
+            for sig in [x for x in rows if x.status == "PENDING"]:
+                rk = (short_rs.get(sig.ticker) or {}).get("short_rs_rank") if market == "KR" else None
+                why = None
+                if regime_above is not True:
+                    why = f"{idx} 120일선 아래"
+                elif market == "KR" and (rk is None or rk > lim_in):
+                    why = f"단기 RS {rk}위 > {lim_in}위" if rk is not None else "단기 RS 순위 밖"
+                elif kept >= cap:
+                    why = f"{market} {cap}슬롯 초과"
+                if why:
+                    sig.status, sig.status_reason = "CANCELLED", f"{B3_CANCEL_REASON} ({why})"[:200]
+                    out["cancelled"].append({"strategy": key, "ticker": sig.ticker, "why": why})
+                    continue
+                kept += 1
+                if market == "KR":
+                    ev = _ev_of(sig)
+                    sig.stop_price, sig.target_price, sig.rr = None, None, None
+                    upd = {"path": "kr_short_rs", "regime": {"index": idx, "above_ma120": True}}
+                    if ev.get("path") != "kr_short_rs":
+                        upd["migrated_from"] = ev.get("path") or "b4_breakout"
+                    z = short_rs.get(sig.ticker) or {}
+                    upd.update({k: z.get(k) for k in ("short_rs_rank", "short_rs_pct", "short_rs_score", "turnover20")})
+                    _set_ev(sig, **upd)
+        if dry_run:
+            db.session.rollback()
+            return out
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    closes = _last_closes(data)
+    if out["exits"] and deps.get("sync"):
+        try:
+            deps["sync"](closes)                                # 청산분 계좌 매도 (bot_trader.sync)
+        except Exception as e:
+            db.session.rollback()
+            log(f"[B3] 재판단 청산 계좌 반영 실패 {market}: {e}")
+    try:
+        out["trimmed"] = _b3_trim(market, closes, b4, deps)
+        db.session.add(A(cache_key=flag, ticker=None, cache_type="bot_reset",
+                         payload_json=json.dumps({"at": datetime.utcnow().isoformat() + "Z", "as_of": str(as_of),
+                                                  **{k: out[k] for k in ("exits", "held", "cancelled", "trimmed")}},
+                                                 ensure_ascii=False, default=str), expires_at=None))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    log(f"[B3] {market} 1회 재판단: 청산 {len(out['exits'])} · 보유 {len(out['held'])} · "
+        f"대기 취소 {len(out['cancelled'])} · 부분 매도 {len(out['trimmed'])}")
+    return out
+
+
+def _b3_trim(market, closes, b4, deps):
+    """B3 비중 조절: 이 시장 OPEN 포지션 중 평가 비중 > 목표(max_weight × 촉매 배수) × 1.15 인 것만 초과 수량 매도.
+    목표 수량 = max(1, int(총자산(현지 통화) × 목표 비중 ÷ 종가)). 커밋은 호출한 쪽 (표시 행과 같은 커밋)."""
+    import bots.bot_trader as bot_trader
+    tdeps = getattr(bot_trader, "D", {}) or {}
+    U = deps.get("User") or tdeps.get("User")
+    H = deps.get("PaperHolding") or tdeps.get("PaperHolding")
+    P = deps.get("BotPosition") or tdeps.get("BotPosition")
+    T = deps.get("Transaction") or tdeps.get("Transaction")
+    Sig, db = deps["AiSignal"], deps["db"]
+    if not all((U, H, P, T)):
+        return []
+    try:
+        fx = float((deps.get("fx") or tdeps.get("fx") or (lambda: 1350.0))() or 1350.0)
+    except Exception:
+        fx = 1350.0
+    cur = "KRW" if market == "KR" else "USD"
+    trimmed = []
+    for key, st in b4.items():
+        u = U.query.filter_by(provider="bot", provider_id=key).first()
+        if not u:
+            continue
+        p = st["params"]
+        mw = float((p.get("risk") or {}).get("max_weight", 0.10))
+        fee = p.get("fee_pct", 0.15) / 100
+        holds = {h.ticker: h for h in H.query.filter_by(user_id=u.id).all()}
+        total = float(u.cash_balance or 0)
+        for h in holds.values():
+            px = closes.get(h.ticker) or h.purchase_price or 0
+            total += float(px) * float(h.quantity or 0) * (fx if (h.currency or "KRW") == "USD" else 1.0)
+        if total <= 0:
+            continue
+        for pos in P.query.filter(P.strategy_key == key, P.user_id == u.id, P.status == "OPEN", P.currency == cur).order_by(P.id).all():
+            sig, hold = Sig.query.get(pos.signal_id), holds.get(pos.ticker)
+            px = closes.get(pos.ticker)
+            qty = int(pos.quantity or 0)
+            if sig is None or hold is None or not px or qty < 2:
+                continue
+            rate = fx if cur == "USD" else 1.0
+            target_w = mw * bot_trader.catalyst_mult(sig)
+            if px * qty * rate / total <= target_w * B3_TRIM_TOL:
+                continue
+            target_qty = max(1, int(total / rate * target_w / px))
+            sell = qty - target_qty
+            if sell <= 0:
+                continue
+            amount_krw = px * sell * rate
+            fee_krw = round(amount_krw * fee)
+            proceeds = amount_krw - fee_krw
+            buy_cost = float(pos.entry_price or hold.purchase_price) * sell * (pos.entry_fx or rate) * (1 + fee)
+            pos.quantity = target_qty                              # status OPEN 유지
+            hold.quantity = max(1, round(hold.quantity - sell, 6))
+            u.cash_balance = (u.cash_balance or 0) + proceeds
+            db.session.add(T(user_id=u.id, ticker=pos.ticker, name=hold.name or pos.ticker, type="sell", price=px,
+                             quantity=sell, currency=cur, exchange_rate=rate, fee_krw=fee_krw, amount_krw=round(amount_krw),
+                             realized_pnl_krw=round((px - hold.purchase_price) * sell * rate),
+                             note=f"B3 비중 조절 부분 매도 (신호 #{sig.id})"))
+            prev = _ev_of(sig).get("rebalance") or {}
+            _set_ev(sig, rebalance={"at": datetime.utcnow().isoformat() + "Z", "kind": "b3_trim",
+                                    "sold_qty": sell + int(prev.get("sold_qty") or 0), "remain_qty": target_qty,
+                                    "price": px, "fx": rate, "fee": fee, "target_weight": round(target_w, 4),
+                                    "proceeds_krw": round(proceeds + float(prev.get("proceeds_krw") or 0)),
+                                    "cost_krw": round(buy_cost + float(prev.get("cost_krw") or 0)),
+                                    "realized_pnl_krw": round(proceeds - buy_cost + float(prev.get("realized_pnl_krw") or 0))})
+            trimmed.append({"strategy": key, "ticker": pos.ticker, "sold": sell, "remain": target_qty, "price": px,
+                            "target_weight": round(target_w, 4), "proceeds_krw": round(proceeds)})
+    return trimmed
+
 def rotation_signals(st, market, as_of, rs, regime_above, data, names):
     """회전형 신규 신호 (PENDING · 다음 장 시가 체결). 지수 120일선 위일 때만.
     중장기 주도주: RS rs_rank_max(6)위 안 종목으로 시장 슬롯(market_max_positions) 채우기 (순위 순).
@@ -1468,7 +1833,7 @@ def rotation_signals(st, market, as_of, rs, regime_above, data, names):
 
 # ── 배치 본체 ──────────────────────────────────────────────────────────────────
 def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=None, fresh_macro=True,
-               leading=None, bull=None, index_above="auto", now=None, rs=None, regime="auto"):
+               leading=None, bull=None, index_above="auto", now=None, rs=None, regime="auto", short_rs=None):
     """한 시장의 하루치 배치. data/tickers/vix/macro 를 넘기면 다운로드·조회 대신 사용(테스트용).
     fresh_macro=True(기본): 배치 시작 때 매크로 국면·선행지표를 캐시 대신 지금 1회 새로 받아 진입 조건에 쓴다 (실패하면 기존 캐시).
     rs / regime (v2 PR 3, 테스트용): {ticker: {rs_rank, rs_pct}} · 지수 120일선 위 여부. 기본은 TrendSetup DB · trend_setups 국면."""
@@ -1537,6 +1902,13 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         rs = rs or {}
         if regime == "auto":
             regime = regime_above_ma120(market) if v2_on else None
+        # sa-v210 B3: 한국 단기 RS (20일 60% + 5일 40%, 20일 평균 거래대금 100억↑) — 이미 받은 일봉만
+        b4_on = any(s["kind"] == "b4" for s in strategies)
+        if short_rs is None:
+            short_rs = {}
+            if b4_on and market == "KR":
+                _k = ((next(s for s in strategies if s["kind"] == "b4")["params"].get("entry") or {}).get("kr_short_rs") or {})
+                short_rs = local_short_rs(data, exclude=core_set, cfg=_k)
         # 주도 섹터 Top 2 (스냅샷을 방금 갱신했으므로 강제 재계산) · 강세장 Risk-Off 완화 — DB · 캐시만, 외부 호출 0
         if leading is None and D.get("leading"):
             try:
@@ -1582,7 +1954,7 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                    "trend_states": 0, "trend_blocked": {}, "trend_bonus": {}, "trend_defense": [],
                    "trend_long": ({"index_above_ma20": index_above} if has_trend else None),
                    "v2": ({"regime_above_ma120": regime, "rs_source": rs_src, "rs_count": len(rs),
-                           "exits": [], "rotation": {}} if v2_on else None)}
+                           "short_rs_count": len(short_rs), "exits": [], "b3_exits": [], "rotation": {}} if v2_on else None)}
 
         # 1.5) 액면분할 반영 (하루 1회, 추적 전): yfinance 일봉은 분할을 반영한 값이라 신호·계좌가 분할 전 그대로면
         #      가짜 손절이 난다 → 신호 가격·봇 포지션·모의 보유를 먼저 맞춘다
@@ -1652,6 +2024,25 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 summary["account"] = _sync_accounts(data)
             return summary
 
+        # 2.8) 한국 단기 RS 순위 저장 (/ai-bots 보유 '단기RS N위' 표시용 — ai_cache, 7일)
+        if not dry_run and b4_on and market == "KR" and short_rs and D.get("ai_cache") is not None:
+            try:
+                D["ai_cache"].put(SHORT_RS_CACHE, None, "bot_short_rs",
+                                  {"as_of": str(as_of), "ranks": {t: v.get("short_rs_rank") for t, v in short_rs.items()}},
+                                  None, 7 * 86400)
+            except Exception as e:
+                log(f"[B3] 단기 RS 저장 실패: {e}")
+
+        # 2.9) sa-v210 B3: 시장별 첫 배치 1회 — 무리셋 재판단 (대기 취소 · 청산 · 보유 이관) + 비중 조절 부분 매도
+        if not dry_run and b4_on:
+            try:
+                rb = b3_rebalance(market, data, strategies, short_rs, regime, as_of)
+                if rb.get("status") != "skipped":
+                    summary["v2"]["b3_rebalance"] = rb
+            except Exception as e:
+                db.session.rollback()
+                log(f"[B3] 1회 재판단 실패 {market}: {e}")
+
         # 3)~4) 공통 필터 + 정량 1차
         cooldown_from = datetime.utcnow() - timedelta(hours=COMMON["cooldown_hours"])
         recent = {(r.strategy_key, r.ticker) for r in
@@ -1684,8 +2075,13 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 if st["kind"] in ROTATION_KINDS:            # v2 회전형은 아래 rotation 단계에서 따로
                     continue
                 if st["kind"] == "b4":                       # v2 B4 쌍: 20일 고가 · RS 백분위 (주도 섹터 · 추세 보정 없음)
+                    if regime is not True:                   # sa-v210 B3: 지수(KOSPI · S&P 500) 120일선 위일 때만 신규
+                        continue
                     if t not in b4x:
                         b4x[t] = dict(x, high20=high20_of(data[t]), **{k: (rs.get(t) or {}).get(k) for k in ("rs_rank", "rs_pct", "rs_score")})
+                        if market == "KR":
+                            b4x[t].update({k: (short_rs.get(t) or {}).get(k)
+                                           for k in ("short_rs_rank", "short_rs_pct", "short_rs_score", "turnover20")})
                     ok, path, qs, ev = quant_pass(st, b4x[t])
                     if ok:
                         cand.setdefault(t, []).append((st, path, qs, ev))
@@ -1725,6 +2121,11 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         log(f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < "
             f"{liq_floor / 1e8:,.0f}억 원)" if market == "KR" else
             f"run {market}: 거래대금 필터 제외 {liq_out}종목 (최근 {bot_risk.TURNOVER_DAYS}일 평균 < ${liq_floor / 1e6:,.0f}M)")
+        if b4_on and regime is not True:
+            for st in strategies:
+                if st["kind"] == "b4":
+                    summary["rejected"].setdefault(st["key"], []).append(
+                        {"ticker": "*", "why": f"{INDEX_NAME.get(market, '지수')} 120일선 " + ("아래 — 신규 없음" if regime is False else "국면 자료 없음 — 신규 보류")})
         for st in strategies:
             summary["candidates"][st["key"]] = sum(1 for v in cand.values() for c in v if c[0]["key"] == st["key"])
 
@@ -1807,11 +2208,14 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         summary["trend_defense"] = apply_extra_exits(active, feats, all_strats, assess, trend_map=tmap)
         if v2_on:                                       # v2 회전형 청산: 지수 120일선 이탈 · RS 15위 밖 (장 마감 종가)
             summary["v2"]["exits"] = rotation_exits(market, all_strats, rs, regime, data, as_of)
+            summary["v2"]["b3_exits"] = b4_market_exits(market, all_strats, short_rs, regime, data, as_of)
 
         # 7) 봇별 최종 판정
-        open_count = {}
+        open_count, open_mkt = {}, {}
         for r in S.query.filter(S.status.in_(["PENDING", "ACTIVE"])).all():
             open_count[r.strategy_key] = open_count.get(r.strategy_key, 0) + 1
+            if r.market == market:
+                open_mkt[r.strategy_key] = open_mkt.get(r.strategy_key, 0) + 1
         proposals = {st["key"]: [] for st in strategies}
         eff = {}                                        # 봇별 유효 파라미터 (매크로 Risk-Off 면 AI 봇만 상향)
         for st in strategies:
@@ -1876,6 +2280,9 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 summary["signals"][st["key"]] = [t for k, t in created if k == st["key"]]
                 continue
             slots = max(0, min(market_slots(st, market, as_of), r["max_positions"] - open_count.get(st["key"], 0)))
+            mmp = r.get("market_max_positions") or {}
+            if st["kind"] == "b4" and mmp.get(market) is not None:     # sa-v210 B3: 시장별 5슬롯
+                slots = max(0, min(slots, int(mmp[market]) - open_mkt.get(st["key"], 0)))
             dl = None
             if r.get("daily_loss_limit_pct") is None:      # v2 전략: 하루 손실 한도 없음 (MDD 킬 스위치만)
                 dl = 0.0
@@ -1895,13 +2302,16 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 slots = 0
             if st["kind"] == "trend":                        # 중장기 추세: 펀더멘털 높은 순 (우량주 우선)
                 picks = sorted(proposals[st["key"]], key=lambda z: trend_priority(z["x"].get("trend_fund"), z["conf"]))[:slots]
+            elif st["kind"] == "b4" and market == "KR":      # B3 한국: 단기 RS 순위 순
+                picks = sorted(proposals[st["key"]], key=lambda z: (z["x"].get("short_rs_rank") or 999, z["t"]))[:slots]
             else:
-                picks = sorted(proposals[st["key"]], key=lambda z: (-(z["conf"] + _tbonus(z["ev"])), -z["rr"]))[:slots]
+                picks = sorted(proposals[st["key"]], key=lambda z: (-(z["conf"] + _tbonus(z["ev"])), -(z["rr"] or 0)))[:slots]
             for z in picks:
                 sig = S(strategy_key=st["key"], ticker=z["t"], name=names.get(z["t"], z["t"]), market=market,
                         side="BUY", signal_date=as_of, price_at_signal=z["x"]["close"], entry_price=z["e"],
                         target_price=(round(z["target"], 4) if z["target"] is not None else None),
-                        stop_price=round(z["stop"], 4), rr=round(z["rr"], 2),
+                        stop_price=(round(z["stop"], 4) if z["stop"] is not None else None),
+                        rr=(round(z["rr"], 2) if z["rr"] is not None else None),
                         confidence=int(z["conf"]), quant_score=int(z["qs"]),
                         assessment_id=(z["a"].id if (st["use_ai"] and z["a"]) else None),
                         reason=_one_line(st, z), evidence_json=json.dumps(_evidence(st, z), ensure_ascii=False, default=str),
@@ -1945,7 +2355,10 @@ def market_new_caps(st):
     r = st["params"]["risk"]
     total = r["max_new_per_day"]
     caps = {"KR": max(1, total - 1), "US": total}
-    caps.update(r.get("market_max_new") or {})
+    mmn = r.get("market_max_new") or {}
+    caps.update(mmn)
+    if r.get("market_max_positions") and mmn:     # sa-v210 B3: 한 · 미 슬롯이 분리된 전략은 시장별 상한만 (합계 = 시장별 합)
+        total = sum(int(v) for v in caps.values())
     return total, caps
 
 
@@ -2154,6 +2567,12 @@ def _one_line(st, z):
     a = z["a"] if st["use_ai"] else None
     path = {"momentum": "모멘텀", "breakout": "추세 돌파", "rebound": "과매도 반등", "value_rebound": "가치 반등",
             "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파"}.get(z["path"], z["path"])
+    if z["path"] == "kr_short_rs":                  # sa-v210 B3 한국: 단기 RS Top 6
+        x = z["x"]
+        tail = f" · {a.summary}" if (a and a.summary) else ""
+        to = x.get("turnover20")
+        return (f"한국 단기RS {x.get('short_rs_rank') or '-'}위 (20일 60% + 5일 40%) · 20일 거래대금 "
+                f"{(to or 0) / 1e8:,.0f}억 · KOSPI 120일선 위 · RS 20위 밖 · 120일선 이탈 시 청산 (장중 손절 없음){tail}")[:300]
     if z["path"] == "b4_breakout":                  # v2 B4: 20일 고가 돌파 + RS 상위 15% (목표가 없음)
         x = z["x"]
         tail = f" · {a.summary}" if (a and a.summary) else ""
@@ -2179,7 +2598,18 @@ def _evidence(st, z):
                     "summary": z["a"].summary} if (st["use_ai"] and z["a"]) else None),
             "levels": {"entry": z["e"], "stop": z["stop"], "target": z["target"], "rr": z["rr"]},
             "params": st["params"],
+            **(_b3_evidence(st, z) if st["kind"] == "b4" else {}),
             **(_veto_evidence(z["a"]) if (st["use_ai"] and st["kind"] == "b4" and z["a"]) else {})}
+
+
+def _b3_evidence(st, z):
+    """sa-v210 B3: 시장 국면 + 한국 단기 RS 값 (evidence 최상위 — 화면 · 리포트 · 재판단에서 바로 읽음)."""
+    x = z["x"]
+    mk = x.get("market") or market_of(z["t"])
+    out = {"regime": {"index": INDEX_NAME.get(mk, "지수"), "above_ma120": True}}
+    if z["path"] == "kr_short_rs":
+        out.update({k: x.get(k) for k in ("short_rs_rank", "short_rs_pct", "short_rs_score", "turnover20")})
+    return out
 
 
 def _veto_evidence(a):

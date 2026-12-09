@@ -76,8 +76,9 @@ ex, rk = pa["exit"], pa["risk"]
 check(ex["mode"] == "b4" and ex["stop_pct"] == 7.0 and ex["trail_trigger_pct"] == 15.0 and ex["trail_pct"] == 10.0
       and "time_stop_days" not in ex and pa["ai_conf_min"] == 75,
       "B4 청산: 손절 7% · +15% 뒤 -10% 트레일링 · time_stop 없음 · AI 신뢰도 75")
-check(rk["max_positions"] == 6 and rk["max_weight"] == 0.16 and rk["max_new_per_day"] == 3 and rk["max_sector_weight"] == 0.35,
-      "B4 리스크: 6종목 · 16% · 하루 신규 3 · 섹터 35%")
+check(rk["max_positions"] == 10 and rk["max_weight"] == 0.10 and rk["max_new_per_day"] == 3 and rk["max_sector_weight"] == 0.35
+      and rk["market_max_positions"] == {"KR": 5, "US": 5},
+      "B4(B3) 리스크: 10종목(KR 5 · US 5) · 10% · 하루 신규 3 · 섹터 35%")
 check(R.entry_guard("aggressive_momentum", pa) == R.entry_guard("baseline_quant", pb)
       and "baseline_quant" in R.KILL_KEYS and "aggressive_momentum" in R.KILL_KEYS
       and R.cash_buffer("aggressive_momentum", pa, "danger") is None and R.cash_buffer("baseline_quant", pb, "danger") is None,
