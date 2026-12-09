@@ -5,6 +5,13 @@
 
 ---
 
+## 📱 /ai-bots 모바일 보유 행 수평 기준선 정렬 (2026-12-09, `sa-v215`, 프론트만)
+
+- `ai_bots.js` `posItems`: `mItem` 대신 보유 전용 `.ab-mrow.ab-pos-mrow` — 상단 `.ab-mr1.ab-pm-top`(로고 · `.ab-pm-mid`[이름 / 가격 → 현재가 · 보유일 / 배지] · `.ab-mr-val` `posRight`), 하단 `.ab-mr2.ab-pm-bot`(`.ab-mcond` 청산 기준 · 따라사기). 헤더 `종목 · 가격`.
+- CSS(767px 이하): `.ab-pm-top` flex-start · 이름 13.8px 말줄임 · 하단 padding-left 33px.
+- 캐시 style 220 · ai_bots.js 63 · SW `sa-v215`. PC 표 · 매매 이력 · 신호 사후 검증 · `더보기` 동작 불변.
+- 검증: 390 · 360 · 344px 에서 이름/평가금 상단 차 0px · 가격 줄/손익 줄 상단 차 0px · 가로 넘침 없음 · `더보기 (N건 남음)` 유지 · 다른 탭 `mItem` 행 그대로.
+
 ## 📅 /ai-bots 상세 보유일수 표시 통일 (2026-12-09, 백엔드 표시만)
 
 - `app._display_holding_days(sig, pos)`: 상세 API `positions[].holding_days` 를 체결일 포함 그 시장 현지 오늘까지의 거래일 수로 실시간 계산(진입 당일 = 1). 초단기는 evidence `scalp_day` 를 써서 `scalp.held_days` 와 같다. 체결일이 없거나 예외면 DB `holding_days`.

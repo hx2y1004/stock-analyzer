@@ -464,10 +464,20 @@
     const rp = p.unrealized_pnl_pct ?? p.return_pct;
     return `<b class="ab-mval">${krwExact(p.value_krw)}</b><span class="ab-pnl2 ${dirCls(p.unrealized_pnl_krw)}">${won(p.unrealized_pnl_krw)} <em>(${pct(rp)})</em></span>`;
   };
-  const posItems = (list, b) => list.map((p) => mItem(p.ticker, p.name, p.scalp ? `· ${scElapsed(p.scalp)}` : `· ${p.holding_days ?? 0}일`,
-    posRight(p),   // sa-v214 잔고형: 평가금 / 손익(%) — % 도 원화 기준, 금액과 부호 · 색 일치
-    `${posBadges(p)}<div class="ab-mpx">${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)}</div><div class="ab-mcond">${esc(posVal(p, b))}</div>`,
-    followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true), '', p.scalp ? stockHref(p.ticker, true) : '')).join('');
+  // sa-v215 시안 1: 보유 포지션 전용 행 — 종목명 · 평가금 상단 기준선 일치, 가격 · 보유일을 이름 바로 아래(손익 줄과 나란히)
+  const posItems = (list, b) => list.map((p) => {
+    const dayTxt = p.scalp ? scElapsed(p.scalp) : `${p.holding_days ?? 0}일`;
+    const href = p.scalp ? stockHref(p.ticker, true) : stockHref(p.ticker);
+    return `<div class="ab-mrow ab-pos-mrow">
+      <div class="ab-mr1 ab-pm-top">${window.renderStockLogo ? renderStockLogo(p.ticker, p.name, 'sm') : ''}
+        <div class="ab-pm-mid">
+          <div class="ab-pm-name"><a href="${href}" title="${esc(p.name || p.ticker)} · ${esc(p.ticker)}">${esc(p.name || p.ticker)}</a></div>
+          <div class="ab-mpx">${px(p.entry_price, p.currency)} → ${px(p.current_price, p.currency)} <span class="ab-pm-day">· ${esc(dayTxt)}</span></div>
+          ${posBadges(p)}
+        </div>
+        <div class="ab-mr-val">${posRight(p)}</div></div>
+      <div class="ab-mr2 ab-pm-bot"><div class="ab-mcond">${esc(posVal(p, b))}</div><div class="ab-mr-act">${followLink(p.ticker, p.target_price, p.stop_price, p.currency, b.name, p.name, true)}</div></div></div>`;
+  }).join('');
   // 미국 23시간 2단계: 체결 대기(PENDING) 미국 신호의 야간 · 프리마켓 예상 갭 프리뷰 1줄 (읽기 전용 — 실제 체결은 정규장 시가)
   const GP_SES = { overnight: '야간장', premarket: '프리마켓' };
   const GP_WHY = { gap_guard: '정규장 시가까지 유지 시 갭 과열 보류 가능', low_rr: '정규장 시가까지 유지 시 손익비 미달로 취소 가능',
@@ -787,7 +797,7 @@
         ${b.positions.length ? `<div class="ab-panel-bar ab-pos-sort"><div class="ab-pb-r">${sortSel('abSortPos', [['ret', '수익률순'], ['value', '평가금액순'], ['days', '보유일순']])}</div></div>` : ''}
       ${b.positions.length ? `<div class="ab-scroll"><table class="ab-table ab-compact">
         <thead><tr><th>종목</th><th class="num">평가금<span class="ab-th2">비중</span></th><th class="num">진입가</th><th class="num" title="원화 기준 수익률 · 평가손익 (환율·매수 수수료 반영)">수익률<span class="ab-th2">손익</span></th><th class="num">${posCol(b)}</th><th class="num">손절까지</th><th class="num">${scalp ? '보유일' : '보유'}</th><th><span class="sr-only">모의 매수</span></th></tr></thead>
-        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 보유일', '평가금 · 손익', '원화 기준 평가금 · 평가손익 · 수익률 (환율·매수 수수료 반영)')}<div class="ab-mlist" id="abPosList"></div>`
+        <tbody id="abPosBody"></tbody></table></div>${mHead('종목 · 가격', '평가금 · 손익', '원화 기준 평가금 · 평가손익 · 수익률 (환율·매수 수수료 반영)')}<div class="ab-mlist" id="abPosList"></div>`
         : `<p class="ab-empty">${scalp ? '지금 보유 중인 종목이 없습니다. 감시 종목이 A1 · A5 조건을 채우면 1분 안에 매수하고, 손절 · 트레일링 · 최대 5거래일 보유 규칙으로 청산합니다.'
           : '지금 보유 중인 종목이 없습니다. 신호가 나오면 다음 장 시가에 자동으로 매수합니다.'}</p>`}
       </div>
