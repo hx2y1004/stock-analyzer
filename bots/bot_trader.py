@@ -319,7 +319,8 @@ def _sync(prices):
         exit_fx = fx if pos.currency == "USD" else 1.0
         cost = pos.entry_price * pos.quantity * (pos.entry_fx or 1) * (1 + fee)
         proceeds = sig.exit_price * pos.quantity * exit_fx * (1 - fee)
-        if bot_scalp.is_scalp(sig):                      # sa-v196 절반 리밸런싱으로 먼저 판 몫도 포지션 실현손익에 합산
+        # sa-v196 초단기 절반 리밸런싱 · sa-v210 B3 비중 조절 부분 매도로 먼저 판 몫도 포지션 실현손익에 합산
+        if _rebal(sig, "cost_krw") or _rebal(sig, "proceeds_krw"):
             cost, proceeds = cost + _rebal(sig, "cost_krw"), proceeds + _rebal(sig, "proceeds_krw")
         pos.exit_price, pos.exit_fx, pos.status, pos.closed_at = sig.exit_price, exit_fx, "CLOSED", datetime.utcnow()
         pos.realized_pnl_krw = round(proceeds - cost)
@@ -332,7 +333,7 @@ def _sync(prices):
 
 
 def _rebal(sig, k):
-    """신호 evidence rebalance(초단기 모멘텀 1회 절반 매도)의 원화 값 — 없으면 0."""
+    """신호 evidence rebalance(초단기 모멘텀 1회 절반 매도 · B3 비중 조절 부분 매도)의 원화 값 — 없으면 0."""
     try:
         return float(((json.loads(sig.evidence_json) if sig.evidence_json else {}).get("rebalance") or {}).get(k) or 0)
     except (TypeError, ValueError, AttributeError):

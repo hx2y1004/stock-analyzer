@@ -706,6 +706,8 @@ def _run(market, now, cands, macro, quotes=None):
     st = next((s for s in be.load_strategies() if s["key"] == STRATEGY), None)
     if st is None:
         return {"skipped": "공격형 모멘텀 비활성"}
+    if market == "KR":                              # sa-v210 B3: 한국은 단기 RS 장 마감 규칙만 — 장중 돌파 진입 없음
+        return {"skipped": "B3 한국 단기 RS — 장중 돌파 비활성"}
     if st.get("kind") in be.V2_KINDS:               # v2 PR 3: 공격형(AI)은 B4 장 마감 규칙만 — 장중 돌파 진입 없음 (스케줄러 호출도 제거)
         return {"skipped": "v2 B4 전환 — 장중 돌파 비활성"}
     kst_day = datetime.now(be._tz("KR")).date()

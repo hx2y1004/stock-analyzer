@@ -7672,6 +7672,7 @@ notifier.init({
 bot_engine.init({
     "app": app, "db": db, "ai_cache": ai_cache, "STOCK_DB": STOCK_DB,
     "BotStrategy": BotStrategy, "AiStockAssessment": AiStockAssessment, "AiSignal": AiSignal, "AiCache": AiCache,
+    "Transaction": Transaction,       # sa-v210 B3 비중 조절 부분 매도 거래 기록
     "BotPosition": BotPosition,       # sa-v195: 초단기 모멘텀 계좌 미체결 신호 취소 · 슬롯 카운트 (bot_scalp 가 bot_engine.D 를 씀)
     "ai_json": _ai_json, "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None),
     "compute_dcf": compute_dcf, "get_financials": _get_financials, "get_risk_free_rate": _get_risk_free_rate,
@@ -7743,6 +7744,13 @@ with app.app_context():
                                        "ai_cache": ai_cache})
         if _r3 == "done":
             app.logger.warning("[BOT] v2 PR 3: 4개 봇 규칙 교체 · 계좌 1억 원 리셋 완료 (1회)")
+        # sa-v210 B3: 공격형 모멘텀 (AI) · 기준선 정량 params 를 한 · 미 분리 B3(10% × 시장별 5슬롯)로 1회 동기화 (리셋 없음)
+        try:
+            if bot_engine.sync_b3_params({"db": db, "AiCache": AiCache, "BotStrategy": BotStrategy}) == "done":
+                app.logger.warning("[BOT] B3 전환: 공격형 모멘텀 · 기준선 정량 params 동기화 (1회)")
+        except Exception as _eb3:
+            db.session.rollback()
+            app.logger.warning(f"[BOT] B3 params 동기화 실패: {_eb3}")
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"[BOT] 전략·계좌 초기화 실패: {e}")
@@ -8500,7 +8508,7 @@ def _to_low20_pct(sig, cur):
         return round((float(lo) / float(cur) - 1) * 100, 2) if (lo and cur) else None
     except Exception:
         return None
-def _v2_pos_meta(kind, sig, ticker, cur, rs):
+def _v2_pos_meta(kind, sig, ticker, cur, rs, short_rs=None):
     """v2 보유 표시: rs_rank(현재 순위, 없으면 None) · role(core/satellite/leader/b4) · to_ma20_pct(B4: 20일선까지 여유 %)."""
     ev = {}
     try:
@@ -8509,6 +8517,15 @@ def _v2_pos_meta(kind, sig, ticker, cur, rs):
         pass
     r = rs.get(ticker) or {}
     out = {"rs_rank": r.get("rs_rank"), "role": ev.get("role") or kind, "to_ma20_pct": None}
+    if kind == "b4" and (ticker or "").upper().endswith((".KS", ".KQ")):
+        # sa-v210 B3 한국: 단기 RS(20일 60% + 5일 40%) 현재 순위(마지막 배치) → 없으면 진입 때 순위, 20일선 청산 없음
+        out["role"] = "kr_short_rs"
+        cur_rk = (short_rs or {}).get(ticker)
+        out["short_rs_rank"] = cur_rk if cur_rk is not None else (ev.get("short_rs_rank") if short_rs is None else None)
+        out["short_rs_rank_entry"] = ev.get("short_rs_rank")
+        return out
+    if kind == "b4":
+        out["role"] = "b4_breakout"
     if kind == "b4" and r.get("ma20") and cur:
         try:
             out["to_ma20_pct"] = round((float(r["ma20"]) / float(cur) - 1) * 100, 2)
@@ -8574,25 +8591,33 @@ def _bot_summary(st, p):
                 "data": "AI 호출 0회 — 장 마감 배치 일봉으로 확정한 RS 순위(추세 셋업 DB) · 지수 120일선",
                 "intraday": None, "lead": "주도 섹터 · 테마 보정 미적용 (RS 순위만)"}
     if st.kind == "b4":
-        # v2 B4: 공격형 모멘텀 (AI) 과 기준선 정량은 같은 정량 규칙 — 차이는 AI 검증 유무 하나
+        # sa-v210 B3: 공격형 모멘텀 (AI) · 기준선 정량 — 한 · 미 분리 규칙, 차이는 AI 검증 유무 하나
         en, g = p.get("entry", {}), bot_risk.entry_guard(st.key, p)
+        k = en.get("kr_short_rs") or {}
+        mmp = r.get("market_max_positions") or {"KR": 5, "US": 5}
+        mw = r.get("max_weight", 0.10)
         ai = (" + AI Veto 필터(피인수 · 유증 · 악재 · 루머만 차단, 과열 · 밸류 · 신뢰도 컷 없음) + 촉매 차등 비중(0.75x~1.25x)" if st.use_ai
               else " (AI 미적용 — 공격형 모멘텀 (AI)과 같은 규칙의 대조군 · 비중 1.0x 고정)")
-        return {"rule": (f"종가 > 직전 {en.get('breakout_days', 20)}거래일 고가 돌파 + RS 상위 {en.get('rs_pct_max', 15):g}%"
-                         f"(0.6×60일 + 0.4×20일 수익률, 거래대금 하한 통과 종목 중){ai}"),
-                "exit": (f"손절 -{ex.get('stop_pct', 7):g}%(장중 5분 체크) · +{ex.get('trail_trigger_pct', 15):g}% 도달 뒤 고점 대비 "
-                         f"-{ex.get('trail_pct', 10):g}% 트레일링 · 종가 20일선 이탈 시 청산 · 목표가 · 최대 보유 기간 없음"),
-                "limits": ((f"촉매 차등 비중 0.75x~1.25x(무촉매 · 일반 · 강한 촉매) — 종목당 "
-                            f"{r.get('max_weight', 0.16) * 75:g}~{r.get('max_weight', 0.16) * 125:g}% · ") if st.use_ai
-                           else f"종목당 {r.get('max_weight', 0.16) * 100:g}% 고정(1.0x) · ") + (
-                           f"최대 {r.get('max_positions', 6)}종목 · 하루 신규 {r.get('max_new_per_day', 3)}건"),
+        kr = (f"KR {mmp.get('KR', 5)}슬롯 · 단기RS 20일 {k.get('w_long', 0.6) * 100:g}%+5일 {k.get('w_short', 0.4) * 100:g}% · "
+              f"거래대금 {k.get('min_turnover_krw', 10_000_000_000) / 1e8:,.0f}억↑ · 상위 {k.get('rs_rank_max', 6)}위 진입 · "
+              f"{ex.get('kr_rs_exit_rank', 20)}위 밖/KOSPI 120일선 청산 · 장중 손절 없음")
+        us = (f"US {mmp.get('US', 5)}슬롯 · {en.get('breakout_days', 20)}일 고가 돌파 · RS 상위 {en.get('rs_pct_max', 15):g}% · "
+              f"S&P 500 120일선 위 · 손절 -{ex.get('stop_pct', 7):g}%/트레일링/20일선·120일선 청산")
+        return {"rule": f"{kr} | {us}{ai}",
+                "kr": kr, "us": us,
+                "exit": (f"한국: 종가 기준 단기 RS {ex.get('kr_rs_exit_rank', 20)}위 밖 · KOSPI 120일선 이탈 (장중 손절 없음) | "
+                         f"미국: 손절 -{ex.get('stop_pct', 7):g}%(장중 5분 체크) · +{ex.get('trail_trigger_pct', 15):g}% 도달 뒤 고점 대비 "
+                         f"-{ex.get('trail_pct', 10):g}% 트레일링 · 종가 20일선 · S&P 500 120일선 이탈 — 목표가 · 최대 보유 기간 없음"),
+                "limits": (f"기본 비중 {mw * 100:g}%" + (f" (AI 촉매 차등 {mw * 75:g}%~{mw * 125:g}%)" if st.use_ai else " 고정(1.0x)")
+                           + f" · 시장별 {mmp.get('KR', 5)} · {mmp.get('US', 5)}슬롯(한국 · 미국, 최대 {r.get('max_positions', 10)}종목)"
+                           + f" · 시장별 하루 신규 {r.get('max_new_per_day', 3)}건"),
                 "fee": f"매수·매도 수수료 각 {p.get('fee_pct', 0.15)}%",
-                "macro": "매크로 Risk-Off · 강세장 완화 · 현금 버퍼 미적용 (두 봇 동일)",
-                "guard": (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 또는 기대수익 {g['gap_upside_ratio'] * 100:g}% 소진 시 보류 · "
+                "macro": "대표 지수 120일선 국면만 사용 (매크로 Risk-Off · 강세장 완화 · 현금 버퍼 미적용, 두 봇 동일)",
+                "guard": (f"시가 갭 {g['max_gap_pct'] * 100:g}% 초과 시 보류 · "
                           f"실적 D-3~D+1 신규 보류(한국 · 미국) · 동일 섹터 {r.get('max_sector_weight', 0.35) * 100:g}% 상한(지주·기타 제외) · "
                           "최소 거래대금 · 누적 MDD -15% 킬 스위치 — 두 봇 동일"),
                 "data": ("AI 검증에 최근 14일 공시·수주·내부자 매수/매도 · 뉴스 반영" if st.use_ai
-                         else "AI 호출 0회 — 장 마감 배치 일봉 · RS 순위(추세 셋업 DB)만 사용"),
+                         else "AI 호출 0회 — 장 마감 배치 일봉 · RS 순위(추세 셋업 DB) · 한국 단기 RS(배치 일봉)만 사용"),
                 "intraday": None, "lead": "주도 섹터 · 테마 보정 · 추세 3상태 가산 미적용 (두 봇 동일 — AI 유무만 비교)"}
     if st.kind == "trend":
         # 📈 중장기 추세 (돈치안 55/20, 순수 정량 — AI 호출 0 · 매크로 · 주도 섹터 보정 없음)
@@ -8733,6 +8758,7 @@ def ai_bots_overview():
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
             "killswitch": _killswitch_info(st.key, p),
             **({"scalp_status": _scalp_daily()} if st.key == "intraday_scalp" else {}),
+            **(_b3_slots(st.key, p) if st.kind == "b4" else {}),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
                         "active": sig_counts.get("ACTIVE", 0), "cancelled": sig_counts.get("CANCELLED", 0),
                         "skipped_gap": sig_counts.get("SKIPPED_GAP", 0)},
@@ -8920,6 +8946,7 @@ def ai_bots_detail(key):
                 v2_rs.update(trend_setups.rs_map(_m))
             except Exception:
                 db.session.rollback()
+    b3_srs = (bot_engine.short_rs_ranks() or None) if st.kind == "b4" else None   # 한국 단기 RS 현재 순위 (ai_cache)
     if is_scalp:
         import bots.bot_scalp as bot_scalp
     u = bot_trader.bot_users().get(key)
@@ -8949,7 +8976,7 @@ def ai_bots_detail(key):
                 "to_low20_pct": _to_low20_pct(sig, cur) if key == "trend_long" else None,   # 📈 중장기 추세: 20일 저점까지 여유
                 "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
                 "scalp": bot_scalp.position_meta(sig) if (is_scalp and sig) else None,      # ⚡ 트랙 · 보유일/5일 · 트레일링 배지
-                **(_v2_pos_meta(st.kind, sig, pos.ticker, cur, v2_rs) if v2_rs is not None and st.kind in ("leader", "core", "b4") else {}),
+                **(_v2_pos_meta(st.kind, sig, pos.ticker, cur, v2_rs, short_rs=b3_srs) if v2_rs is not None and st.kind in ("leader", "core", "b4") else {}),
             })
     account = _bot_account(u, fx) if u else None
     if account is not None:
@@ -8990,7 +9017,19 @@ def ai_bots_detail(key):
                     "color": BOT_COLORS.get(st.key), "summary": _bot_summary(st, p),
                     "account": account, "stats": bot_trader.stats(key),
                     "positions": positions, "signals": log, "disclaimer": BOT_DISCLAIMER,
-                    "us_gap_stats_14d": gap_stats, **({"scalp_status": _scalp_status()} if is_scalp else {})})
+                    "us_gap_stats_14d": gap_stats, **({"scalp_status": _scalp_status()} if is_scalp else {}),
+                    **(_b3_slots(key, p) if st.kind == "b4" else {})})
+
+
+def _b3_slots(key, p):
+    """sa-v210 B3: 시장별 열린 신호(PENDING + ACTIVE) 수 · 시장별 슬롯 상한."""
+    rows = (db.session.query(AiSignal.market, db.func.count(AiSignal.id))
+            .filter(AiSignal.strategy_key == key, AiSignal.status.in_(["PENDING", "ACTIVE"]))
+            .group_by(AiSignal.market).all())
+    got = {m: n for m, n in rows}
+    mmp = (p.get("risk") or {}).get("market_max_positions") or {"KR": 5, "US": 5}
+    return {"open_by_market": {"KR": int(got.get("KR", 0)), "US": int(got.get("US", 0))},
+            "market_max_positions": {k: int(v) for k, v in mmp.items()}}
 
 
 def _scalp_daily():

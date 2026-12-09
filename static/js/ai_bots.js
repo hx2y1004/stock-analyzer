@@ -108,8 +108,8 @@
 
   // 전략 성격 키워드 칩 (긴 규칙 문장은 'ⓘ 실행 로그 · 규칙'과 상세 패널에서)
   const CHIPS = {
-    aggressive_momentum: ['B4 돌파', 'AI 검증'], balanced_swing: ['코어50·위성50', '순수 정량'],
-    intraday_scalp: ['A5+A1 돌파', '시장별 4×12.5%'], baseline_quant: ['B4 순수 정량', 'AI 미적용'],
+    aggressive_momentum: ['KR 단기RS · US 돌파', 'AI 검증'], balanced_swing: ['코어50·위성50', '순수 정량'],
+    intraday_scalp: ['A5+A1 돌파', '시장별 4×12.5%'], baseline_quant: ['KR 단기RS · US 돌파', 'AI 미적용'],
     trend_long: ['B2 주도주', 'RS Top 6'],
   };
   // UI 통일 2차: 봇 이름은 이모지 없이 표시 (DB 이름 · emoji 필드는 그대로, 색 막대가 구분 역할)
@@ -122,10 +122,29 @@
     : `<span class="ab-tag">${({ trend: '정량 추세추종', leader: '정량 RS 주도주', core: '정량 코어-위성', b4: '정량만' })[b.kind] || '정량만'}</span>`;
   // v2 보유 표의 '목표까지' 칸: 주도주 · 코어-위성 = 현재 RS 순위 / B4 = 20일선까지 / 예전 돈치안 = 20일 저점까지
   const ROT_KINDS = new Set(['leader', 'core']);
-  const posCol = (b) => ROT_KINDS.has(b.kind) ? 'RS 순위' : b.kind === 'b4' ? '20일선까지' : b.kind === 'trend' ? '20일 저점까지' : '목표까지';
+  const posCol = (b) => ROT_KINDS.has(b.kind) ? 'RS 순위' : b.kind === 'b4' ? '청산 기준' : b.kind === 'trend' ? '20일 저점까지' : '목표까지';
   const roleLab = (r) => ({ core: '코어 ETF', satellite: '위성', leader: '주도주' })[r] || '';
   const posVal = (p, b) => ROT_KINDS.has(b.kind) ? (p.role === 'core' ? '코어 ETF' : p.rs_rank == null ? '순위 밖' : `${p.rs_rank}위`)
-    : b.kind === 'b4' ? `20일선 ${pct(p.to_ma20_pct)}` : b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`;
+    : b.kind === 'b4' ? b3Main(p) : b.kind === 'trend' ? `20일 저점 ${pct(p.to_low20_pct)}` : `목표 ${pct(p.to_target_pct)}`;
+  // sa-v210 B3: 한국 = 단기 RS 순위(20위 이탈 · KOSPI 120일선 청산) / 미국 = 20일선까지 여유
+  const isKrB3 = (p) => p.role === 'kr_short_rs' || /\.(KS|KQ)$/i.test(p.ticker || '');
+  const b3Main = (p) => isKrB3(p) ? (p.short_rs_rank == null ? '단기RS 순위 밖' : `단기RS ${p.short_rs_rank}위`) : `20일선 ${pct(p.to_ma20_pct)}`;
+  const b3Sub = (p) => isKrB3(p) ? '20위 이탈 · KOSPI 120일선' : '손절 -7% · S&P500 120일선';
+  function b3Ribbon(b) {
+    const ob = b.open_by_market || {}, mx = b.market_max_positions || { KR: 5, US: 5 };
+    const card = (mk, color, title, n, cap, entry, exit) => {
+      const w = cap ? Math.min(100, Math.round((n / cap) * 100)) : 0;
+      return `<div class="ab-b3-card" style="--b3c:${color}">
+        <div class="ab-b3-top"><b>${title}</b><span class="ab-b3-slot"><b>${n}</b> / ${cap} 슬롯</span></div>
+        <div class="ab-b3-bar" role="progressbar" aria-label="${title} 슬롯 사용" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${n}"><i style="width:${w}%"></i></div>
+        <div class="ab-b3-rule"><span><em>진입</em>${entry}</span><span><em>청산</em>${exit}</span></div>
+      </div>`;
+    };
+    return `<div class="ab-b3-ribbon" aria-label="시장별 슬롯 · 규칙">
+      ${card('KR', '#38bdf8', '한국 · 단기 RS 모멘텀', ob.KR || 0, mx.KR || 5, '단기RS(20/5일) Top 6 · 100억↑', 'RS 20위 이탈 · KOSPI 120일선')}
+      ${card('US', '#a78bfa', '미국 · B4 20일 돌파', ob.US || 0, mx.US || 5, '20일 고가 돌파 · RS 15%', '손절 -7% · 트레일링 · 20일선 · SPY 120일선')}
+    </div>`;
+  }
   const sub2 = (k, v, cls = '') => `<div class="ab-sb"><span>${k}</span><b class="${cls}">${v}</b></div>`;
 
   function renderCards() {
@@ -524,7 +543,7 @@
       ${ROT_KINDS.has(b.kind)
         ? `<td class="num">${p.role === 'core' ? '—' : p.rs_rank == null ? '순위 밖' : `${p.rs_rank}위`}<div class="ab-muted">${esc(roleLab(p.role))}</div></td>`
         : b.kind === 'b4'
-        ? `<td class="num">${pct(p.to_ma20_pct)}<div class="ab-muted">20일선 이탈 청산</div></td>`
+        ? `<td class="num">${b3Main(p)}<div class="ab-muted">${b3Sub(p)}</div></td>`
         : b.kind === 'trend'
         ? `<td class="num">${pct(p.to_low20_pct)}<div class="ab-muted">${px(p.low20, p.currency)}</div></td>`
         : `<td class="num">${pct(p.to_target_pct)}<div class="ab-muted">${px(p.target_price, p.currency)}</div></td>`}
@@ -726,6 +745,7 @@
       </div>
       <div class="ab-panels" id="abPanels">
       <div role="tabpanel" class="ab-panel" id="abPanel-pos" aria-labelledby="abTab-pos">
+        ${b.kind === 'b4' ? b3Ribbon(b) : ''}
         <div class="ab-tot" aria-label="보유 포지션 합계">
           <span class="ab-tot-l">보유 평가금 <b>${krw(posVal)}</b> <em>(${b.positions.length}종목)</em></span>
           <span class="ab-tot-r">평가손익 <b class="${dirCls(ua)}">${won(ua)}</b>${b.positions.length ? ` <em class="${dirCls(up)}">(${pct(up)})</em>` : ''}</span>
@@ -1046,7 +1066,15 @@ async function openWhy(id) {
     const fs = num(fd.fund_score) ?? num(f.trend_fund), w = num(ev.weight);
     const c = [`<span class="ab-tl-chip is-path">${esc(path)}</span>`];
     if (ev.path === 'b4_breakout' && brk != null) c.push(`<span class="ab-tl-chip">20일 돌파 <b>${brk >= 0 ? '+' : ''}${brk.toFixed(1)}%</b></span>`);
-    if (rank != null || rp != null) c.push(`<span class="ab-tl-chip">시장 강세 <b>${rank != null ? `${rank}위` : ''}${rp != null ? `${rank != null ? ' ' : ''}(상위 ${rp}%)` : ''}</b></span>`);
+    if (ev.path === 'kr_short_rs') {             // sa-v210 B3 한국: 단기 RS 순위 · 20일 거래대금 · KOSPI 국면
+      const srk = num(ev.short_rs_rank) ?? num(q.short_rs_rank) ?? num(f.short_rs_rank);
+      const to = num(ev.turnover20) ?? num(q.turnover20) ?? num(f.turnover20);
+      if (srk != null) c.push(`<span class="ab-tl-chip">단기RS <b>${srk}위</b></span>`);
+      if (to != null) c.push(`<span class="ab-tl-chip">20일 거래대금 <b>${Math.round(to / 1e8).toLocaleString('ko-KR')}억</b></span>`);
+      if (!ev.regime || ev.regime.above_ma120 !== false) c.push('<span class="ab-tl-chip">KOSPI <b>&gt; 120일선</b></span>');
+    }
+    if (ev.path === 'b4_breakout' && ev.regime && ev.regime.above_ma120) c.push('<span class="ab-tl-chip">S&amp;P 500 <b>&gt; 120일선</b></span>');
+    if (ev.path !== 'kr_short_rs' && (rank != null || rp != null)) c.push(`<span class="ab-tl-chip">시장 강세 <b>${rank != null ? `${rank}위` : ''}${rp != null ? `${rank != null ? ' ' : ''}(상위 ${rp}%)` : ''}</b></span>`);
     if (vr != null) c.push(`<span class="ab-tl-chip">거래량 <b>${vr.toFixed(1)}배</b></span>`);
     if (fs != null) c.push(`<span class="ab-tl-chip">펀더멘털 <b>${fs.toFixed(0)}점</b></span>`);
     if (w != null) c.push(`<span class="ab-tl-chip">목표 비중 <b>${(w * 100).toFixed(1).replace(/\.0$/, '')}%</b></span>`);
@@ -1102,12 +1130,13 @@ async function openWhy(id) {
     const conf = ai.confidence != null ? `<span class="ab-muted"> · AI 확신도 ${esc(ai.confidence)}</span>` : '';
     const inner3 = `${ai.summary ? `<p class="ab-tl-sum">${esc(ai.summary)}${hasV2 ? '' : conf}</p>` : ''}${whyCases(ai, ev)}${fold}`;
     // STEP 4 · 비중
-    const pct = mult != null ? Math.round(BASE_W * mult) : null;
+    const baseW = baseWOf(ev);
+    const pct = mult != null ? w1(baseW * mult) : null;
     const badge4 = veto ? '0% 차단' : pct != null ? `비중 ${pct}%` : '기본 비중';
     const formula = veto
       ? `<div class="ab-tl-formula is-bad"><span>호재 등급 → 결정적 비중 매핑</span><b>Veto 적발 → 0% (매수 차단)</b></div>`
       : pct != null
-        ? `<div class="ab-tl-formula"><span>호재 등급 → 결정적 비중 매핑</span><b>기본 ${BASE_W}% × ${mult} = ${pct}%</b></div>`
+        ? `<div class="ab-tl-formula"><span>호재 등급 → 결정적 비중 매핑</span><b>기본 ${w1(baseW)}% × ${mult} = ${pct}%</b></div>`
         : `<div class="ab-tl-formula"><span>개편 전 평가 · 호재 등급 없음</span><b>기본 비중 규칙 적용</b></div>`;
     return `<ol class="ab-tl">
       ${tlStep(1, 'ok', '정량 1차 필터 통과', '코드 자동 선별', `정량 ${esc(d.quant_score ?? '—')}점`,
@@ -1123,11 +1152,13 @@ async function openWhy(id) {
   const WHY_PATH = {
     momentum: '모멘텀 돌파', breakout: '추세 돌파', rebound: '과매도 반등', value_rebound: '가치 반등',
     leading_pullback: '주도 섹터 눌림목', donchian_breakout: '55일 신고가 돌파',
-    b4_breakout: '20일 돌파 모멘텀 (B4)', rs_leader: '주도주 Top 6 (B2)',
+    b4_breakout: '20일 돌파 모멘텀 (B4)', kr_short_rs: '한국 단기RS Top 6 (20/5일)', rs_leader: '주도주 Top 6 (B2)',
     core_etf: '코어-위성 · 코어 ETF (B5)', rs_satellite: '코어-위성 · 위성 (B5)',
   };
   const SCALP_TRACK = { A1_GAP_ORB: 'A1 15분 ORB 돌파', A5_HOD_REBREAK: 'A5 당일 고가 재돌파' };
-  const BASE_W = 16;   // 공격형 모멘텀 (AI) 기본 비중 % (촉매 배수 1.0x)
+  // 공격형 모멘텀 (AI) 기본 비중 % (촉매 배수 1.0x) — 신호 당시 params.risk.max_weight (B3 10%, 예전 16%)
+  const baseWOf = (ev) => Math.round((((ev.params && ev.params.risk && ev.params.risk.max_weight) || 0.10) * 100) * 10) / 10;
+  const w1 = (v) => (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, '');
   const GRADE = {
     strong: ['ok', 'AI 검증 통과 · 강한 호재', 1.25],
     normal: ['info', 'AI 검증 통과 · 일반 재료', 1.0],
@@ -1151,7 +1182,8 @@ async function openWhy(id) {
       sp != null ? `손절 <em class="ab-neg">${sp.toFixed(1)}%</em>` : (s == null ? '손절선 없음 (규칙 청산)' : ''));
   }
   function exitRule(d, ev) {
-    if (ev.path === 'b4_breakout') return '손절 -7% · +15% 뒤 고점 -10% · 20일선 이탈';
+    if (ev.path === 'kr_short_rs') return '단기RS 20위 밖 · KOSPI 120일선 이탈 (장중 손절 없음)';
+    if (ev.path === 'b4_breakout') return '손절 -7% · +15% 뒤 고점 -10% · 20일선 · S&P500 120일선 이탈';
     if (ev.path === 'rs_leader' || ev.path === 'rs_satellite') return '강세 15위 밖 · 지수 120일선 이탈';
     if (ev.path === 'core_etf') return '지수 120일선 이탈';
     if (ev.scalp_track || d.strategy === 'intraday_scalp') return '+3% 뒤 고점 -3% · 최대 5거래일';
