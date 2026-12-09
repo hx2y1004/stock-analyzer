@@ -6852,8 +6852,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .ab-tot b { color: var(--text); font-weight: 700; }
 .ab-tot em { font-style: normal; }
 .ab-tot-l, .ab-tot-r { white-space: nowrap; }
-.ab-tot-r { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ab-tot-r .ab-sort select { height: 26px; font-size: 11.5px; padding: 0 6px; }
+.ab-tot-r { margin-left: auto; }
 .ab-mi-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 3px 0 2px; }
 .ab-th2 { display: block; font-size: 11px; font-weight: 500; opacity: .75; }
 .ab-pnl2 { display: block; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; margin-top: 1px; }
@@ -8532,6 +8531,15 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
 
 /* 패널 툴바: 좌측 요약 · 필터 / 우측 정렬 (3탭 공통) */
 .ab-panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; margin-bottom: 8px; }
+/* sa-v213 보유 탭 슬림 정렬 줄 (합계 배너는 1줄 유지) */
+.ab-panel-bar.ab-pos-sort { justify-content: flex-end; min-height: 26px; margin-bottom: 4px; }
+.ab-panel-bar.ab-pos-sort .ab-sort select { height: 26px; font-size: 12px; padding: 0 8px; }
+@media (max-width: 480px) {   /* 폰: 합계 배너 1줄 고정 — 종목 수는 탭 배지에 있으므로 좁으면 왼쪽만 말줄임 */
+  #abPanel-pos .ab-tot { flex-wrap: nowrap; gap: 8px; padding: 7px 10px; font-size: 12px; }
+  #abPanel-pos .ab-tot-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #abPanel-pos .ab-tot-r { flex: 0 0 auto; }
+}
+@media (max-width: 400px) { #abPanel-pos .ab-tot-l em { display: none; } }   /* (N종목) 은 탭 배지와 중복 */
 .ab-pb-l { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .ab-pb-r { flex: none; display: flex; align-items: center; }
 .ab-pb-sum { font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
