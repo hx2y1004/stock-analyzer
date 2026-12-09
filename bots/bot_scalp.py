@@ -160,12 +160,12 @@ def proximity(c, session, px=None, ext=None):
     return f"HOD {d:+.1f}%" if d is not None else None
 
 
-def trading_days_held(market, entry_day, today):
-    """진입일 포함 오늘까지의 거래일 수 (진입일 = 1). 휴장일은 세지 않는다."""
+def trading_days_held(market, entry_day, today, cap=60):
+    """진입일 포함 오늘까지의 거래일 수 (진입일 = 1). 휴장일은 세지 않는다. cap 거래일에서 멈춘다 (기본 60)."""
     if not entry_day or not today or today < entry_day:
         return 1
     n, d = 0, entry_day
-    while d <= today and n < 60:
+    while d <= today and n < cap:
         if market_hours.is_trading_day(market, d):
             n += 1
         d += timedelta(days=1)

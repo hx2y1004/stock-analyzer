@@ -8933,6 +8933,27 @@ def _us_gap_stats_14d(key):
             "unfilled_pct": round((sk + ca) / total * 100, 1) if total else None, "since": since.isoformat()}
 
 
+def _display_holding_days(sig, pos):
+    """보유 포지션 화면용 보유일수: 진입(체결)일 포함 오늘(그 시장 현지 날짜)까지의 거래일 수, 진입 당일 = 1.
+    표시 전용 — DB `holding_days`(배치 갱신, 청산 판정 `max_days` · `TIME_STOP` 기준)는 그대로 둔다.
+    초단기는 `bot_scalp.position_meta` 의 `held_days` 와 같은 진입일(evidence `scalp_day`)을 쓴다. 실패하면 DB 값."""
+    try:
+        import bots.bot_scalp as bot_scalp
+        import bots.intraday_bars as intraday_bars
+        mk = sig.market if (sig and sig.market) else ("US" if pos.currency == "USD" else "KR")
+        entry_day = sig.filled_date if (sig and sig.filled_date) else None
+        if sig is not None:
+            ev = bot_scalp._ev(sig)
+            if ev.get("scalp_day"):
+                entry_day = bot_scalp._entry_day(sig, ev)
+        if not entry_day:
+            return sig.holding_days if sig else None
+        today = intraday_bars.local(mk).date()
+        return bot_scalp.trading_days_held(mk, entry_day, today, cap=2000)
+    except Exception:
+        return sig.holding_days if sig else None
+
+
 @app.route("/api/ai-bots/<key>")
 def ai_bots_detail(key):
     if key in bot_engine.RETIRED_KEYS:
@@ -8970,7 +8991,7 @@ def ai_bots_detail(key):
                 "unrealized_pnl_krw": value_krw - cost_krw,                                  # 평가손익(미실현, 원화)
                 "unrealized_pnl_pct": round((value_krw / cost_krw - 1) * 100, 2) if cost_krw else None,
                 "filled_date": sig.filled_date.isoformat() if (sig and sig.filled_date) else None,
-                "holding_days": sig.holding_days if sig else None, "signal_id": pos.signal_id,
+                "holding_days": _display_holding_days(sig, pos), "signal_id": pos.signal_id,
                 "entry_source": "intraday_breakout" if (sig and sig.evidence_json and "intraday_breakout" in sig.evidence_json) else "batch",
                 "entry_mode": "intraday_pullback" if (sig and sig.evidence_json and "intraday_pullback" in sig.evidence_json) else None,
                 "to_low20_pct": _to_low20_pct(sig, cur) if key == "trend_long" else None,   # 📈 중장기 추세: 20일 저점까지 여유

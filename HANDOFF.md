@@ -5,6 +5,13 @@
 
 ---
 
+## 📅 /ai-bots 상세 보유일수 표시 통일 (2026-12-09, 백엔드 표시만)
+
+- `app._display_holding_days(sig, pos)`: 상세 API `positions[].holding_days` 를 체결일 포함 그 시장 현지 오늘까지의 거래일 수로 실시간 계산(진입 당일 = 1). 초단기는 evidence `scalp_day` 를 써서 `scalp.held_days` 와 같다. 체결일이 없거나 예외면 DB `holding_days`.
+- `bot_scalp.trading_days_held(market, entry_day, today, cap=60)`: `cap` 인자 추가(기본 60 → 기존 동작 동일), 표시용은 `cap=2000` 이라 60일 넘는 보유도 잘리지 않음.
+- DB `holding_days`(배치 갱신) · `max_days` · `TIME_STOP` · `bot_engine` · `bot_trader` · 프론트 무변경.
+- 검증: 미국 12/08 체결 → 미국 현지 12/09 에 2, 12/09 체결 → 1, 120일 전 → 131(캡 없음), 초단기 `holding_days == scalp.held_days`, 로컬 API 실데이터 확인, `test_bot_scalp` · `test_bot_b3` · `test_bot_v2_pr3` 통과.
+
 ## 💰 /ai-bots 상세 1원 단위 · PC 평가금 열 · 모바일 잔고형 3줄 (2026-12-09, `sa-v214`, 프론트만)
 
 - `ai_bots.js`: `krwExact(n)`(부호 없는 1원 단위) → 상세 `.ab-sumbar` 총 자산 · 현금, 보유 배너 `보유 평가금`. 상단 5개 카드는 `krw()` 축약 그대로.
