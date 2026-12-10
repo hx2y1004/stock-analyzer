@@ -22,14 +22,17 @@
   const MASK = '••••••••';
 
   // ── 숫자 표기 ──
+  // 통화 기호 (sa-v220): KRW 원 · USD $ · JPY ¥(정수~소수 1자리) · HKD HK$
+  const CUR_SYM = { USD: '$', JPY: '¥', HKD: 'HK$' };
+  const curSym = (cur) => (cur === 'KRW' ? '원' : CUR_SYM[cur] || '$');
   function money(v, cur, signed, plain) {
     if (v == null || isNaN(v)) return '—';
-    if (S.mask && !plain) return cur === 'USD' ? '$' + MASK : MASK + '원';
+    if (S.mask && !plain) return cur === 'KRW' ? MASK + '원' : curSym(cur) + MASK;
     const n = Number(v), sign = signed ? (n > 0 ? '+' : n < 0 ? '-' : '') : (n < 0 ? '-' : '');
     const a = Math.abs(n);
-    return cur === 'KRW'
-      ? sign + Math.round(a).toLocaleString('ko-KR') + '원'
-      : sign + '$' + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (cur === 'KRW') return sign + Math.round(a).toLocaleString('ko-KR') + '원';
+    if (cur === 'JPY') return sign + '¥' + a.toLocaleString('ja-JP', { maximumFractionDigits: 1 });
+    return sign + curSym(cur) + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   const won = (v, signed) => money(v, 'KRW', signed);
   const qtyTxt = (q) => (q == null ? '—' : Number(q).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '주');
@@ -43,12 +46,27 @@
     if (a >= 1e4) return `${sg}${(a / 1e4).toLocaleString('ko-KR', { maximumFractionDigits: a >= 1e6 ? 0 : 1 })}만원`;
     return `${sg}${Math.round(a).toLocaleString('ko-KR')}원`;
   };
-  const isKR = (h) => (h.currency || '') === 'KRW' || /\.(KS|KQ)$/i.test(h.ticker || '');
   const fx = () => (S.summary && S.summary.fx_usd_krw) || 1400;
+  // 통화 → 원화 환율: 서버 summary.fx_rates 우선 (JPY 등을 달러 환율로 잘못 곱하지 않게, sa-v220)
+  const rateOf = (cur) => {
+    cur = cur || 'USD';
+    if (cur === 'KRW') return 1;
+    const r = S.summary && S.summary.fx_rates && +S.summary.fx_rates[cur];
+    if (r > 0) return r;
+    return cur === 'USD' ? fx() : null;
+  };
   const valueKrw = (h) => {
     if (h.current_price == null) return null;
     const v = h.current_price * (Number(h.quantity) || 0);
-    return (h.currency || 'USD') === 'USD' ? v * fx() : v;
+    const r = rateOf(h.currency || 'USD');
+    return r == null ? null : v * r;
+  };
+  const mkOf = (h) => {
+    const t = (h.ticker || '').toUpperCase(), c = h.currency || '';
+    if (c === 'KRW' || /\.(KS|KQ)$/.test(t)) return ['kr', '국내'];
+    if (c === 'JPY' || /\.T$/.test(t)) return ['jp', '일본'];
+    if (c === 'HKD' || /\.HK$/.test(t)) return ['hk', '홍콩'];
+    return ['us', '미국'];
   };
 
   const ICON = {
@@ -146,13 +164,17 @@
     const cur = $('paCur');
     const cw = (s && s.currency_weights) || {};
     const usd = +cw.USD || 0, krw = +cw.KRW || 0;
-    if (!s || !s.count || usd + krw <= 0) { cur.innerHTML = ''; return; }
+    const oth = Math.max(0, Math.round((Object.values(cw).reduce((a, v) => a + (+v || 0), 0) - usd - krw) * 10) / 10);
+    if (!s || !s.count || usd + krw + oth <= 0) { cur.innerHTML = ''; return; }
+    const othNames = Object.keys(cw).filter((c) => c !== 'USD' && c !== 'KRW');
+    const othLbl = othNames.map((c) => ({ JPY: '엔화', HKD: '홍콩달러' }[c] || c)).join(' · ') || '기타';
+    const othFx = othNames.map((c) => (s.fx_rates && s.fx_rates[c] ? ` · 1${c === 'JPY' ? '엔' : c} ${(+s.fx_rates[c]).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원` : '')).join('');
     const missing = s.priced_count < s.count ? ` 현재가를 못 가져온 ${s.count - s.priced_count}개 종목은 손익 계산에서 뺐어요.` : '';
     cur.innerHTML = `
-      <div class="pa-stack" role="img" aria-label="통화 비중 달러 ${usd}% · 원화 ${krw}%">
-        ${usd ? `<i class="pa-c-usd" style="width:${usd}%"></i>` : ''}${krw ? `<i class="pa-c-krw" style="width:${krw}%"></i>` : ''}</div>
-      <div class="pa-legend"><span><i class="pa-c-usd"></i>달러 <b>${usd}%</b></span><span><i class="pa-c-krw"></i>원화 <b>${krw}%</b></span></div>
-      <p class="pa-note">달러 종목은 현재 환율(1달러 ${Math.round(s.fx_usd_krw || 0).toLocaleString('ko-KR')}원)로 환산했어요. 매입 당시 환율은 반영되지 않아요.${missing}</p>`;
+      <div class="pa-stack" role="img" aria-label="통화 비중 달러 ${usd}% · 원화 ${krw}%${oth ? ` · ${othLbl} ${oth}%` : ''}">
+        ${usd ? `<i class="pa-c-usd" style="width:${usd}%"></i>` : ''}${krw ? `<i class="pa-c-krw" style="width:${krw}%"></i>` : ''}${oth ? `<i class="pa-c-oth" style="width:${oth}%"></i>` : ''}</div>
+      <div class="pa-legend"><span><i class="pa-c-usd"></i>달러 <b>${usd}%</b></span><span><i class="pa-c-krw"></i>원화 <b>${krw}%</b></span>${oth ? `<span><i class="pa-c-oth"></i>${esc(othLbl)} <b>${oth}%</b></span>` : ''}</div>
+      <p class="pa-note">외화 종목은 현재 환율(1달러 ${Math.round(s.fx_usd_krw || 0).toLocaleString('ko-KR')}원${othFx})로 환산했어요. 매입 당시 환율은 반영되지 않아요.${missing}</p>`;
   }
 
   function renderWeights() {
@@ -184,8 +206,8 @@
     const value = hasPx ? h.current_price * q : null;
     const cls = tone(h.return_pct) || 'flat';
     const tk = esc(h.ticker), nm = esc(h.name || h.ticker);
-    const kr = isKR(h);
-    const mk = `<span class="pa-mk ${kr ? 'kr' : 'us'}">${kr ? '국내' : '미국'}</span>`;
+    const [mkc, mkt] = mkOf(h);
+    const mk = `<span class="pa-mk ${mkc}">${mkt}</span>`;
     const logo = window.renderStockLogo ? renderStockLogo(h.ticker, h.name, 'md') : '';
     const wTxt = w == null ? '—' : `${w.toFixed(1)}%`;
     return `
@@ -444,7 +466,9 @@
   }
   const imFmt = (v, cur) => (v == null || isNaN(v) ? '—' : cur === 'KRW'
     ? '₩' + Math.round(v).toLocaleString('ko-KR')
-    : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    : cur === 'JPY' ? '¥' + Number(v).toLocaleString('ja-JP', { maximumFractionDigits: 1 })
+      : curSym(cur) + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const tickerCur = (t, fb) => (/\.(KS|KQ)$/.test(t) ? 'KRW' : /\.T$/.test(t) ? 'JPY' : /\.HK$/.test(t) ? 'HKD' : (/^[A-Z]/.test(t) ? 'USD' : fb));
   const imQty = (q) => Number(q || 0).toLocaleString('en-US', { maximumFractionDigits: 4 }) + '주';
   function imMsg(t, kind) {
     const el = $('imMsg');
@@ -578,7 +602,7 @@
       </div>
       <div class="im-item-f">
         <label>수량<input class="im-num" data-k="qty" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${esc(x.qty)}" /></label>
-        <label>평단가 (${x.currency === 'KRW' ? '원' : '$'})<input class="im-num" data-k="price" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${esc(x.price)}" /></label>
+        <label>평단가 (${curSym(x.currency)})${x.price_estimated ? '<span class="im-est" data-est="' + i + '" title="평가금액과 손익에서 계산된 평단가입니다. 필요시 수정하세요">역산됨</span>' : ''}<input class="im-num" data-k="price" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${esc(x.price)}" /></label>
       </div>
       <div class="im-pv" data-pv="${i}">${imPreview(x)}</div>${toss}
     </div>`;
@@ -674,9 +698,15 @@
         const v = t.value.toUpperCase().replace(/\s+/g, '');
         if (v !== t.value) t.value = v;
         x.ticker = v; x.existing = null;
-        x.currency = /\.(KS|KQ)$/.test(v) ? 'KRW' : (/^[A-Z]/.test(v) ? 'USD' : x.currency);
+        x.currency = tickerCur(v, x.currency);
         if (IM_TICKER.test(v) && x.qty > 0 && x.price > 0) { x.sel = true; const cb = list.querySelector(`.im-sel[data-i="${i}"]`); if (cb) cb.checked = true; }
-      } else x[k] = t.value;
+      } else {
+        x[k] = t.value;
+        if (k === 'price' && x.price_estimated) {                // 직접 고치면 '역산됨' 표시를 뗀다
+          x.price_estimated = false;
+          const b = list.querySelector(`.im-est[data-est="${i}"]`); if (b) b.remove();
+        }
+      }
       if (k === 'ticker') IM.items.forEach((_, j) => imRefreshRow(j)); else imRefreshRow(i);
       imCount();
     });
@@ -717,7 +747,7 @@
   }
 
   // ── 종목 추가 모달 + 자동완성 ──
-  const currencyFromTicker = (t) => (/\.(KS|KQ)$/i.test(t) ? 'KRW' : 'USD');
+  const currencyFromTicker = (t) => (/\.(KS|KQ)$/i.test(t) ? 'KRW' : /\.T$/i.test(t) ? 'JPY' : /\.HK$/i.test(t) ? 'HKD' : 'USD');
   const ac = { items: [], idx: -1, timer: null };
   function openAdd() {
     $('addTicker').value = ''; $('addName').value = ''; $('addCurrency').value = 'USD';
@@ -763,7 +793,7 @@
     $('addTicker').value = it.symbol; $('addName').value = it.name; $('addCurrency').value = cur;
     $('addTickerInput').value = `${it.name} (${it.symbol})`;
     $('addCurrencyLabel').textContent = `(${cur})`;
-    $('addTickerBadge').textContent = `✅ ${it.symbol} · ${cur === 'KRW' ? '원화(KRW)' : '달러(USD)'}`;
+    $('addTickerBadge').textContent = `✅ ${it.symbol} · ${{ KRW: '원화(KRW)', JPY: '엔화(JPY)', HKD: '홍콩달러(HKD)' }[cur] || '달러(USD)'}`;
     hideAC();
     $('addPrice').focus();
   }
