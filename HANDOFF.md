@@ -5,6 +5,15 @@
 
 ---
 
+## 🧮 잔고 가져오기 평단가 역산 · 신규 ETF/일본주식 매핑 · JPY 원화 환산 (2026-12-10, `sa-v220`)
+
+- 배경: 삼성증권 '종합잔고' 캡처는 평단가 없이 수량 · 평가금액 · 평가손익만 보여 평단 0 · 신규 국내 ETF/해외 ETF/일본주식 미매핑 · 예수금 행 혼입 · JPY 종목을 달러 환율로 환산해 평가금액이 부풀려짐.
+- 통화: `_currency_for_ticker(ticker, fallback)` 로 통일(.KS/.KQ KRW · .T JPY · .HK HKD). `_krw_rate(cur)` 보조. `_portfolio_summary` 통화별 환율 + `fx_rates`, 화면 `rateOf` · `money`(¥ 소수 1자리 · HK$) · `mkOf` 배지(국내 · 미국 · 일본 · 홍콩) · 통화 바 `.pa-c-oth`(엔화 등).
+- 이미지 프롬프트 보강(평가금액 · 평가손익 · 표시 통화 · 현금성 제외 · Yahoo 티커 적극 추론 예시). 서버 이중 필터 `_IMP_SKIP_WORDS` + `_imp_is_cash`.
+- 평단가 역산 `_imp_estimate_price(qty, eval, pnl, display_cur, cur)`: 원가 = 평가금액 − 손익(> 0 일 때만) ÷ 수량, 통화가 다르면 **현재** 환율로 환산(매입 당시 환율 아님 → 근사치), 반올림 KRW 정수 · JPY 0.1 · USD 0.01. 응답 `price_estimated: true` → 검수 `역산됨` 배지(툴팁, 값을 고치면 제거).
+- 매핑 3단: 로컬(+ 일본 `\d{4}.T`) → 네이버 자동완성(`ac.stock.naver.com/ac`, 한글 이름 · KRW) → 야후 검색(`query1.finance.yahoo.com/v1/finance/search`, 영문/일본 티커 · 해외 종목명). 요청당 원격 12회 · 3초 · 6시간 메모. 야후 응답 형식은 확인(BOTZ ETF · 8058.T EQUITY). **네이버 자동완성은 이 클라우드 환경에서 접속이 막혀 실제 응답 형식을 확인하지 못함** — `items[].code` · `typeCode`(KOSPI/KOSDAQ) · `nationCode` 를 방어적으로 읽고, 시장을 모르면 `_toss_symbol_to_ticker`(STOCK_DB 에 없으면 .KS). 운영에서 신규 ETF 매핑이 안 되면 이 파싱부터 확인.
+- 캐시 style 225 · portfolio.js 4 · SW `sa-v220`. 테스트 `tests/test_portfolio_import.py` 59건(역산 국내 17,900 · 원화 표시 해외 → 달러 · 일본 → 엔 · 현금성 제외 · 네이버/야후 가짜 폴백 · 메모 · JPY 원화 합산 · fx_rates), 원격 · 환율은 가짜로 바꾸고 끝나면 원복. 로컬 서버(가짜 시세 · 환율 · AI) 1280px · 424px: JPY 종목 원화 합산 정확 · 역산됨 배지 · 가로 넘침 없음.
+
 ## 📥 내 자산 증권사 무관 잔고 가져오기 시안 C (2026-12-10, `sa-v219`)
 
 - 모델: `Holding.source` VARCHAR(20) 기본 'manual'(`manual` · `import` · `toss`), `to_dict` 에 `source`(NULL → manual). 앱 시작 때 `ensure_holdings_source(db.engine)` 가 컬럼 없을 때만 추가 + 기존 행 manual 채움(PostgreSQL · SQLite 공통, 멱등).

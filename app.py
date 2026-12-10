@@ -5761,8 +5761,7 @@ def get_portfolio():
     needs_migration = False
     for h in holdings:
         # 통화
-        correct_cur = "KRW" if (h.ticker.endswith(".KS") or h.ticker.endswith(".KQ")) else \
-                      (h.currency or "USD")
+        correct_cur = _currency_for_ticker(h.ticker, h.currency or "USD")
         if h.currency != correct_cur:
             h.currency = correct_cur
             needs_migration = True
@@ -5805,13 +5804,16 @@ def _portfolio_summary(rows):
     total_value = total_cost = pl_value = pl_cost = 0.0
     by_cur, by_stock = {}, []
     priced = 0
+    rates = {}                                                   # 통화 → 원화 환율 (JPY 등은 _fx_to_krw, 실패하면 1.0)
     for r in rows:
         qty  = float(r.get("quantity") or 0)
         cost = float(r.get("purchase_price") or 0) * qty
         cp   = r.get("current_price")
         value = float(cp) * qty if cp else cost
-        cur = r.get("currency") or "USD"
-        rate = 1.0 if cur == "KRW" else fx
+        cur = (r.get("currency") or "USD").upper()
+        if cur not in rates:
+            rates[cur] = 1.0 if cur == "KRW" else (fx if cur == "USD" else (_fx_to_krw(cur) or 1.0))
+        rate = rates[cur]
         v_krw, c_krw = value * rate, cost * rate
         total_value += v_krw
         total_cost  += c_krw
@@ -5830,6 +5832,7 @@ def _portfolio_summary(rows):
         "pl_krw":          round(pl),
         "pl_pct":          round(pl / pl_cost * 100, 2) if pl_cost > 0 else None,
         "fx_usd_krw":      round(fx, 2),
+        "fx_rates":        {c: round(v, 4) for c, v in rates.items()},
         "currency_weights": {c: weights(v) for c, v in sorted(by_cur.items(), key=lambda x: -x[1])},
         "top_weights": [{"ticker": s["ticker"], "name": s["name"], "pct": weights(s["value_krw"])} for s in by_stock[:5]],
         "count": len(rows),
@@ -5919,6 +5922,26 @@ def _dividend_profile(ticker, snap=None):
 
 
 _FX_OTHER = {}                    # 통화 -> (ts, KRW 환율 | None)
+_CUR_SUFFIX = ((".KS", "KRW"), (".KQ", "KRW"), (".T", "JPY"), (".HK", "HKD"))
+
+
+def _currency_for_ticker(ticker, fallback="USD"):
+    """티커 접미사 → 통화 (sa-v220). .KS/.KQ KRW · .T JPY · .HK HKD, 그 외(미국 등)는 fallback."""
+    t = (ticker or "").strip().upper()
+    for suf, cur in _CUR_SUFFIX:
+        if t.endswith(suf):
+            return cur
+    return fallback or "USD"
+
+
+def _krw_rate(cur, usd_rate=None):
+    """통화 1단위 → 원화. KRW 1 · USD 는 _get_usd_krw_rate · 기타는 _fx_to_krw (없으면 None)."""
+    cur = (cur or "USD").upper()
+    if cur == "KRW":
+        return 1.0
+    if cur == "USD":
+        return usd_rate or _get_usd_krw_rate()
+    return _fx_to_krw(cur)
 
 
 def _fx_to_krw(cur):
@@ -5972,7 +5995,7 @@ def portfolio_analytics_api():
                 profiles[t] = prof
     rows = []
     for h in holdings:
-        cur = "KRW" if h.ticker.upper().endswith((".KS", ".KQ")) else (h.currency or "USD")
+        cur = _currency_for_ticker(h.ticker, h.currency or "USD")
         rows.append({"ticker": h.ticker, "name": h.name or h.ticker, "currency": cur, "quantity": h.quantity,
                      "purchase_price": h.purchase_price,
                      "current_price": prices.get(h.ticker) or (snaps.get(h.ticker) or {}).get("price")})
@@ -6016,8 +6039,7 @@ def add_holding():
     qty      = float(data.get("quantity", 0))
     price    = float(data.get("purchase_price", 0))
     # 통화는 ticker 기준으로 강제 보정
-    currency = "KRW" if (ticker.endswith(".KS") or ticker.endswith(".KQ")) else \
-               (data.get("currency") or "USD")
+    currency = _currency_for_ticker(ticker, (data.get("currency") or "USD").upper())
 
     # 이름이 티커와 같으면(자동완성 미사용 등) STOCK_DB 에서 조회
     if name == ticker:
@@ -6160,7 +6182,7 @@ def _sync_toss_holdings(user_id, items):
         if not qty or not avg or qty <= 0:
             continue
         ticker = _toss_symbol_to_ticker(it.get("symbol"), it.get("market"))
-        currency = "KRW" if ticker.endswith((".KS", ".KQ")) else "USD"
+        currency = _currency_for_ticker(ticker, "USD")
         name = it.get("name") or ticker
         h = manual.pop(ticker, None)
         if h is not None:
@@ -6182,16 +6204,28 @@ IMPORT_ITEMS_MAX = 200
 _IMP_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,19}$")
 _IMP_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}([.\-][A-Z])?$")
 _IMP_NUM_RE = re.compile(r"[-+]?[$₩]?\d[\d,]*(?:\.\d+)?\s*(?:주|원|%)?")
-_IMP_SKIP_WORDS = ("합계", "총계", "총 평가", "총평가", "총 매입", "계좌", "예수금", "평가손익 합계")
+_IMP_SKIP_WORDS = ("합계", "총계", "총 평가", "총평가", "총 매입", "계좌", "예수금", "평가손익 합계",
+                   "외화잔고", "현금잔고", "외화예수금", "현금")       # 현금성 항목 (sa-v220)
+_IMP_CASH_RE = re.compile(r"^(RP|CMA|MMF|MMW|USD|KRW|JPY|원화|달러|엔화)(\s*\(.*\))?$", re.I)
+_IMP_JP_TICKER_RE = re.compile(r"^\d{4}\.T$")
+_IMP_CURRENCIES = ("KRW", "USD", "JPY", "HKD")
 _IMP_HEADER_WORDS = ("종목명", "종목", "수량", "매입가", "평단", "평균단가", "평가금액", "보유수량", "현재가", "수익률")
 IMPORT_IMAGE_PROMPT = (
     "이 이미지는 증권사 앱/웹의 보유 잔고 화면 캡처다. 보유 종목 목록만 추출해 JSON 으로 답하라.\n"
-    '형식: {"items": [{"name": "종목명", "ticker_hint": "티커 또는 6자리 종목코드(없으면 빈 문자열)", '
-    '"quantity": 보유수량(숫자), "purchase_price": 1주당 평균 매입가(숫자), "currency": "KRW 또는 USD"}]}\n'
-    "- 계좌번호 · 이름 · 총합계 · 예수금 · 평가금액 합계 행은 무시한다.\n"
-    "- purchase_price 는 평균 매입 단가(평단가)다. 현재가 · 평가금액 · 손익 금액과 헷갈리지 마라. 보이지 않으면 0.\n"
-    "- 미국 주식이 원화로 표시돼 있어도 달러 평단가가 보이면 달러 값과 USD 를 쓴다. 숫자에 쉼표 · 기호를 넣지 마라.\n"
-    "- 확실하지 않은 종목은 빼지 말고 보이는 그대로 적는다. 종목이 없으면 {\"items\": []}."
+    '형식: {"items": [{"name": "종목명", "ticker_hint": "Yahoo Finance 티커 또는 6자리 종목코드(모르면 빈 문자열)", '
+    '"quantity": 보유수량(숫자), "purchase_price": 1주당 평균 매입가(숫자, 없으면 0), '
+    '"currency": "종목 자체의 거래 통화 KRW | USD | JPY", "eval_amount": 평가금액(숫자, 없으면 0), '
+    '"pnl_amount": 평가손익(숫자, 손실은 음수, 없으면 null), "display_currency": "화면에 표시된 금액의 통화 KRW | USD | JPY"}]}\n'
+    "- 계좌번호 · 이름 · 총합계 · 평가금액 합계 행은 무시한다.\n"
+    "- 현금성 항목은 반드시 제외한다: 예수금 · 외화예수금 · 외화잔고 · 현금잔고 · USD(외화예수금) · RP · CMA · MMF.\n"
+    "- ticker_hint: 화면에 티커가 안 보여도 알고 있는 공식 Yahoo Finance 티커를 적극적으로 추론해 적는다 "
+    "(예: 테슬라 → TSLA, GX ROBOTICS & AI ETF → BOTZ, 미쓰비시상사 → 8058.T, 미쓰이물산 → 8031.T). "
+    "국내 주식 · ETF 는 6자리 종목코드. 확신이 없으면 빈 문자열.\n"
+    "- purchase_price 는 평균 매입 단가(평단가)다. 현재가 · 평가금액 · 손익 금액과 헷갈리지 마라. 화면에 없으면 0 으로 두고 "
+    "eval_amount · pnl_amount 를 꼭 채운다(서버가 평단가를 계산한다).\n"
+    "- currency 는 종목이 거래되는 통화(미국 주식 USD, 일본 주식 JPY, 국내 KRW)이고, display_currency 는 화면 금액이 표시된 통화다. "
+    "미국 주식이 원화로 표시돼 있으면 currency USD · display_currency KRW.\n"
+    "- 숫자에 쉼표 · 기호를 넣지 마라. 확실하지 않은 종목은 빼지 말고 보이는 그대로 적는다. 종목이 없으면 {\"items\": []}."
 )
 
 
@@ -6200,7 +6234,7 @@ def _imp_num(tok):
     t = (tok or "").strip()
     if not t or t.endswith("%"):
         return None
-    t = re.sub(r"[,\s주원₩$+]", "", t)
+    t = re.sub(r"[,\s주원₩$¥円+]", "", t.replace("−", "-").replace("▼", "-").replace("▲", ""))
     try:
         return float(t)
     except ValueError:
@@ -6225,23 +6259,88 @@ def _imp_name_index():
     return _IMP_NAME_IDX["by_name"]
 
 
-def _imp_resolve(name, hint, cur_hint=None):
+_IMP_REMOTE = {}                   # (kind, q) -> (ts, 결과 | None) — 네이버 · 야후 검색 6시간 메모
+_IMP_REMOTE_TTL = 6 * 3600
+
+
+def _imp_remote_cached(kind, q, fn):
+    key = (kind, q)
+    hit = _IMP_REMOTE.get(key)
+    if hit and time.time() - hit[0] < _IMP_REMOTE_TTL:
+        return hit[1]
+    try:
+        val = fn(q)
+    except Exception as e:
+        app.logger.info(f"[IMPORT] {kind} 검색 실패: {type(e).__name__}")
+        val = None
+    if len(_IMP_REMOTE) > 2000:
+        _IMP_REMOTE.clear()
+    _IMP_REMOTE[key] = (time.time(), val)
+    return val
+
+
+def _imp_naver_ac(q):
+    """네이버 증권 자동완성 → (ticker, name) | None. 첫 번째 국내 종목만 (KOSPI .KS · KOSDAQ .KQ)."""
+    r = requests.get("https://ac.stock.naver.com/ac", params={"q": q, "target": "stock"}, timeout=3,
+                     headers={"User-Agent": "Mozilla/5.0", "Referer": "https://m.stock.naver.com/"})
+    if r.status_code != 200:
+        return None
+    for it in (r.json() or {}).get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        code = str(it.get("code") or "").strip()
+        nation = str(it.get("nationCode") or "KOR").upper()
+        if not re.fullmatch(r"\d{6}", code) or nation not in ("KOR", "KR"):
+            continue
+        tc = f'{it.get("typeCode") or ""} {it.get("typeName") or ""}'.upper()
+        if "KOSDAQ" in tc or "코스닥" in tc:
+            t = code + ".KQ"
+        elif "KOSPI" in tc or "코스피" in tc:
+            t = code + ".KS"
+        else:
+            t = _toss_symbol_to_ticker(code, "KR")
+        return t, (str(it.get("name") or "").strip() or None)
+    return None
+
+
+def _imp_yahoo_search(q):
+    """야후 검색 → (symbol, shortname) | None. EQUITY · ETF 중 미국(접미사 없음) · 일본 .T · 홍콩 .HK · 국내만."""
+    r = requests.get("https://query1.finance.yahoo.com/v1/finance/search",
+                     params={"q": q, "quotesCount": 3, "newsCount": 0, "listsCount": 0}, timeout=3,
+                     headers={"User-Agent": "Mozilla/5.0"})
+    if r.status_code != 200:
+        return None
+    for it in (r.json() or {}).get("quotes") or []:
+        sym = str(it.get("symbol") or "").upper()
+        if it.get("quoteType") not in ("EQUITY", "ETF") or not _IMP_TICKER_RE.match(sym):
+            continue
+        if "." in sym and not sym.endswith((".T", ".HK", ".KS", ".KQ")):
+            continue
+        return sym, (it.get("shortname") or it.get("longname") or None)
+    return None
+
+
+def _imp_resolve(name, hint, cur_hint=None, remote=None):
     """종목명 · 티커 힌트 → (ticker, name, currency, resolved, how). 실패면 ('', name, cur, False, None).
-    순서: ticker_hint(6자리 국내 코드 · STOCK_DB 티커) → 종목명 정확 일치(미국 한글명 포함) → 이름이 곧 티커 → 정규화 부분 일치(후보 1개일 때만)."""
+    1단계(로컬): 6자리 국내 코드 · STOCK_DB 티커 · 섹터 유니버스 미국 티커 · 일본 4자리.T → 종목명 정확 일치(미국 한글명 포함)
+                 → 이름이 곧 티커 → 정규화 부분 일치(후보 1개일 때만).
+    2단계(네이버 자동완성, 한글 이름 또는 KRW) · 3단계(야후 검색, 영문 · 일본 티커 · 해외 종목명): remote = {"n": 남은 호출 수} 일 때만,
+    결과는 6시간 메모. 실패는 조용히 건너뜀."""
     syms = _stock_db_symbol_set()
     by_sym = {s["symbol"]: s for s in STOCK_DB if s.get("symbol")}
     nm = (name or "").strip()
     h = re.sub(r"\s+", "", (hint or "")).upper()
     m6 = re.search(r"(?<!\d)(\d{6})(?!\d)", h) or re.fullmatch(r"A?(\d{6})", h)
 
-    def out(t, how):
+    def out(t, how, nm2=None):
         s = by_sym.get(t) or {}
-        cur = "KRW" if t.endswith((".KS", ".KQ")) else "USD"
-        return t, (s.get("name") or nm or t), cur, True, how
+        return t, (s.get("name") or nm2 or nm or t), _currency_for_ticker(t, "USD"), True, how
 
     if m6:
         return out(_toss_symbol_to_ticker(m6.group(1), "KR"), "code")
     if h and h in syms:
+        return out(h, "ticker")
+    if h and _IMP_JP_TICKER_RE.match(h):
         return out(h, "ticker")
     if h and _IMP_US_TICKER_RE.match(h):
         try:
@@ -6266,7 +6365,26 @@ def _imp_resolve(name, hint, cur_hint=None):
             if len(cands) == 1:
                 return out(cands.pop(), "partial")
     cur = (cur_hint or "").upper()
-    return "", nm or h, (cur if cur in ("KRW", "USD") else ("USD" if _IMP_US_TICKER_RE.match(h or nm.upper()) else "KRW")), False, None
+    has_ko = any("가" <= c <= "힣" for c in nm)
+    if remote is not None and remote.get("n", 0) > 0:
+        # 2단계: 신규 국내 주식 · ETF (STOCK_DB 에 없는 종목) — 네이버 자동완성
+        if nm and (has_ko or cur == "KRW") and cur not in ("USD", "JPY", "HKD"):
+            remote["n"] -= 1
+            got = _imp_remote_cached("naver", nm, _imp_naver_ac)
+            if got:
+                return out(got[0], "naver", got[1])
+        # 3단계: 해외 주식 · ETF · 일본 주식 — 야후 검색 (힌트가 영문/일본 티커면 힌트로, 아니면 해외 종목명으로)
+        q = None
+        if h and (_IMP_US_TICKER_RE.match(h) or re.fullmatch(r"\d{4}\.T|\d{4,5}\.HK", h)):
+            q = h
+        elif nm and (not has_ko or cur in ("USD", "JPY", "HKD")):
+            q = nm
+        if q and remote.get("n", 0) > 0:
+            remote["n"] -= 1
+            got = _imp_remote_cached("yahoo", q, _imp_yahoo_search)
+            if got and (q != h or got[0] == h):                      # 힌트로 찾았으면 같은 심볼일 때만 (BOTZ → BOTZ)
+                return out(got[0], "yahoo", got[1])
+    return "", nm or h, (cur if cur in _IMP_CURRENCIES else ("USD" if _IMP_US_TICKER_RE.match(h or nm.upper()) else "KRW")), False, None
 
 
 def _imp_parse_text(text):
@@ -6284,7 +6402,7 @@ def _imp_parse_text(text):
             if not nums and re.fullmatch(r"A?\d{6}", t) and not code:
                 code = t[-6:]
                 continue
-            v = _imp_num(t) if re.fullmatch(r"[-+]?[$₩]?\d[\d,]*(\.\d+)?(주|원|%)?", t) else None
+            v = _imp_num(t) if re.fullmatch(r"[-+]?[$₩¥]?\d[\d,]*(\.\d+)?(주|원|円|%)?", t) else None
             if v is None:
                 if nums:                  # 숫자 뒤 글자(통화 표기 등)는 무시
                     continue
@@ -6301,8 +6419,10 @@ def _imp_parse_text(text):
         qty, price = nums[0][0], (nums[1][0] if len(nums) > 1 else 0)
         name = " ".join(name_parts).strip()
         usd = "$" in line or (not code and bool(_IMP_US_TICKER_RE.match(name.upper())) and name.isascii())
-        out.append({"name": name, "ticker_hint": code or (name.upper() if _IMP_US_TICKER_RE.match(name.upper()) else ""),
-                    "quantity": qty, "purchase_price": price, "currency": "USD" if usd else "KRW"})
+        jp = "¥" in line or "円" in line or bool(_IMP_JP_TICKER_RE.match(name.upper()))
+        out.append({"name": name, "ticker_hint": code or (name.upper() if (_IMP_US_TICKER_RE.match(name.upper())
+                                                                           or _IMP_JP_TICKER_RE.match(name.upper())) else ""),
+                    "quantity": qty, "purchase_price": price, "currency": "JPY" if jp else ("USD" if usd else "KRW")})
         if len(out) >= IMPORT_ITEMS_MAX:
             break
     return out
@@ -6415,6 +6535,7 @@ def portfolio_parse_import():
         return jsonify({"error": "mode 는 image 또는 text 여야 합니다"}), 400
 
     exist = _imp_existing_map(current_user.id)
+    remote = {"n": 12}                                            # 요청당 네이버 · 야후 조회 상한 (3초 × 12)
     out = []
     for it in items[:IMPORT_ITEMS_MAX]:
         if not isinstance(it, dict):
@@ -6424,13 +6545,58 @@ def portfolio_parse_import():
         hint = str(it.get("ticker_hint") or "").strip()[:20]
         if not nm and not hint:
             continue
-        t, name, cur, ok, how = _imp_resolve(nm, hint, it.get("currency"))
+        if _imp_is_cash(nm):                                      # USD(외화예수금) · 현금잔고(예수금) 등
+            continue
+        t, name, cur, ok, how = _imp_resolve(nm, hint, it.get("currency"), remote=remote)
         h = exist.get(t) if t else None
-        out.append({"ticker": t, "name": name, "raw_name": nm or hint, "currency": cur, "resolved": ok, "match": how,
-                    "quantity": qty if qty and qty > 0 else 0, "purchase_price": price if price and price > 0 else 0,
-                    "existing": ({"id": h.id, "quantity": h.quantity, "purchase_price": h.purchase_price,
-                                  "currency": h.currency, "source": h.source or "manual"} if h else None)})
+        qty = qty if qty and qty > 0 else 0
+        price = price if price and price > 0 else 0
+        est = False
+        if not price and qty:
+            p2 = _imp_estimate_price(qty, it.get("eval_amount"), it.get("pnl_amount"),
+                                     it.get("display_currency") or it.get("currency") or cur, cur)
+            if p2:
+                price, est = p2, True
+        row = {"ticker": t, "name": name, "raw_name": nm or hint, "currency": cur, "resolved": ok, "match": how,
+               "quantity": qty, "purchase_price": price,
+               "existing": ({"id": h.id, "quantity": h.quantity, "purchase_price": h.purchase_price,
+                             "currency": h.currency, "source": h.source or "manual"} if h else None)}
+        if est:
+            row["price_estimated"] = True
+        out.append(row)
     return jsonify({"ok": True, "mode": mode, "items": out})
+
+
+def _imp_is_cash(name):
+    n = (name or "").strip()
+    return bool(n) and (any(w in n for w in ("예수금", "외화잔고", "현금잔고", "현금")) or bool(_IMP_CASH_RE.match(n)))
+
+
+def _imp_estimate_price(qty, eval_amount, pnl_amount, display_cur, cur):
+    """평단가가 없는 잔고 화면(삼성증권 종합잔고 등): (평가금액 − 평가손익) ÷ 수량 → 종목 통화 평단가. 못 구하면 None.
+    표시 통화가 종목 통화와 다르면 현재 환율로 환산(매입 당시 환율이 아니라 근사치 → 화면에 '역산됨' 표시)."""
+    ev = _imp_num(str(eval_amount if eval_amount is not None else ""))
+    if pnl_amount is None or (isinstance(pnl_amount, str) and not pnl_amount.strip()):
+        return None
+    pnl = _imp_num(str(pnl_amount))
+    if not ev or ev <= 0 or pnl is None or not qty or qty <= 0:
+        return None
+    cost = ev - pnl
+    if cost <= 0:
+        return None
+    unit = cost / qty
+    dc, cur = (display_cur or cur or "KRW").upper(), (cur or "KRW").upper()
+    if dc not in _IMP_CURRENCIES:
+        dc = cur
+    if dc != cur:
+        usd = _get_usd_krw_rate() if "USD" in (dc, cur) else None
+        r_from, r_to = _krw_rate(dc, usd), _krw_rate(cur, usd)
+        if not r_from or not r_to:
+            return None
+        unit = unit * r_from / r_to
+    nd = {"KRW": 0, "JPY": 1}.get(cur, 2)
+    p = round(unit, nd) if nd else float(round(unit))
+    return p if p > 0 else None
 
 
 @app.route("/api/portfolio/bulk-import", methods=["POST"])
@@ -6458,8 +6624,7 @@ def portfolio_bulk_import():
         if not t or not _IMP_TICKER_RE.match(t) or not (q > 0) or not (p > 0) or q != q or p != p:
             skipped += 1
             continue
-        cur = "KRW" if t.endswith((".KS", ".KQ")) else (str(it.get("currency") or "USD").upper())
-        cur = cur if cur in ("KRW", "USD") else "USD"
+        cur = _currency_for_ticker(t, "USD")                     # .KS/.KQ KRW · .T JPY · .HK HKD · 그 외 USD
         # 아는 티커면 STOCK_DB 이름 우선 (미확인 행에 사용자가 티커를 직접 넣은 경우 원문 이름 대신)
         nm = next((s.get("name") for s in STOCK_DB if s.get("symbol") == t), None) or str(it.get("name") or "").strip()[:200] or t
         if t in merged:

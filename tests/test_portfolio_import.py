@@ -21,6 +21,17 @@ os.environ.setdefault("DISCLOSURES_ENABLED", "0")
 os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
 
 import app as A
+
+# 네트워크 없이: 네이버 자동완성 · 야후 검색 · 환율은 가짜로 (sa-v220)
+REMOTE_CALLS = []
+_ORIG = {k: getattr(A, k) for k in ("_imp_naver_ac", "_imp_yahoo_search", "_get_usd_krw_rate", "_fx_to_krw")}
+FAKE_NAVER = {"KODEX 미국AI광통신네트워크": ("0000A1.KS", "KODEX 미국AI광통신네트워크")}
+FAKE_YAHOO = {"BOTZ": ("BOTZ", "Global X Robotics & AI"), "GX ROBOTICS & AI ETF": ("BOTZ", "Global X Robotics & AI"),
+              "8058.T": ("8058.T", "MITSUBISHI CORP")}
+A._imp_naver_ac = lambda q: (REMOTE_CALLS.append(("naver", q)), FAKE_NAVER.get(q))[1]
+A._imp_yahoo_search = lambda q: (REMOTE_CALLS.append(("yahoo", q)), FAKE_YAHOO.get(q))[1]
+A._get_usd_krw_rate = lambda: 1400.0
+A._fx_to_krw = lambda cur: {"JPY": 9.5, "HKD": 180.0}.get(cur)
 from sqlalchemy import create_engine, text
 
 passed = failed = 0
@@ -224,8 +235,80 @@ with A.app.app_context():
 r = c.post("/api/portfolio/import-toss")
 check(r.status_code in (400, 403, 503), f"import-toss: 키 미설정 · 소유자 아니면 거부 ({r.status_code})")
 
+# ── ⑥ sa-v220: 평단가 역산 · 현금 제외 · 신규 ETF/해외/일본 매핑 · JPY 원화 합산 ──
+A._IMP_REMOTE.clear()
+check(A._currency_for_ticker("8058.T") == "JPY" and A._currency_for_ticker("0700.HK") == "HKD"
+      and A._currency_for_ticker("005930.KS") == "KRW" and A._currency_for_ticker("AAPL") == "USD", "_currency_for_ticker")
+check(A._imp_estimate_price(55, 1218800, 234300, "KRW", "KRW") == 17900, "역산: (1,218,800 − 234,300) ÷ 55 = 17,900원")
+exp_usd = round((1388877 + 573024) / 3 / 1400.0, 2)
+check(A._imp_estimate_price(3, 1388877, -573024, "KRW", "USD") == exp_usd, f"역산: 원화 표시 해외주식 → 달러 평단 {exp_usd}")
+exp_jpy = round((500000 - 20000) / 10 / 9.5, 1)
+check(A._imp_estimate_price(10, 500000, 20000, "KRW", "JPY") == exp_jpy, f"역산: 원화 표시 일본주식 → 엔 평단 {exp_jpy}")
+check(A._imp_estimate_price(5, 1000, None, "KRW", "KRW") is None and A._imp_estimate_price(5, 1000, 2000, "KRW", "KRW") is None,
+      "역산 불가: 손익 없음 · 원가 ≤ 0")
+_orig = A._imp_gemini_image
+os.environ["GEMINI_API_KEY"] = "test-dummy"
+A._imp_gemini_image = lambda b, m: [
+    {"name": "KODEX 미국AI광통신네트워크", "ticker_hint": "", "quantity": 55, "purchase_price": 0, "currency": "KRW",
+     "eval_amount": 1218800, "pnl_amount": 234300, "display_currency": "KRW"},
+    {"name": "테슬라", "ticker_hint": "TSLA", "quantity": 3, "purchase_price": 0, "currency": "USD",
+     "eval_amount": 1388877, "pnl_amount": -573024, "display_currency": "KRW"},
+    {"name": "GX ROBOTICS & AI ETF", "ticker_hint": "BOTZ", "quantity": 4, "purchase_price": 30.5, "currency": "USD"},
+    {"name": "미쓰비시상사", "ticker_hint": "8058.T", "quantity": 100, "purchase_price": 0, "currency": "JPY",
+     "eval_amount": 3000000, "pnl_amount": "−150000", "display_currency": "KRW"},
+    {"name": "USD(외화예수금)", "ticker_hint": "", "quantity": 1, "purchase_price": 1, "currency": "USD"},
+    {"name": "현금잔고(예수금)", "ticker_hint": "", "quantity": 1, "purchase_price": 1, "currency": "KRW"},
+    {"name": "RP", "ticker_hint": "", "quantity": 1, "purchase_price": 1, "currency": "KRW"},
+]
+r = c.post("/api/portfolio/parse-import", json={"mode": "image", "image_data": "data:image/png;base64,cG5n"})
+j = r.get_json()
+A._imp_gemini_image = _orig
+os.environ.pop("GEMINI_API_KEY", None)
+if old_key is not None:
+    os.environ["GEMINI_API_KEY"] = old_key
+by = {x["raw_name"]: x for x in (j or {}).get("items", [])}
+check(r.status_code == 200 and len(by) == 4, f"현금성 3건(USD 외화예수금 · 현금잔고 · RP) 제외 → 4건 ({len(by)})")
+k = by.get("KODEX 미국AI광통신네트워크") or {}
+check(k.get("ticker") == "0000A1.KS" and k.get("match") == "naver" and k.get("currency") == "KRW", "신규 국내 ETF → 네이버 자동완성 폴백")
+check(k.get("purchase_price") == 17900 and k.get("price_estimated") is True, "종합잔고: 평단가 17,900 역산 · price_estimated")
+t_ = by.get("테슬라") or {}
+check(t_.get("ticker") == "TSLA" and t_.get("currency") == "USD" and t_.get("purchase_price") == exp_usd and t_.get("price_estimated") is True,
+      f"해외주식 원화 표시 → 달러 평단 {t_.get('purchase_price')}")
+g = by.get("GX ROBOTICS & AI ETF") or {}
+check(g.get("ticker") == "BOTZ" and g.get("match") == "yahoo" and "price_estimated" not in g, "해외 ETF 힌트 BOTZ → 야후 검색 확인 · 평단 그대로")
+m = by.get("미쓰비시상사") or {}
+check(m.get("ticker") == "8058.T" and m.get("currency") == "JPY" and m.get("purchase_price") == round(3150000 / 100 / 9.5, 1),
+      f"일본주식 8058.T · JPY · 엔 평단 역산 ({m.get('purchase_price')})")
+check(("naver", "미쓰비시상사") not in REMOTE_CALLS, "일본 힌트(8058.T)는 로컬에서 바로 매핑 (원격 조회 없음)")
+n_calls = len(REMOTE_CALLS)
+A._imp_resolve("KODEX 미국AI광통신네트워크", "", "KRW", remote={"n": 5})
+check(len(REMOTE_CALLS) == n_calls, "원격 결과 6시간 메모 (같은 이름 재조회 없음)")
+check(A._imp_resolve("없는회사zz", "", "KRW", remote=None)[3] is False, "remote 미지정이면 원격 조회 안 함")
+r = c.post("/api/portfolio/parse-import", json={"mode": "text", "text": "현금잔고 1 1\n외화예수금 2 2\n삼성전자 1 70000"})
+check([x["ticker"] for x in r.get_json()["items"]] == ["005930.KS"], "텍스트: 현금성 줄 제외")
+
+# JPY 종목 저장 · 원화 합산
+r = c.post("/api/portfolio/bulk-import", json={"items": [
+    {"ticker": "8058.T", "name": "MITSUBISHI CORP", "quantity": 100, "purchase_price": 3000, "currency": "USD"}]})
+with A.app.app_context():
+    hj = H.query.filter_by(user_id=uid, ticker="8058.T").first()
+    check(hj is not None and hj.currency == "JPY", "bulk-import: .T 는 클라이언트 값과 무관하게 JPY")
+    A.db.session.delete(hj)
+    A.db.session.commit()
+summ = A._portfolio_summary([
+    {"ticker": "8058.T", "name": "Mitsubishi", "quantity": 100, "purchase_price": 3000, "current_price": 3200, "currency": "JPY"},
+    {"ticker": "AAPL", "name": "Apple", "quantity": 1, "purchase_price": 100, "current_price": 110, "currency": "USD"},
+    {"ticker": "005930.KS", "name": "삼성전자", "quantity": 1, "purchase_price": 70000, "current_price": 71000, "currency": "KRW"},
+])
+exp_val = round(100 * 3200 * 9.5 + 110 * 1400 + 71000)
+check(summ["total_value_krw"] == exp_val, f"JPY 는 엔 환율로 원화 합산 ({summ['total_value_krw']} == {exp_val}, 달러 환율이면 {round(100*3200*1400 + 110*1400 + 71000)})")
+check(summ["fx_rates"] == {"JPY": 9.5, "USD": 1400.0, "KRW": 1.0}, f"summary.fx_rates {summ['fx_rates']}")
+
 with A.app.app_context():
     cleanup()
+for _k, _v in _ORIG.items():
+    setattr(A, _k, _v)
+A._IMP_REMOTE.clear()
 
 
 def test_all_checks_passed():
