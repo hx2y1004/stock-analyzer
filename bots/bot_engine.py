@@ -2419,7 +2419,24 @@ def _notify(new_objs, open_before_ids):
     S = D["AiSignal"]
     closed = (S.query.filter(S.id.in_(open_before_ids), S.status.in_(list(FINAL_STATUSES) + list(UNFILLED_STATUSES))).all()
               if open_before_ids else [])
+    closed = _drop_unfilled_exits(closed)
     return fn(new_objs, closed)
+
+
+def _drop_unfilled_exits(closed):
+    """계좌 미체결(BotPosition SKIPPED — 리스크 가드로 실제 매수 안 함) 신호의 청산(FINAL_STATUSES) 알림은 뺀다.
+    실제 매수(OPEN · CLOSED) · 포지션 행 없음 · 진입 전 취소(UNFILLED_STATUSES)는 그대로. 조회 실패면 원래 목록."""
+    P = D.get("BotPosition")
+    fin = [s.id for s in closed if s.status in FINAL_STATUSES]
+    if not P or not fin:
+        return closed
+    try:
+        skipped = {r[0] for r in P.query.with_entities(P.signal_id)
+                   .filter(P.signal_id.in_(fin), P.status == "SKIPPED").all()}
+    except Exception as e:
+        log(f"미체결 알림 필터 실패: {e}")
+        return closed
+    return [s for s in closed if not (s.status in FINAL_STATUSES and s.id in skipped)]
 
 
 def _drop_unfinished_bar(market, data):

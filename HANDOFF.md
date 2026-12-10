@@ -5,6 +5,14 @@
 
 ---
 
+## 🟨 AI 봇 계좌 미체결 신호 UI 시안 1 · 청산 알림 제외 A안 (2026-12-10, `sa-v216`)
+
+- 백엔드: `bot_engine._notify` → `_drop_unfilled_exits(closed)` — `BotPosition.status == "SKIPPED"` 인 신호가 `FINAL_STATUSES` 로 끝나면 청산 알림 제외(쿼리 1회, `BotPosition` 미주입 · 조회 실패면 원래 목록). 실제 매수 · 포지션 행 없음 · `CANCELLED`/`SKIPPED_GAP` 알림, 신호 사후 추적 · DB · 매매 로직 불변.
+- API: `/api/bots/signals/<id>` 에 `account: {status, skip_reason}`(포지션 없으면 null).
+- 화면: 신호 사후 검증 모바일 `.ab-mrow.is-unfilled`(주 배지 `계좌 미체결` · `신호 손절` 등 · `사유: …` 줄 · `신호 추적` 톤다운 수익률) / PC `tr.ab-sig-unfilled`(종목 아래 사유 · 결과 칸 배지 + `신호 {상태}` · 수익률 라벨) / 근거 모달 `.ab-why-unfilled` `계좌 미체결 · 실제 손실 0원`. 일반 체결 신호 마크업 불변.
+- 톤다운 색은 공통 한국식 손익 색 규칙(특이도 0,4,0)보다 높게 `.ab-pnl-muted.ab-pnl-muted.up/down`.
+- 캐시 style 221 · ai_bots.js 64 · SW `sa-v216`. 테스트 `tests/test_unfilled_notify.py` 6건, 전체 pytest 45 통과, 로컬 DB 복사본에서 실제 쿼리 · API · 390/1280px · 모달 확인.
+
 ## 🩹 홈 '오늘의 시장 랭킹' 장중 전일 종가 기준 수정 (2026-12-09, 백엔드만)
 
 - 원인: `market_movers._calc` 가 `Close.iloc[-2]` 를 무조건 전일 종가로 저장 → 미국 장중 yfinance 에 오늘 봉이 아직 없으면 이틀 전 종가가 되어 `_movers_live` 실시간 등락률이 2일 누적(예: -2.31% 대신 -13%대)으로 표시.
