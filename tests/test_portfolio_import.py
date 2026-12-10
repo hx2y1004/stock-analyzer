@@ -24,7 +24,8 @@ import app as A
 
 # 네트워크 없이: 네이버 자동완성 · 야후 검색 · 환율은 가짜로 (sa-v220)
 REMOTE_CALLS = []
-_ORIG = {k: getattr(A, k) for k in ("_imp_naver_ac", "_imp_yahoo_search", "_get_usd_krw_rate", "_fx_to_krw")}
+_ORIG = {k: getattr(A, k) for k in ("_imp_naver_ac", "_imp_yahoo_search", "_get_usd_krw_rate", "_fx_to_krw",
+                                    "_imp_yahoo_search_candidates", "_imp_quote_px")}
 FAKE_NAVER = {"KODEX 미국AI광통신네트워크": ("0000A1.KS", "KODEX 미국AI광통신네트워크")}
 FAKE_YAHOO = {"BOTZ": ("BOTZ", "Global X Robotics & AI"), "GX ROBOTICS & AI ETF": ("BOTZ", "Global X Robotics & AI"),
               "8058.T": ("8058.T", "MITSUBISHI CORP")}
@@ -32,6 +33,11 @@ A._imp_naver_ac = lambda q: (REMOTE_CALLS.append(("naver", q)), FAKE_NAVER.get(q
 A._imp_yahoo_search = lambda q: (REMOTE_CALLS.append(("yahoo", q)), FAKE_YAHOO.get(q))[1]
 A._get_usd_krw_rate = lambda: 1400.0
 A._fx_to_krw = lambda cur: {"JPY": 9.5, "HKD": 180.0}.get(cur)
+# sa-v221: 야후 후보 검색 · 시세도 가짜로
+FAKE_CANDS = {"GX ROBOTICS & AI ETF": [("BOTZ", "Global X Robotics & AI"), ("2638.T", "GLOBAL X JAPAN ROBOTICS & AI")]}
+FAKE_QUOTE = {"TSLA": (430.0, "USD"), "BOTZ": (32.0, "USD"), "2638.T": (2280.0, "JPY"), "8058.T": (3000.0, "JPY")}
+A._imp_yahoo_search_candidates = lambda q: (REMOTE_CALLS.append(("yahoo_c", q)), FAKE_CANDS.get(q, []))[1]
+A._imp_quote_px = lambda sym: FAKE_QUOTE.get(sym)
 from sqlalchemy import create_engine, text
 
 passed = failed = 0
@@ -303,6 +309,127 @@ summ = A._portfolio_summary([
 exp_val = round(100 * 3200 * 9.5 + 110 * 1400 + 71000)
 check(summ["total_value_krw"] == exp_val, f"JPY 는 엔 환율로 원화 합산 ({summ['total_value_krw']} == {exp_val}, 달러 환율이면 {round(100*3200*1400 + 110*1400 + 71000)})")
 check(summ["fx_rates"] == {"JPY": 9.5, "USD": 1400.0, "KRW": 1.0}, f"summary.fx_rates {summ['fx_rates']}")
+
+# ── ⑦ sa-v221: 영숫자 국내 ETF 코드 · 원격 캐시 · 동명이인 주가 구분 · 기타 통화 환율 폴백 ──
+class _Resp:
+    def __init__(self, code, js):
+        self.status_code, self._js = code, js
+
+    def json(self):
+        return self._js
+
+
+_real_get = A.requests.get
+_naver_items = [
+    {"code": "0023A0", "name": "SOL 미국양자컴퓨팅TOP10", "typeCode": "KOSPI", "nationCode": "KOR"},
+    {"code": "0173Y0", "name": "TIGER 미국AI전력SMR", "typeCode": "KOSPI", "nationCode": "KOR"},
+    {"code": "0180V0", "name": "KODEX 미국휴머노이드로봇", "typeCode": "KOSPI", "nationCode": "KOR"},
+]
+_naver_qs = []
+
+
+def _fake_get(url, params=None, **kw):
+    q = (params or {}).get("q")
+    _naver_qs.append((q, kw.get("timeout")))
+    it = next((x for x in _naver_items if x["name"].replace(" ", "") == (q or "").replace(" ", "")), None)
+    if it and " " in (q or ""):
+        return _Resp(200, {"items": []})                     # 공백 있는 질의는 빈 결과 → 공백 뺀 재시도에서 찾음
+    return _Resp(200, {"items": [it] if it else []})
+
+
+A.requests.get = _fake_get
+try:
+    for it in _naver_items:
+        got = _ORIG["_imp_naver_ac"](it["name"])
+        check(got is not None and got[0] == it["code"] + ".KS", f"네이버 영숫자 코드 {it['code']} → {got and got[0]}")
+    check(all(t == 6 for _, t in _naver_qs) and any(" " not in (q or "") for q, _ in _naver_qs),
+          "네이버: timeout 6초 · 빈 결과면 공백 뺀 질의로 재시도")
+finally:
+    A.requests.get = _real_get
+check(A._toss_symbol_to_ticker("0023A0", "US") == "0023A0.KS" and A._toss_symbol_to_ticker("AAPL", "US") == "AAPL",
+      "_toss_symbol_to_ticker: 영숫자 6자리 → .KS, 미국 티커는 그대로")
+check(A._imp_resolve("TIGER 글로벌AI사이버보안", "0173Y0")[0] == "0173Y0.KS"
+      and A._imp_resolve("x", "(0180V0)")[0] == "0180V0.KS" and A._imp_resolve("x", "A0023A0")[0] == "0023A0.KS",
+      "_imp_resolve: 영숫자 코드 힌트 0173Y0 · (0180V0) · A0023A0")
+r = c.post("/api/portfolio/parse-import", json={"mode": "text", "text": "0023A0 SOL 미국양자컴퓨팅TOP10 10 15000"})
+check(r.get_json()["items"][0]["ticker"] == "0023A0.KS", "텍스트: 영숫자 코드 토큰 인식")
+
+# 원격 캐시: 예외는 캐시 안 함 · 못 찾음은 5분 · 찾음은 6시간
+A._IMP_REMOTE.clear()
+_n = {"c": 0}
+
+
+def _boom(q):
+    _n["c"] += 1
+    if _n["c"] == 1:
+        raise TimeoutError("x")
+    return ("418670.KS", "TIGER 글로벌AI사이버보안")
+
+
+check(A._imp_remote_cached("naver", "TIGER 글로벌AI사이버보안", _boom) is None and ("naver", "TIGER 글로벌AI사이버보안") not in A._IMP_REMOTE,
+      "원격 캐시: 예외는 저장 안 함")
+check(A._imp_remote_cached("naver", "TIGER 글로벌AI사이버보안", _boom) == ("418670.KS", "TIGER 글로벌AI사이버보안") and _n["c"] == 2,
+      "원격 캐시: 다음 호출에서 다시 조회해 성공")
+A._imp_remote_cached("naver", "없는ETF", lambda q: None)
+check(A._IMP_REMOTE[("naver", "없는ETF")][2] == 300 and A._IMP_REMOTE[("naver", "TIGER 글로벌AI사이버보안")][2] == 6 * 3600,
+      "원격 캐시: 못 찾음 300초 · 찾음 6시간")
+
+# 동명이인: GX ROBOTICS 16주 298,931원 → 2638.T (BOTZ 는 $32 ≈ 44,800원)
+A._IMP_REMOTE.clear()
+_orig = A._imp_gemini_image
+os.environ["GEMINI_API_KEY"] = "test-dummy"
+A._imp_gemini_image = lambda b, m: [
+    {"name": "GX ROBOTICS & AI ETF", "ticker_hint": "BOTZ", "quantity": 16, "purchase_price": 0, "currency": "USD",
+     "eval_amount": 298931, "pnl_amount": 10000, "display_currency": "KRW"},
+    {"name": "테슬라", "ticker_hint": "TSLA", "quantity": 3, "purchase_price": 0, "currency": "USD",
+     "eval_amount": 1388877, "pnl_amount": -573024, "display_currency": "KRW"},
+]
+r = c.post("/api/portfolio/parse-import", json={"mode": "image", "image_data": base64.b64encode(b"x" * 100).decode()})
+its = {x["raw_name"]: x for x in r.get_json()["items"]}
+g = its.get("GX ROBOTICS & AI ETF") or {}
+check(g.get("ticker") == "2638.T" and g.get("currency") == "JPY" and g.get("match") == "price",
+      f"동명이인: GX ROBOTICS 16주 298,931원 → {g.get('ticker')} {g.get('currency')}")
+exp_gx = round((298931 - 10000) / 16 / 9.5, 1)
+check(g.get("purchase_price") == exp_gx, f"동명이인 전환 뒤 엔화 평단 역산 {g.get('purchase_price')} == {exp_gx}")
+check((its.get("테슬라") or {}).get("ticker") == "TSLA", "주가가 맞는 종목(TSLA)은 그대로")
+check(A._imp_pick_by_price("GX ROBOTICS & AI ETF", "BOTZ", 45000, "yahoo", {"n": 5, "q": 10}) is None,
+      "1주 평가액이 BOTZ 와 맞으면 바꾸지 않음")
+check(A._imp_pick_by_price("SOL 미국양자", "0023A0.KS", 1000, "code", {"n": 5, "q": 10}) is None, "국내 코드는 주가 구분 생략")
+A._imp_gemini_image = _orig
+os.environ.pop("GEMINI_API_KEY", None)
+
+# 기타 통화 환율: 실패하면 직전 성공 환율 유지 (1.0 아님)
+_real_yf_ticker = A.yf.Ticker
+_fx_val = {"v": 9.31}
+
+
+class _FI:
+    def __init__(self, v):
+        self.last_price = v
+
+
+class _T:
+    def __init__(self, sym):
+        if _fx_val["v"] is None:
+            raise ConnectionError("x")
+        self.fast_info = _FI(_fx_val["v"])
+
+
+A.yf.Ticker = _T
+try:
+    A._FX_OTHER.clear()
+    A._FX_OTHER_LAST.clear()
+    check(_ORIG["_fx_to_krw"]("JPY") == 9.31, "환율: 성공 9.31")
+    A._FX_OTHER.clear()
+    _fx_val["v"] = None
+    check(_ORIG["_fx_to_krw"]("JPY") == 9.31, "환율: 실패하면 직전 성공 9.31 유지")
+    A._FX_OTHER.clear()
+    A._FX_OTHER_LAST.clear()
+    check(_ORIG["_fx_to_krw"]("JPY") == 9.2 and _ORIG["_fx_to_krw"]("HKD") == 180.0, "환율: 성공 기록 없으면 기본값 JPY 9.2 · HKD 180")
+    A._FX_OTHER.clear()
+    A._FX_OTHER_LAST.clear()
+finally:
+    A.yf.Ticker = _real_yf_ticker
 
 with A.app.app_context():
     cleanup()
