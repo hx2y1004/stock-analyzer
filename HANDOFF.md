@@ -5,6 +5,16 @@
 
 ---
 
+## 📰 발굴 '시황 · 뉴스' 탭 통합 · 시황 브리핑 Webhook (2026-12-10, `sa-v217`)
+
+- 탭: `테마 뉴스`(모바일 `테마`) → `시황 · 뉴스`(모바일 `뉴스`), URL `?tab=theme-news` 유지. 세그먼트 `[시황 브리핑 | SNS 선행 | 테마 급증]`(`data-v` brief · sns · buzz, URL `view=sns|buzz`, 기본 brief — 예전 `view=premarket` 은 brief, `market`/`sort` 만 있는 예전 링크는 buzz).
+- 장전 뉴스: 화면에서 제거. `theme_news.tick()` 의 `_premarket_step` 자동 호출은 env `ENABLE_LEGACY_PREMARKET=1` 일 때만. 파일 · ai_cache · `/api/screener/premarket-news` 라우트는 그대로.
+- 새 모듈 `analysis/muse_briefing.py`(새 스레드 · 외부 호출 0, 저장은 AiCache): 슬롯 6개 kr_pre 08:20 · kr_noon 12:00 · kr_close 15:45 · kr_eve 20:00 · us_pre 22:30 · us_close 06:30. `ingest` 검증(summary_lines 1~5 · items ≤ 30 · tickers ≤ 5 · source_url http(s)만 · 6자리 한국 티커는 스냅샷의 .KS/.KQ) → `_is_spam`(리딩방 · 광고 단어 16개 · URL 6종) 제거 → `muse_briefing:{date}:{slot}`(14일, 같은 날짜 + 슬롯 덮어쓰기) · `:day:{date}`(14일) · `:latest`(30일).
+- 조회 때 단계: sns_rumor s1 · news s2 · official s3. s1 은 48시간 안 `DisclosureEvent` 있으면 s3(`matched_disclosure`), 아니면 theme_news 평소 1.5배↑ 테마와 종목/이름 겹치면 s2(`matched_theme`). `enriched_tickers` = 스냅샷 name · change_pct · vol_ratio · above_ma20 + 태그 `수급 동반`(1.5배↑) · `관심만 과열`(1.2배 미만 · s1) · `변동성 주의`(-3%↓).
+- API: `POST /api/screener/muse-briefing`(`Authorization: Bearer` = env `MUSE_WEBHOOK_TOKEN`, `hmac.compare_digest`, 미설정 503 · 불일치 401 · 형식 오류 400 · 256KB 초과 413) · `GET …?date&slot&view=brief|sns`(공개, 캐시 · DB 만). `/api/screener/theme-news` 각 테마에 `sns_badge`(최근 24시간 SNS 발 항목과 겹치면 테마 1.5배↑ 'SNS 동시 화제' / 아니면 'SNS 선행 포착'). 응답 키는 기존대로 `themes`.
+- 캐시 screener.html 의 style 222 · screener.js 39 · SW `sa-v217`. 테스트 `tests/test_muse_briefing.py` 36건, 전체 pytest 46 통과, 로컬 서버 + 샘플 POST 로 1280px · iPhone 13 확인.
+- 운영 반영 뒤 할 일: 서버 `.env` 에 `MUSE_WEBHOOK_TOKEN` 을 넣고 재시작해야 Webhook 이 열린다(비워 두면 503).
+
 ## 🟨 AI 봇 계좌 미체결 신호 UI 시안 1 · 청산 알림 제외 A안 (2026-12-10, `sa-v216`)
 
 - 백엔드: `bot_engine._notify` → `_drop_unfilled_exits(closed)` — `BotPosition.status == "SKIPPED"` 인 신호가 `FINAL_STATUSES` 로 끝나면 청산 알림 제외(쿼리 1회, `BotPosition` 미주입 · 조회 실패면 원래 목록). 실제 매수 · 포지션 행 없음 · `CANCELLED`/`SKIPPED_GAP` 알림, 신호 사후 추적 · DB · 매매 로직 불변.
