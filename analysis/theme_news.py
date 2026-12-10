@@ -440,9 +440,11 @@ def tick(force=False):
             return None
         now_dt = datetime.now(timezone.utc)
         with D["app"].app_context():
-            pm = _premarket_step(now_dt)                     # 한국 거래일 08:40 이후 하루 1번 장전 뉴스 (외부 호출 최대 1건)
-            if pm:
-                return pm
+            # 장전 뉴스는 sa-v217 부터 기본 꺼짐(화면에서 제거, 시황 브리핑 Webhook 으로 대체) — ENABLE_LEGACY_PREMARKET=1 일 때만
+            if os.environ.get("ENABLE_LEGACY_PREMARKET") == "1":
+                pm = _premarket_step(now_dt)                 # 한국 거래일 08:40 이후 하루 1번 장전 뉴스 (외부 호출 최대 1건)
+                if pm:
+                    return pm
             t = _due(now_dt)
             if not t:
                 return _backfill_step(now_dt)

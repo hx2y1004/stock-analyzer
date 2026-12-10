@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -7966,6 +7967,10 @@ def _premarket_recipients():
     return sorted(ids)
 
 
+# 시황 브리핑 Webhook (발굴 > 시황 · 뉴스): 외부 시황 봇이 POST → AiCache 저장, 조회는 DB/캐시만 (새 스레드 · 외부 호출 0)
+from analysis import muse_briefing
+muse_briefing.init({"app": app, "db": db, "ai_cache": ai_cache, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent,
+                    "theme_news": theme_news})
 premarket_news.init({"app": app, "db": db, "ai_cache": ai_cache, "ai_json": _ai_json, "Disclosure": DisclosureEvent,
                      "notify_user": notifier.notify_user, "recipients": _premarket_recipients,
                      "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None)})
@@ -9484,10 +9489,62 @@ def screener_theme_news():
         db.session.rollback()
         app.logger.warning(f"[THEME] board: {e}")
         items = []
+    try:
+        muse_briefing.sns_tags_for_themes(items)          # 시황 브리핑 SNS 항목과 겹치면 sns_badge (캐시 · DB 만)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[MUSE] sns_badge: {e}")
     st = theme_news.status()
     return jsonify({"market": market, "sort": sort, "themes": items, "updated_at": max((x.get("updated_at") or "" for x in items), default=None) or None,
                     "source": "google_rss", "google_backoff": st["google_backoff"],
                     "refresh_hours": round(theme_news.THEME_REFRESH / 3600, 1)})
+
+
+@app.route("/api/screener/muse-briefing", methods=["POST"])
+def screener_muse_briefing_ingest():
+    """시황 브리핑 Webhook 수신. Authorization: Bearer <MUSE_WEBHOOK_TOKEN>. 토큰 미설정 503 · 불일치 401 · 형식 오류 400."""
+    token = os.environ.get("MUSE_WEBHOOK_TOKEN") or ""
+    if not token:
+        return jsonify({"ok": False, "error": "webhook disabled"}), 503
+    auth = request.headers.get("Authorization") or ""
+    given = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+    if not given or not hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8")):
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    if (request.content_length or 0) > 256 * 1024:
+        return jsonify({"ok": False, "error": "payload too large"}), 413
+    payload = request.get_json(silent=True)
+    try:
+        res, err = muse_briefing.ingest(payload)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[MUSE] ingest: {type(e).__name__}: {e}")
+        return jsonify({"ok": False, "error": "save failed"}), 500
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify(res)
+
+
+@app.route("/api/screener/muse-briefing")
+def screener_muse_briefing():
+    """시황 브리핑 조회 (공개, 캐시 · DB 만). ?date=YYYY-MM-DD&slot=kr_pre|…&view=brief|sns"""
+    view = (request.args.get("view") or "brief").lower()
+    try:
+        if view == "sns":
+            return jsonify(dict(muse_briefing.get_sns_feed(48), view="sns"))
+        d = request.args.get("date") or None
+        if d is not None:
+            try:
+                d = datetime.strptime(d, "%Y-%m-%d").date().isoformat()
+            except ValueError:
+                d = None
+        slot = request.args.get("slot")
+        slot = slot if slot in muse_briefing.SLOT_KEYS else None
+        return jsonify(dict(muse_briefing.get_briefing(d, slot), view="brief"))
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[MUSE] get: {type(e).__name__}: {e}")
+        return jsonify({"available": False, "view": view, "items": [], "slots": [muse_briefing.SLOT_META[k] for k in muse_briefing.SLOT_KEYS],
+                        "slots_status": []})
 
 
 _PM_REFRESH = {"at": 0.0}

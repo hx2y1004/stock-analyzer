@@ -25,7 +25,7 @@
   const TR_STATES = ['turning_up', 'uptrend', 'turning_down'];
   const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
     tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'rs', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
-    nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'buzz', pm: null, pmAt: 0, pmSeq: 0, pmCore: store.get('pmCore', false) };
+    nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
   const TABS = ['screen', 'trends', 'disclosures', 'theme-news', 'compare'];
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
@@ -37,7 +37,8 @@
     const qm = (q.get('market') || '').toUpperCase();
     if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else if (S.tab === 'theme-news') S.nMarket = qm; else S.market = qm; }
     if (S.tab === 'theme-news' && ['ratio', 'count', 'sector'].includes(q.get('sort'))) S.nSort = q.get('sort');
-    if (S.tab === 'theme-news' && q.get('view') === 'premarket') S.nView = 'premarket';
+    if (S.tab === 'theme-news' && ['brief', 'sns', 'buzz'].includes(q.get('view'))) S.nView = q.get('view');   // 예전 view=premarket 은 기본(브리핑)
+    if (S.tab === 'theme-news' && (q.get('market') || q.get('sort')) && !q.get('view')) S.nView = 'buzz';      // 예전 테마 급증 링크(market · sort) 호환
     if (S.tab === 'disclosures' && D_CATS.includes(q.get('cat'))) S.dCat = q.get('cat');
     if (S.tab === 'disclosures') { S.dQ = (q.get('q') || '').trim().slice(0, 50); S.dMine = q.get('mine') === '1'; }
     if (S.tab === 'trends' && ['all', 'perfect', 'breakout', 'stage2', 'high52', 'b2', 'b4'].includes(q.get('pattern'))) S.tPattern = q.get('pattern');
@@ -55,8 +56,8 @@
     else if (S.tab === 'disclosures') { q.set('tab', 'disclosures'); if (S.dMarket !== 'ALL') q.set('market', S.dMarket); if (S.dCat !== 'ALL') q.set('cat', S.dCat);
       if (S.dQ) q.set('q', S.dQ); if (S.dMine) q.set('mine', '1'); }
     else if (S.tab === 'theme-news') { q.set('tab', 'theme-news');
-      if (S.nView === 'premarket') q.set('view', 'premarket');
-      else { if (S.nMarket !== 'KR') q.set('market', S.nMarket); if (S.nSort !== 'ratio') q.set('sort', S.nSort); } }
+      if (S.nView !== 'brief') q.set('view', S.nView);
+      if (S.nView === 'buzz') { if (S.nMarket !== 'KR') q.set('market', S.nMarket); if (S.nSort !== 'ratio') q.set('sort', S.nSort); } }
     else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); if (S.tExclude) q.set('ex', '1'); if (S.tState !== 'all') q.set('state', S.tState); if (S.tSort !== 'rs') q.set('sort', S.tSort); }
     else { if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
     const u = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
@@ -91,10 +92,7 @@
     if (t === 'compare') loadCompare();
     if (t === 'trends' && !S.trends) loadTrends();
     if (t === 'disclosures' && Date.now() - (S.dAt || 0) > 60000) loadDisclosures();   // 탭을 다시 열면 1분 지난 경우만 새로
-    if (t === 'theme-news') {
-      if (S.nView === 'premarket') { if (Date.now() - (S.pmAt || 0) > 60000) loadPremarket(); }
-      else if (Date.now() - (S.nAt || 0) > 60000) loadThemeNews();
-    }
+    if (t === 'theme-news') loadNewsView(false);
   }
   $$('.sc-tab').forEach((b, i, all) => {
     b.addEventListener('click', () => selectTab(b.dataset.tab, false, Math.sign(TABS.indexOf(b.dataset.tab) - TABS.indexOf(S.tab))));
@@ -1265,6 +1263,7 @@
     // 1줄 메타 (시안 B): 상태 배지 1개 → 평소 N배(급증은 앰버 글자) → · 전날 ±N%(뉴스량 증감이라 등락색 없음) → · 대표주 ±N%(한국식 등락색)
     const hot = !t.waiting && !t.collecting && t.buzz_ratio >= 2;
     const DOT = '<span class="tn-dot" aria-hidden="true">·</span>';
+    const sns = t.sns_badge ? `<span class="tn-b tn-sns" title="최근 24시간 시황 브리핑의 SNS 이슈가 이 테마 종목 · 이름과 겹쳐요">${esc(t.sns_badge)}</span>` : '';
     const md = t.mood_badge ? `<span class="tn-b tn-m-${TN_MOOD[t.mood_badge] || 'hot'}">${esc(TN_MOOD_LABEL[t.mood_badge] || t.mood_badge)}</span>` : '';
     const ratio = t.waiting ? '<span class="tn-meta-wait">첫 수집 대기</span>'
       : t.collecting ? `<span class="tn-meta-wait">수집 중 ${t.history_days}/7일</span>`
@@ -1282,7 +1281,7 @@
         <button type="button" class="tn-head" aria-expanded="${open}" aria-controls="tnBody-${esc(t.id)}">
           <span class="tn-l">
             <span class="tn-name">${esc(t.name)}<span class="tn-sec">${tnMk(t)}${esc(t.sector)}</span></span>
-            <span class="tn-badges tn-meta">${md}${ratio}${dod}${ch}</span>
+            <span class="tn-badges tn-meta">${md}${sns}${ratio}${dod}${ch}</span>
           </span>
           <span class="tn-r"><b class="tn-cnt">${cnt}</b>${tnSpark(t.sparkline)}</span>
           <svg class="tn-caret" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1343,92 +1342,130 @@
     });
   })();
 
-  // ── 장전 뉴스 (한국장 전용 · 신규 · 연속 · 업종 파급) ──────────────────────────────────
-  const PM_TAGS = [
-    ['신규', 't-new', '최근 7일 없던 최초 계약·신규 수주·신제품·정책 발표'],
-    ['연속', 't-cont', '전일·밤사이 미국발 모멘텀(엔비디아·테슬라·스페이스X·전력 등)과 이어지는 후속 이슈'],
-    ['업종 파급', 't-spill', '단일 종목을 넘어 글로벌 대형 고객사·섹터 전반으로 번지는 재료'],
-  ];
-  const mdOf = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${+m[1]}/${+m[2]}` : ''; };
-  const hmOf = (iso) => String(iso || '').slice(11, 16);
-  function pmItem(x) {
-    const tags = PM_TAGS.filter(([k]) => (x.tags || []).includes(k))
-      .map(([k, c, tip]) => `<span class="pm-tag ${c}" title="${esc(k)}: ${esc(tip)}">${esc(k)}</span>`).join('');
-    const src = [x.press, x.hhmm].filter(Boolean).map(esc).join(' · ');
-    const chips = (x.tickers || []).map((t) => `<a class="pm-chip" href="/stock/${encodeURIComponent(t.ticker)}">${esc(t.name || t.ticker)} →</a>`).join('');
-    const title = x.link ? `<a class="pm-title" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`
-      : `<span class="pm-title">${esc(x.title)}</span>`;
-    return `<li class="pm-it">${title}
-      <div class="pm-meta">${tags ? `<span class="pm-tags">${tags}</span>` : ''}${src ? `<span class="pm-src">${src}</span>` : ''}</div>
-      ${chips ? `<div class="pm-chips">${chips}</div>` : ''}</li>`;
+  // ── 시황 브리핑 · SNS 선행 (외부 시황 봇 Webhook · 하루 6회) ──────────────────────────────
+  const MB_STAGE = { s1: ['SNS 선행', 'mb-s1'], s2: ['뉴스 확산', 'mb-s2'], s3: ['공식 확인', 'mb-s3'] };
+  const MB_SENT = { positive: '호재', negative: '악재' };
+  const _kstFmt = (() => { try { return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }); } catch (e) { return null; } })();
+  function kstAt(iso, withDay) {
+    const d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d) || !_kstFmt) return '';
+    const p = Object.fromEntries(_kstFmt.formatToParts(d).map((x) => [x.type, x.value]));
+    const hm = `${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+    return withDay ? `${p.month}/${p.day} ${hm}` : hm;
   }
-  function renderPremarket() {
-    const j = S.pm, list = $('#pmList'), asof = $('#pmAsof');
+  const mbPct = (v) => v == null ? '' : `<b class="mb-chg ${v > 0 ? 'mb-up' : v < 0 ? 'mb-dn' : ''}">${pct(v, 1)}</b>`;
+  function mbTicker(e) {
+    const vr = e.vol_ratio != null ? `<span class="mb-vr">거래량 ${Number(e.vol_ratio).toFixed(1)}배</span>` : '';
+    const tags = (e.tags || []).map((g) => `<span class="mb-tag ${g === '수급 동반' ? 'is-flow' : g === '변동성 주의' ? 'is-warn' : 'is-cold'}">${esc(g)}</span>`).join('');
+    return `<a class="mb-tk" href="/stock/${encodeURIComponent(e.ticker)}"><span class="mb-tk-n">${esc(e.name || e.ticker)}</span>${mbPct(e.change_pct)}${vr}${tags}</a>`;
+  }
+  function mbCard(x, withDay) {
+    const [sl, sc] = MB_STAGE[x.stage] || MB_STAGE.s2;
+    const mk = x.market ? `<span class="mb-b mb-mk">${x.market === 'KR' ? '한국' : '미국'}</span>` : '';
+    const why = x.matched_disclosure ? ' · 공시 확인' : x.matched_theme ? ` · ${esc(x.matched_theme.name)} 급증` : '';
+    const plat = x.platform ? `<span class="mb-b">${esc(x.platform)}</span>` : '';
+    const sent = MB_SENT[x.sentiment] ? `<span class="mb-b mb-sent-${x.sentiment}">${MB_SENT[x.sentiment]}</span>` : '';
+    const at = kstAt(x.at || x.published_at || (S.mb && S.mb.received_at), withDay);
+    const mc = x.mention_count ? `<span class="mb-mc">언급 ${Number(x.mention_count).toLocaleString('ko-KR')}회</span>` : '';
+    const link = x.source_url ? `<a class="mb-src" href="${esc(x.source_url)}" target="_blank" rel="noopener noreferrer">원문 보기 ↗</a>` : '';
+    const tks = (x.enriched_tickers || []).map(mbTicker).join('');
+    return `<article class="mb-card ${sc}">
+      <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
+      <h4 class="mb-title">${esc(x.title)}</h4>
+      ${x.summary ? `<p class="mb-sum">${esc(x.summary)}</p>` : ''}
+      ${tks ? `<div class="mb-tks">${tks}</div>` : ''}
+      ${link || mc ? `<div class="mb-foot">${mc}${link}</div>` : ''}
+    </article>`;
+  }
+  function renderSlots() {
+    const j = S.mb, el = $('#mbSlots');
     if (!j) return;
-    if (!j.available) {
-      asof.textContent = '한국 거래일 08:40 기준 · 전일 15:30~08:40 한국장 전용';
-      list.innerHTML = `<div class="card ab-empty pm-empty">장전 뉴스 브리핑이 아직 없어요. 한국 거래일 08:40 이후 자동으로 만들어져요.
-        ${j.can_refresh ? '<button type="button" class="sc-add pm-refresh">지금 만들기</button>' : ''}</div>`;
-      return;
-    }
-    const st = j.window && j.window.start ? hmOf(j.window.start) : '15:30';
-    asof.textContent = `${mdOf(j.date)} 08:40 기준 · 전일 ${st}~08:40 한국장 전용`
-      + (j.is_today ? '' : ' · 최근 거래일') + (j.mode === 'keyword' ? ' · 키워드 분류' : '');
-    const groups = (j.sectors || []).map((g) => {
-      const items = S.pmCore ? (g.items || []).filter((x) => (x.tags || []).length >= 2) : (g.items || []);
-      return items.length ? { ...g, items } : null;
-    }).filter(Boolean);
-    if (!groups.length) {
-      list.innerHTML = `<div class="card ab-empty pm-empty">${S.pmCore ? '태그가 2개 이상 붙은 핵심 기사가 없어요. <button type="button" class="sc-add pm-showall">전체 보기</button>'
-        : '이번 브리핑에 고른 기사가 없어요.'}</div>`;
-      return;
-    }
-    list.innerHTML = groups.map((g) => {
-      const crown = g.triple ? `<span class="pm-crown" title="신규·연속·업종 파급 3개 태그가 모두 붙은 기사">3관왕 ${g.triple}</span>`
-        : g.double ? `<span class="pm-crown c2" title="태그 2개 이상 붙은 기사">2관왕 ${g.double}</span>` : '';
-      return `<section class="pm-sec"><header class="pm-sec-h"><h3>${esc(g.sector_name)}</h3>${crown}<span class="pm-n">${g.items.length}건</span></header>
-        <ul class="pm-items">${g.items.map(pmItem).join('')}</ul></section>`;
-    }).join('') + (j.can_refresh ? '<div class="pm-foot"><button type="button" class="sc-add pm-refresh">지금 다시 만들기 (소유자)</button></div>' : '');
+    el.innerHTML = (j.slots_status || []).map((s) => {
+      const on = s.slot === j.slot && j.available;
+      return `<button type="button" class="mb-slot${s.received ? '' : ' is-wait'}${on ? ' active' : ''}" data-slot="${esc(s.slot)}"
+        aria-pressed="${on}"${s.received ? '' : ' disabled'} title="${esc(s.label)} ${esc(s.time)}${s.received ? ` · ${kstAt(s.received_at, true)} 수신` : ' · 아직 안 옴'}">
+        <span class="mb-slot-l">${esc(s.label)}</span><span class="mb-slot-t">${s.received ? esc(s.time) : '대기'}</span></button>`;
+    }).join('');
   }
-  async function loadPremarket() {
-    const seq = ++S.pmSeq;
-    S.pmAt = Date.now();
-    try {
-      const r = await fetch('/api/screener/premarket-news');
-      const j = await r.json();
-      if (seq !== S.pmSeq) return;
-      S.pm = j;
-      renderPremarket();
-    } catch (e) {
-      if (seq === S.pmSeq) $('#pmList').innerHTML = '<div class="card ab-empty">불러오지 못했습니다. 새로고침해 주세요.</div>';
+  function renderBrief() {
+    const j = S.mb, body = $('#mbBody');
+    if (!j) return;
+    renderSlots();
+    $('#mbAsof').textContent = j.available ? `${kstAt(j.received_at, true)} 수신` : '';
+    if (!j.available) {
+      body.innerHTML = `<div class="card mb-wait"><p class="mb-wait-t">아직 도착한 시황 브리핑이 없어요</p>
+        <p class="mb-wait-s">하루 6번 · 08:20 · 12:00 · 15:45 · 20:00 · 22:30 · 06:30 (KST) 에 자동으로 도착해요.</p></div>`;
+      return;
     }
+    const items = j.items || [], c = j.stage_counts || {};
+    const list = S.mbStage === 'all' ? items : items.filter((x) => x.stage === S.mbStage);
+    const mk = j.market === 'KR' ? '한국' : j.market === 'US' ? '미국' : '한국 · 미국';
+    const chips = [['all', '전체', items.length], ['s1', 'SNS 선행', c.s1 || 0], ['s2', '뉴스 확산', c.s2 || 0], ['s3', '공식 확인', c.s3 || 0]]
+      .map(([k, l, n]) => `<button type="button" data-st="${k}" class="${S.mbStage === k ? 'active' : ''}" aria-pressed="${S.mbStage === k}">${l} <span class="mb-n">${n}</span></button>`).join('');
+    body.innerHTML = `<section class="card mb-summary">
+        <header class="mb-sum-h"><h3>${esc(j.slot_label)} 브리핑</h3><span class="mb-b mb-mk">${mk}</span><span class="mb-at">${esc(String(j.date).slice(5).replace('-', '/'))} · ${kstAt(j.received_at)} 수신</span></header>
+        <ul class="mb-lines">${(j.summary_lines || []).slice(0, 3).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+      </section>
+      ${items.length ? `<div class="sc-seg mb-stagef" role="group" aria-label="단계 필터" id="mbStage">${chips}</div>` : ''}
+      <div class="mb-list">${list.length ? list.map((x) => mbCard(x, false)).join('')
+        : `<div class="card ab-empty">${items.length ? '이 단계의 이슈가 없어요.' : '이번 브리핑에는 개별 이슈가 없어요.'}</div>`}</div>`;
+  }
+  function renderSns() {
+    const j = S.sns, el = $('#snsList');
+    if (!j) return;
+    el.innerHTML = (j.items || []).length ? `<div class="mb-list">${j.items.map((x) => mbCard(x, true)).join('')}</div>`
+      : '<div class="card mb-wait"><p class="mb-wait-t">최근 48시간 SNS 선행 이슈가 없어요</p><p class="mb-wait-s">시황 브리핑이 도착하면 SNS · 커뮤니티 발 이슈만 따로 모아 보여드려요.</p></div>';
+  }
+  async function loadBrief(slot) {
+    const seq = ++S.mbSeq;
+    S.mbAt = Date.now();
+    const q = slot && S.mb ? `?date=${encodeURIComponent(S.mb.date)}&slot=${encodeURIComponent(slot)}` : '';
+    try {
+      const j = await (await fetch(`/api/screener/muse-briefing${q}`)).json();
+      if (seq !== S.mbSeq) return;
+      S.mb = j; renderBrief();
+    } catch (e) {
+      if (seq === S.mbSeq) $('#mbBody').innerHTML = '<div class="card ab-empty">불러오지 못했습니다. 새로고침해 주세요.</div>';
+    }
+  }
+  async function loadSns() {
+    const seq = ++S.snsSeq;
+    S.snsAt = Date.now();
+    try {
+      const j = await (await fetch('/api/screener/muse-briefing?view=sns')).json();
+      if (seq !== S.snsSeq) return;
+      S.sns = j; renderSns();
+    } catch (e) {
+      if (seq === S.snsSeq) $('#snsList').innerHTML = '<div class="card ab-empty">불러오지 못했습니다. 새로고침해 주세요.</div>';
+    }
+  }
+  function loadNewsView(force) {
+    const stale = (at) => force || Date.now() - (at || 0) > 60000;
+    if (S.nView === 'brief') { if (stale(S.mbAt)) loadBrief(); else renderBrief(); }
+    else if (S.nView === 'sns') { if (stale(S.snsAt)) loadSns(); else renderSns(); }
+    else if (stale(S.nAt)) loadThemeNews();
   }
   function paintNewsView() {
-    const pm = S.nView === 'premarket';
-    $$('#tnView button').forEach((b) => { const on = b.dataset.v === S.nView; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
-    $('#tnBuzzHead').hidden = pm; $('#tnList').hidden = pm; $('.tn-headcard').classList.toggle('pm-mode', pm);
-    $('#pmList').hidden = !pm; $('#pmCore').hidden = !pm; $('#pmAsof').hidden = !pm;
-    $('#pmCore').setAttribute('aria-pressed', S.pmCore);
+    const v = S.nView;
+    $$('#tnView button').forEach((b) => { const on = b.dataset.v === v; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
+    $('#mbHead').hidden = v !== 'brief'; $('#mbBody').hidden = v !== 'brief'; $('#mbAsof').hidden = v !== 'brief';
+    $('#snsHead').hidden = v !== 'sns'; $('#snsList').hidden = v !== 'sns';
+    $('#tnBuzzHead').hidden = v !== 'buzz'; $('#tnList').hidden = v !== 'buzz';
   }
-  (function bindPremarket() {
+  (function bindNewsViews() {
     $$('#tnView button').forEach((b) => b.addEventListener('click', () => {
       if (S.nView === b.dataset.v) return;
-      S.nView = b.dataset.v; paintNewsView(); writeUrl();
-      if (S.nView === 'premarket') { if (!S.pm || Date.now() - S.pmAt > 60000) loadPremarket(); else renderPremarket(); }
-      else if (Date.now() - (S.nAt || 0) > 60000) loadThemeNews();
+      S.nView = b.dataset.v; paintNewsView(); writeUrl(); loadNewsView(false);
     }));
-    $('#pmCore').addEventListener('click', () => { S.pmCore = !S.pmCore; store.set('pmCore', S.pmCore); paintNewsView(); renderPremarket(); });
-    $('#pmList').addEventListener('click', async (e) => {
-      if (e.target.closest('.pm-showall')) { S.pmCore = false; store.set('pmCore', false); paintNewsView(); renderPremarket(); return; }
-      const b = e.target.closest('.pm-refresh');
+    $('#mbSlots').addEventListener('click', (e) => {
+      const b = e.target.closest('.mb-slot');
+      if (!b || b.disabled || (S.mb && S.mb.slot === b.dataset.slot && S.mb.available)) return;
+      S.mbStage = 'all'; loadBrief(b.dataset.slot);
+    });
+    $('#mbBody').addEventListener('click', (e) => {
+      const b = e.target.closest('#mbStage button');
       if (!b) return;
-      b.disabled = true; b.textContent = '만드는 중… (최대 1분)';
-      try {
-        const r = await fetch('/api/screener/premarket-news/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) { b.textContent = j.error || '실패했어요'; return; }
-        await loadPremarket();
-      } catch (err) { b.textContent = '실패했어요'; }
+      S.mbStage = b.dataset.st; renderBrief();
     });
   })();
 
