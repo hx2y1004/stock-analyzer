@@ -1,9 +1,11 @@
 """시황 브리핑 (발굴 > 시황 · 뉴스 > 시황 브리핑 · SNS 선행) — 외부 시황 봇이 Webhook 으로 보내는 하루 6회 브리핑.
 
-- 새 스레드 · 외부 호출 0. 받은 본문은 AiCache 에만 저장(새 테이블 · 마이그레이션 없음).
+- 새 스레드 없음. 받은 본문은 AiCache 에만 저장(새 테이블 · 마이그레이션 없음).
+- 외부 호출은 수신(POST) 때 최대 1번뿐: 최근 48시간 공시와 티커가 겹치는 SNS 루머만 모아 경량 LLM 으로 '같은 사건' 인지
+  배치 판정(`_verify_disclosures`) → 맞으면 항목에 `verified_disclosure` 저장. 실패 · 타임아웃이면 판정 없이 저장(SNS 선행 유지).
 - `ingest(payload)` 가 검증 · 리딩방/광고 스팸 제거 후 `muse_briefing:{date}:{slot}` 에 덮어쓰기(같은 날짜 + 슬롯 upsert),
   `muse_briefing:day:{date}` 에 슬롯 목록, `muse_briefing:latest` 에 마지막 수신을 남긴다.
-- 조회(`get_briefing` · `get_sns_feed`) 때 DB 만으로 단계(s1 SNS 선행 → s2 뉴스 확산 → s3 공식 확인)를 다시 매기고
+- 조회(`get_briefing` · `get_sns_feed`) 때 외부 호출 0, 저장된 판정 + DB 만으로 단계(s1 SNS 선행 → s2 뉴스 확산 → s3 공식 확인)를 다시 매기고
   종목 칩에 스냅샷 시세 · 거래량 배수 · 수급 태그를 붙인다.
 """
 import re
@@ -197,6 +199,7 @@ def ingest(payload, now=None):
     now = now or _now()
     rec = _iso(now)
     body.update(received_at=rec, dropped_spam=spam)
+    _verify_disclosures(body["items"], now)               # 공시 문맥 일치 LLM 판정 (실패해도 저장은 계속)
     _cache_put(_key(body["date"], body["slot"]), body, TTL_SLOT)
     day = _cache_get(_day_key(body["date"])) or {"date": body["date"], "slots": {}}
     day.setdefault("slots", {})[body["slot"]] = {"received_at": rec, "market": body["market"], "items": len(body["items"])}
@@ -234,16 +237,90 @@ def _theme_hit(it, th):
     return any(k in text for k in th["keywords"])
 
 
-def _disclosed(tickers, now):
+DISC_HOURS = 48
+DISC_PER_RUMOR = 6                                        # 루머 1건당 LLM 에 넘기는 후보 공시 최대
+VERIFY_SYSTEM = (
+    "너는 증권 공시 검증관이다. 각 SNS 루머가 후보 공시 중 하나와 '실제로 동일한 사건을 공식 확인하는' 공시인지 엄격하게 판정한다.\n"
+    "- 같은 종목이거나 같은 키워드(예: 자사주)가 들어가도, 공시 주제가 다르거나(예: 임원 지분 보고 vs 자사주 종료설) "
+    "루머의 핵심 주장을 뒷받침하지 않으면 반드시 match: false.\n"
+    "- 확신이 없으면 match: false. disclosure_id 는 그 루머의 후보 목록에 있는 id 만 쓴다.\n"
+    '- JSON 만 출력: {"matches": [{"idx": 0, "match": false, "disclosure_id": null, "reason": "한 줄 근거"}]}'
+)
+
+
+def _disc_rows(tickers, now):
+    """최근 48시간 공시 (DB 1회) → [row]. 실패 · 미주입이면 []."""
     M = D.get("Disclosure")
     if M is None or not tickers:
-        return set()
+        return []
     try:
-        since = (now - timedelta(hours=48)).replace(tzinfo=None)
-        q = M.query.with_entities(M.ticker).filter(M.ticker.in_(list(tickers)), M.disclosed_at >= since)
-        return {r[0] for r in q.all()}
+        since = (now - timedelta(hours=DISC_HOURS)).astimezone(timezone.utc).replace(tzinfo=None)   # disclosed_at 은 UTC naive
+        return M.query.filter(M.ticker.in_(list(tickers)), M.disclosed_at >= since).all()
+    except Exception as e:
+        _log(f"disclosure query {type(e).__name__}: {e}")
+        try:
+            D["db"].session.rollback()
+        except Exception:
+            pass
+        return []
+
+
+def _log(msg):
+    try:
+        D["app"].logger.warning(f"[MUSE] {msg}")
     except Exception:
-        return set()
+        pass
+
+
+def _verify_disclosures(items, now):
+    """수신 때만: sns_rumor · 티커 있는 항목 중 최근 48시간 공시와 티커가 겹치는 것만 LLM 배치 1회로 '같은 사건' 판정.
+    match True + 후보에 있는 disclosure_id 일 때만 item["verified_disclosure"] 저장. 후보 0 · ai_json 없음 · 실패면 아무것도 안 함."""
+    try:
+        rumors = [(i, it) for i, it in enumerate(items) if it.get("source_tier") == "sns_rumor" and it.get("tickers")]
+        if not rumors or not D.get("ai_json"):
+            return 0
+        rows = _disc_rows({t for _, it in rumors for t in it["tickers"]}, now)
+        by_t = {}
+        for r in rows:
+            by_t.setdefault(r.ticker, []).append(r)
+        cand, payload = {}, []
+        for i, it in rumors:
+            ds = [r for t in it["tickers"] for r in by_t.get(t, [])]
+            ds = sorted({r.id: r for r in ds}.values(), key=lambda r: r.disclosed_at or datetime.min, reverse=True)[:DISC_PER_RUMOR]
+            if not ds:
+                continue
+            cand[i] = {r.id: r for r in ds}
+            payload.append({"idx": i, "rumor": {"title": it.get("title", ""), "summary": it.get("summary", ""),
+                                                "tickers": it["tickers"]},
+                            "disclosures": [{"id": r.id, "ticker": r.ticker, "source": r.source, "category": r.category,
+                                             "title": (r.title or "")[:200], "summary": (r.summary or "")[:300]} for r in ds]})
+        if not payload:
+            return 0                                                     # 티커가 겹치는 공시 없음 → LLM 호출 안 함
+        import json
+        user = "다음 SNS 루머 각각에 대해 판정하라. 모든 idx 에 대해 1개씩 답한다.\n" + json.dumps(payload, ensure_ascii=False)
+        res = D["ai_json"](VERIFY_SYSTEM, user, max_tokens=500, label="muse_disc_verify", temperature=0.0, tier="fast")
+        if not isinstance(res, dict) or not isinstance(res.get("matches"), list):
+            _log("verify: LLM 응답 없음/형식 오류 → 판정 없이 저장")
+            return 0
+        n = 0
+        for m in res["matches"]:
+            if not isinstance(m, dict) or m.get("match") is not True:
+                continue
+            try:
+                idx, did = int(m.get("idx")), int(m.get("disclosure_id"))
+            except (TypeError, ValueError):
+                continue
+            r = (cand.get(idx) or {}).get(did)
+            if r is None:                                                # 후보에 없는 id → 무시
+                continue
+            items[idx]["verified_disclosure"] = {"id": r.id, "source": r.source, "category": r.category,
+                                                 "title": (r.title or "")[:160], "source_url": r.source_url or "",
+                                                 "reason": str(m.get("reason") or "")[:120]}
+            n += 1
+        return n
+    except Exception as e:
+        _log(f"verify {type(e).__name__}: {e}")
+        return 0
 
 
 def _snap(tickers):
@@ -263,7 +340,6 @@ def _r(v, n=2):
 def _enrich(items, now, themes=None):
     """항목마다 stage · stage_label · matched_disclosure · matched_theme · enriched_tickers (원본은 그대로)."""
     allt = {t for it in items for t in it.get("tickers") or []}
-    disc = _disclosed(allt, now)
     snap = _snap(allt)
     hot = [t for t in (themes if themes is not None else _theme_rows())
            if t.get("buzz_ratio") is not None and t["buzz_ratio"] >= THEME_MIN_RATIO]
@@ -271,10 +347,12 @@ def _enrich(items, now, themes=None):
     for it in items:
         x = dict(it)
         stage = TIERS.get(it.get("source_tier"), "s2")
-        x["matched_disclosure"], x["matched_theme"] = False, None
+        x["matched_disclosure"], x["matched_theme"] = None, None
+        x.pop("verified_disclosure", None)
         if stage == "s1":
-            if set(it.get("tickers") or []) & disc:
-                stage, x["matched_disclosure"] = "s3", True
+            vd = it.get("verified_disclosure")                           # 수신 때 LLM 이 같은 사건으로 판정한 공시만 (조회 때 외부 호출 0)
+            if isinstance(vd, dict) and vd.get("title"):
+                stage, x["matched_disclosure"] = "s3", vd
             else:
                 th = next((t for t in hot if _theme_hit(it, t)), None)
                 if th:

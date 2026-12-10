@@ -85,7 +85,40 @@ SNAP = [
     SimpleNamespace(ticker="247540.KQ", name="에코프로비엠", price=100000, ma20=110000, change_pct=-4.1, volume_ratio=1.0),
     SimpleNamespace(ticker="NVDA", name="Nvidia", price=150, ma20=140, change_pct=0.5, volume_ratio=1.1),
 ]
-DISC = [SimpleNamespace(ticker="NVDA", disclosed_at=(NOW - timedelta(hours=3)).replace(tzinfo=None))]
+def _disc(i, t, cat, title, hours, url=""):
+    return SimpleNamespace(id=i, ticker=t, category=cat, source="SEC" if "." not in t else "DART", title=title, summary="",
+                           source_url=url, disclosed_at=(NOW - timedelta(hours=hours)).replace(tzinfo=None))
+
+
+DISC = [
+    _disc(501, "NVDA", "contract", "Form 8-K: next-gen chip schedule update", 3, "https://example.com/8k"),
+    _disc(502, "NVDA", "insider_sell", "Form 4: director sale", 5),
+    _disc(503, "NVDA", "buyback", "old buyback", 72),                  # 48시간 밖 → 후보 아님
+    _disc(601, "005930.KS", "insider_buy", "임원 · 주요주주 특정증권 소유상황보고서", 2),
+]
+
+
+class FakeAI:
+    """muse_briefing 의 ai_json 자리. mode: match(501) | nomatch | none | raise | badid"""
+    def __init__(self):
+        self.calls, self.mode, self.last_user = 0, "match", None
+
+    def __call__(self, system_msg, user_msg, max_tokens, label, ticker=None, temperature=0.3, tier="fast", schema=None):
+        self.calls += 1
+        self.last_user, self.kw = user_msg, {"max_tokens": max_tokens, "label": label, "temperature": temperature, "tier": tier}
+        if self.mode == "raise":
+            raise TimeoutError("timeout")
+        if self.mode == "none":
+            return None
+        import json
+        idxs = [x["idx"] for x in json.loads(user_msg.split("\n", 1)[1])]
+        if self.mode == "nomatch":
+            return {"matches": [{"idx": i, "match": False, "disclosure_id": None, "reason": "주제 다름"} for i in idxs]}
+        did = 999 if self.mode == "badid" else 501
+        return {"matches": [{"idx": i, "match": True, "disclosure_id": did, "reason": "같은 일정 지연 사건"} for i in idxs]}
+
+
+AI = FakeAI()
 
 
 class FakeTN:
@@ -102,7 +135,7 @@ class FakeTN:
 
 cache = FakeCache()
 MB.D.update({"ai_cache": cache, "Snapshot": model(SNAP, "ticker"), "Disclosure": model(DISC, "ticker", "disclosed_at"),
-             "theme_news": FakeTN})
+             "theme_news": FakeTN, "ai_json": AI})
 MB._MEMO["themes"] = (0.0, None)
 
 TODAY = str(MB.kst_today())
@@ -197,7 +230,11 @@ def test_all_checks_passed():
         check(eco["stage"] == "s2" and eco["matched_theme"]["id"] == "kr_battery", "sns_rumor + 테마 1.5배↑ 종목 → s2 (matched_theme)")
         check("변동성 주의" in eco["enriched_tickers"][0]["tags"], "등락률 -3%↓ '변동성 주의'")
         nv = it["엔비디아 루머 확산"]
-        check(nv["stage"] == "s3" and nv["matched_disclosure"] is True, "48시간 안 공시 있는 종목 → s3 (matched_disclosure)")
+        md = nv["matched_disclosure"] or {}
+        check(nv["stage"] == "s3" and md.get("id") == 501 and md.get("title", "").startswith("Form 8-K")
+              and md.get("source_url") == "https://example.com/8k" and md.get("source") == "SEC",
+              "LLM match + 유효 disclosure_id → s3 · matched_disclosure 에 공시 제목 · 링크")
+        check("verified_disclosure" not in nv, "응답에는 matched_disclosure 만 (verified_disclosure 키 숨김)")
         sh = it["조선 업황 개선 커뮤니티 화제"]
         check(sh["stage"] == "s1" and sh["enriched_tickers"][0]["name"] is None, "그 외 SNS → s1 · 스냅샷 없는 티커는 티커만")
         check(j["stage_counts"] == {"s1": 1, "s2": 2, "s3": 1}, f"stage_counts ({j['stage_counts']})")
@@ -214,6 +251,53 @@ def test_all_checks_passed():
         MB.sns_tags_for_themes(rows)
         b = {x["id"]: x["sns_badge"] for x in rows}
         check(b == {"kr_battery": "SNS 동시 화제", "kr_ship": "SNS 선행 포착", "kr_hbm": None}, f"테마 sns_badge ({b})")
+        # 공시 문맥 일치 2단계 검증 (sa-v218)
+        rumor = {"title": "엔비디아 자사주 매입 종료설", "summary": "커뮤니티 루머", "source_tier": "sns_rumor",
+                 "platform": "Instagram", "market": "US", "tickers": ["NVDA"]}
+        base = dict(GOOD, slot="us_close", market="US", summary_lines=["미국 마감"], items=[rumor])
+        print("  AI 호출 수(본 흐름):", AI.calls)
+        check(AI.kw == {"max_tokens": 500, "label": "muse_disc_verify", "temperature": 0.0, "tier": "fast"},
+              f"ai_json 인자 max_tokens 500 · temperature 0.0 · tier fast ({AI.kw})")
+        check('"id": 503' not in AI.last_user and '"id": 501' in AI.last_user and '"id": 601' not in AI.last_user,
+              "LLM 후보 = 그 티커의 최근 48시간 공시만")
+
+        def stage_of(slot="us_close"):
+            j = c.get(f"{URL}?date={TODAY}&slot={slot}").get_json()
+            return j["items"][0]
+        AI.mode, n0 = "nomatch", AI.calls
+        r = c.post(URL, json=base, headers=H)
+        x = stage_of()
+        check(r.status_code == 200 and AI.calls == n0 + 1, "공시 겹치는 루머 1건 → LLM 배치 1회")
+        check(x["stage"] == "s1" and x["matched_disclosure"] is None, "공시 있어도 LLM match false → s1 SNS 선행 유지")
+        feed = c.get(f"{URL}?view=sns").get_json()["items"]
+        check(any(f["title"] == rumor["title"] and f["stage"] == "s1" for f in feed), "match false 루머는 SNS 피드에 노출")
+
+        for mode, why in (("none", "LLM None"), ("raise", "LLM 예외 · 타임아웃"), ("badid", "후보에 없는 disclosure_id")):
+            AI.mode = mode
+            r = c.post(URL, json=base, headers=H)
+            x = stage_of()
+            check(r.status_code == 200 and r.get_json()["ok"] and x["stage"] == "s1", f"{why} → 저장 성공 · s1 폴백")
+
+        AI.mode, n0 = "match", AI.calls
+        r = c.post(URL, json=dict(base, items=[dict(rumor, tickers=["AAPL"]), dict(rumor, title="티커 없음", tickers=[]),
+                                               dict(rumor, title="뉴스", source_tier="news")]), headers=H)
+        check(r.status_code == 200 and AI.calls == n0, "공시와 티커가 안 겹치면(또는 루머 아님) LLM 호출 0")
+
+        r = c.post(URL, json=dict(base, items=[dict(rumor, verified_disclosure={"title": "가짜", "id": 1})]), headers=H)
+        AI.mode = "nomatch"
+        r = c.post(URL, json=dict(base, items=[dict(rumor, verified_disclosure={"title": "가짜", "id": 1})]), headers=H)
+        check(stage_of()["stage"] == "s1", "payload 의 verified_disclosure 는 무시 (서버 판정만)")
+
+        cache.store[f"muse_briefing:{TODAY}:kr_eve"] = dict(base, slot="kr_eve", received_at=MB._iso(NOW), items=[dict(rumor)])
+        n0 = AI.calls
+        x = stage_of("kr_eve")
+        check(x["stage"] == "s1" and AI.calls == n0, "판정 없는 예전 캐시 루머 → 조회 때 외부 호출 없이 s1")
+        saved_ai, MB.D["ai_json"] = MB.D["ai_json"], None
+        r = c.post(URL, json=base, headers=H)
+        check(r.status_code == 200 and stage_of()["stage"] == "s1", "ai_json 미주입 → LLM 없이 저장 · s1")
+        MB.D["ai_json"] = saved_ai
+        AI.mode = "match"
+
         # 장전 뉴스 자동 호출 게이트 (ENABLE_LEGACY_PREMARKET=1 일 때만)
         from analysis import theme_news as TN
         calls, orig = [], (TN._premarket_step, TN._due, TN._backfill_step)

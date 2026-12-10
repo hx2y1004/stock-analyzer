@@ -5,6 +5,15 @@
 
 ---
 
+## 🔎 시황 브리핑 SNS 루머 ↔ 공시 2단계 검증 (2026-12-10, `sa-v218`)
+
+- 문제: sa-v217 은 sns_rumor 티커에 48시간 안 공시가 하나라도 있으면 내용과 무관하게 s3 '공식 확인'(예: 임원 지분 보고 때문에 자사주 종료설이 공식 확인 처리 · SNS 선행에서 빠짐).
+- `muse_briefing._verify_disclosures(items, now)`: `ingest` 저장 직전, sns_rumor · 티커 있는 항목 → 공시 DB 1회 조회(48시간, 루머당 최신 6건) → 겹치는 것만 `ai_json` 배치 **1회**(tier fast · temperature 0.0 · max_tokens 500 · label `muse_disc_verify`, 엄격 판정 프롬프트 `VERIFY_SYSTEM`). match True + 후보 id 일 때만 `verified_disclosure` 저장. 겹침 0 · `ai_json` 없음 · None · 예외 · 후보 밖 id 면 판정 없이 저장(POST 는 실패하지 않음, 로그 `[MUSE] verify …`).
+- `_enrich`: 티커 단순 일치 승격(`_disclosed`) 제거 → `verified_disclosure` 있을 때만 s3 · `matched_disclosure` = 그 객체(없으면 None). 판정 없는 예전 캐시는 재전송 없이 s1. 조회 때 외부 호출 0 그대로.
+- 주의: LLM 판정은 Webhook 요청 안에서 동기로 돈다(후보가 있을 때만). 응답 시간이 그만큼 길어질 수 있음.
+- 화면: 카드 요약 아래 `.mb-disc-link` `공시 확인 · SEC: 제목 ↗`(링크 있으면 새 탭, `reason` 툴팁). 캐시 style 223 · screener.js 40 · SW `sa-v218`.
+- 테스트 `tests/test_muse_briefing.py` 49건(match false → s1 · SNS 피드 노출 / match true → s3 + 제목 · 링크 / None · 예외 · 후보 밖 id → 저장 성공 · s1 / 겹침 없으면 LLM 0회 / payload 주입 무시 / 예전 캐시 s1 / 미주입), 로컬 서버 + 가짜 판정기로 iPhone 13 · 1280px 확인.
+
 ## 📰 발굴 '시황 · 뉴스' 탭 통합 · 시황 브리핑 Webhook (2026-12-10, `sa-v217`)
 
 - 탭: `테마 뉴스`(모바일 `테마`) → `시황 · 뉴스`(모바일 `뉴스`), URL `?tab=theme-news` 유지. 세그먼트 `[시황 브리핑 | SNS 선행 | 테마 급증]`(`data-v` brief · sns · buzz, URL `view=sns|buzz`, 기본 brief — 예전 `view=premarket` 은 brief, `market`/`sort` 만 있는 예전 링크는 buzz).

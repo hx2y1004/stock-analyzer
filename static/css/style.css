@@ -9414,3 +9414,9 @@ tr.ab-sig-unfilled td { background: rgba(245,158,11,0.035); }
   .mb-card { padding: 11px 12px; }
   .mb-tk-n { max-width: 7em; }
 }
+/* 시황 브리핑 — LLM 이 같은 사건으로 확인한 공시 1줄 (sa-v218) */
+.mb-disc-link { display: inline-flex; align-items: center; max-width: 100%; margin-top: 8px; padding: 4px 9px; border-radius: 6px;
+  border: 1px solid rgba(96,165,250,.28); background: rgba(59,130,246,.08); color: #93c5fd; font-size: 12px; line-height: 1.45;
+  text-decoration: none; word-break: keep-all; overflow-wrap: anywhere; }
+a.mb-disc-link:hover { border-color: rgba(96,165,250,.5); color: #bfdbfe; }
+a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

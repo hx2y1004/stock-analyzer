@@ -1362,7 +1362,13 @@
   function mbCard(x, withDay) {
     const [sl, sc] = MB_STAGE[x.stage] || MB_STAGE.s2;
     const mk = x.market ? `<span class="mb-b mb-mk">${x.market === 'KR' ? '한국' : '미국'}</span>` : '';
-    const why = x.matched_disclosure ? ' · 공시 확인' : x.matched_theme ? ` · ${esc(x.matched_theme.name)} 급증` : '';
+    const md = x.matched_disclosure && typeof x.matched_disclosure === 'object' ? x.matched_disclosure : null;
+    const why = md ? '' : x.matched_theme ? ` · ${esc(x.matched_theme.name)} 급증` : '';
+    const mdTxt = md ? `공시 확인 · ${md.source ? `${esc(md.source)}: ` : ''}${esc(md.title || '')}` : '';
+    const mdTip = md && md.reason ? ` title="${esc(md.reason)}"` : '';
+    const disc = !md ? '' : /^https?:\/\//i.test(md.source_url || '')
+      ? `<a class="mb-disc-link" href="${esc(md.source_url)}" target="_blank" rel="noopener noreferrer"${mdTip}>${mdTxt} ↗</a>`
+      : `<span class="mb-disc-link"${mdTip}>${mdTxt}</span>`;
     const plat = x.platform ? `<span class="mb-b">${esc(x.platform)}</span>` : '';
     const sent = MB_SENT[x.sentiment] ? `<span class="mb-b mb-sent-${x.sentiment}">${MB_SENT[x.sentiment]}</span>` : '';
     const at = kstAt(x.at || x.published_at || (S.mb && S.mb.received_at), withDay);
@@ -1373,6 +1379,7 @@
       <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
       <h4 class="mb-title">${esc(x.title)}</h4>
       ${x.summary ? `<p class="mb-sum">${esc(x.summary)}</p>` : ''}
+      ${disc}
       ${tks ? `<div class="mb-tks">${tks}</div>` : ''}
       ${link || mc ? `<div class="mb-foot">${mc}${link}</div>` : ''}
     </article>`;
