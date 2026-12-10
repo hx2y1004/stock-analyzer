@@ -412,21 +412,276 @@
     });
   }
 
-  // ── 토스 계좌 불러오기 (연동 권한이 있는 소유자 계정만 버튼 표시) ──
+  // ── 토스 계좌 불러오기 (연동 권한이 있는 소유자 계정만 '토스 자동 연동' 탭 표시) ──
+  // 토스 잔고(source=toss)만 다시 넣고, 스크린샷 · 텍스트로 가져온 다른 증권사 종목은 그대로 둔다 (sa-v219).
   async function importToss(btn) {
-    if (!confirm('토스증권 계좌의 보유종목을 불러옵니다.\n현재 포트폴리오는 토스 계좌 기준으로 덮어쓰여집니다. 계속할까요?')) return;
+    if (!confirm('토스증권 계좌의 보유종목을 불러옵니다.\n토스 잔고만 최신 상태로 바뀌고, 다른 증권사 종목은 유지됩니다. 계속할까요?')) return false;
     const orig = btn.textContent;
     btn.disabled = true; btn.textContent = '불러오는 중...';
     try {
       const r = await fetch('/api/portfolio/import-toss', { method: 'POST' });
       const d = await r.json();
-      if (!r.ok) { alert(d.error || '불러오기 실패'); return; }
-      alert(`토스 계좌에서 ${d.imported}개 종목을 불러왔습니다.`);
+      if (!r.ok) { alert(d.error || '불러오기 실패'); return false; }
       await loadPortfolio();
+      toast(`토스 계좌에서 ${d.imported}개 종목을 불러왔습니다.`);
+      return true;
     } catch (e) {
       alert('네트워크 오류로 불러오지 못했습니다.');
+      return false;
     } finally { btn.disabled = false; btn.textContent = orig; }
   }
+
+  // ── 잔고 가져오기 (sa-v219, 시안 C): 스크린샷 AI · 텍스트 · 토스 → 검수 → 일괄 반영 ──
+  // 이미지는 브라우저 canvas 에서 상단 가림 · 1400px · JPEG 0.85 로 줄여 보내고, 서버는 메모리에서만 처리한다.
+  const IM = { tab: 'image', img: null, items: [], busy: false };
+  const IM_TICKER = /^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
+  let toastT;
+  function toast(msg) {
+    let el = $('paToast');
+    if (!el) { el = document.createElement('div'); el.id = 'paToast'; el.className = 'sc-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+  const imFmt = (v, cur) => (v == null || isNaN(v) ? '—' : cur === 'KRW'
+    ? '₩' + Math.round(v).toLocaleString('ko-KR')
+    : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const imQty = (q) => Number(q || 0).toLocaleString('en-US', { maximumFractionDigits: 4 }) + '주';
+  function imMsg(t, kind) {
+    const el = $('imMsg');
+    el.textContent = t || '';
+    el.className = 'im-msg' + (t ? '' : ' hidden') + (kind ? ' im-msg-' + kind : '');
+  }
+  function setImTab(t) {
+    IM.tab = t;
+    document.querySelectorAll('#imTabs .im-tab').forEach((b) => {
+      const on = b.dataset.im === t;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+    });
+    ['image', 'text', 'toss'].forEach((k) => $('imPane-' + k).classList.toggle('hidden', k !== t));
+    if (t === 'toss') $('imReview').classList.add('hidden');
+    else if (IM.items.length) $('imReview').classList.remove('hidden');
+    imMsg('');
+  }
+  function openImport() {
+    IM.items = []; IM.img = null;
+    $('imTabToss').classList.toggle('hidden', !(S.me && S.me.can_import_toss === true));
+    $('imPrev').classList.add('hidden'); $('imDrop').classList.remove('hidden');
+    $('imFile').value = ''; $('imText').value = '';
+    $('imReview').classList.add('hidden'); $('imList').innerHTML = '';
+    document.querySelector('input[name="imDup"][value="overwrite"]').checked = true; paintDup();
+    setImTab('image');
+    $('importModal').classList.remove('hidden');
+  }
+  function closeImport(e) {
+    if (e && e.target !== $('importModal')) return;
+    $('importModal').classList.add('hidden');
+    IM.img = null;                                              // 미리보기 이미지 참조도 바로 놓는다
+    const c = $('imCanvas'); c.width = c.height = 0;
+  }
+  function imLoad(file) {
+    if (!file || !/^image\//.test(file.type)) { imMsg('이미지 파일(PNG · JPG · WEBP)만 올릴 수 있습니다.', 'err'); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); IM.img = img; $('imDrop').classList.add('hidden'); $('imPrev').classList.remove('hidden'); imMsg(''); imDraw(); };
+    img.onerror = () => { URL.revokeObjectURL(url); imMsg('이미지를 열 수 없습니다.', 'err'); };
+    img.src = url;
+  }
+  function imDraw() {
+    const img = IM.img, c = $('imCanvas');
+    if (!img) return;
+    const w = Math.min(1400, img.naturalWidth), h = Math.round(img.naturalHeight * (w / img.naturalWidth));
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, w, h);
+    const pct = +$('imMaskPct').value;
+    $('imMaskV').textContent = pct + '%';
+    $('imMaskPct').disabled = !$('imMaskOn').checked;
+    if ($('imMaskOn').checked && pct > 0) {
+      g.fillStyle = '#0b0f17'; g.fillRect(0, 0, w, Math.round(h * pct / 100));
+      g.fillStyle = '#647082'; g.font = `${Math.max(14, Math.round(w / 40))}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (h * pct / 100 > 24) g.fillText('가림 처리됨', w / 2, h * pct / 200);
+    }
+  }
+  async function imPost(body, btn) {
+    if (IM.busy) return null;
+    IM.busy = true;
+    const orig = btn.textContent;
+    btn.disabled = true; btn.textContent = body.mode === 'image' ? 'AI가 읽는 중...' : '분석 중...';
+    imMsg('');
+    try {
+      const r = await fetch('/api/portfolio/parse-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { imMsg(d.error || '분석에 실패했습니다.', 'err'); return null; }
+      return d.items || [];
+    } catch (e) { imMsg('네트워크 오류로 분석하지 못했습니다.', 'err'); return null; }
+    finally { IM.busy = false; btn.disabled = false; btn.textContent = orig; }
+  }
+  async function imExtract() {
+    if (!IM.img) return;
+    imDraw();
+    let data = $('imCanvas').toDataURL('image/jpeg', 0.85);
+    const items = await imPost({ mode: 'image', image_data: data }, $('imExtract'));
+    data = null;
+    if (items) imSetItems(items);
+  }
+  async function imParseText() {
+    const t = $('imText').value.trim();
+    if (!t) { imMsg('붙여넣을 내용을 입력해 주세요.', 'err'); return; }
+    const items = await imPost({ mode: 'text', text: t }, $('imParseText'));
+    if (items) imSetItems(items);
+  }
+  function imSetItems(items) {
+    IM.items = items.map((it) => ({
+      ...it, sel: !!it.resolved && it.quantity > 0 && it.purchase_price > 0,
+      ticker: it.ticker || '', qty: it.quantity || '', price: it.purchase_price || '',
+    }));
+    if (!IM.items.length) { $('imReview').classList.add('hidden'); imMsg('보유 종목을 찾지 못했습니다. 종목명 · 수량 · 평단가가 보이는지 확인해 주세요.', 'err'); return; }
+    const miss = IM.items.filter((x) => !x.resolved).length;
+    imMsg(`${IM.items.length}개 종목을 찾았습니다.` + (miss ? ` 확인이 필요한 ${miss}개는 티커를 입력해 주세요.` : ' 값을 확인한 뒤 반영해 주세요.'), 'ok');
+    $('imReview').classList.remove('hidden');
+    imRender();
+  }
+  const imMode = () => (document.querySelector('input[name="imDup"]:checked') || {}).value || 'overwrite';
+  const imValid = (x) => IM_TICKER.test(x.ticker) && +x.qty > 0 && +x.price > 0;
+  function imBadge(x) {
+    if (!x.resolved && !IM_TICKER.test(x.ticker)) return ['miss', '종목 미확인'];
+    if (!x.existing) return ['new', '신규 추가'];
+    return imMode() === 'sum' ? ['sum', '합산 예정'] : ['upd', '갱신 예정'];
+  }
+  function imPreview(x) {
+    const dup = x.ticker && IM.items.filter((y) => y.sel && y.ticker === x.ticker).length > 1
+      ? ' <span class="im-warn">· 같은 종목 여러 줄은 합쳐서 반영</span>' : '';
+    return imPreview1(x) + dup;
+  }
+  function imPreview1(x) {
+    const q = +x.qty, p = +x.price, cur = x.currency;
+    if (!(q > 0) || !(p > 0)) return '<span class="im-warn">수량 · 평단가를 입력해 주세요</span>';
+    const e = x.existing;
+    if (!e) return `${imQty(q)} · 평단 ${imFmt(p, cur)}`;
+    if (imMode() === 'sum') {
+      const tq = e.quantity + q, ap = (e.quantity * e.purchase_price + q * p) / tq;
+      return `${imQty(e.quantity)} + ${imQty(q)} = <b>${imQty(tq)}</b> · 가중평균 ${imFmt(ap, cur)}`;
+    }
+    return `${imQty(e.quantity)} → <b>${imQty(q)}</b> · 평단 ${imFmt(e.purchase_price, cur)} → ${imFmt(p, cur)}`;
+  }
+  function imRow(x, i) {
+    const [bk, bt] = imBadge(x);
+    const tk = x.resolved
+      ? `<span class="im-tk">${esc(x.ticker)}</span>`
+      : `<input class="im-tk-in" data-k="ticker" data-i="${i}" value="${esc(x.ticker)}" placeholder="티커 입력 (예: 005930.KS)" maxlength="20" autocapitalize="characters" aria-label="${esc(x.raw_name || x.name)} 티커" />`;
+    const toss = x.existing && x.existing.source === 'toss' ? '<div class="im-note-s">토스 연동 종목 — 다음 토스 동기화 때 토스 잔고로 다시 바뀝니다</div>' : '';
+    return `<div class="im-item${x.sel ? '' : ' off'}" data-i="${i}">
+      <div class="im-item-h">
+        <input type="checkbox" class="im-sel" data-i="${i}" ${x.sel ? 'checked' : ''} aria-label="${esc(x.name)} 선택" />
+        <div class="im-nm"><b title="${esc(x.raw_name || x.name)}">${esc(x.name || x.raw_name)}</b>${tk}</div>
+        <span class="im-bdg im-bdg-${bk}">${bt}</span>
+      </div>
+      <div class="im-item-f">
+        <label>수량<input class="im-num" data-k="qty" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${esc(x.qty)}" /></label>
+        <label>평단가 (${x.currency === 'KRW' ? '원' : '$'})<input class="im-num" data-k="price" data-i="${i}" type="number" min="0" step="any" inputmode="decimal" value="${esc(x.price)}" /></label>
+      </div>
+      <div class="im-pv" data-pv="${i}">${imPreview(x)}</div>${toss}
+    </div>`;
+  }
+  function imRender() {
+    $('imList').innerHTML = IM.items.map(imRow).join('');
+    imCount();
+  }
+  function imRefreshRow(i) {
+    const x = IM.items[i], row = $('imList').querySelector(`.im-item[data-i="${i}"]`);
+    if (!row) return;
+    const [bk, bt] = imBadge(x), b = row.querySelector('.im-bdg');
+    b.className = 'im-bdg im-bdg-' + bk; b.textContent = bt;
+    row.querySelector('.im-pv').innerHTML = imPreview(x);
+    row.classList.toggle('off', !x.sel);
+  }
+  function imCount() {
+    const n = IM.items.filter((x) => x.sel && imValid(x)).length;
+    const all = IM.items.filter((x) => x.sel).length;
+    $('imApply').textContent = `선택한 ${n}개 종목 반영하기`;
+    $('imApply').disabled = n === 0;
+    $('imCount').textContent = all > n ? `값 확인 필요 ${all - n}개` : '';
+    $('imAll').checked = IM.items.length > 0 && IM.items.every((x) => x.sel);
+  }
+  function paintDup() {
+    document.querySelectorAll('.im-dup-c').forEach((c) => c.classList.toggle('on', c.querySelector('input').checked));
+  }
+  async function imApply() {
+    const rows = IM.items.filter((x) => x.sel && imValid(x))
+      .map((x) => ({ ticker: x.ticker, name: x.name || x.raw_name, quantity: +x.qty, purchase_price: +x.price, currency: x.currency }));
+    if (!rows.length) return;
+    const btn = $('imApply'), orig = btn.textContent;
+    btn.disabled = true; btn.textContent = '반영하는 중...';
+    try {
+      const r = await fetch('/api/portfolio/bulk-import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ duplicate_mode: imMode(), items: rows }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { imMsg(d.error || '반영에 실패했습니다.', 'err'); btn.disabled = false; btn.textContent = orig; return; }
+      closeImport();
+      await loadPortfolio();
+      toast(`신규 ${d.added}개 · 갱신 ${d.updated}개 종목을 반영했습니다.`);
+    } catch (e) {
+      imMsg('네트워크 오류로 반영하지 못했습니다.', 'err'); btn.disabled = false; btn.textContent = orig;
+    }
+  }
+  function bindImport() {
+    $('paImport').addEventListener('click', openImport);
+    $('imClose').addEventListener('click', () => closeImport());
+    $('importModal').addEventListener('click', closeImport);
+    const tabs = [...document.querySelectorAll('#imTabs .im-tab')];
+    tabs.forEach((b) => {
+      b.addEventListener('click', () => setImTab(b.dataset.im));
+      b.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        e.preventDefault();
+        const vis = tabs.filter((t) => !t.classList.contains('hidden'));
+        const n = vis[(vis.indexOf(b) + (e.key === 'ArrowRight' ? 1 : vis.length - 1)) % vis.length];
+        setImTab(n.dataset.im); n.focus();
+      });
+    });
+    const drop = $('imDrop');
+    $('imFile').addEventListener('change', (e) => imLoad(e.target.files && e.target.files[0]));
+    drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('imFile').click(); } });
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('drag'); }));
+    drop.addEventListener('drop', (e) => imLoad(e.dataTransfer.files && e.dataTransfer.files[0]));
+    document.addEventListener('paste', (e) => {
+      if ($('importModal').classList.contains('hidden') || IM.tab !== 'image') return;
+      const f = [...((e.clipboardData && e.clipboardData.items) || [])].find((it) => it.kind === 'file' && /^image\//.test(it.type));
+      if (f) { e.preventDefault(); imLoad(f.getAsFile()); }
+    });
+    $('imMaskOn').addEventListener('change', imDraw);
+    $('imMaskPct').addEventListener('input', imDraw);
+    $('imReset').addEventListener('click', () => { IM.img = null; $('imFile').value = ''; $('imPrev').classList.add('hidden'); $('imDrop').classList.remove('hidden'); });
+    $('imExtract').addEventListener('click', imExtract);
+    $('imParseText').addEventListener('click', imParseText);
+    $('imApply').addEventListener('click', imApply);
+    $('imToss').addEventListener('click', async (e) => { if (await importToss(e.currentTarget)) closeImport(); });
+    document.querySelectorAll('input[name="imDup"]').forEach((r) => r.addEventListener('change', () => {
+      paintDup(); IM.items.forEach((_, i) => imRefreshRow(i));
+    }));
+    $('imAll').addEventListener('change', (e) => { IM.items.forEach((x) => { x.sel = e.target.checked; }); imRender(); });
+    const list = $('imList');
+    list.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t.classList.contains('im-sel')) return;
+      IM.items[+t.dataset.i].sel = t.checked; IM.items.forEach((_, j) => imRefreshRow(j)); imCount();
+    });
+    list.addEventListener('input', (e) => {
+      const t = e.target, i = +t.dataset.i, k = t.dataset.k;
+      if (!k || isNaN(i)) return;
+      const x = IM.items[i];
+      if (k === 'ticker') {
+        const v = t.value.toUpperCase().replace(/\s+/g, '');
+        if (v !== t.value) t.value = v;
+        x.ticker = v; x.existing = null;
+        x.currency = /\.(KS|KQ)$/.test(v) ? 'KRW' : (/^[A-Z]/.test(v) ? 'USD' : x.currency);
+        if (IM_TICKER.test(v) && x.qty > 0 && x.price > 0) { x.sel = true; const cb = list.querySelector(`.im-sel[data-i="${i}"]`); if (cb) cb.checked = true; }
+      } else x[k] = t.value;
+      if (k === 'ticker') IM.items.forEach((_, j) => imRefreshRow(j)); else imRefreshRow(i);
+      imCount();
+    });
+  }
+
 
   // ── 숫자 입력 (종목 추가 · 수정 모달 공용): 원화 매입가 100원 · 달러 1달러 · 수량 1주 단위 ──
   const curOf = (kind) => ($(kind === 'add' ? 'addCurrency' : 'editCurrency').value || 'USD');
@@ -600,6 +855,7 @@
     if (e.key !== 'Escape') return;
     if (!$('addModal').classList.contains('hidden')) closeAdd();
     if (!$('editModal').classList.contains('hidden')) closeEdit();
+    if (!$('importModal').classList.contains('hidden')) closeImport();
   });
 
   // ── 시작 ──
@@ -610,7 +866,7 @@
       S.me = d && d.user;
     } catch (e) { S.me = null; }
     if (S.me && window.SAProfile && $('authArea')) $('authArea').innerHTML = SAProfile.html(S.me);
-    $('paToss').classList.toggle('hidden', !(S.me && S.me.can_import_toss === true));
+    $('imTabToss').classList.toggle('hidden', !(S.me && S.me.can_import_toss === true));
   }
 
   function init() {
@@ -635,7 +891,7 @@
       if (row && e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); location.href = '/stock/' + encodeURIComponent(row.dataset.t); }
     });
     $('paAdd').addEventListener('click', openAdd);
-    $('paToss').addEventListener('click', (e) => importToss(e.currentTarget));
+    bindImport();
     bindAC();
     bindNum('add', 'addPrice', 'addQty');
     bindNum('edit', 'editPrice', 'editQty');

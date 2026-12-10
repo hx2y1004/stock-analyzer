@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=207" />
+  <link rel="stylesheet" href="/static/css/style.css?v=224" />
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -77,8 +77,8 @@
           <div class="pa-card-h"><h2 class="pa-card-t">비중 상위 5</h2></div>
           <div class="pa-wlist" id="paWeights"><div class="pf-loading">불러오는 중...</div></div>
           <div class="pa-acts">
-            <button type="button" class="pa-act pa-act-toss hidden" id="paToss">토스 계좌 불러오기</button>
-            <button type="button" class="pa-act pa-act-add" id="paAdd">+ 종목 추가</button>
+            <button type="button" class="pa-act pa-act-import" id="paImport">+ 잔고 가져오기</button>
+            <button type="button" class="pa-act pa-act-add" id="paAdd">+ 직접 입력</button>
           </div>
         </div>
       </div>
@@ -154,6 +154,63 @@
     </div>
   </div>
 
+  <!-- 잔고 가져오기 모달 (sa-v219, 시안 C): 스크린샷 AI · 텍스트 · 토스 → 검수 → 일괄 반영 -->
+  <div id="importModal" class="modal-overlay hidden">
+    <div class="modal-box im-box" role="dialog" aria-modal="true" aria-labelledby="imTitle">
+      <button type="button" class="modal-close" id="imClose" aria-label="닫기"><svg class="icon-x" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="im-title" id="imTitle">잔고 가져오기</h2>
+      <p class="im-sub">어느 증권사든 보유 종목을 한 번에 불러옵니다. 반영 전에 직접 확인하고 고칠 수 있습니다.</p>
+      <div class="im-tabs" role="tablist" aria-label="가져오기 방식" id="imTabs">
+        <button type="button" role="tab" class="im-tab on" data-im="image" aria-selected="true">스크린샷 AI</button>
+        <button type="button" role="tab" class="im-tab" data-im="text" aria-selected="false" tabindex="-1">텍스트 · 엑셀</button>
+        <button type="button" role="tab" class="im-tab hidden" data-im="toss" id="imTabToss" aria-selected="false" tabindex="-1">토스 자동 연동</button>
+      </div>
+
+      <div class="im-pane" id="imPane-image">
+        <p class="im-privacy"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6l-7-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>이미지는 서버·DB에 저장되지 않으며 종목 추출 직후 메모리에서 즉시 파기됩니다.</p>
+        <label class="im-drop" id="imDrop" tabindex="0">
+          <input type="file" id="imFile" accept="image/png,image/jpeg,image/webp" hidden />
+          <span class="im-drop-t">증권사 잔고 화면 캡처를 올려 주세요</span>
+          <span class="im-drop-s">클릭해서 선택 · 끌어다 놓기 · 붙여넣기(Ctrl+V)</span>
+        </label>
+        <div class="im-prev hidden" id="imPrev">
+          <canvas id="imCanvas"></canvas>
+          <div class="im-mask-row">
+            <label class="im-chk"><input type="checkbox" id="imMaskOn" checked /> 상단 계좌번호 영역 자동 가림</label>
+            <input type="range" id="imMaskPct" min="0" max="40" step="1" value="18" aria-label="가림 높이 (%)" />
+            <span class="im-mask-v" id="imMaskV">18%</span>
+          </div>
+          <div class="im-row-btns">
+            <button type="button" class="im-btn-ghost" id="imReset">다른 이미지</button>
+            <button type="button" class="im-btn" id="imExtract">종목 추출하기</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="im-pane hidden" id="imPane-text">
+        <textarea id="imText" class="im-text" rows="7" spellcheck="false" placeholder="한 줄에 한 종목: 종목명(또는 티커) · 수량 · 평균단가&#10;삼성전자 55 66200&#10;NVDA 12 118.5&#10;엑셀 · 증권사 화면에서 복사해 그대로 붙여넣어도 됩니다."></textarea>
+        <div class="im-row-btns"><button type="button" class="im-btn" id="imParseText">AI 없이 바로 분석</button></div>
+      </div>
+
+      <div class="im-pane hidden" id="imPane-toss">
+        <p class="im-note">토스증권 잔고만 최신 상태로 갱신되며, 스크린샷·직접 입력한 타 증권사 종목은 유지됩니다.</p>
+        <div class="im-row-btns"><button type="button" class="im-btn" id="imToss">토스 계좌 불러오기</button></div>
+      </div>
+
+      <p class="im-msg hidden" id="imMsg" role="status"></p>
+
+      <div class="im-review hidden" id="imReview">
+        <div class="im-dup" role="radiogroup" aria-label="이미 있는 종목 처리">
+          <label class="im-dup-c on"><input type="radio" name="imDup" value="overwrite" checked /><b>최신 값으로 덮어쓰기</b><span>수량 · 평단가를 가져온 값으로 바꿉니다</span></label>
+          <label class="im-dup-c"><input type="radio" name="imDup" value="sum" /><b>기존 수량에 합산하기</b><span>수량을 더하고 평단가는 가중평균</span></label>
+        </div>
+        <div class="im-list-h"><label class="im-chk"><input type="checkbox" id="imAll" checked /> 전체 선택</label><span id="imCount"></span></div>
+        <div class="im-list" id="imList"></div>
+        <button type="button" class="im-cta" id="imApply" disabled>선택한 0개 종목 반영하기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 포지션 수정 모달 -->
   <div id="editModal" class="modal-overlay hidden" onclick="closeEditModal(event)">
     <div class="modal-box">
@@ -191,7 +248,7 @@
   <script src="/static/js/notify.js?v=16"></script>
 {%- if current_user.is_authenticated %}
   <script src="/static/js/alerts.js?v=2"></script>
-  <script src="/static/js/portfolio.js?v=2"></script>
+  <script src="/static/js/portfolio.js?v=3"></script>
 {%- endif %}
 </body>
 </html>

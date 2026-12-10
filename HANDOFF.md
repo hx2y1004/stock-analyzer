@@ -5,6 +5,16 @@
 
 ---
 
+## 📥 내 자산 증권사 무관 잔고 가져오기 시안 C (2026-12-10, `sa-v219`)
+
+- 모델: `Holding.source` VARCHAR(20) 기본 'manual'(`manual` · `import` · `toss`), `to_dict` 에 `source`(NULL → manual). 앱 시작 때 `ensure_holdings_source(db.engine)` 가 컬럼 없을 때만 추가 + 기존 행 manual 채움(PostgreSQL · SQLite 공통, 멱등).
+- 토스 동기화: 예전엔 사용자 보유 종목 **전체 삭제** 후 토스 잔고로 교체 → 이제 `_sync_toss_holdings` 가 `source='toss'` 행만 교체. 같은 티커의 manual 행은 토스 값으로 갱신 + toss 전환, import 행은 절대 건드리지 않음(같은 티커면 별도 toss 행 — 다른 증권사로 간주, 화면은 행 id 기준이라 문제 없음).
+- `POST /api/portfolio/parse-import`(로그인 · DB 쓰기 없음): `mode=image` 는 Gemini REST 1회(`_ai_models("gemini", key, "fast")` 순서 · 쿨다운 모델 건너뜀 · 최대 2모델 · 45초 · temperature 0 · `responseMimeType=application/json`, 키 없음 503 · base64 디코딩 4MB 초과 400 · 실패 502). 이미지 바이트는 디스크 · DB · 로그에 남기지 않고 응답 파싱 직후 참조 해제(`_ai_log` 엔 모델 · 상태만). `mode=text` 는 AI 0회 로컬 파싱(64KB). 응답 항목 `ticker · name · raw_name · currency · resolved · match · quantity · purchase_price · existing{id, quantity, purchase_price, currency, source}`.
+- `POST /api/portfolio/bulk-import`: overwrite(기본) · sum(수량 합 · 가중평균 `round(…, 6)`), 빈 티커 · 형식 오류 · 수량/평단 ≤ 0 은 `skipped`. 신규 `source='import'`, 기존 행은 toss 면 source 유지(다음 토스 동기화 때 덮어써짐 — 검수 행에 안내), 아니면 import.
+- 화면: `.pa-acts` `+ 잔고 가져오기`(primary) · `+ 직접 입력`, 메인 화면 `#paToss` 제거(토스는 모달 3번째 탭, `can_import_toss` 일 때만). `#importModal`(`.im-*`): 개인정보 안내 · 파일/드래그/붙여넣기 · canvas 상단 가림(체크 기본 ON · 슬라이더 0~40%, 기본 18%) · 검수(덮어쓰기/합산 라디오 카드 · 행별 체크 · 배지 신규 추가/갱신 예정/합산 예정/종목 미확인 · 수량 · 평단 인라인 · 실시간 미리보기 · 미확인 행은 티커 직접 입력) → `선택한 N개 종목 반영하기` → 모달 닫기 · `loadPortfolio()` · 토스트.
+- 캐시 portfolio.html 의 style 224 · portfolio.js 3 · SW `sa-v219`. 테스트 `tests/test_portfolio_import.py` 41건(마이그레이션 · 텍스트 파싱 · 이미지 가드(가짜 AI) · overwrite/sum · 토스 동기화 import 보존), 로컬 서버 1280px · 424px 가로 넘침 없음 확인.
+- 확인 못 한 것: 실제 Gemini 이미지 인식 정확도(이 환경엔 키 · 외부 호출 없음) · 실제 토스 계좌 동기화(운영 전용).
+
 ## 🔎 시황 브리핑 SNS 루머 ↔ 공시 2단계 검증 (2026-12-10, `sa-v218`)
 
 - 문제: sa-v217 은 sns_rumor 티커에 48시간 안 공시가 하나라도 있으면 내용과 무관하게 s3 '공식 확인'(예: 임원 지분 보고 때문에 자사주 종료설이 공식 확인 처리 · SNS 선행에서 빠짐).
