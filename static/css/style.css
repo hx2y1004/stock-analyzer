@@ -9331,3 +9331,18 @@ button.lead-badge:focus-visible { outline: 2px solid rgba(251, 191, 36, .6); out
   .ab-tl-box { padding: 9px 10px 10px; }
   .ab-tl .ab-wcase, .ab-tl .ab-wv, .ab-tl-wg { grid-template-columns: 1fr; }
 }
+
+/* ── sa-v216 계좌 미체결(BotPosition SKIPPED) 신호 — 실제 손실과 구분 (시안 1) ── */
+.ab-b-unfilled { color: #fbbf24; background: rgba(245,158,11,0.14); }
+.ab-mrow.is-unfilled { background: rgba(245,158,11,0.035); border-bottom-color: rgba(245,158,11,0.22); }
+tr.ab-sig-unfilled td { background: rgba(245,158,11,0.035); }
+.ab-sig-reason { margin-top: 3px; font-size: 11.5px; line-height: 1.35; color: #fbbf24; opacity: .9; word-break: keep-all; overflow-wrap: anywhere; }
+.ab-pnl-lbl { font-size: 10.5px; font-weight: 600; color: var(--text2); opacity: .8; line-height: 1.2; }
+.ab-pnl-muted { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text2); }
+/* 공통 한국식 손익 색(:is(.pg-aibots …) :is(… .pf-return.down .pf-return-pct) — 특이도 0,4,0)보다 높게: 클래스 중복으로 0,4,1 */
+.pg-aibots :is(b, span).ab-pnl-muted.ab-pnl-muted.up { color: #b88288; }
+.pg-aibots :is(b, span).ab-pnl-muted.ab-pnl-muted.down { color: #7c96b8; }
+.ab-why-unfilled { display: flex; flex-direction: column; gap: 4px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.28); word-break: keep-all; }
+.ab-why-unfilled b { font-size: 12.5px; color: #fbbf24; font-weight: 700; }
+.ab-why-unfilled span { font-size: 12.5px; line-height: 1.5; color: var(--text2); }

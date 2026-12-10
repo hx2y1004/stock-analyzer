@@ -494,12 +494,30 @@
     return `<div class="ab-gap-prev warn" title="${esc(tip)}"><span class="ab-gp-badge">갭 취소 경계</span>`
       + `<span class="ab-gp-text">${ses} ${gp} — ${esc(GP_WHY[g.risk_flag] || g.label)}</span></div>`;
   };
+  // sa-v216 시안 1: 계좌 미체결(BotPosition SKIPPED) 신호 — 실제 손실과 구분 (주 배지 · 사유 · 톤다운 '신호 추적' 수익률)
+  const isUnfilled = (x) => Boolean(x && x.account && x.account.status === 'SKIPPED');
+  const skipReasonTxt = (x) => {
+    const r = String((x.account && x.account.skip_reason) || '').replace(/^\s*\[리스크\]\s*/, '').trim();
+    return r || '계좌 리스크 가드 미체결';
+  };
+  const stLabel = (st) => (STATUS[st] || [st])[0];
+  const unfilledBadge = '<span class="ab-badge ab-b-unfilled">계좌 미체결</span>';
+  const mutedPnl = (p) => p == null ? '—'
+    : `<div class="ab-pnl-lbl">신호 추적</div><b class="ab-pnl-muted ${dirCls(p)}">${pct(p)}</b>`;
   const sigItems = (list, b) => list.map((x) => {
     const cur = x.market === 'KR' ? 'KRW' : 'USD';
+    if (isUnfilled(x)) {
+      const row = mItem(x.ticker, x.name, unfilledBadge, mutedPnl(x.pnl_pct),
+        `${esc(mmdd(x.signal_date))} · ${nw(`${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'}`)}`
+          + ` · ${nw(`신호 ${esc(stLabel(x.status))}`)}${ibBadge(x)}${scBadges(x.scalp, true)}`
+          + `<div class="ab-sig-reason">사유: ${esc(skipReasonTxt(x))}</div>`,
+        whyBtn(x), gapPrev(x));
+      return row.replace('<div class="ab-mrow">', '<div class="ab-mrow is-unfilled">');
+    }
     return mItem(x.ticker, x.name, x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct),
       `<b class="${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</b>`,
       `${esc(mmdd(x.signal_date))} · ${nw(`${px(x.fill_price || x.entry_price, cur)} → ${x.exit_price ? px(x.exit_price, cur) : '—'}`)}`
-        + `${x.account && x.account.status === 'SKIPPED' ? ` · <span class="ab-nw" title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : ''}${ibBadge(x)}${scBadges(x.scalp, true)}`,
+        + `${ibBadge(x)}${scBadges(x.scalp, true)}`,
       whyBtn(x) + (x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''),
       gapPrev(x));
   }).join('');
@@ -574,12 +592,14 @@
   function sigRows(list, b) {
     return list.map((x) => {
       const cur = x.market === 'KR' ? 'KRW' : 'USD';
-      return `<tr>
+      const un = isUnfilled(x);
+      return `<tr${un ? ' class="ab-sig-unfilled"' : ''}>
       <td class="ab-nowrap"><span title="${esc(x.signal_date)}">${esc(mmdd(x.signal_date))}</span></td>
-      <td>${logoId(x.ticker, x.name, (x.account && x.account.status === 'SKIPPED' ? ` · <span title="${esc(x.account.skip_reason)}">계좌 미체결</span>` : '') + ibBadge(x), scBadges(x.scalp, true).trim())}</td>
-      <td class="ab-nowrap">${x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct)}</td>
+      <td>${logoId(x.ticker, x.name, ibBadge(x), scBadges(x.scalp, true).trim())}${un ? `<div class="ab-sig-reason">${esc(skipReasonTxt(x))}</div>` : ''}</td>
+      <td class="ab-nowrap">${un ? `${unfilledBadge}<div class="ab-muted">신호 ${esc(stLabel(x.status))}</div>` : (x.status_reason ? reasonBadge(x) : badge(x.status, x.pnl_pct))}</td>
       <td class="num">${px(x.fill_price || x.entry_price, cur)}<div class="ab-muted">→ ${x.exit_price ? px(x.exit_price, cur) : '—'}</div></td>
-      <td class="num ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</td>
+      ${un ? `<td class="num">${x.pnl_pct != null ? `<div class="ab-pnl-lbl">신호 추적</div><span class="ab-pnl-muted ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</span>` : '—'}</td>`
+    : `<td class="num ${dirCls(x.pnl_pct)}">${pct(x.pnl_pct)}</td>`}
       <td class="ab-acts-td"><div class="signal-actions">${whyBtn(x)}
         ${x.status === 'ACTIVE' && x.side !== 'SELL' ? followLink(x.ticker, x.target_price, x.stop_price, cur, b.name, x.name, true) : ''}</div></td></tr>`
         + (gapPrev(x) ? `<tr class="ab-gp-tr"><td colspan="6">${gapPrev(x)}</td></tr>` : '');
@@ -1087,6 +1107,7 @@ async function openWhy(id) {
     const kind = ai ? ['ai', 'AI 검증 적용'] : (NO_AI_STRATEGIES.has(d.strategy) ? ['quant', '순수 정량 · AI 미사용'] : ['quant', '정량 단계 · AI 검증 전']);
     body.innerHTML = `
       <div class="ab-tl-sub"><span class="ab-tl-kind is-${kind[0]}">${kind[1]}</span><span class="ab-tl-path">${esc(path)}</span></div>
+      ${d.account && d.account.status === 'SKIPPED' ? `<div class="ab-why-unfilled"><b>계좌 미체결 · 실제 손실 0원</b><span>${esc(d.account.skip_reason || '계좌 리스크 가드로 매수 보류')} — 실제 봇 계좌에서는 매수하지 않았으며, 표시된 수익률은 AI 신호 자체의 사후 추적 결과입니다.</span></div>` : ''}
       ${d.status_reason ? `<div class="ab-why-status"><b>${esc(st)} 사유</b><span>${esc(d.status_reason)}</span></div>` : ''}
       ${ai ? tlAi(d, ev, f, fd, lv, cur, ai, path, ibLine) : tlQuant(d, ev, f, fd, lv, cur, path, ibLine)}
       ${(fd.missing || []).length ? `<p class="ab-muted">당시 비어 있던 데이터: ${esc(fd.missing.map(missingLabel).join(', '))}</p>` : ''}`;

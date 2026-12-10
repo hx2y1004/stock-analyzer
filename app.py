@@ -8157,6 +8157,8 @@ def bot_signal_detail(sid):
                 out["ai"]["disclosures"] = [str(x) for x in (payload_raw.get("disclosures") or []) if x][:5]
             except Exception:
                 pass
+    pos = BotPosition.query.filter_by(signal_id=s.id).first()      # 계좌 상태 (SKIPPED = 리스크 가드 미체결)
+    out["account"] = {"status": pos.status, "skip_reason": pos.skip_reason} if pos else None
     return jsonify(out)
 
 
