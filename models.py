@@ -49,6 +49,9 @@ class Holding(db.Model):
     purchase_price  = db.Column(db.Float,  nullable=False)
     currency        = db.Column(db.String(10), default="USD")
     created_at      = db.Column(db.DateTime, default=datetime.utcnow)
+    # 등록 경로 (sa-v219): manual 직접 입력 · import 잔고 가져오기(스크린샷 · 텍스트) · toss 토스 동기화.
+    # 토스 동기화는 toss 행만 지우고 다시 넣는다 → 다른 증권사에서 가져온 종목은 그대로. 예전 행(NULL)은 manual 로 본다.
+    source          = db.Column(db.String(20), default="manual", nullable=False)
 
     def to_dict(self):
         return {
@@ -58,6 +61,7 @@ class Holding(db.Model):
             "quantity":       self.quantity,
             "purchase_price": self.purchase_price,
             "currency":       self.currency,
+            "source":         self.source or "manual",
         }
 
 

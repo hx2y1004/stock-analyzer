@@ -202,6 +202,17 @@ def unauthorized():
 
 app.register_blueprint(auth_bp)
 
+
+def ensure_holdings_source(engine):
+    """holdings.source 컬럼이 없으면 추가하고 기존 행을 'manual' 로 채운다 (PostgreSQL · SQLite 공통, 멱등). 추가했으면 True."""
+    from sqlalchemy import inspect as _sa_insp, text as _sa_text
+    if "source" in {c["name"] for c in _sa_insp(engine).get_columns("holdings")}:
+        return False
+    with engine.begin() as conn:
+        conn.execute(_sa_text("ALTER TABLE holdings ADD COLUMN source VARCHAR(20) DEFAULT 'manual'"))
+        conn.execute(_sa_text("UPDATE holdings SET source = 'manual' WHERE source IS NULL"))
+    return True
+
 with app.app_context():
     # ⚠️ create_all() 이 paper_holdings 를 만들기 전에, 테이블이 원래 있었는지 먼저 확인.
     # (없었다 = 최초 분리 → 기존 holdings 를 모의투자로 1회 이전해야 함)
@@ -378,6 +389,13 @@ with app.app_context():
                 _ce.execute(_text_t("CREATE INDEX IF NOT EXISTS ix_trend_setups_trend_state ON trend_setups (trend_state)"))
     except Exception as e:
         print(f"[migration] trend_setups 방어선 컬럼: {e}")
+
+    # 보유 종목 등록 경로 (2026-12, sa-v219 잔고 가져오기). 없을 때만 추가 — PostgreSQL · SQLite 공통, 기존 행은 'manual'
+    try:
+        if ensure_holdings_source(db.engine):
+            print("[migration] holdings.source 추가")
+    except Exception as e:
+        print(f"[migration] holdings.source 컬럼: {e}")
 
     # 공시 백필 표시 컬럼 (2026-12, 내부자 매도 PR). 백필로 저장한 행은 어떤 알림도 보내지 않는다. 운영 PostgreSQL · 로컬 SQLite 모두 무중단
     try:
@@ -6023,7 +6041,7 @@ def add_holding():
 
     holding = Holding(
         user_id=current_user.id, ticker=ticker, name=name,
-        quantity=qty, purchase_price=price, currency=currency,
+        quantity=qty, purchase_price=price, currency=currency, source="manual",
     )
     db.session.add(holding)
     db.session.commit()
@@ -6122,8 +6140,19 @@ def import_toss_portfolio():
         # 빈 응답일 때 그대로 진행하면 기존 포트폴리오만 전부 삭제됨 → 중단
         return jsonify({"error": "토스 보유종목이 비어 있습니다 — 기존 포트폴리오를 유지합니다"}), 404
 
-    # 동기화: 기존 실제 포트폴리오 교체 (토스가 진실의 원천)
-    Holding.query.filter_by(user_id=current_user.id).delete()
+    imported = _sync_toss_holdings(current_user.id, items)
+    return jsonify({"ok": True, "imported": len(imported), "tickers": imported})
+
+
+def _sync_toss_holdings(user_id, items):
+    """토스 잔고 동기화 (sa-v219): source='toss' 행만 지우고 다시 넣는다. 잔고 가져오기(import) 행은 절대 건드리지 않음.
+    같은 티커의 직접 입력(manual · 예전 NULL) 행이 있으면 새로 넣지 않고 그 행을 토스 값으로 갱신 + source='toss' 로 전환.
+    → 커밋 후 반영한 티커 목록."""
+    Holding.query.filter_by(user_id=user_id, source="toss").delete(synchronize_session=False)
+    manual = {}
+    for h in Holding.query.filter(Holding.user_id == user_id,
+                                  db.or_(Holding.source == "manual", Holding.source.is_(None))).all():
+        manual.setdefault(h.ticker, h)
     imported = []
     for it in items:
         qty = it.get("quantity")
@@ -6133,13 +6162,333 @@ def import_toss_portfolio():
         ticker = _toss_symbol_to_ticker(it.get("symbol"), it.get("market"))
         currency = "KRW" if ticker.endswith((".KS", ".KQ")) else "USD"
         name = it.get("name") or ticker
-        db.session.add(Holding(
-            user_id=current_user.id, ticker=ticker, name=name,
-            quantity=round(qty, 6), purchase_price=round(avg, 6), currency=currency,
-        ))
+        h = manual.pop(ticker, None)
+        if h is not None:
+            h.quantity, h.purchase_price, h.name, h.currency, h.source = round(qty, 6), round(avg, 6), name, currency, "toss"
+        else:
+            db.session.add(Holding(
+                user_id=user_id, ticker=ticker, name=name,
+                quantity=round(qty, 6), purchase_price=round(avg, 6), currency=currency, source="toss",
+            ))
         imported.append(ticker)
     db.session.commit()
-    return jsonify({"ok": True, "imported": len(imported), "tickers": imported})
+    return imported
+
+
+# ── 잔고 가져오기 (sa-v219, 시안 C): 스크린샷 AI · 텍스트 붙여넣기 → 검수 → 일괄 반영 ─────────────────────
+IMPORT_IMG_MAX = 4 * 1024 * 1024          # 디코딩 후 이미지 상한
+IMPORT_TEXT_MAX = 64 * 1024
+IMPORT_ITEMS_MAX = 200
+_IMP_TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,19}$")
+_IMP_US_TICKER_RE = re.compile(r"^[A-Z]{1,5}([.\-][A-Z])?$")
+_IMP_NUM_RE = re.compile(r"[-+]?[$₩]?\d[\d,]*(?:\.\d+)?\s*(?:주|원|%)?")
+_IMP_SKIP_WORDS = ("합계", "총계", "총 평가", "총평가", "총 매입", "계좌", "예수금", "평가손익 합계")
+_IMP_HEADER_WORDS = ("종목명", "종목", "수량", "매입가", "평단", "평균단가", "평가금액", "보유수량", "현재가", "수익률")
+IMPORT_IMAGE_PROMPT = (
+    "이 이미지는 증권사 앱/웹의 보유 잔고 화면 캡처다. 보유 종목 목록만 추출해 JSON 으로 답하라.\n"
+    '형식: {"items": [{"name": "종목명", "ticker_hint": "티커 또는 6자리 종목코드(없으면 빈 문자열)", '
+    '"quantity": 보유수량(숫자), "purchase_price": 1주당 평균 매입가(숫자), "currency": "KRW 또는 USD"}]}\n'
+    "- 계좌번호 · 이름 · 총합계 · 예수금 · 평가금액 합계 행은 무시한다.\n"
+    "- purchase_price 는 평균 매입 단가(평단가)다. 현재가 · 평가금액 · 손익 금액과 헷갈리지 마라. 보이지 않으면 0.\n"
+    "- 미국 주식이 원화로 표시돼 있어도 달러 평단가가 보이면 달러 값과 USD 를 쓴다. 숫자에 쉼표 · 기호를 넣지 마라.\n"
+    "- 확실하지 않은 종목은 빼지 말고 보이는 그대로 적는다. 종목이 없으면 {\"items\": []}."
+)
+
+
+def _imp_num(tok):
+    """'1,234주' · '$118.50' · '₩66,200' → float | None (퍼센트는 None)."""
+    t = (tok or "").strip()
+    if not t or t.endswith("%"):
+        return None
+    t = re.sub(r"[,\s주원₩$+]", "", t)
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _imp_norm(s):
+    return re.sub(r"[\s·.()\-_/]", "", (s or "")).lower()
+
+
+_IMP_NAME_IDX = {"at": 0.0, "by_name": None}
+
+
+def _imp_name_index():
+    """정규화 종목명 → STOCK_DB 항목 (6시간 메모)."""
+    if _IMP_NAME_IDX["by_name"] is None or time.time() - _IMP_NAME_IDX["at"] > 6 * 3600:
+        by = {}
+        for s in STOCK_DB:
+            if s.get("symbol") and s.get("name"):
+                by.setdefault(_imp_norm(s["name"]), s)
+        _IMP_NAME_IDX.update(at=time.time(), by_name=by)
+    return _IMP_NAME_IDX["by_name"]
+
+
+def _imp_resolve(name, hint, cur_hint=None):
+    """종목명 · 티커 힌트 → (ticker, name, currency, resolved, how). 실패면 ('', name, cur, False, None).
+    순서: ticker_hint(6자리 국내 코드 · STOCK_DB 티커) → 종목명 정확 일치(미국 한글명 포함) → 이름이 곧 티커 → 정규화 부분 일치(후보 1개일 때만)."""
+    syms = _stock_db_symbol_set()
+    by_sym = {s["symbol"]: s for s in STOCK_DB if s.get("symbol")}
+    nm = (name or "").strip()
+    h = re.sub(r"\s+", "", (hint or "")).upper()
+    m6 = re.search(r"(?<!\d)(\d{6})(?!\d)", h) or re.fullmatch(r"A?(\d{6})", h)
+
+    def out(t, how):
+        s = by_sym.get(t) or {}
+        cur = "KRW" if t.endswith((".KS", ".KQ")) else "USD"
+        return t, (s.get("name") or nm or t), cur, True, how
+
+    if m6:
+        return out(_toss_symbol_to_ticker(m6.group(1), "KR"), "code")
+    if h and h in syms:
+        return out(h, "ticker")
+    if h and _IMP_US_TICKER_RE.match(h):
+        try:
+            if h in (sector_map.universe().get("US") or {}):
+                return out(h, "ticker")
+        except Exception:
+            pass
+    key = _imp_norm(nm)
+    if key:
+        s = _imp_name_index().get(key)
+        if s:
+            return out(s["symbol"], "name")
+        if any("가" <= c <= "힣" for c in nm):
+            ko = [t for t in us_names.search_ko(nm) if us_names._norm(us_names.get_ko_name(t)) == us_names._norm(nm)]
+            if ko:
+                return out(ko[0], "name_ko")
+        up = nm.upper().replace(" ", "")
+        if up in syms:
+            return out(up, "ticker")
+        if len(key) >= 2:
+            cands = {s["symbol"] for k, s in _imp_name_index().items() if len(k) >= 2 and (key in k or k in key)}
+            if len(cands) == 1:
+                return out(cands.pop(), "partial")
+    cur = (cur_hint or "").upper()
+    return "", nm or h, (cur if cur in ("KRW", "USD") else ("USD" if _IMP_US_TICKER_RE.match(h or nm.upper()) else "KRW")), False, None
+
+
+def _imp_parse_text(text):
+    """붙여넣기 텍스트 → [{name, ticker_hint, quantity, purchase_price, currency}] (AI 0회, 로컬 규칙).
+    한 줄 = 한 종목. 이름(또는 티커/6자리 코드) 다음에 나오는 숫자 2개를 수량 · 평단가로 본다 (나머지 열은 무시)."""
+    out = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or any(w in line for w in _IMP_SKIP_WORDS):
+            continue
+        toks = [t for t in re.split(r"\t|\s{2,}|\s*[;|]\s*|(?<=[^\d\s]),\s*|,\s+|\s", line) if t and t.strip(" ,")]
+        toks = [t.strip(" ,") for t in toks]
+        code, name_parts, nums = "", [], []
+        for t in toks:
+            if not nums and re.fullmatch(r"A?\d{6}", t) and not code:
+                code = t[-6:]
+                continue
+            v = _imp_num(t) if re.fullmatch(r"[-+]?[$₩]?\d[\d,]*(\.\d+)?(주|원|%)?", t) else None
+            if v is None:
+                if nums:                  # 숫자 뒤 글자(통화 표기 등)는 무시
+                    continue
+                if t.endswith("%"):
+                    continue
+                name_parts.append(t)
+            else:
+                nums.append((v, t))
+        if not name_parts and not code:
+            continue
+        if not nums or (len(nums) < 2):
+            if any(w in line for w in _IMP_HEADER_WORDS) or not nums:
+                continue
+        qty, price = nums[0][0], (nums[1][0] if len(nums) > 1 else 0)
+        name = " ".join(name_parts).strip()
+        usd = "$" in line or (not code and bool(_IMP_US_TICKER_RE.match(name.upper())) and name.isascii())
+        out.append({"name": name, "ticker_hint": code or (name.upper() if _IMP_US_TICKER_RE.match(name.upper()) else ""),
+                    "quantity": qty, "purchase_price": price, "currency": "USD" if usd else "KRW"})
+        if len(out) >= IMPORT_ITEMS_MAX:
+            break
+    return out
+
+
+def _imp_gemini_image(img_bytes, mime):
+    """Gemini REST 1회(모델 순서대로, 최대 2개) → 항목 리스트 | None. 이미지는 저장 · 로그하지 않는다."""
+    import base64 as _b64
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    b64 = _b64.b64encode(img_bytes).decode("ascii")
+    tried = 0
+    try:
+        for model in _ai_models("gemini", key, tier="fast"):
+            if _cooldown_active("gemini", model):
+                continue
+            tried += 1
+            t0 = time.time()
+            try:
+                resp = _ai_http().post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": key},
+                    json={"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": mime, "data": b64}},
+                                                                  {"text": IMPORT_IMAGE_PROMPT}]}],
+                          "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json",
+                                               "maxOutputTokens": 4096}},
+                    timeout=45)
+            except requests.RequestException as e:
+                _ai_log(None, "portfolio_image_import", False, "gemini", model, (time.time() - t0) * 1000, f"error:{type(e).__name__}")
+                if tried >= 2:
+                    break
+                continue
+            _ai_log(None, "portfolio_image_import", False, "gemini", model, (time.time() - t0) * 1000, resp.status_code)
+            if resp.status_code == 429:
+                st, sec = _classify_429(resp.text, resp.headers)
+                _cooldown_set("gemini", model, st, seconds=sec, until=_next_pacific_midnight_ts() if st == "429_rpd" else None)
+            if resp.status_code != 200:
+                if tried >= 2:
+                    break
+                continue
+            data = resp.json()
+            cands = data.get("candidates") or []
+            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            text = "".join(p.get("text", "") for p in parts).strip()
+            try:
+                obj = json.loads(text)
+            except ValueError:
+                obj = _extract_json_obj(text)
+            if isinstance(obj, dict):
+                obj = obj.get("items")
+            if isinstance(obj, list):
+                return obj
+            if tried >= 2:
+                break
+        return None
+    finally:
+        del b64
+
+
+def _imp_existing_map(user_id):
+    """ticker → 갱신 대상 행 (같은 티커가 여러 행이면 토스 아닌 행 우선)."""
+    m = {}
+    for h in Holding.query.filter_by(user_id=user_id).order_by(Holding.id).all():
+        cur = m.get(h.ticker)
+        if cur is None or ((cur.source or "manual") == "toss" and (h.source or "manual") != "toss"):
+            m[h.ticker] = h
+    return m
+
+
+@app.route("/api/portfolio/parse-import", methods=["POST"])
+@login_required
+def portfolio_parse_import():
+    """스크린샷(AI) · 텍스트(로컬 규칙)에서 보유 종목 초안 추출 → 검수용 미리보기. DB 쓰기 없음, 이미지는 메모리에서만."""
+    if (request.content_length or 0) > 7 * 1024 * 1024:
+        return jsonify({"error": "이미지가 너무 큽니다 (최대 4MB)"}), 400
+    data = request.get_json(silent=True) or {}
+    mode = data.get("mode")
+    if mode == "image":
+        if not os.environ.get("GEMINI_API_KEY", "").strip():
+            return jsonify({"error": "AI 이미지 분석 키가 설정되지 않았습니다. 텍스트 붙여넣기를 이용해 주세요."}), 503
+        raw = str(data.get("image_data") or "")
+        data["image_data"] = None
+        mime = "image/jpeg"
+        mm = re.match(r"^data:(image/(?:jpeg|png|webp));base64,", raw)
+        if mm:
+            mime, raw = mm.group(1), raw[mm.end():]
+        if not raw or len(raw) > (IMPORT_IMG_MAX * 4) // 3 + 8:
+            return jsonify({"error": "이미지가 없거나 너무 큽니다 (최대 4MB)"}), 400
+        import base64 as _b64
+        import binascii as _ba
+        try:
+            img = _b64.b64decode(raw, validate=True)
+        except (_ba.Error, ValueError):
+            return jsonify({"error": "이미지 형식을 읽을 수 없습니다"}), 400
+        finally:
+            raw = None
+        if len(img) > IMPORT_IMG_MAX:
+            return jsonify({"error": "이미지가 너무 큽니다 (최대 4MB)"}), 400
+        try:
+            items = _imp_gemini_image(img, mime)
+        finally:
+            img = None                                            # 이미지는 응답 파싱 직후 참조 해제 (디스크 · DB · 로그 저장 없음)
+        if items is None:
+            return jsonify({"error": "이미지에서 종목을 읽지 못했습니다. 잠시 뒤 다시 시도하거나 텍스트 붙여넣기를 이용해 주세요."}), 502
+    elif mode == "text":
+        text = str(data.get("text") or "")
+        if len(text.encode("utf-8")) > IMPORT_TEXT_MAX:
+            return jsonify({"error": "텍스트가 너무 깁니다 (최대 64KB)"}), 400
+        items = _imp_parse_text(text)
+    else:
+        return jsonify({"error": "mode 는 image 또는 text 여야 합니다"}), 400
+
+    exist = _imp_existing_map(current_user.id)
+    out = []
+    for it in items[:IMPORT_ITEMS_MAX]:
+        if not isinstance(it, dict):
+            continue
+        qty, price = _imp_num(str(it.get("quantity") or "")), _imp_num(str(it.get("purchase_price") or ""))
+        nm = str(it.get("name") or "").strip()[:100]
+        hint = str(it.get("ticker_hint") or "").strip()[:20]
+        if not nm and not hint:
+            continue
+        t, name, cur, ok, how = _imp_resolve(nm, hint, it.get("currency"))
+        h = exist.get(t) if t else None
+        out.append({"ticker": t, "name": name, "raw_name": nm or hint, "currency": cur, "resolved": ok, "match": how,
+                    "quantity": qty if qty and qty > 0 else 0, "purchase_price": price if price and price > 0 else 0,
+                    "existing": ({"id": h.id, "quantity": h.quantity, "purchase_price": h.purchase_price,
+                                  "currency": h.currency, "source": h.source or "manual"} if h else None)})
+    return jsonify({"ok": True, "mode": mode, "items": out})
+
+
+@app.route("/api/portfolio/bulk-import", methods=["POST"])
+@login_required
+def portfolio_bulk_import():
+    """검수 확정 종목 일괄 반영. duplicate_mode overwrite(기본, 최신 값) | sum(기존 수량에 가중평균 합산)."""
+    data = request.get_json(silent=True) or {}
+    mode = data.get("duplicate_mode") or "overwrite"
+    if mode not in ("overwrite", "sum"):
+        return jsonify({"error": "duplicate_mode 는 overwrite 또는 sum"}), 400
+    items = data.get("items")
+    if not isinstance(items, list) or len(items) > IMPORT_ITEMS_MAX:
+        return jsonify({"error": f"items 는 최대 {IMPORT_ITEMS_MAX}개 배열이어야 합니다"}), 400
+    merged = {}                                                   # 같은 요청 안 같은 티커는 가중평균으로 먼저 합친다
+    skipped = 0
+    for it in items:
+        if not isinstance(it, dict):
+            skipped += 1
+            continue
+        t = str(it.get("ticker") or "").strip().upper()
+        try:
+            q, p = float(it.get("quantity") or 0), float(it.get("purchase_price") or 0)
+        except (TypeError, ValueError):
+            q = p = 0
+        if not t or not _IMP_TICKER_RE.match(t) or not (q > 0) or not (p > 0) or q != q or p != p:
+            skipped += 1
+            continue
+        cur = "KRW" if t.endswith((".KS", ".KQ")) else (str(it.get("currency") or "USD").upper())
+        cur = cur if cur in ("KRW", "USD") else "USD"
+        # 아는 티커면 STOCK_DB 이름 우선 (미확인 행에 사용자가 티커를 직접 넣은 경우 원문 이름 대신)
+        nm = next((s.get("name") for s in STOCK_DB if s.get("symbol") == t), None) or str(it.get("name") or "").strip()[:200] or t
+        if t in merged:
+            m = merged[t]
+            tq = m["q"] + q
+            m["p"], m["q"] = (m["q"] * m["p"] + q * p) / tq, tq
+        else:
+            merged[t] = {"q": q, "p": p, "cur": cur, "name": nm}
+    exist = _imp_existing_map(current_user.id)
+    added = updated = 0
+    for t, m in merged.items():
+        h = exist.get(t)
+        if h is None:
+            db.session.add(Holding(user_id=current_user.id, ticker=t, name=m["name"], quantity=round(m["q"], 6),
+                                   purchase_price=round(m["p"], 6), currency=m["cur"], source="import"))
+            added += 1
+            continue
+        if mode == "sum":
+            oq, op = float(h.quantity or 0), float(h.purchase_price or 0)
+            tq = oq + m["q"]
+            h.purchase_price = round((oq * op + m["q"] * m["p"]) / tq, 6) if tq > 0 else round(m["p"], 6)
+            h.quantity = round(tq, 6)
+        else:
+            h.quantity, h.purchase_price = round(m["q"], 6), round(m["p"], 6)
+        if (h.source or "manual") != "toss":
+            h.source = "import"
+        updated += 1
+    db.session.commit()
+    return jsonify({"ok": True, "added": added, "updated": updated, "skipped": skipped})
 
 
 # ══════════════════════════════════════════════════════════════
