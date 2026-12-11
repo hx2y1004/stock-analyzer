@@ -14,7 +14,7 @@
 import json
 import os
 import sys
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -271,6 +271,8 @@ check(o_ai == o_bq == ["BBB", "CCC", "AAA", "DDD"], f"미국 B4 정렬: RS 순�
 
 # ── 8) Veto 스코어카드 ─────────────────────────────────────────────────────────
 D1, D2 = date(2026, 11, 2), date(2026, 11, 3)
+TODAY = date(2026, 12, 11)                                   # 조회 범위 기준일 고정 (180일 창 — 실행 날짜와 무관하게)
+D_OLD, D_EDGE = TODAY - timedelta(days=181), TODAY - timedelta(days=180)
 GOOD = {"veto": True, "veto_code": "dilution", "catalyst_grade": "none", "bear_case": "유상증자 공시"}
 with A.app.app_context():
     db, AS, SG = MD.db, MD.AiStockAssessment, MD.AiSignal
@@ -300,9 +302,10 @@ with A.app.app_context():
         asm("ZZVS6", D1, GOOD, verdict="pass"); sig("ZZVS6", D1, -7.0)                   # 거부 아님 → 제외
         asm("ZZVS7", D1, GOOD); sig("ZZVS7", D2, -8.0)                                   # 날짜 다름 → 제외
         asm("ZZVS8", D1, GOOD); sig("ZZVS8", D1, None, status="CANCELLED")               # 매매 없음 → 제외
+        asm("ZZVS9", D_OLD, GOOD); sig("ZZVS9", D_OLD, -12.0)                            # 181일 전 → 조회 범위 밖 제외
         db.session.commit()
         REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVS%"))
-        sc = REP.build_veto_scorecard()
+        sc = REP.build_veto_scorecard(today=TODAY)
         check(sc["paired_count"] == 2 and sc["active_count"] == 1, f"짝: 청산 2 · 진행 1 ({sc['paired_count']}, {sc['active_count']})")
         check(sc["avoided_loss_count"] == 1 and sc["hit_rate_pct"] == 50.0, f"손실 회피 1 · 적중률 50% ({sc['hit_rate_pct']})")
         check(sc["net_saved_pct"] == 2.0 and sc["avg_vetoed_base_pnl_pct"] == -1.0,
@@ -318,7 +321,18 @@ with A.app.app_context():
               and it1["date"] == "2026-11-02" and it1["market"] == "US" and it1["name"] == "ZZVS1 이름",
               f"항목 필드 {it1}")
         REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVSNONE%"))
-        e = REP.build_veto_scorecard()
+        e = REP.build_veto_scorecard(today=TODAY)
+        # 180일 경계: 오래된 기각(181일 전)은 빠지고, 정확히 180일 전은 포함
+        check(REP.VETO_LOOKBACK_DAYS == 180, "Veto 조회 범위 180일")
+        REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVS9%"))
+        o9 = REP.build_veto_scorecard(today=TODAY)
+        check(o9["paired_count"] == 0 and o9["items"] == [], f"180일 이전 오래된 기각은 스코어카드에서 제외 {o9['paired_count']}")
+        o9b = REP.build_veto_scorecard(today=D_OLD + timedelta(days=10))
+        check(o9b["paired_count"] == 1, "같은 기각도 기준일이 180일 안이면 포함 (필터가 날짜로만 거름)")
+        asm("ZZVSE", D_EDGE, GOOD); sig("ZZVSE", D_EDGE, -3.0); db.session.commit()
+        REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVSE%"))
+        check(REP.build_veto_scorecard(today=TODAY)["paired_count"] == 1, "정확히 180일 전 기각은 포함 (경계)")
+        REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVSNONE%"))
         check(e["paired_count"] == 0 and e["hit_rate_pct"] is None and e["net_saved_pct"] == 0 and e["items"] == []
               and e["avg_vetoed_base_pnl_pct"] is None, "표본 0: hit_rate None · 빈 items")
     finally:

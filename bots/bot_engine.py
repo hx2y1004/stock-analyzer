@@ -2487,6 +2487,10 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 objs, info = bot_regime_ls.run(market, data, as_of, st, vix=vix, macro=macro, dry_run=dry_run)
             except Exception as e:
                 log(f"섹터 롱숏 실패 {market}: {e}")
+                try:
+                    db.session.rollback()               # 실패한 쓰기로 세션이 오염되면 이후 배치 저장까지 실패하므로 되돌림
+                except Exception:
+                    pass
                 objs, info = [], {"error": str(e)[:200]}
             summary.setdefault("regime_ls", {})[st["key"]] = info
             for sig in objs:

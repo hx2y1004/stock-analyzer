@@ -111,6 +111,13 @@ def _closes(df):
         return None
 
 
+def _has_bars(data, t):
+    """그 종목 일봉(종가)이 1개라도 있나 — 없으면 청산 판정 보류용."""
+    df = data.get(t) if data else None
+    c = _closes(df) if df is not None else None
+    return c is not None and len(c) > 0
+
+
 def turnover20(df):
     try:
         x = (df["Close"].astype(float) * df["Volume"].astype(float)).dropna().iloc[-TURNOVER_DAYS:]
@@ -142,12 +149,18 @@ def mid_rs(df):
     return round((0.6 * r60 + 0.4 * r20) * 100, 4)
 
 
-def long_ranking(data, market):
-    """롱 섹터 풀 RS 순위 → [(ticker, rs)] (높은 순). 자격 미달 ETF 는 빠진다."""
+def long_ranking(data, market, min_turnover=True):
+    """롱 섹터 풀 RS 순위 → [(ticker, rs)] (높은 순). 자격 미달 ETF 는 빠진다.
+    min_turnover=False: 청산 판정용 전체 순위 — 일봉 길이만 보고 20일 평균 거래대금 하한은 적용하지 않음
+    (거래대금 하한은 신규 진입 후보에만 적용 → 보유 롱 섹터가 거래대금 일시 감소로 RS_EXIT 되지 않게)."""
     rows = []
     for t in long_pool(market):
         df = data.get(t)
-        ok, _ = eligible(df, market)
+        if min_turnover:
+            ok, _ = eligible(df, market)
+        else:
+            c = _closes(df) if df is not None else None
+            ok = c is not None and len(c) >= MIN_BARS
         if not ok:
             continue
         rs = mid_rs(df)
@@ -374,8 +387,9 @@ def run(market, data, as_of, st, vix=None, macro=None, dry_run=False, ai=True):
     regime, info = regime_state(idx_df)
     rv20 = kr_rv20(idx_df) if market == "KR" else None
     hv, hv_why = high_vol(market, vix=vix, rv20=rv20)
-    rank = long_ranking(data, market)
+    rank = long_ranking(data, market)                              # 신규 진입 후보용 (거래대금 하한 적용)
     pos = {t: i for i, (t, _) in enumerate(rank, 1)}
+    exit_pos = {t: i for i, (t, _) in enumerate(long_ranking(data, market, min_turnover=False), 1)}   # 청산 판정용 전체 순위
     status = {"market": market, "date": str(as_of), "regime": regime, "index": INDEX_NAME[market], "index_info": info,
               "kr_rv20": rv20, "us_vix": vix if market == "US" else None, "high_vol": hv, "high_vol_why": hv_why,
               "long_rank": [{"ticker": t, "name": etf_name(t), "rs": v} for t, v in rank[:LONG_EXIT_RANK]],
@@ -393,8 +407,10 @@ def run(market, data, as_of, st, vix=None, macro=None, dry_run=False, ai=True):
         if leg == "LONG_SECTOR":
             if regime == "BEAR":
                 why = ("REGIME_EXIT", f"{INDEX_NAME[market]} BEAR 전환 — 롱 섹터 청산")
-            elif pos.get(sig.ticker.upper()) is None or pos[sig.ticker.upper()] > LONG_EXIT_RANK:
-                why = ("RS_EXIT", f"섹터 RS {pos.get(sig.ticker.upper()) or '순위 밖'}위 — {LONG_EXIT_RANK}위 밖 청산")
+            elif not _has_bars(data, sig.ticker):
+                pass                 # 일봉 자체가 없는 날은 RS 판정 없이 유지
+            elif exit_pos.get(sig.ticker.upper()) is None or exit_pos[sig.ticker.upper()] > LONG_EXIT_RANK:
+                why = ("RS_EXIT", f"섹터 RS {exit_pos.get(sig.ticker.upper()) or '순위 밖'}위 — {LONG_EXIT_RANK}위 밖 청산")
         else:
             if regime == "BULL":
                 why = ("REGIME_EXIT", f"{INDEX_NAME[market]} BULL 전환 — 인버스 청산")

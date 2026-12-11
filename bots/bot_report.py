@@ -322,13 +322,18 @@ def _veto_reason(a, out):
     return (f"{label} · {why}" if why else label)[:160]
 
 
-def build_veto_scorecard(limit=VETO_ITEMS):
+VETO_LOOKBACK_DAYS = 180          # 스코어카드 조회 범위 — 전체 이력 전수 스캔 방지 (1GB 서버 장기 운용)
+
+
+def build_veto_scorecard(limit=VETO_ITEMS, today=None):
     """AI Veto(verdict reject + payload out 에 catalyst_grade 키 — 개편 후 형식만, assessment_veto 폴백 미사용)와
     기준선 정량 배치 신호(evidence entry_source != intraday_breakout)를 (날짜, 종목)으로 1:1 짝지어 집계 (DB 만 · 외부 호출 0).
     → {paired_count, active_count, avoided_loss_count, hit_rate_pct, net_saved_pct, avg_vetoed_base_pnl_pct, items[최근 20]}"""
     A, S = D["AiStockAssessment"], D["AiSignal"]
+    today = today or datetime.now(KST).date()
+    since = today - timedelta(days=VETO_LOOKBACK_DAYS)
     vetoes = {}
-    for a in _q(A).filter(A.verdict == "reject").all():
+    for a in _q(A).filter(A.verdict == "reject", A.as_of >= since).all():
         out = _payload_out(a)
         if out is None or "catalyst_grade" not in out:
             continue                                     # 개편 전 형식 거부는 제외 (컬럼 기반 폴백 판정 안 씀)
@@ -338,7 +343,7 @@ def build_veto_scorecard(limit=VETO_ITEMS):
         tickers = sorted({t for _, t in vetoes})
         rows = []
         for i in range(0, len(tickers), 500):
-            rows += _q(S).filter(S.strategy_key == CONTROL_KEY, S.ticker.in_(tickers[i:i + 500])).all()
+            rows += _q(S).filter(S.strategy_key == CONTROL_KEY, S.signal_date >= since, S.ticker.in_(tickers[i:i + 500])).all()
         seen = set()
         for s in sorted(rows, key=lambda r: r.id):
             if _ev(s).get("entry_source") == "intraday_breakout":
