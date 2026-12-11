@@ -9,6 +9,8 @@
                   그 고점이 HOD_MIN_AGE 분 이상 지난 것 = 쉬었다가 다시 뚫는 재돌파)
 - 청산(정규장 1분): 초기 손절 -STOP_PCT% → 고점 +TRAIL_TRIGGER% 도달 뒤 고점 대비 -TRAIL_PCT% 트레일링 →
   보유 MAX_HOLD_DAYS 거래일째 장 마감 HOLD_EXIT_BEFORE_CLOSE 분 전 청산(TIME_STOP · MAX_HOLD_5D). 시간 손절 · 당일 마감 청산 없음.
+- sa-v222 한국 전용 2-Stage AI 오버나잇 가드 (파일 끝 섹션): 15:10 장 마감 심사(-1% 이하 손실 컷 · AI HOLD/REDUCE_50/EXIT_EOD) ·
+  08:45 장전 갭 정책(EXIT_NOW/WAIT_5M) → 09:00~09:05 개장 갭 실행(서킷브레이커 -12%). AI 는 bot_engine.D["ai_json"] 하루 최대 2회.
 - 계좌: 시장별 4종목 × 12.5% 슬롯 (한국 50% · 미국 50% = 최대 8종목 100%, sa-v195), size_mult 1.0, 같은 종목 60분 쿨다운.
   계좌에서 못 산(현금 부족 · 1주 미만 · 리스크 가드 · 킬 스위치) 신규 신호는 sync 직후 CANCELLED(cancel_reason unfilled) — 슬롯을 차지하지 않는다.
   킬 스위치 = 다른 봇과 같은 누적 MDD -15% (bot_trader.check_killswitch · ai_cache bot_killswitch:intraday_scalp).
@@ -184,8 +186,14 @@ def exit_decision(pos, price, now_ts=None, eod=False, held_days=1, mins_to_close
     stop = fixed
     if pos["trailing_active"]:
         stop = max(fixed, pos["peak"] * (1 - TRAIL_PCT / 100))
+    floor = pos.get("floor")                         # sa-v222: AI 절반 축소 뒤 잔여 물량 본전 스탑
+    be_stop = bool(floor) and float(floor) > stop
+    if be_stop:
+        stop = float(floor)
     pos["stop"] = round(stop, 4)
     if price <= stop:
+        if be_stop:
+            return "STOP_LOSS", "BREAKEVEN_STOP"
         return ("STOP_LOSS", "STOP_LOSS") if stop == fixed else ("TRAILING_STOP", "TRAILING")
     if held_days > MAX_HOLD_DAYS or (held_days == MAX_HOLD_DAYS and mins_to_close is not None
                                      and mins_to_close <= HOLD_EXIT_BEFORE_CLOSE):
@@ -383,14 +391,17 @@ EXIT_WHY = {"MAX_HOLD_5D": f"최대 보유 {MAX_HOLD_DAYS}거래일 만료", "TR
             "STOP_LOSS": f"초기 손절 -{STOP_PCT:g}%"}
 
 
-def _close_signal(D, sig, status, reason, price, now, held_days=None):
+def _close_signal(D, sig, status, reason, price, now, held_days=None, note=None):
     be = _be()
     ev = _ev(sig)
     ev.update(exit_reason=reason, exited_at=now.astimezone(timezone.utc).isoformat(), last_px=price,
               held_days=held_days or ev.get("held_days"))
     sig.evidence_json = json.dumps(ev, ensure_ascii=False)
     be._close(sig, status, price, now.date(), ev.get("fee_pct") or 0.1)
-    sig.status_reason = EXIT_WHY.get(reason)
+    why = EXIT_WHY.get(reason)
+    sig.status_reason = (f"{why} · {note}" if (why and note) else (why or note))
+    if sig.status_reason:
+        sig.status_reason = sig.status_reason[:250]
     be.log(f"[scalp] {sig.market} 청산 {sig.ticker} {status}/{reason} @ {price} ({sig.pnl_pct}%)")
 
 
@@ -399,6 +410,7 @@ def manage_exits(D, market, quotes, now):
     n = 0
     today = now.date()
     mc = IB.minutes_to_close(market, now)
+    mo = IB.minutes_since_open(market, now)
     for sig in _open_signals(D, market):
         ev = _ev(sig)
         px = (quotes.get(sig.ticker) or {}).get("price")
@@ -407,15 +419,19 @@ def manage_exits(D, market, quotes, now):
             if hd <= MAX_HOLD_DAYS:
                 continue
             px = ev.get("last_px") or sig.fill_price            # 만료를 넘겼는데 시세가 없으면 마지막 확인 가격으로
-        pos = {"entry": sig.fill_price, "peak": sig.peak_price or sig.fill_price, "trailing_active": ev.get("trailing_active")}
+        pos = {"entry": sig.fill_price, "peak": sig.peak_price or sig.fill_price, "trailing_active": ev.get("trailing_active"),
+               "floor": ev.get("be_floor")}
         status, reason = exit_decision(pos, float(px), now.timestamp(), held_days=hd, mins_to_close=mc)
+        note = None
+        if market == "KR" and hd >= 2:                  # sa-v222: 전일 오버나잇 종목 09:00~09:05 개장 갭 정책
+            status, reason, note = open_gap_guard(ev, sig.fill_price, float(px), status, reason, today, mo)
         sig.peak_price = pos["peak"]
         sig.holding_days = hd
         ev.update(trailing_active=bool(pos.get("trailing_active")), peak_pct=pos.get("peak_pct"), last_px=float(px),
                   held_days=hd, protect_stop=pos.get("stop"))
         sig.evidence_json = json.dumps(ev, ensure_ascii=False)
         if status:
-            _close_signal(D, sig, status, reason, float(px), now, hd)
+            _close_signal(D, sig, status, reason, float(px), now, hd, note=note)
             n += 1
     return n
 
@@ -442,6 +458,14 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
         return {"session": session, "disabled": True}
     if session != "regular":                         # 시간외 · 장 마감: 진입 · 청산 없음 (보유는 다음 정규장까지 유지)
         S["items"] = []
+        if market == "KR":                           # sa-v222: 장전 갭 정책(08:45~08:58) · 동시호가 중 장 마감 심사(15:20~15:25)
+            try:
+                if overnight_hooks(D, market, now, session, quotes_fn=quotes_fn):
+                    import bots.bot_trader as bot_trader
+                    bot_trader.sync()
+            except Exception as e:
+                D["db"].session.rollback()
+                _be().log(f"[scalp] KR 오버나잇 훅 실패: {e}")
         return {"session": session}
     open_sigs = _open_signals(D, market)
     slot = (day, now.hour, now.minute // 5, session)
@@ -461,6 +485,12 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
         IB.push_tick(market, t, (x or {}).get("price"), (x or {}).get("volume"), ts=now.timestamp())
     out = {"session": session, "exits": manage_exits(D, market, quotes, now), "entries": 0, "rejects": {}}
     D["db"].session.commit()
+    if market == "KR":                               # sa-v222: 15:10~15:25 장 마감 AI 오버나잇 심사 (거래일 1회)
+        try:
+            out["exits"] += overnight_hooks(D, market, now, session, quotes=quotes)
+        except Exception as e:
+            D["db"].session.rollback()
+            _be().log(f"[scalp] KR 오버나잇 훅 실패: {e}")
     # 신규 진입: 킬 스위치 → 4종목 슬롯
     open_n = len(_open_signals(D, market))
     killed = kill_latched()
@@ -468,6 +498,9 @@ def _run_tick(D, market, now, quotes_fn, minute_fn):
     cool = _cooldown(D, market, now.timestamp())
     mo, mc = IB.minutes_since_open(market, now), IB.minutes_to_close(market, now)
     created = []
+    if market == "KR" and (now.hour, now.minute) >= EOD_AI_FROM:   # sa-v222: 15:10 심사 뒤 진입분이 심사 없이 오버나잇하지 않게
+        out["rejects"]["*"] = "장 마감 오버나잇 심사 시간 — 한국 신규 진입 중단"
+        items = []
     for c in items:
         ok, why = entry_gate(open_n, killed)
         if not ok:
@@ -870,3 +903,480 @@ def position_meta(sig, now_ts=None):
             "held_days": hd or 1, "max_hold_days": MAX_HOLD_DAYS,
             "trailing_active": bool(ev.get("trailing_active")), "stop": ev.get("protect_stop") or sig.stop_price,
             "peak_pct": ev.get("peak_pct"), "has_catalyst": bool(ev.get("has_catalyst")), "exit_reason": ev.get("exit_reason")}
+
+
+# ── sa-v222 한국 2-Stage AI 오버나잇 가드 ──────────────────────────────────────────
+# 한국 종목만. 미국은 아래 어떤 함수도 거치지 않는다 (market != "KR" 이면 바로 빠짐).
+# Stage 1 (15:10~15:25 KST, 거래일 1회 · ai_cache scalp_eod_ai:KR:{날짜}): 수익률 -1% 이하는 AI 없이 종가 청산(EOD_LOSS_CUT),
+#   나머지는 AI 배치 1회 → HOLD / REDUCE_50 / EXIT_EOD (+ 코드 가드레일 · AI 장애 시 fail-safe).
+# Stage 2 (08:45~08:58 KST, 거래일 1회 · ai_cache scalp_preopen_ai:KR:{날짜}): 전일 오버나잇 종목 갭 대응 정책
+#   EXIT_NOW / WAIT_5M 을 evidence preopen_ai 에 미리 기록 → 09:00~09:05 manage_exits 가 open_gap_guard 로 바로 실행.
+EOD_AI_FROM, EOD_AI_TO = (15, 10), (15, 25)
+PREOPEN_FROM, PREOPEN_TO = (8, 45), (8, 58)
+EOD_LOSS_CUT_PCT = -1.0        # 이 수익률 이하 = 오버나잇 금지 (AI 호출 없이 종가 청산)
+THIN_CUSHION_PCT = 2.0         # -1% ~ +2% = 얇은 쿠션 (AI 기본 EXIT_EOD)
+FAILSAFE_HOLD_PCT = 1.5        # AI 장애 시 이 수익률 이상만 보유 유지
+RISK_FORCE = 70                # AI HOLD 라도 risk_score 이 이상이면 REDUCE_50
+NQ_WEAK_PCT = -1.2             # 나스닥100 선물 이 이하 + 같은 섹터 2종목↑ → REDUCE_50
+OPEN_COOL_MIN = 5              # 09:00~09:05 WAIT_5M 쿨다운
+CIRCUIT_PCT = -12.0            # 쿨다운 중이라도 이 손실 이하면 즉시 청산
+EOD_ACTIONS = ("HOLD", "REDUCE_50", "EXIT_EOD")
+GAP_POLICIES = ("EXIT_NOW", "WAIT_5M")
+EXIT_WHY.update({
+    "EOD_LOSS_CUT": f"장 마감 손실 컷 (수익률 {EOD_LOSS_CUT_PCT:g}% 이하 오버나잇 금지)",
+    "AI_EOD_EXIT": "AI 오버나잇 심사 · 장 마감 청산",
+    "BREAKEVEN_STOP": "본전 스탑 (AI 절반 축소 뒤 잔여 물량)",
+    "CIRCUIT_BREAKER": f"개장 갭 서킷브레이커 ({CIRCUIT_PCT:g}% 이하 즉시 청산)",
+    "WAIT_5M_FAILED": "개장 5분 쿨다운 뒤 회복 실패",
+})
+_FLAGS = set()                 # ai_cache 를 못 쓸 때(테스트 · 장애) 프로세스 메모로 같은 날 1회 보장
+_MKT_CTX = {}                  # 시장 선행 지표 10분 메모
+
+
+def _hm(now):
+    return (now.hour, now.minute)
+
+
+def _flag_done(D, key):
+    if key in _FLAGS:
+        return True
+    A = D.get("AiCache")
+    try:
+        return bool(A is not None and A.query.filter_by(cache_key=key).first())
+    except Exception:
+        D["db"].session.rollback()
+        return False
+
+
+def _flag_set(D, key, payload):
+    _FLAGS.add(key)
+    A = D.get("AiCache")
+    if A is None:
+        return
+    try:
+        if not A.query.filter_by(cache_key=key).first():
+            D["db"].session.add(A(cache_key=key, ticker=None, cache_type="scalp_overnight",
+                                  payload_json=json.dumps(payload, ensure_ascii=False, default=str),
+                                  expires_at=datetime.utcnow() + timedelta(days=7)))
+        D["db"].session.commit()
+    except Exception:
+        D["db"].session.rollback()
+
+
+def _set_ev(sig, **kw):
+    ev = _ev(sig)
+    ev.update(kw)
+    sig.evidence_json = json.dumps(ev, ensure_ascii=False, default=str)
+    return ev
+
+
+def _ret_pct(entry, px):
+    try:
+        return round((float(px) / float(entry) - 1) * 100, 2) if entry and px else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _yf_change(sym, timeout=4):
+    """yfinance 일봉 → (마지막 값, 직전 대비 %) | (None, None). 10분 메모."""
+    hit = _MKT_CTX.get(sym)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    val = (None, None)
+    try:
+        import yfinance as yf
+        h = yf.Ticker(sym).history(period="5d", interval="1d", timeout=timeout)
+        c = [float(x) for x in h["Close"].tolist() if x == x]
+        if len(c) >= 2:
+            val = (round(c[-1], 4), round((c[-1] / c[-2] - 1) * 100, 2))
+        elif c:
+            val = (round(c[-1], 4), None)
+    except Exception:
+        val = (None, None)
+    _MKT_CTX[sym] = (time.time(), val)
+    return val
+
+
+def us_leading(syms=("NQ=F", "^VIX", "KRW=X")):
+    """미국 선행 지표 → {"NQ=F": {"last", "chg_pct"}, ...} (실패한 항목은 값 None)."""
+    return {s: dict(zip(("last", "chg_pct"), _yf_change(s))) for s in syms}
+
+
+def daily_candle(ticker, timeout=4):
+    """오늘 일봉 고가 · 저가 + ATR14% (yfinance 1개월 일봉, 4초) | {}."""
+    try:
+        import yfinance as yf
+        h = yf.Ticker(ticker).history(period="1mo", interval="1d", timeout=timeout)
+        if h is None or len(h) < 2:
+            return {}
+        hi, lo, cl = h["High"].astype(float), h["Low"].astype(float), h["Close"].astype(float)
+        tr = [max(hi.iloc[i] - lo.iloc[i], abs(hi.iloc[i] - cl.iloc[i - 1]), abs(lo.iloc[i] - cl.iloc[i - 1]))
+              for i in range(1, len(h))]
+        atr = sum(tr[-14:]) / len(tr[-14:]) if tr else None
+        return {"day_high": float(hi.iloc[-1]), "day_low": float(lo.iloc[-1]),
+                "atr_pct": round(atr / float(cl.iloc[-1]) * 100, 2) if atr and cl.iloc[-1] else None}
+    except Exception:
+        return {}
+
+
+def upper_wick(px, high, low):
+    """당일 고점 대비 윗꼬리 비율 (high - price) / (high - low)."""
+    if not (px and high and low) or high < px:
+        return None
+    return round((high - px) / max(high - low, 1e-9), 2)
+
+
+def _flow_line(ticker):
+    try:
+        import analysis.kr_flow as kr_flow
+        f = kr_flow.get_flow(ticker)
+        if not f or not f.get("available"):
+            return None
+        s5 = f.get("sum_5d") or {}
+        return {"foreign_5d_krw": s5.get("foreign_krw"), "inst_5d_krw": s5.get("inst_krw"),
+                "foreign_streak": f.get("foreign_streak"), "inst_streak": f.get("inst_streak")}
+    except Exception:
+        return None
+
+
+def _disclosures(D, tickers, since_utc, limit=4):
+    M = D.get("DisclosureEvent")
+    if M is None or not tickers:
+        return {}
+    out = {}
+    try:
+        for r in (M.query.filter(M.ticker.in_(list(tickers)), M.disclosed_at >= since_utc)
+                  .order_by(M.disclosed_at.desc()).limit(40).all()):
+            lst = out.setdefault(r.ticker, [])
+            if len(lst) < limit:
+                lst.append({"category": r.category, "sentiment": r.sentiment, "title": (r.title or "")[:120]})
+    except Exception:
+        D["db"].session.rollback()
+    return out
+
+
+def _briefing(slot=None):
+    """muse 시황 브리핑 요약 줄 (없으면 None)."""
+    try:
+        import analysis.muse_briefing as MB
+        b = MB.get_briefing(slot=slot) if slot else MB.get_briefing()
+        if not b or not b.get("available"):
+            return None
+        return {"slot": b.get("slot"), "date": b.get("date"), "summary": (b.get("summary_lines") or [])[:5],
+                "items": [x.get("title") for x in (b.get("items") or [])[:6] if x.get("title")]}
+    except Exception:
+        return None
+
+
+def _sns_for(tickers, hours=24):
+    try:
+        import analysis.muse_briefing as MB
+        feed = MB.get_sns_feed(hours) or {}
+        return [{"title": x.get("title"), "tickers": x.get("tickers"), "stage": x.get("stage")}
+                for x in feed.get("items") or [] if set(x.get("tickers") or []) & set(tickers)][:6]
+    except Exception:
+        return []
+
+
+def eod_context(D, sigs, quotes, now):
+    """Stage 1 AI 입력: 종목별 포지션 · 캔들 · 섹터 · 수급 · 공시 + 미국 선행 지표 · 시황 브리핑. 실패한 항목은 생략."""
+    import bots.bot_risk as bot_risk
+    sectors = {s.ticker: bot_risk.sector_of(s.ticker) for s in _open_signals(D, "KR")}
+    dup = {}
+    for sec in sectors.values():
+        if sec:
+            dup[sec] = dup.get(sec, 0) + 1
+    disc = _disclosures(D, [s.ticker for s in sigs], datetime.utcnow() - timedelta(hours=48))
+    rows = []
+    for s in sigs:
+        ev = _ev(s)
+        px = _quote_px(quotes, s.ticker) or float(ev.get("last_px") or s.fill_price or 0)
+        cd = daily_candle(s.ticker)
+        sec = sectors.get(s.ticker)
+        rows.append({"ticker": s.ticker, "name": s.name, "ret_pct": _ret_pct(s.fill_price, px),
+                     "upper_wick": upper_wick(px, cd.get("day_high"), cd.get("day_low")), "atr_pct": cd.get("atr_pct"),
+                     "held_days": f"{trading_days_held('KR', _entry_day(s, ev), now.date())}/{MAX_HOLD_DAYS}",
+                     "peak_pct": ev.get("peak_pct"), "sector": sec, "same_sector_open": dup.get(sec, 1) if sec else 1,
+                     "flow": _flow_line(s.ticker), "disclosures_48h": disc.get(s.ticker) or []})
+    return {"positions": rows, "us_leading": us_leading(), "briefing": _briefing()}
+
+
+def preopen_context(D, sigs, now):
+    """Stage 2 AI 입력: 전일 15:30 KST 이후 공시 · 미국 마감 브리핑 · SNS 24시간 · 간밤 나스닥 · 필라델피아 반도체."""
+    prev = now.date() - timedelta(days=1)
+    for _ in range(10):
+        if market_hours.is_trading_day("KR", prev):
+            break
+        prev -= timedelta(days=1)
+    since = datetime(prev.year, prev.month, prev.day, 6, 30)          # 15:30 KST = 06:30 UTC
+    tk = [s.ticker for s in sigs]
+    disc = _disclosures(D, tk, since)
+    rows = [{"ticker": s.ticker, "name": s.name, "ret_pct": _ret_pct(s.fill_price, _ev(s).get("last_px")),
+             "disclosures_since_close": disc.get(s.ticker) or []} for s in sigs]
+    return {"positions": rows, "us_close": _briefing("us_close"), "sns_24h": _sns_for(tk),
+            "us_indices": us_leading(("^IXIC", "^SOX"))}
+
+
+EOD_SYSTEM = (
+    "너는 한국 주식 초단기 모멘텀 봇의 장 마감 오버나잇 리스크 심사관이다. 열린 포지션을 오늘 종가에 정리할지, 들고 갈지 판단한다. "
+    "다음 날 09:00 동시호가 갭하락(-8%~-9%)이 가장 큰 손실 원인이다. 희망적 해석을 하지 말고 근거가 없으면 보수적으로 판단하라.\n"
+    "수익률 구간 가이드:\n"
+    f"- {EOD_LOSS_CUT_PCT:g}% ~ +{THIN_CUSHION_PCT:g}% (얇은 쿠션): 기본 EXIT_EOD. 나스닥100 선물 · 수급 · 캔들(윗꼬리 작음)이 모두 강하고 "
+    "오늘 밤 미국 거시 이벤트(CPI · FOMC · 대형 실적 등) · 공시 악재가 없을 때만 HOLD.\n"
+    f"- +{THIN_CUSHION_PCT:g}% 이상: 기본 HOLD. 오늘 밤 거시 이벤트 · 선물 약세 · 공시 악재 · 같은 섹터 중복 보유가 있으면 REDUCE_50 또는 EXIT_EOD.\n"
+    "risk_score 는 다음 날 개장 갭하락 위험(0 안전 ~ 100 매우 위험)이다.\n"
+    '반드시 JSON 만 출력: {"decisions": [{"ticker": "...", "bear_case": "위험 근거 1~2줄", "bull_case": "보유 근거 1~2줄", '
+    '"risk_score": 0~100 정수, "action": "HOLD|REDUCE_50|EXIT_EOD", "reason_short": "한 줄 요약"}]} — 입력 종목마다 1개.')
+
+PREOPEN_SYSTEM = (
+    "너는 한국 주식 초단기 봇의 장전(08:50) 갭 대응 정책 판정관이다. 어젯밤 들고 온 종목마다 오늘 09:00 개장에 손절선 아래로 "
+    "갭하락하면 즉시 청산(EXIT_NOW)할지, 5분 기다렸다 판단(WAIT_5M)할지 정한다.\n"
+    "- 개별 악재(유상증자 · CB/BW 발행 · 실적 쇼크 · 수주 취소 · 소송 · 대주주 매도 등)가 있으면 EXIT_NOW, cause_type IDIOSYNCRATIC.\n"
+    "- 개별 악재 없이 미국장 · 섹터 동반 약세라면 WAIT_5M, cause_type MACRO_SYMPATHY.\n"
+    "- 특별한 악재가 없으면 WAIT_5M, cause_type NONE.\n"
+    '반드시 JSON 만 출력: {"policies": [{"ticker": "...", "gap_policy": "EXIT_NOW|WAIT_5M", '
+    '"cause_type": "IDIOSYNCRATIC|MACRO_SYMPATHY|NONE", "reason_short": "한 줄 요약"}]} — 입력 종목마다 1개.')
+
+
+def _ai(D, system, payload, label, max_tokens=900):
+    fn = D.get("ai_json")
+    if fn is None:
+        return None
+    try:
+        return fn(system, json.dumps(payload, ensure_ascii=False, default=str), max_tokens=max_tokens, label=label,
+                  temperature=0.0, tier="fast")
+    except Exception as e:
+        _be().log(f"[scalp] {label} AI 실패: {type(e).__name__}")
+        return None
+
+
+def _by_ticker(obj, key):
+    out = {}
+    for x in (obj or {}).get(key) or [] if isinstance(obj, dict) else []:
+        if isinstance(x, dict) and x.get("ticker"):
+            out[str(x["ticker"]).upper()] = x
+    return out
+
+
+def eod_guardrail(action, risk, nq_chg, same_sector):
+    """AI HOLD → 코드가 REDUCE_50 으로 강제 하향하는 조건. → (최종 action, 강제 여부)."""
+    if action == "HOLD" and ((risk is not None and risk >= RISK_FORCE)
+                             or (nq_chg is not None and nq_chg <= NQ_WEAK_PCT and (same_sector or 0) >= 2)):
+        return "REDUCE_50", True
+    return action, False
+
+
+def _models(D):
+    try:
+        import bots.bot_trader as bot_trader
+        t = bot_trader.D
+    except Exception:
+        t = {}
+    return {k: D.get(k) or t.get(k) for k in ("User", "PaperHolding", "BotPosition", "Transaction")}
+
+
+def reduce_half(D, sig, px):
+    """REDUCE_50: 이 신호의 OPEN 포지션 수량 절반 매도 (rebalance_half_125 · B3 부분 매도와 같은 장부 처리).
+    evidence rebalance 에 원가 · 대금 · 실현손익을 누적 (bot_trader 가 최종 청산 손익에 합산). → 매도 수량 | None."""
+    m = _models(D)
+    U, H, P, T = m["User"], m["PaperHolding"], m["BotPosition"], m["Transaction"]
+    if not all((U, H, P, T)):
+        return None
+    db = D["db"]
+    u = U.query.filter_by(provider="bot", provider_id=KEY).first()
+    pos = P.query.filter_by(signal_id=sig.id, status="OPEN").first() if u else None
+    hold = H.query.filter_by(user_id=u.id, ticker=sig.ticker).first() if pos else None
+    if not (u and pos and hold) or int(pos.quantity or 0) < 2 or not px:
+        return None
+    qty = int(pos.quantity)
+    sell, remain = qty // 2, qty - qty // 2
+    rate = 1.0 if (pos.currency or "KRW") == "KRW" else float(pos.entry_fx or 1.0)
+    fee = fee_rate(sig, 0.0015)
+    amount_krw = px * sell * rate
+    fee_krw = round(amount_krw * fee)
+    proceeds = amount_krw - fee_krw
+    buy_cost = float(pos.entry_price or hold.purchase_price) * sell * (pos.entry_fx or rate) * (1 + fee)
+    pos.quantity = remain
+    hold.quantity = max(1, round(hold.quantity - sell, 6))
+    u.cash_balance = (u.cash_balance or 0) + proceeds
+    db.session.add(T(user_id=u.id, ticker=sig.ticker, name=hold.name or sig.ticker, type="sell", price=px, quantity=sell,
+                     currency=pos.currency or "KRW", exchange_rate=rate, fee_krw=fee_krw, amount_krw=round(amount_krw),
+                     realized_pnl_krw=round((px - hold.purchase_price) * sell * rate),
+                     note=f"[BOT] 초단기 AI 오버나잇 절반 축소 (신호 #{sig.id})"))
+    prev = _ev(sig).get("rebalance") or {}
+    _set_ev(sig, rebalance={"at": datetime.utcnow().isoformat() + "Z", "kind": "eod_reduce",
+                            "sold_qty": sell + int(prev.get("sold_qty") or 0), "remain_qty": remain, "price": px,
+                            "fx": rate, "fee": fee,
+                            "proceeds_krw": round(proceeds + float(prev.get("proceeds_krw") or 0)),
+                            "cost_krw": round(buy_cost + float(prev.get("cost_krw") or 0)),
+                            "realized_pnl_krw": round(proceeds - buy_cost + float(prev.get("realized_pnl_krw") or 0))})
+    return sell
+
+
+def run_eod_review(D, market, now, quotes, ctx_fn=None):
+    """Stage 1 — 15:10~15:25 KST 거래일 1회. → {"cut", "exit", "reduce", "hold", "ai"} | {"skipped": 사유}."""
+    if market != "KR":
+        return {"skipped": "not_kr"}
+    day = now.date()
+    if not (EOD_AI_FROM <= _hm(now) <= EOD_AI_TO) or not market_hours.is_trading_day("KR", day):
+        return {"skipped": "window"}
+    key = f"scalp_eod_ai:KR:{day.isoformat()}"
+    if _flag_done(D, key):
+        return {"skipped": "done"}
+    out = {"cut": [], "exit": [], "reduce": [], "hold": [], "ai": None}
+    try:
+        sigs = [s for s in _open_signals(D, "KR") if _ev(s).get("eod_review_day") != day.isoformat()]
+        review = []
+        for s in sigs:
+            ev = _ev(s)
+            px = _quote_px(quotes, s.ticker) or float(ev.get("last_px") or 0)
+            r = _ret_pct(s.fill_price, px)
+            if r is None:
+                continue
+            hd = trading_days_held("KR", _entry_day(s, ev), day)
+            if r <= EOD_LOSS_CUT_PCT:                        # 하드 룰: AI 호출 없이 종가 청산
+                _set_ev(s, eod_review_day=day.isoformat(),
+                        eod_ai={"date": day.isoformat(), "action": "EXIT_EOD", "rule": "EOD_LOSS_CUT", "ret_pct": r})
+                _close_signal(D, s, "AI_RISK_EXIT", "EOD_LOSS_CUT", px, now, hd)
+                out["cut"].append(s.ticker)
+            else:
+                review.append((s, px, r, hd))
+        D["db"].session.commit()
+        if review:
+            ctx = (ctx_fn or eod_context)(D, [x[0] for x in review], quotes, now)
+            res = _ai(D, EOD_SYSTEM, ctx, "scalp_eod_review")
+            dec = _by_ticker(res, "decisions")
+            out["ai"] = bool(dec)
+            nq = ((ctx.get("us_leading") or {}).get("NQ=F") or {}).get("chg_pct")
+            same = {p["ticker"]: p.get("same_sector_open") for p in ctx.get("positions") or []}
+            for s, px, r, hd in review:
+                d = dec.get(s.ticker.upper())
+                failsafe = d is None
+                if failsafe:
+                    action, risk, forced = ("EXIT_EOD" if r < FAILSAFE_HOLD_PCT else "HOLD"), None, False
+                    ai_action = None
+                else:
+                    ai_action = str(d.get("action") or "").upper()
+                    action = ai_action if ai_action in EOD_ACTIONS else ("EXIT_EOD" if r < FAILSAFE_HOLD_PCT else "HOLD")
+                    try:
+                        risk = max(0, min(100, int(float(d.get("risk_score")))))
+                    except (TypeError, ValueError):
+                        risk = None
+                    action, forced = eod_guardrail(action, risk, nq, same.get(s.ticker))
+                ev = _ev(s)
+                if action == "REDUCE_50" and ev.get("eod_reduced"):
+                    action = "HOLD"                          # 이미 절반 줄였으면 더 줄이지 않고 본전 스탑 유지
+                info = {"date": day.isoformat(), "risk_score": risk, "action": action, "ai_action": ai_action,
+                        "forced": forced, "failsafe": failsafe, "ret_pct": r,
+                        "bear_case": (d or {}).get("bear_case"), "bull_case": (d or {}).get("bull_case"),
+                        "reason_short": (d or {}).get("reason_short") or ("AI 응답 없음 · 수익률 기준 자동 판단" if failsafe else None),
+                        "nq_chg_pct": nq}
+                _set_ev(s, eod_review_day=day.isoformat(), eod_ai=info)
+                if action == "EXIT_EOD":
+                    _close_signal(D, s, "AI_RISK_EXIT", "AI_EOD_EXIT", px, now, hd, note=info["reason_short"])
+                    out["exit"].append(s.ticker)
+                elif action == "REDUCE_50":
+                    sold = reduce_half(D, s, px)
+                    floor = float(s.fill_price) if px >= float(s.fill_price) else None
+                    ev2 = _set_ev(s, eod_reduced=bool(sold) or bool(_ev(s).get("eod_reduced")), eod_reduced_qty=sold,
+                                  be_floor=floor or _ev(s).get("be_floor"))
+                    if ev2.get("be_floor"):
+                        s.stop_price = max(float(s.stop_price or 0), float(ev2["be_floor"]))
+                        _set_ev(s, protect_stop=s.stop_price)
+                    out["reduce"].append(s.ticker)
+                else:
+                    out["hold"].append(s.ticker)
+            D["db"].session.commit()
+    except Exception as e:
+        D["db"].session.rollback()
+        _be().log(f"[scalp] KR 장 마감 오버나잇 심사 실패: {e}")
+        out["error"] = type(e).__name__
+    finally:
+        _flag_set(D, key, {k: v for k, v in out.items()})
+    _be().log(f"[scalp] KR 오버나잇 심사 {out}")
+    return out
+
+
+def run_preopen_triage(market, D=None, now=None, ctx_fn=None):
+    """Stage 2 — 08:45~08:58 KST 거래일 1회: 전일 오버나잇 한국 종목의 갭 대응 정책을 evidence preopen_ai 에 기록."""
+    D = D or _be().D
+    if market != "KR":
+        return {"skipped": "not_kr"}
+    now = _now(market, now)
+    day = now.date()
+    if not (PREOPEN_FROM <= _hm(now) <= PREOPEN_TO) or not market_hours.is_trading_day("KR", day):
+        return {"skipped": "window"}
+    key = f"scalp_preopen_ai:KR:{day.isoformat()}"
+    if _flag_done(D, key):
+        return {"skipped": "done"}
+    out = {"targets": 0, "policies": {}, "ai": None}
+    try:
+        sigs = [s for s in _open_signals(D, "KR") if (_entry_day(s) or day) < day]
+        out["targets"] = len(sigs)
+        if sigs:
+            res = _ai(D, PREOPEN_SYSTEM, (ctx_fn or preopen_context)(D, sigs, now), "scalp_preopen_triage", max_tokens=700)
+            pol = _by_ticker(res, "policies")
+            out["ai"] = bool(pol)
+            for s in sigs:
+                p = pol.get(s.ticker.upper())
+                if not p:
+                    continue                                  # 정책 없음 → 개장 갭은 기존대로 즉시 손절
+                gp = str(p.get("gap_policy") or "").upper()
+                if gp not in GAP_POLICIES:
+                    continue
+                ct = str(p.get("cause_type") or "NONE").upper()
+                _set_ev(s, preopen_ai={"date": day.isoformat(), "gap_policy": gp,
+                                       "cause_type": ct if ct in ("IDIOSYNCRATIC", "MACRO_SYMPATHY", "NONE") else "NONE",
+                                       "reason_short": p.get("reason_short")})
+                out["policies"][s.ticker] = gp
+            D["db"].session.commit()
+    except Exception as e:
+        D["db"].session.rollback()
+        _be().log(f"[scalp] KR 장전 갭 정책 실패: {e}")
+        out["error"] = type(e).__name__
+    finally:
+        _flag_set(D, key, out)
+    return out
+
+
+def open_gap_guard(ev, entry, px, status, reason, today, mins_open):
+    """09:00~09:05 개장 갭 실행 (전일 오버나잇 한국 종목). ev 를 고친다. → (status, reason, note).
+    서킷브레이커(-12%↓) → 즉시 STOP_LOSS. WAIT_5M(오늘 정책)이면 5분간 청산 유예 · 저점 기록, 09:05 뒤 손절선 아래 또는
+    5분 저점 이탈이면 STOP_LOSS(WAIT_5M_FAILED). EXIT_NOW · 정책 없음은 기존 판정 그대로."""
+    day = today.isoformat()
+    pa = ev.get("preopen_ai") or {}
+    wait = pa.get("date") == day and pa.get("gap_policy") == "WAIT_5M"
+    loss = _ret_pct(entry, px)
+    in_cool = mins_open is not None and 0 <= mins_open < OPEN_COOL_MIN
+    stopped = status in ("STOP_LOSS", "TRAILING_STOP")
+    waiting = ev.get("open_5m_day") == day
+    if in_cool and (stopped or waiting):
+        if loss is not None and loss <= CIRCUIT_PCT:
+            return "STOP_LOSS", "CIRCUIT_BREAKER", None
+        if wait:
+            low = ev.get("open_5m_low") if waiting else None
+            ev.update(open_5m_day=day, open_5m_low=round(min(px, low) if low else px, 4), gap_wait=True)
+            return None, None, None
+        return status, reason, None
+    if wait and waiting and mins_open is not None and mins_open >= OPEN_COOL_MIN:
+        low = ev.get("open_5m_low")
+        if stopped or (low and px < low):
+            return "STOP_LOSS", "WAIT_5M_FAILED", pa.get("reason_short")
+    return status, reason, None
+
+
+def overnight_hooks(D, market, now, session, quotes=None, quotes_fn=None):
+    """_run_tick 이 부르는 한국 전용 훅: 장전 갭 정책(08:45~08:58) · 장 마감 심사(15:10~15:25). → 청산 · 축소 건수."""
+    if market != "KR":
+        return 0
+    hm = _hm(now)
+    if PREOPEN_FROM <= hm <= PREOPEN_TO:
+        run_preopen_triage("KR", D, now)
+        return 0
+    if EOD_AI_FROM <= hm <= EOD_AI_TO:
+        if quotes is None:
+            tk = [s.ticker for s in _open_signals(D, "KR")]
+            quotes = (quotes_fn or _quotes)(tk) if tk else {}
+        r = run_eod_review(D, "KR", now, quotes or {})
+        return len(r.get("cut") or []) + len(r.get("exit") or []) + len(r.get("reduce") or [])
+    return 0

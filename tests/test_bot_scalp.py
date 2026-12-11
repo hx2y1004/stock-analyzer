@@ -436,6 +436,9 @@ with A.app.app_context():
     BT.sync = fake_sync
     SC._STATE.clear()
     IB.clear_ticks()
+    # sa-v222 한국 AI 오버나잇 심사(15:10~15:25)는 이 파일에서 끄고(같은 날 1회 표시를 미리 넣음) 순수 정량 동작만 본다 —
+    # AI 심사 · 장전 갭 정책은 tests/test_bot_scalp_overnight_ai.py
+    SC._FLAGS.update({"scalp_eod_ai:KR:2026-12-02", "scalp_eod_ai:KR:2026-12-08"})
     try:
         check(not any(s["kind"] == "scalp" or s["key"] == "conservative_value" for s in BE.load_strategies()),
               "배치 전략 목록: 초단기(자체 루프) · 은퇴 안정형 제외")
@@ -585,6 +588,9 @@ with A.app.app_context():
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
+
+
+SC._FLAGS.difference_update({"scalp_eod_ai:KR:2026-12-02", "scalp_eod_ai:KR:2026-12-08"})
 
 
 def test_all_checks_passed():

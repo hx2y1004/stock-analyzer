@@ -8761,7 +8761,17 @@ def _signal_dict(s):
         "pnl_pct": s.pnl_pct, "holding_days": s.holding_days,
         "entry_source": "intraday_breakout" if (s.evidence_json and "intraday_breakout" in s.evidence_json) else "batch",
         "entry_mode": "intraday_pullback" if (s.evidence_json and "intraday_pullback" in s.evidence_json) else None,   # ⚡ 눌림 재돌파
+        "exit_reason": _scalp_exit_reason(s),          # sa-v222 초단기 청산 세부 사유 (EOD_LOSS_CUT · AI_EOD_EXIT 등, 그 외 None)
     }
+
+
+def _scalp_exit_reason(s):
+    if s.strategy_key != "intraday_scalp" or not s.evidence_json or '"exit_reason"' not in s.evidence_json:
+        return None
+    try:
+        return (json.loads(s.evidence_json) or {}).get("exit_reason")
+    except (TypeError, ValueError):
+        return None
 
 
 @app.route("/api/bots/signals")
@@ -9251,12 +9261,15 @@ def _bot_summary(st, p):
     macro_txt = ""
     if st.kind == "scalp":
         import bots.bot_scalp as bot_scalp
-        return {"rule": (f"순수 정량 초단기 모멘텀 2트랙 (LLM 호출 0 · 정규장만) — A1 오전 갭(시가 +{bot_scalp.A1_GAP_MIN:g}%↑, 전일 종가 대비) "
+        return {"rule": (f"순수 정량 초단기 모멘텀 2트랙 (진입은 LLM 호출 0 · 정규장만) — A1 오전 갭(시가 +{bot_scalp.A1_GAP_MIN:g}%↑, 전일 종가 대비) "
                          f"종목이 개장 {bot_scalp.A1_FROM_MIN}분 고가(15분 ORB) 돌파 · A5 오후(개장 {bot_scalp.AFTERNOON_MIN}분 뒤) "
-                         f"20일선 위 종목이 당일 고점을 다시 돌파(고점 형성 {bot_scalp.HOD_MIN_AGE}분 뒤)"),
+                         f"20일선 위 종목이 당일 고점을 다시 돌파(고점 형성 {bot_scalp.HOD_MIN_AGE}분 뒤) · "
+                         "한국은 15:10 AI 오버나잇 심사 · 08:50 장전 갭 대응 정책(개별 악재 즉시 청산 / 동반 투매 5분 쿨다운)"),
                 "exit": (f"초기 손절 -{bot_scalp.STOP_PCT:g}% · +{bot_scalp.TRAIL_TRIGGER:g}% 도달 뒤 고점 대비 -{bot_scalp.TRAIL_PCT:g}% 트레일링 · "
                          f"최대 {bot_scalp.MAX_HOLD_DAYS}거래일 보유(만료일 정규장 마감 {bot_scalp.HOLD_EXIT_BEFORE_CLOSE}분 전 청산) — "
-                         "오버나잇 허용 · 시간 손절 · 당일 마감 청산 없음"),
+                         "오버나잇 허용 · 시간 손절 없음. 한국 오버나잇 가드: 15:10 수익률 -1% 이하 종가 청산 · 나머지 AI 심사 "
+                         "(보유 / 절반 축소 + 본전 스탑 / 종가 청산) · 08:50 장전 AI 갭 정책 → 09:00 개별 악재 즉시 청산 · "
+                         f"동반 투매 5분 쿨다운(-{abs(bot_scalp.CIRCUIT_PCT):g}% 이하 즉시)"),
                 "limits": (f"시장별 {bot_scalp.MAX_POSITIONS}종목 × {bot_scalp.BASE_WEIGHT * 100:g}% 슬롯 "
                            f"(한국 {bot_scalp.MAX_POSITIONS * bot_scalp.BASE_WEIGHT * 100:g}% · 미국 {bot_scalp.MAX_POSITIONS * bot_scalp.BASE_WEIGHT * 100:g}%) · "
                            f"계좌 미체결 신호는 자동 취소 · 종목 {bot_scalp.COOLDOWN_MIN}분 쿨다운 · "
@@ -9265,7 +9278,8 @@ def _bot_summary(st, p):
                 "macro": None,
                 "guard": ("후보: 20일 평균 거래대금 국내 50억 · 미국 $10M↑ · 유상증자 · 내부자 매도 공시 · 실적 D-1~D+1 제외 · "
                           "섹터당 3종목 · 같은 섹터 보유 50%까지"),
-                "data": "토스 묶음 시세(1분) · 후보 15종목만 1분봉(15분 ORB · 시가 · 당일 고점 · VWAP · RVOL) + 일봉 20일선(DB) — AI 호출 0회",
+                "data": "토스 묶음 시세(1분) · 후보 15종목만 1분봉(15분 ORB · 시가 · 당일 고점 · VWAP · RVOL) + 일봉 20일선(DB) — "
+                        "진입 AI 0회 · 한국 오버나잇 가드만 하루 최대 2회(15:10 · 08:50, 보유 종목 없으면 0회)",
                 "intraday": "정규장 1분마다 보유 + 감시 종목 시세 확인 · 5분마다 후보 15종목 재선정",
                 "lead": "섹터맵 오늘의 주도 섹터 · 강세 테마 Top 3 소속이면 후보 점수 +12~20"}
     if st.kind in ("leader", "core"):
