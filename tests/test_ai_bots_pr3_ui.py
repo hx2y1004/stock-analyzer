@@ -44,13 +44,16 @@ check(A._regime_ls_pos_meta(SimpleNamespace(evidence_json=json.dumps({"leg_type"
 
 # ── ② 자산 버전 ─────────────────────────────────────────────────────────────
 tpl = open(os.path.join(ROOT, "templates", "ai_bots.html"), encoding="utf-8").read()
+css_all = open(os.path.join(ROOT, "static", "css", "style.css"), encoding="utf-8").read()
 sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
 _c = re.search(r"style\.css\?v=(\d+)", tpl)
 _j = re.search(r"ai_bots\.js\?v=(\d+)", tpl)
 _s = re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", sw)
-check(_c and int(_c.group(1)) >= 223, "style.css?v=223 이상")
-check(_j and int(_j.group(1)) >= 67, "ai_bots.js?v=67 이상")
-check(_s and int(_s.group(1)) >= 225, "서비스 워커 sa-v225 이상")
+check(_c and int(_c.group(1)) >= 224, "style.css?v=224 이상")
+check(_j and int(_j.group(1)) >= 68, "ai_bots.js?v=68 이상")
+check(_s and int(_s.group(1)) >= 227, "서비스 워커 sa-v227 이상")
+check('id="abRoi"' not in tpl and 'id="abCompare"' in tpl, "AI ROI 실증 섹션은 통합 리포트로 흡수")
+check(".ab-vtabs" in css_all and ".ab-pending-fold" in css_all and ".ab-h2h" in css_all, "시안 B CSS")
 
 src = open(os.path.join(ROOT, "static", "js", "ai_bots.js"), encoding="utf-8").read()
 check("balanced_swing" not in src, "ai_bots.js 에 은퇴 봇(balanced_swing) 키 없음")
@@ -96,6 +99,28 @@ console.log(JSON.stringify({
   l_none: F.legBadge({ leg_type: null }), l_half: F.legBadge({ leg_type: 'LONG_SECTOR', weight: 0.125 }),
   v0: F.vetoHtml(veto0), v: F.vetoHtml(veto), vnull: F.vetoHtml({ ...veto, hit_rate_pct: null }),
   sq: F.squeezeBody(st), sq0: F.squeezeBody({}), sqt: F.squeezeText(),
+  ...(() => {
+    const bot = (name, r, w, m, p, t) => ({ name, return_pct: r, win_rate: w, mdd_pct: m, payoff: p, trades: t });
+    const cmpUp = { ai: bot('⚡ 공격형 모멘텀 (AI)', 3.5, 60, -4.1, 1.8, 5), baseline: bot('기준선 정량', 1.2, 50, -6.0, 1.1, 6), label: 'L' };
+    const cmpDn = { ai: bot('공격형 모멘텀 (AI)', -1.0, 40, -8, 0.9, 3), baseline: bot('기준선 정량', 1.8, 55, -5, 1.3, 4) };
+    const cmp0 = { ai: bot('공격형 모멘텀 (AI)', 0, null, null, null, 0), baseline: bot('기준선 정량', 0, null, null, null, 0) };
+    const grp = (n, avg5, win5) => ({ n, n20: 0, avg5, avg20: null, win5 });
+    const roiReady = { as_of: '2026-12-11', approval: { ready: true, gap5_pp: -2.8, gap20_pp: null, status20: '표본 수집 중 (0건)', min_n: 5,
+        approved: grp(7, -0.6, 42.9), rejected: grp(6, 2.2, 66.7) },
+      regime: { min_n: 3, rows: [
+        { label: 'Risk-On', ai: { n: 0, avg: null }, control: { n: 0, avg: null }, excess_pp: null, status: '표본 수집 중 (0건)' },
+        { label: '중립', ai: { n: 1, avg: 2 }, control: { n: 1, avg: 1 }, excess_pp: null, status: '표본 수집 중 (2건)' },
+        { label: 'Risk-Off', ai: { n: 6, avg: -2.04 }, control: { n: 6, avg: 1.0 }, excess_pp: -3.04, status: null }] },
+      gap_guard: { n: 0, status: '표본 수집 중 (0건)', min_n: 5 } };
+    const roiGood = { ...roiReady, approval: { ...roiReady.approval, gap5_pp: 1.5, gap20_pp: 0.7 } };
+    const roi0 = { as_of: '2026-12-11', approval: { ready: false, status: '표본 수집 중 (0건)', status20: '표본 수집 중 (0건)', approved: grp(0), rejected: grp(0) },
+      regime: { rows: [] }, gap_guard: { status: '표본 수집 중 (0건)' } };
+    const ov = { ai_comparison: cmpUp, veto_scorecard: veto, roi: roiReady };
+    return { cu: F.compareHtml(cmpUp), cd: F.compareHtml(cmpDn), c0: F.compareHtml(cmp0), cnull: F.compareHtml(null),
+      rr: F.roiHtml(roiReady), rg: F.roiHtml(roiGood), r0: F.roiHtml(roi0),
+      vr: F.verifyReportHtml(ov, 'compare'), vrv: F.verifyReportHtml(ov, 'veto'), vrr: F.verifyReportHtml(ov, 'roi'),
+      vrbad: F.verifyReportHtml(ov, 'zzz'), vr_none: F.verifyReportHtml({}), vr_onlyroi: F.verifyReportHtml({ roi: roi0 }) };
+  })(),
 }));
 """
 
@@ -144,6 +169,43 @@ else:
         check("아직 심사 기록이 없습니다" in sq, "US 심사 없음 안내")
         check(o["sq0"].count("아직 심사 기록이 없습니다") == 2, "상태 없음 → 두 시장 모두 안내")
         check(o["sqt"] == "AI 스퀴즈 심사 · 하락 배치 대기", "OV 없음 → 하락 배치 대기")
+        # 시안 B: AI 실증 리포트 3탭
+        import re as _re
+        panel = lambda h, k: h[h.index(f'id="abVp-{k}"'):]
+        vr = o["vr"]
+        check("AI 실증 리포트" in vr and 'role="tablist"' in vr and "2026-12-11 기준" in vr and "AI가 실제 도움이 되나?" in vr, "리포트 헤더 · 기준일 · tablist")
+        check(all(t in vr for t in ("봇 대결", "기각 성적", "ROI 실증")) and vr.count('role="tab"') == 3 and vr.count('role="tabpanel"') == 3, "3탭 · 3패널")
+        check(">5건<" in vr and ">2건<" in vr and ">13건<" in vr, "탭 건수 배지 (AI 청산 5 · Veto 짝 2 · ROI 7+6)")
+        check('id="abVt-compare"' in vr and _re.search(r'id="abVt-compare"[^>]*aria-selected="true"', vr) and 'id="abVp-veto" aria-labelledby="abVt-veto" hidden' in vr, "기본 탭 = 봇 대결 · 나머지 패널 hidden")
+        check(_re.search(r'id="abVt-veto"[^>]*aria-selected="true"', o["vrv"]) and 'id="abVp-compare" aria-labelledby="abVt-compare" hidden' in o["vrv"], "VERIFY_TAB=veto → 기각 성적 탭 선택")
+        check(_re.search(r'id="abVt-roi"[^>]*aria-selected="true"', o["vrr"]), "VERIFY_TAB=roi → ROI 탭 선택")
+        check(_re.search(r'id="abVt-compare"[^>]*aria-selected="true"', o["vrbad"]), "알 수 없는 탭 → 봇 대결")
+        check(o["vr_none"] == "", "세 데이터 모두 없음 → 빈 문자열 (숨김)")
+        check("ROI 실증" in o["vr_onlyroi"] and "ab-veto-empty" in o["vr_onlyroi"], "ROI 만 있어도 카드 표시 · 나머지 탭 빈 안내")
+        vp = panel(vr, "veto")
+        check("AI 기각(Veto) 짝 비교 성적표" in vp and "ab-veto-kpi" in vp and "방어 적중률" in vp and "누적 순방어" in vp, "기각 성적 탭 = 기존 vetoHtml 그대로")
+        cu = o["cu"]
+        check("ab-verdict is-up" in cu and "AI 검증 봇이 정량 기준선보다 +2.30%p 앞서고 있어요" in cu and ">+2.30%p<" in cu, "봇 대결 결론: AI 우세 +2.30%p")
+        check("ab-h2h" in cu and "공격형 모멘텀 (AI)" in cu and "기준선 정량" in cu and ">지표<" in cu and "ab-dot-ai" in cu and "ab-dot-bs" in cu, "대결표 헤더 · 도트")
+        check(all(k in cu for k in ("수익률", "승률", "최대 낙폭", "평균 손익비", "청산 거래")), "대결표 5행")
+        check(cu.count("ab-win-pill") == 4 and cu.count("is-win") == 4, "우세 배지 4개 (청산 거래 행 제외)")
+        check("⚡" not in cu, "봇 이름 이모지 제거")
+        cd = o["cd"]
+        check("ab-verdict is-dn" in cd and "아직 정량 기준선이 +2.80%p 앞서고 있어요" in cd and ">-2.80%p<" in cd, "봇 대결 결론: 기준선 우세")
+        c0 = o["c0"]
+        check("아직 청산 거래가 없어 비교 표본을 모으는 중이에요" in c0 and "ab-verdict-n" not in c0 and "ab-win-pill" not in c0, "청산 0건 → 수집 중 · 우세 없음")
+        check("ab-veto-empty" in o["cnull"], "비교 데이터 없음 → 안내")
+        rr = o["rr"]
+        check("ab-roi-hero" in rr and ">-2.80%p<" in rr and "AI 선별 부진" in rr and "기각(거른) 종목이 승인 종목보다 오히려 더 올랐어요" in rr, "ROI 히어로 · 부진 해석")
+        check("AI 승인" in rr and "AI 기각" in rr and "n=7" in rr and "n=6" in rr and "42.9%" in rr and "+2.20%" in rr, "승인 vs 기각 2열 박스")
+        check("국면별 · Risk-Off" in rr and "AI -2.04% (6건) vs 정량 +1.00% (6건)" in rr and ">-3.04%p<" in rr, "준비된 국면 콤팩트 행")
+        fold = rr[rr.index('<details class="ab-pending-fold"'):]
+        check("표본 수집 중인 지표 4개" in fold and all(k in fold for k in ("20거래일 격차", "국면별 · Risk-On", "국면별 · 중립", "시가 갭 가드")), "수집 중 4개 → details 접기")
+        check("국면별 · Risk-Off" not in fold and "20거래일 격차" not in rr[:rr.index('<details')], "준비된 지표는 접기 밖 · 20일 격차 행 없음")
+        rg = o["rg"]
+        check("AI 선별 유효" in rg and "승인 종목이 기각 종목보다 더 많이 올랐어요" in rg and "20거래일 격차" in rg and "+0.70%p" in rg and "표본 수집 중인 지표 3개" in rg, "ROI 유효 · 20일 격차 행 · 접기 3개")
+        r0 = o["r0"]
+        check("ab-roi-hero" not in r0 and "표본 수집 중인 지표 3개" in r0 and "AI 승인 vs 기각 (5거래일)" in r0 and "ab-veto-empty" in r0, "ROI 전부 수집 중 → 안내 + 접기")
 
 
 def test_all_checks_passed():

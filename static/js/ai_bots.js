@@ -54,8 +54,7 @@
     renderLog();
     renderCards();
     renderRegimeRisk(OV);
-    renderCompare();
-    renderRoi();
+    renderVerifyReport();
     renderPostmortem();
   }
 
@@ -334,38 +333,139 @@
     });
   }
 
-  function renderCompare() {
-    const c = OV.ai_comparison || OV.comparison;
-    const el = $('#abCompare');
-    if (!c && !OV.veto_scorecard) { el.classList.add('hidden'); return; }
-    el.classList.remove('hidden');
-    if (!c) { el.innerHTML = vetoHtml(OV.veto_scorecard); wireVeto(el); return; }
+  // ── 시안 B: AI 실증 리포트 (봇 대결 · 기각 성적 · ROI 실증 3탭 단일 카드) — overview 응답만 ──
+  let VERIFY_TAB = 'compare';
+  const VR_TABS = ['compare', 'veto', 'roi'];
+  const vrEmpty = (t) => `<p class="ab-veto-empty">${t}</p>`;
+  const gapCls = (v) => v == null || v === 0 ? 'is-flat' : v > 0 ? 'is-up' : 'is-dn';
+  function compareHtml(c) {
+    if (!c || !c.ai || !c.baseline) return vrEmpty('공격형 모멘텀 (AI)과 기준선 정량 봇 기록이 모두 있어야 비교할 수 있어요.');
+    const A = c.ai, B = c.baseline;
+    const trades = (A.trades || 0) + (B.trades || 0);
+    const gap = A.return_pct != null && B.return_pct != null ? Math.round((A.return_pct - B.return_pct) * 100) / 100 : null;
+    let msg, cls = gapCls(gap);
+    if (!trades || gap == null) { msg = '아직 청산 거래가 없어 비교 표본을 모으는 중이에요'; cls = 'is-flat'; }
+    else if (gap > 0) msg = `AI 검증 봇이 정량 기준선보다 ${pp2(gap)} 앞서고 있어요`;
+    else if (gap < 0) msg = `아직 정량 기준선이 ${pp2(-gap)} 앞서고 있어요`;
+    else msg = '두 봇의 수익률이 같아요';
+    const verdict = `<div class="ab-verdict ${cls}"><p class="ab-verdict-t">${msg}</p>
+      ${trades && gap != null ? `<b class="ab-verdict-n">${pp2(gap)}</b>` : ''}</div>`;
     const rows = [
       ['수익률', (x) => pct(x.return_pct), (x) => x.return_pct],
       ['승률', (x) => x.win_rate == null ? '—' : x.win_rate + '%', (x) => x.win_rate],
-      ['최대 낙폭(MDD)', (x) => x.mdd_pct == null ? '—' : pct(x.mdd_pct), (x) => x.mdd_pct],
-      ['평균 손익비', (x) => x.payoff == null ? '—' : x.payoff.toFixed(2), (x) => x.payoff],
-      ['청산 거래 수', (x) => (x.trades || 0) + '회', null],
+      ['최대 낙폭', (x) => x.mdd_pct == null ? '—' : pct(x.mdd_pct), (x) => x.mdd_pct],
+      ['평균 손익비', (x) => x.payoff == null ? '—' : Number(x.payoff).toFixed(2), (x) => x.payoff],
+      ['청산 거래', (x) => (x.trades || 0) + '건', null],
     ];
-    const better = (f, a, b) => {
-      if (!f) return ['', ''];
-      const va = f(a), vb = f(b);
-      if (va == null || vb == null || va === vb) return ['', ''];
-      return va > vb ? ['ab-better', ''] : ['', 'ab-better'];
+    const win = (f) => {
+      if (!f || !trades) return 0;
+      const va = f(A), vb = f(B);
+      if (va == null || vb == null || va === vb) return 0;
+      return va > vb ? 1 : 2;
     };
-    const enough = (c.ai.trades || 0) + (c.baseline.trades || 0) >= 1;
-    el.innerHTML = `
-      <div class="ab-cmp-head2"><h2 class="card-title" id="abCmpTitle">AI 검증 효과</h2><span class="ab-muted">${esc(c.label || '동일 B4 정량 규칙에서 AI 검증 유무 비교')}</span></div>
-      <div class="ab-cmp-strip" role="table" aria-label="AI 검증 효과 비교">
-        <div class="ab-cmp-col ab-cmp-lab" role="row"><span role="columnheader"></span>
-          <span role="cell">${esc(bname(c.ai.name))} <em>AI</em></span><span role="cell">${esc(bname(c.baseline.name))} <em>정량</em></span></div>
-        ${rows.map(([k, f, raw]) => { const [ba, bb] = better(raw, c.ai, c.baseline); return `
-        <div class="ab-cmp-col" role="row"><span role="columnheader">${k}</span>
-          <span role="cell" class="${ba}">${f(c.ai)}</span><span role="cell" class="${bb}">${f(c.baseline)}</span></div>`; }).join('')}
-      </div>
-      <p class="ab-note">${enough ? '더 좋은 쪽을 굵게 표시합니다. 거래가 적을 때는 차이가 우연일 수 있습니다.'
-        : '아직 청산된 거래가 없어 비교할 수 없습니다. 거래가 쌓이면 AI 필터가 수익률·승률·낙폭을 실제로 개선하는지 여기서 확인할 수 있습니다.'}</p>${vetoHtml(OV.veto_scorecard)}`;
+    const pill = '<span class="ab-win-pill">우세</span>';
+    const body = rows.map(([k, f, raw]) => {
+      const w = win(raw);
+      return `<div class="ab-h2h-row" role="row">
+        <span role="cell" class="ab-h2h-ai${w === 1 ? ' is-win' : ''}">${w === 1 ? pill : ''}${f(A)}</span>
+        <span role="rowheader" class="ab-h2h-k">${k}</span>
+        <span role="cell" class="ab-h2h-bs${w === 2 ? ' is-win' : ''}">${f(B)}${w === 2 ? pill : ''}</span></div>`;
+    }).join('');
+    return `${verdict}
+      <div class="ab-h2h" role="table" aria-label="${esc(c.label || '동일 B4 정량 규칙에서 AI 검증 유무 비교')}">
+        <div class="ab-h2h-row ab-h2h-head" role="row">
+          <span role="columnheader" class="ab-h2h-ai"><i class="ab-dot-ai" aria-hidden="true"></i>${esc(bname(A.name) || '공격형 모멘텀 (AI)')}</span>
+          <span role="columnheader" class="ab-h2h-k">지표</span>
+          <span role="columnheader" class="ab-h2h-bs">${esc(bname(B.name) || '기준선 정량')}<i class="ab-dot-bs" aria-hidden="true"></i></span></div>
+        ${body}</div>
+      <p class="ab-note">${esc(c.label || '동일 B4 정량 규칙에서 AI 검증 유무 비교')} · 거래가 적을 때는 차이가 우연일 수 있어요.</p>`;
+  }
+  function roiHtml(r) {
+    if (!r) return vrEmpty('장 마감 배치가 한 번 돌면 AI 승인 · 기각 사후 수익률이 집계돼요.');
+    const a = r.approval || {}, ap = a.approved || {}, rj = a.rejected || {};
+    const g = r.gap_guard || {}, reg = r.regime || {};
+    const pend = [];
+    let hero = '';
+    if (a.ready && a.gap5_pp != null) {
+      const good = a.gap5_pp > 0;
+      const box = (cls, lab, x) => `<div class="ab-roi-box"><span class="ab-roi-box-l"><i class="${cls}" aria-hidden="true"></i>${lab}</span>
+        <b class="${dirCls(x.avg5)}">${pct(x.avg5)}</b><em>승률 ${x.win5 == null ? '—' : x.win5 + '%'} · n=${x.n || 0}</em></div>`;
+      hero = `<div class="ab-roi-hero">
+        <div class="ab-roi-hero-h"><span class="ab-roi-hero-t">AI 승인 vs 기각 <small>5거래일 뒤 수익률</small></span></div>
+        <div class="ab-roi-hero-m"><b class="ab-roi-gap ${gapCls(a.gap5_pp)}">${pp2(a.gap5_pp)}</b>
+          <span class="ab-roi-tag ${good ? 'is-good' : 'is-bad'}">${good ? 'AI 선별 유효' : 'AI 선별 부진'}</span></div>
+        <p class="ab-roi-why">${good ? '승인 종목이 기각 종목보다 더 많이 올랐어요' : '기각(거른) 종목이 승인 종목보다 오히려 더 올랐어요'}</p>
+        <div class="ab-roi-split">${box('ab-dot-ai', 'AI 승인', ap)}${box('ab-dot-bs', 'AI 기각', rj)}</div>
+        ${a.gap20_pp != null ? `<p class="ab-roi-20">20거래일 격차 <b class="${gapCls(a.gap20_pp)}">${pp2(a.gap20_pp)}</b></p>` : ''}</div>`;
+    } else {
+      pend.push(['AI 승인 vs 기각 (5거래일)', a.status || '표본 수집 중']);
+    }
+    if (a.gap20_pp == null) pend.push(['20거래일 격차', a.status20 || '표본 수집 중']);
+    const rows = [];
+    for (const x of reg.rows || []) {
+      const lab = `국면별 · ${x.label}`;
+      if (x.excess_pp != null) {
+        rows.push(`<div class="ab-roi-row"><div class="ab-roi-row-l"><span>${esc(lab)}</span>
+          <em>AI ${pct((x.ai || {}).avg)} (${(x.ai || {}).n || 0}건) vs 정량 ${pct((x.control || {}).avg)} (${(x.control || {}).n || 0}건)</em></div>
+          <b class="${gapCls(x.excess_pp)}">${pp2(x.excess_pp)}</b></div>`);
+      } else pend.push([lab, x.status || '표본 수집 중']);
+    }
+    if (r.gap_guard && !g.status && g.avoided_pct != null) {
+      rows.push(`<div class="ab-roi-row"><div class="ab-roi-row-l"><span>시가 갭 가드</span>
+        <em>보류 뒤 평균 ${pct(g.avg_after)} · 손실 회피 ${g.avoided}/${g.n}건 (${esc(g.basis || '5거래일 뒤')})</em></div>
+        <b>${g.avoided_pct}%</b></div>`);
+    } else if (r.gap_guard) pend.push(['시가 갭 가드', g.status || '표본 수집 중']);
+    const fold = pend.length ? `<details class="ab-pending-fold"><summary>표본 수집 중인 지표 ${pend.length}개 <span aria-hidden="true">▾</span></summary>
+      <ul>${pend.map(([k, st]) => `<li><span>${esc(k)}</span><em>${esc(st)}</em></li>`).join('')}</ul>
+      <p class="ab-note">표본이 적으면 우연일 수 있어 기준(승인 · 기각 · 갭 가드 ${a.min_n || 5}건, 국면별 ${reg.min_n || 3}건) 전에는 접어 둡니다.</p></details>` : '';
+    const none = !hero && !rows.length ? vrEmpty('아직 기준 표본을 채운 지표가 없어요. 장 마감 배치마다 하루 1번 집계됩니다.') : '';
+    return `${hero}${none}${rows.length ? `<div class="ab-roi-rows">${rows.join('')}</div>` : ''}${fold}`;
+  }
+  function verifyReportHtml(ov, tab = VERIFY_TAB) {
+    const c = ov.ai_comparison || ov.comparison, v = ov.veto_scorecard, r = ov.roi;
+    if (!c && !v && !r) return '';
+    const ap = ((r || {}).approval || {});
+    const tabs = [
+      ['compare', '봇 대결', c && c.ai ? (c.ai.trades || 0) : null, () => compareHtml(c)],
+      ['veto', '기각 성적', v ? (v.paired_count || 0) : null, () => (v ? vetoHtml(v) : vrEmpty(VETO_EMPTY))],
+      ['roi', 'ROI 실증', r ? ((ap.approved || {}).n || 0) + ((ap.rejected || {}).n || 0) : null, () => roiHtml(r)],
+    ];
+    const cur = VR_TABS.includes(tab) ? tab : 'compare';
+    return `<div class="ab-vr-head"><h2 class="card-title" id="abCmpTitle">AI 실증 리포트</h2>
+        <span class="ab-muted">${r && r.as_of ? esc(r.as_of) + ' 기준 · ' : ''}AI가 실제 도움이 되나?</span></div>
+      <div class="ab-vtabs" role="tablist" aria-label="AI 실증 리포트">${tabs.map(([k, lab, n]) => `
+        <button type="button" class="ab-vtab" role="tab" id="abVt-${k}" data-vtab="${k}" aria-controls="abVp-${k}"
+          aria-selected="${k === cur}" tabindex="${k === cur ? 0 : -1}">${lab}${n == null ? '' : ` <span class="ab-vtab-n">${n}건</span>`}</button>`).join('')}</div>
+      ${tabs.map(([k, , , f]) => `<div class="ab-vpanel" role="tabpanel" id="abVp-${k}" aria-labelledby="abVt-${k}"${k === cur ? '' : ' hidden'}>${f()}</div>`).join('')}`;
+  }
+  function renderVerifyReport() {
+    const el = $('#abCompare');
+    if (!el) return;
+    const html = verifyReportHtml(OV, VERIFY_TAB);
+    if (!html) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.innerHTML = html;
     wireVeto(el);
+    const btns = Array.from(el.querySelectorAll('[data-vtab]'));
+    const pick = (k, focus) => {
+      VERIFY_TAB = k;
+      btns.forEach((b) => {
+        const on = b.dataset.vtab === k;
+        b.setAttribute('aria-selected', String(on));
+        b.setAttribute('tabindex', on ? '0' : '-1');
+        if (on && focus) b.focus();
+      });
+      el.querySelectorAll('.ab-vpanel').forEach((p) => { p.hidden = p.id !== `abVp-${k}`; });
+    };
+    btns.forEach((b, i) => {
+      b.addEventListener('click', () => pick(b.dataset.vtab));
+      b.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        e.preventDefault();
+        const n = btns[(i + (e.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length];
+        pick(n.dataset.vtab, true);
+      });
+    });
   }
 
   // ── PR 3: AI 기각(Veto) 짝 비교 성적표 (1안) — overview veto_scorecard 만 ──
@@ -411,40 +511,7 @@
     });
   }
 
-  // ── Phase 4: AI ROI 실증 (AI 봇 vs 기준선) · 주간 손절 오답노트 ──────────────────────────
-  const pp = (v) => v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%p`;
-  const roiCard = (title, sub, body, status) => `<article class="ab-roi-card"><h3 class="ab-h3">${title}</h3><p class="ab-muted ab-roi-sub">${sub}</p>
-    ${status ? `<p class="ab-roi-wait">${esc(status)}</p>` : ''}${body}</article>`;
-  function renderRoi() {
-    const r = OV.roi, el = $('#abRoi');
-    if (!el) return;
-    if (!r) { el.hidden = true; return; }
-    el.hidden = false;
-    const a = r.approval || {}, ap = a.approved || {}, rj = a.rejected || {};
-    const c1 = roiCard('AI 승인 vs 기각', 'AI 평가 뒤 5 · 20거래일 실제 수익률', a.ready ? `
-      <div class="ab-roi-big ${dirCls(a.gap5_pp)}">${pp(a.gap5_pp)} <small>5일 격차</small></div>
-      <dl class="ab-roi-dl">
-        <div><dt>승인</dt><dd>5일 ${pct(ap.avg5)} · 20일 ${ap.n20 >= a.min_n ? pct(ap.avg20) : '—'} · 승률 ${ap.win5 ?? '—'}% <small>n=${ap.n}</small></dd></div>
-        <div><dt>기각</dt><dd>5일 ${pct(rj.avg5)} · 20일 ${rj.n20 >= a.min_n ? pct(rj.avg20) : '—'} · 승률 ${rj.win5 ?? '—'}% <small>n=${rj.n}</small></dd></div>
-        <div><dt>20일 격차</dt><dd>${a.gap20_pp != null ? pp(a.gap20_pp) : esc(a.status20 || '—')}</dd></div>
-      </dl>` : '', a.ready ? null : a.status);
-    const rows = ((r.regime || {}).rows || []);
-    const c2 = roiCard('국면별 AI 봇 vs 대조군', 'AI 봇(공격형 모멘텀 (AI)) − 기준선 정량 (청산 수익률)', `<dl class="ab-roi-dl">${rows.map((x) => `
-      <div><dt>${esc(x.label)}</dt><dd>${x.excess_pp != null
-        ? `<b class="${dirCls(x.excess_pp)}">${pp(x.excess_pp)}</b> <small>AI ${pct(x.ai.avg)} (n=${x.ai.n}) · 대조군 ${pct(x.control.avg)} (n=${x.control.n})</small>`
-        : `<span class="ab-muted">${esc(x.status)}</span>`}</dd></div>`).join('')}</dl>`, null);
-    const g = r.gap_guard || {};
-    const c3 = roiCard('시가 갭 가드 회피 효과', `갭 과열 보류 종목의 ${esc(g.basis || '5거래일 뒤')} 수익률`, g.status ? '' : `
-      <div class="ab-roi-big">${g.avoided_pct}% <small>손실 회피 비율</small></div>
-      <dl class="ab-roi-dl">
-        <div><dt>보류 뒤 평균</dt><dd class="${dirCls(g.avg_after)}">${pct(g.avg_after)}</dd></div>
-        <div><dt>손실 회피</dt><dd>${g.avoided}건 / ${g.n}건</dd></div>
-      </dl>`, g.status);
-    el.innerHTML = `<div class="ab-cmp-head2"><h2 class="card-title" id="abRoiTitle">AI ROI 실증</h2>
-      <span class="ab-muted">${r.as_of ? esc(r.as_of) + ' 기준 · ' : ''}장 마감 배치 뒤 하루 1번 DB 집계 (AI 호출 없음)</span></div>
-      <div class="ab-roi-grid">${c1}${c2}${c3}</div>
-      <p class="ab-note">표본이 적으면 우연일 수 있어 기준(①·③ ${a.min_n || 5}건 · ② 국면별 ${(r.regime || {}).min_n || 3}건) 전에는 '표본 수집 중'으로 표시합니다.</p>`;
-  }
+  // ── Phase 4: 주간 손절 오답노트 (AI ROI 실증은 위 AI 실증 리포트 ROI 탭으로 통합) ──
   function renderPostmortem() {
     const p = OV.weekly_postmortem, el = $('#abPm');
     if (!el) return;
@@ -1271,7 +1338,8 @@ function noAiNote(d) {
     if (t) { e.preventDefault(); e.stopPropagation(); openSqueeze(); }
   });
   // 테스트용 순수 함수 노출 (node 단위 테스트)
-  if (typeof window !== 'undefined') window.__abPr3 = { freezeDays, freezeBadge, lsCardBadge, warnBadge, legBadge, vetoHtml, squeezeBody, squeezeText };
+  if (typeof window !== 'undefined') window.__abPr3 = { freezeDays, freezeBadge, lsCardBadge, warnBadge, legBadge, vetoHtml, squeezeBody, squeezeText,
+    compareHtml, roiHtml, verifyReportHtml };
 
 async function openWhy(id) {
     const body = $('#abModalBody');
