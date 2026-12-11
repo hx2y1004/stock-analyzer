@@ -31,6 +31,14 @@ import bots.bot_risk as bot_risk
 D = {}                      # app.py 가 넘겨주는 의존성 (app, db, 모델, 헬퍼 함수)
 _RUN_LOCK = threading.Lock()
 
+# ── 측정 인프라 (PR 1): 전략 버전 태그 ─────────────────────────────────────────────
+# 새 AiSignal evidence_json 에 strategy_version · strategy_version_num 을 남긴다. 버전 비교는 항상 정수
+# (int(ev.get("strategy_version_num") or 0) >= 229). 버전이 없거나 229 미만인 예전 신호는 손익 · 수수료를 소급 변경하지 않는다.
+STRATEGY_VERSION = "v2.3-pre"
+STRATEGY_VERSION_NUM = 229
+FREEZE_START_DATE = None        # 전략 동결(측정 시작)일 — 정해지면 "YYYY-MM-DD"
+FEE_SPLIT_MIN_VERSION = 229     # 이 버전부터 매수 · 매도 수수료를 따로 적용
+
 # ── 기본 전략 (DB 에 없을 때만 넣는다. 이후 튜닝은 DB 의 params_json 으로) ──────────────
 # v2 PR 3 (sa-v191): 4개 봇을 백테스트 검증 전략으로 교체. key 는 그대로, name · kind · use_ai · params 만 바뀐다.
 #   B4 공격형 모멘텀(AI) / 기준선 정량 — 같은 정량 규칙(20일 고가 돌파 + RS 상위 15%), AI 검증 유무만 다른 대조 쌍
@@ -50,7 +58,8 @@ B4_PARAMS = {
     "exit": {"mode": "b4", "stop_pct": 7.0, "trail_trigger_pct": 15.0, "trail_pct": 10.0,
              "kr_rs_exit_rank": 20, "regime_exit": True, "rr_min": 0},
     "risk": {"max_weight": 0.10, "max_positions": 10, "market_max_positions": {"KR": 5, "US": 5},
-             "max_new_per_day": 3, "market_max_new": {"KR": 3, "US": 3}, "max_sector_weight": 0.35, "mdd_kill_pct": -15.0},
+             "max_new_per_day": 3, "market_max_new": {"KR": 3, "US": 3}, "max_sector_weight": 0.35, "mdd_kill_pct": -15.0,
+             "max_market_weight": 0.50},      # PR 1: 시장(KR · US)별 보유 합계 ≤ 총자산 50% (공격형 · 기준선만)
     "fee_pct": 0.15,
 }
 B3_KEYS = ("aggressive_momentum", "baseline_quant")
@@ -745,6 +754,13 @@ def b4_pass(p, x):
 
 
 
+def b4_us_order(z):
+    """미국 B4 후보 정렬 키: RS 순위 → 정량 점수 → 티커 (AI 신뢰도 미사용 — 공격형 · 기준선이 같은 순서)."""
+    x = z.get("x") or {}
+    rk = x.get("rs_rank")
+    return (rk if rk is not None else 999, -(z.get("qs") or 0), z.get("t") or "")
+
+
 def kr_short_rs_pass(p, x):
     """한국 B3 진입 정량: 단기 RS 순위 ≤ rs_rank_max(6) (local_short_rs 가 이미 거래대금 100억 하한을 적용). 120일선 국면은 호출 쪽."""
     k = (p.get("entry") or {}).get("kr_short_rs") or {}
@@ -1183,9 +1199,105 @@ def plan_levels(strat, path, x, fund):
     return e, stop, target, rr, None
 
 
+# ── 측정 인프라 헬퍼: 버전 · 매수/매도 수수료 · 20일 변동성 ──────────────────────────
+# 한국 개별주 매도 0.315% = 수수료 0.115% + 증권거래세 0.20%, 한국 ETF 는 거래세 없음, 미국은 수수료 · 환전 근사 0.20%
+FEE_SPLIT = {"KR": (0.115, 0.315), "KR_ETF": (0.115, 0.115), "US": (0.20, 0.20)}
+KR_ETF_BRANDS = ("KODEX", "TIGER", "KBSTAR", "RISE", "ACE", "SOL", "HANARO", "ARIRANG", "KOSEF", "PLUS", "KIWOOM",
+                 "TIMEFOLIO", "TREX", "FOCUS", "BNK", "WON", "1Q", "UNICORN", "VITA", "KoAct", "마이다스", "에셋플러스",
+                 "파워", "히어로즈", "마이티", "HK", "DAISHIN343")
+KR_ETF_CODES = {"069500.KS", "102110.KS", "229200.KQ", "233740.KS", "122630.KS", "252670.KS", "114800.KS", "305720.KS"}
+
+
+def _ev_dict(obj):
+    """AiSignal 또는 evidence dict → dict (파싱 실패면 {})."""
+    if isinstance(obj, dict):
+        return obj
+    raw = getattr(obj, "evidence_json", None)
+    try:
+        v = json.loads(raw) if raw else {}
+        return v if isinstance(v, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def version_num(ev):
+    """evidence 의 strategy_version_num 정수 (없거나 이상하면 0)."""
+    try:
+        return int((ev or {}).get("strategy_version_num") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_kr_etf(ticker, name=None, ev=None):
+    """한국 ETF 판별 (식별 가능할 때만 True): 코어 ETF 역할 · 알려진 지수 ETF 코드 · 운용사 브랜드 이름 접두."""
+    t = (ticker or "").upper()
+    if not t.endswith((".KS", ".KQ")):
+        return False
+    if (ev or {}).get("role") == "core" or t in KR_ETF_CODES:
+        return True
+    nm = (name or "").strip().upper()
+    return bool(nm) and any(nm.startswith(b.upper() + " ") or nm == b.upper() for b in KR_ETF_BRANDS)
+
+
+def fee_split(market, ticker, name=None, ev=None):
+    """(매수 %, 매도 %) — 한국 개별주 0.115/0.315 · 한국 ETF 0.115/0.115 · 미국 0.20/0.20."""
+    mk = market or ("KR" if (ticker or "").upper().endswith((".KS", ".KQ")) else "US")
+    if mk == "KR":
+        return FEE_SPLIT["KR_ETF"] if is_kr_etf(ticker, name, ev) else FEE_SPLIT["KR"]
+    return FEE_SPLIT["US"]
+
+
+def signal_fees(sig_or_ev, default_pct):
+    """신호의 (매수 %, 매도 %). 버전 229 이상 + buy/sell_fee_pct 가 있으면 그 값, 아니면 (default, default) — 예전 신호 소급 없음."""
+    ev = _ev_dict(sig_or_ev)
+    if version_num(ev) >= FEE_SPLIT_MIN_VERSION:
+        b, s = ev.get("buy_fee_pct"), ev.get("sell_fee_pct")
+        try:
+            if b is not None and s is not None:
+                return float(b), float(s)
+        except (TypeError, ValueError):
+            pass
+    return default_pct, default_pct
+
+
+def vol_20d(df):
+    """최근 20일 일간 수익률 표준편차 (소수, 예 0.021). 종가 21개 미만이면 None."""
+    try:
+        c = df["Close"].dropna().astype(float)
+        if len(c) < 21:
+            return None
+        v = float(c.pct_change().dropna().iloc[-20:].std())
+        return round(v, 6) if v == v and v > 0 else None
+    except Exception:
+        return None
+
+
+def stamp_evidence(ev, market, ticker, name=None, df=None, model_used=None):
+    """새 AiSignal evidence 에 버전 · 매수/매도 수수료 · vol_20d(일봉이 있을 때) · model_used(AI 사용 시)를 넣는다 (제자리 수정 + 반환)."""
+    ev["strategy_version"] = STRATEGY_VERSION
+    ev["strategy_version_num"] = STRATEGY_VERSION_NUM
+    b, s = fee_split(market, ticker, name, ev)
+    ev["buy_fee_pct"], ev["sell_fee_pct"] = b, s
+    if df is not None and ev.get("vol_20d") is None:
+        v = vol_20d(df)
+        if v is not None:
+            ev["vol_20d"] = v
+    if model_used:
+        ev["model_used"] = model_used
+    return ev
+
+
 # ── 사후 추적 ──────────────────────────────────────────────────────────────────
-def _fee_adj_pnl(entry, exit_, fee_pct):
-    return ((exit_ * (1 - fee_pct / 100)) / (entry * (1 + fee_pct / 100)) - 1) * 100
+def _fee_adj_pnl(entry, exit_, fee_pct, sell_fee_pct=None):
+    """수수료 반영 수익률 %. sell_fee_pct 를 주면 fee_pct 는 매수 수수료, sell_fee_pct 는 매도 수수료."""
+    sf = fee_pct if sell_fee_pct is None else sell_fee_pct
+    return ((exit_ * (1 - sf / 100)) / (entry * (1 + fee_pct / 100)) - 1) * 100
+
+
+def _sig_pnl(sig, px, fee):
+    """신호 수익률 % — 버전 229 이상이면 신호별 매수 · 매도 수수료, 아니면 전략 fee_pct 그대로."""
+    b, s = signal_fees(sig, fee)
+    return _fee_adj_pnl(sig.fill_price, px, b, s)
 
 
 def track_signals(market, data, strategies, commit=True):
@@ -1322,7 +1434,7 @@ def _intraday_entry(sig):
 
 def _close(sig, status, px, day, fee):
     sig.status, sig.exit_price, sig.exit_date = status, px, day
-    sig.pnl_pct = round(_fee_adj_pnl(sig.fill_price, px, fee), 2)
+    sig.pnl_pct = round(_sig_pnl(sig, px, fee), 2)
 
 
 def _advance_active(sig, bars, st, fee, ma20=None, low20=None):
@@ -1406,7 +1518,7 @@ def apply_extra_exits(sig_rows, feats, strategies, assessments, trend_map=None):
         if reason:
             sig.status, sig.status_reason = reason
             sig.exit_price, sig.exit_date = x["close"], x["date"]
-            sig.pnl_pct = round(_fee_adj_pnl(sig.fill_price, x["close"], fee), 2)
+            sig.pnl_pct = round(_sig_pnl(sig, x["close"], fee), 2)
     return acts
 
 
@@ -1792,6 +1904,7 @@ def rotation_signals(st, market, as_of, rs, regime_above, data, names):
         ev = {"strategy": st["key"], "path": {"core": "core_etf", "satellite": "rs_satellite"}.get(role, "rs_leader"),
               "role": role, "weight": weight, "rs_rank": z.get("rs_rank"), "rs_pct": z.get("rs_pct"), "rs_score": z.get("rs_score"),
               "regime": {"index": idx, "above_ma120": True}, "engine": "v2", "params": p}
+        stamp_evidence(ev, market, t, name, df)
         return S(strategy_key=st["key"], ticker=t, name=name, market=market, side="BUY", signal_date=as_of,
                  price_at_signal=close, entry_price=close, target_price=None, stop_price=None, rr=None,
                  confidence=q, quant_score=q, reason=reason[:300],
@@ -2304,6 +2417,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 picks = sorted(proposals[st["key"]], key=lambda z: trend_priority(z["x"].get("trend_fund"), z["conf"]))[:slots]
             elif st["kind"] == "b4" and market == "KR":      # B3 한국: 단기 RS 순위 순
                 picks = sorted(proposals[st["key"]], key=lambda z: (z["x"].get("short_rs_rank") or 999, z["t"]))[:slots]
+            elif st["kind"] == "b4":                         # PR 1 미국 B4: 공격형 · 기준선 같은 순서 — AI 신뢰도 섞기 전 정량 RS · 점수 순
+                picks = sorted(proposals[st["key"]], key=b4_us_order)[:slots]
             else:
                 picks = sorted(proposals[st["key"]], key=lambda z: (-(z["conf"] + _tbonus(z["ev"])), -(z["rr"] or 0)))[:slots]
             for z in picks:
@@ -2314,7 +2429,11 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                         rr=(round(z["rr"], 2) if z["rr"] is not None else None),
                         confidence=int(z["conf"]), quant_score=int(z["qs"]),
                         assessment_id=(z["a"].id if (st["use_ai"] and z["a"]) else None),
-                        reason=_one_line(st, z), evidence_json=json.dumps(_evidence(st, z), ensure_ascii=False, default=str),
+                        reason=_one_line(st, z),
+                        evidence_json=json.dumps(stamp_evidence(_evidence(st, z), market, z["t"], names.get(z["t"], z["t"]),
+                                                                data.get(z["t"]),
+                                                                (getattr(z["a"], "model_used", None) if (st["use_ai"] and z["a"]) else None)),
+                                                 ensure_ascii=False, default=str),
                         status="PENDING")
                 if not dry_run:
                     db.session.add(sig)

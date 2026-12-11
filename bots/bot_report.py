@@ -296,6 +296,78 @@ def on_batch(market, data, now=None):
         return None
 
 
+# ── PR 1: AI Veto 짝 비교 (Veto 스코어카드) ──────────────────────────────────────────
+# AI 가 Veto(거부)한 종목을 같은 날 기준선 정량(같은 B4 규칙 · AI 없음)이 실제로 샀다면 → 그 기준선 신호의 청산 수익률이
+# 'AI 가 피한 손익'. (as_of, ticker) == (signal_date, ticker) 1:1 짝, 장중 돌파 신호 제외, 지표는 청산(pnl_pct 있음)만.
+VETO_LABEL = {"mna_cap": "피인수 · 공개매수", "dilution": "유상증자 · 희석", "fatal_event": "치명적 악재",
+              "rumor_only": "근거 없는 루머", "none": "Veto"}
+VETO_ITEMS = 20
+OPEN_STATUSES = ("PENDING", "ACTIVE")
+
+
+def _payload_out(a):
+    try:
+        p = json.loads(a.payload_json) if a.payload_json else {}
+        out = (p or {}).get("out") if isinstance(p, dict) else None
+        return out if isinstance(out, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _veto_reason(a, out):
+    code = str(out.get("veto_code") or "none").strip().lower()
+    label = VETO_LABEL.get(code, VETO_LABEL["none"])
+    why = (out.get("bear_case") or a.summary or "").strip()
+    return (f"{label} · {why}" if why else label)[:160]
+
+
+def build_veto_scorecard(limit=VETO_ITEMS):
+    """AI Veto(verdict reject + payload out 에 catalyst_grade 키 — 개편 후 형식만, assessment_veto 폴백 미사용)와
+    기준선 정량 배치 신호(evidence entry_source != intraday_breakout)를 (날짜, 종목)으로 1:1 짝지어 집계 (DB 만 · 외부 호출 0).
+    → {paired_count, active_count, avoided_loss_count, hit_rate_pct, net_saved_pct, avg_vetoed_base_pnl_pct, items[최근 20]}"""
+    A, S = D["AiStockAssessment"], D["AiSignal"]
+    vetoes = {}
+    for a in _q(A).filter(A.verdict == "reject").all():
+        out = _payload_out(a)
+        if out is None or "catalyst_grade" not in out:
+            continue                                     # 개편 전 형식 거부는 제외 (컬럼 기반 폴백 판정 안 씀)
+        vetoes[(a.as_of, (a.ticker or "").upper())] = (a, out)
+    paired = []
+    if vetoes:
+        tickers = sorted({t for _, t in vetoes})
+        rows = []
+        for i in range(0, len(tickers), 500):
+            rows += _q(S).filter(S.strategy_key == CONTROL_KEY, S.ticker.in_(tickers[i:i + 500])).all()
+        seen = set()
+        for s in sorted(rows, key=lambda r: r.id):
+            if _ev(s).get("entry_source") == "intraday_breakout":
+                continue
+            k = (s.signal_date, (s.ticker or "").upper())
+            if k not in vetoes or k in seen:
+                continue
+            closed = s.pnl_pct is not None
+            if not closed and s.status not in OPEN_STATUSES:
+                continue                                 # 취소 · 갭 보류 등 매매가 없던 신호는 제외
+            seen.add(k)
+            paired.append((s, vetoes[k][0], vetoes[k][1], closed))
+    closed = [p for p in paired if p[3]]
+    pnls = [float(p[0].pnl_pct) for p in closed]
+    avoided = sum(1 for x in pnls if x < 0)
+    items = []
+    for s, a, out, is_closed in sorted(paired, key=lambda p: (p[0].signal_date, p[0].id), reverse=True)[:limit]:
+        pnl = round(float(s.pnl_pct), 2) if is_closed else None
+        items.append({"date": s.signal_date.isoformat() if s.signal_date else None, "ticker": s.ticker,
+                      "name": s.name or s.ticker, "market": s.market or _market(s.ticker),
+                      "veto_reason": _veto_reason(a, out), "baseline_pnl_pct": pnl,
+                      "saved_pct": (round(-pnl, 2) if pnl is not None else None),
+                      "status": s.status if is_closed else "ACTIVE", "model_used": a.model_used})
+    return {"paired_count": len(closed), "active_count": len(paired) - len(closed), "avoided_loss_count": avoided,
+            "hit_rate_pct": round(avoided / len(closed) * 100, 1) if closed else None,
+            "net_saved_pct": round(sum(-x for x in pnls), 2),
+            "avg_vetoed_base_pnl_pct": round(sum(pnls) / len(pnls), 2) if pnls else None,
+            "items": items, "basis": "기준선 정량 배치 신호 청산 수익률 (수수료 반영) — 장중 돌파 제외 · 청산 건만 지표"}
+
+
 # ── 주간 손절 오답노트 ──────────────────────────────────────────────────────────────
 def week_key(d):
     y, w, _ = d.isocalendar()
