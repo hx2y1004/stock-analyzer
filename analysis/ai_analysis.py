@@ -1268,7 +1268,6 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
     # ── 펀더멘털 분석 추가 ────────────────────────────
     fund = _analyze_fundamental(df, info)
     fund_details = fund["details"]
-    fund_score   = fund["score"]
 
     # ── 월가 스타일 고급 펀더멘탈 (10개 지표 + 4팩터 등급) ──
     scorecard = None
