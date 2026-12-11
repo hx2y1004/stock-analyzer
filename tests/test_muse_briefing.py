@@ -298,6 +298,40 @@ def test_all_checks_passed():
         MB.D["ai_json"] = saved_ai
         AI.mode = "match"
 
+        # 미국 슬롯 시각 · 서머타임(EDT/EST) 자동 전환
+        KR_T = {"kr_pre": "08:20", "kr_noon": "12:00", "kr_close": "15:45", "kr_eve": "20:00"}
+        for d, pre, close, tag in (("2026-12-11", "22:50", "06:30", "동절기 EST"), ("2026-07-15", "21:50", "05:30", "서머타임 EDT")):
+            st = {x["slot"]: x["time"] for x in MB.slots_status(d)}
+            gb = MB.get_briefing(d, "us_pre")
+            sl = {x["slot"]: x["time"] for x in gb["slots"]}
+            check(st["us_pre"] == pre and st["us_close"] == close, f"{tag} slots_status us_pre {pre} · us_close {close} ({st})")
+            check(sl["us_pre"] == pre and sl["us_close"] == close, f"{tag} slots us_pre {pre} · us_close {close}")
+            check(all(st[k] == v and sl[k] == v for k, v in KR_T.items()), f"{tag} 한국 슬롯 4개 고정 시각")
+            check(MB.slot_time("us_pre", d) == pre and MB.slot_time("us_close", d) == close, f"{tag} slot_time")
+        from datetime import date as _date
+        check(MB.slot_time("us_pre", _date(2026, 7, 15)) == "21:50", "slot_time 은 date 객체도 받음")
+        # 서머타임 전환 경계: 2026-03-08(일) EDT 시작 · 2026-11-01(일) EST 복귀 — us_close 는 전날 미국 날짜 기준
+        check(MB.slot_time("us_pre", "2026-03-09") == "21:50" and MB.slot_time("us_close", "2026-03-09") == "05:30",
+              "3/9 KST: 3/9 장전 EDT 21:50 · 3/8 마감 EDT 05:30")
+        check(MB.slot_time("us_pre", "2026-11-02") == "22:50" and MB.slot_time("us_close", "2026-11-02") == "06:30",
+              "11/2 KST: EST 복귀 22:50 · 06:30")
+        check(MB.SLOT_META["us_pre"]["time"] == "22:50" and MB.SLOT_META["us_close"]["time"] == "06:30", "기본값 22:50 · 06:30")
+        check(MB.slot_time("us_pre", "bad-date") == "22:50", "날짜 파싱 실패 → 기본값 폴백")
+        MB.D["ai_cache"].store[MB._key("2026-07-15", "us_pre")] = dict(GOOD, date="2026-07-15", slot="us_pre", market="US",
+                                                                          items=[], received_at="2026-07-15T21:52:00+09:00")
+        gb = MB.get_briefing("2026-07-15", "us_pre")
+        check(gb.get("available") and gb.get("slot_time") == "21:50", f"get_briefing slot_time EDT 21:50 ({gb.get('slot_time')})")
+        import zoneinfo as _zi
+        _orig_zi = _zi.ZoneInfo
+        def _boom(*a, **k):
+            raise _zi.ZoneInfoNotFoundError("no tz")
+        _zi.ZoneInfo = _boom
+        try:
+            check(MB.slot_time("us_pre", "2026-07-15") == "22:50" and MB.slot_time("us_close", "2026-07-15") == "06:30",
+                  "ZoneInfo 실패 → 기본값 폴백")
+        finally:
+            _zi.ZoneInfo = _orig_zi
+
         # 장전 뉴스 자동 호출 게이트 (ENABLE_LEGACY_PREMARKET=1 일 때만)
         from analysis import theme_news as TN
         calls, orig = [], (TN._premarket_step, TN._due, TN._backfill_step)
