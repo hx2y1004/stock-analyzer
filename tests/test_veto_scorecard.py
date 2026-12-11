@@ -48,8 +48,11 @@ import bots.bot_risk as BR
 import bots.bot_report as REP
 
 # ── 1) 버전 태그 ────────────────────────────────────────────────────────────────
-check(BE.STRATEGY_VERSION == "v2.3-pre" and BE.STRATEGY_VERSION_NUM == 229 and BE.FREEZE_START_DATE is None,
-      "상수: v2.3-pre · 229 · FREEZE_START_DATE None")
+check(BE.STRATEGY_VERSION == "v2.3" and BE.STRATEGY_VERSION_NUM == 230 and BE.FREEZE_START_DATE == "2026-12-12"
+      and BE.FEE_SPLIT_MIN_VERSION == 229 and BE.STRATEGY_VERSION_NUM >= BE.FEE_SPLIT_MIN_VERSION,
+      "상수: v2.3 · 230 · FREEZE_START_DATE 2026-12-12 (수수료 분리 기준 229 유지)")
+_fd = date.fromisoformat(BE.FREEZE_START_DATE)
+check(_fd.isoformat() == "2026-12-12", "FREEZE_START_DATE 는 ISO 날짜 문자열")
 check(BE.version_num({"strategy_version_num": 230}) >= 229 and BE.version_num({"strategy_version_num": "229"}) >= 229
       and BE.version_num({"strategy_version_num": 228}) < 229 and BE.version_num({}) == 0
       and BE.version_num({"strategy_version_num": "v2"}) == 0 and BE.version_num(None) == 0,
@@ -62,7 +65,7 @@ close = 100 * np.cumprod(1 + rng.normal(0, 0.02, 40))
 DF = pd.DataFrame({"Close": close}, index=idx)
 exp_vol = round(float(pd.Series(close).pct_change().dropna().iloc[-20:].std()), 6)
 ev = BE.stamp_evidence({"strategy": "x"}, "KR", "005930.KS", "삼성전자", DF, model_used="gemini-test")
-check(ev["strategy_version"] == "v2.3-pre" and ev["strategy_version_num"] == 229 and ev["model_used"] == "gemini-test"
+check(ev["strategy_version"] == "v2.3" and ev["strategy_version_num"] == 230 and ev["model_used"] == "gemini-test"
       and ev["buy_fee_pct"] == 0.115 and ev["sell_fee_pct"] == 0.315 and abs(ev["vol_20d"] - exp_vol) < 1e-9,
       f"stamp_evidence: 버전 · 모델 · 수수료 · vol_20d {ev.get('vol_20d')}")
 ev2 = BE.stamp_evidence({}, "US", "AAPL", "Apple", DF.iloc[:10])
@@ -345,8 +348,8 @@ with A.app.app_context():
         A._get_usd_krw_rate = saved_fx
         BT.D["price"] = saved_price
         A._BOT_ACCT_CACHE.clear()
-    check(r.status_code == 200 and "veto_scorecard" in j and j.get("strategy_version") == "v2.3-pre"
-          and j.get("strategy_version_num") == 229 and "freeze_start_date" in j,
+    check(r.status_code == 200 and "veto_scorecard" in j and j.get("strategy_version") == "v2.3"
+          and j.get("strategy_version_num") == 230 and j.get("freeze_start_date") == "2026-12-12",
           "overview: veto_scorecard · strategy_version · strategy_version_num · freeze_start_date")
     ks = [b["killswitch"] for b in j.get("bots", []) if b.get("killswitch")]
     check(all(k.get("stage") in ("NORMAL", "WARN", "STOPPED") and "drawdown_pct" in k for k in ks),

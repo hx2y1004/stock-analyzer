@@ -5,6 +5,15 @@
 
 ---
 
+## 🧊 PR 3: AI 봇 UI 통합 + v2.3 규칙 동결 확정 (2026-12-11)
+
+- 버전: `STRATEGY_VERSION` `v2.3` · `STRATEGY_VERSION_NUM` 230 · `FREEZE_START_DATE` `2026-12-12`. 수수료 분리 기준(`FEE_SPLIT_MIN_VERSION`)은 229 그대로라 PR 1 이후 신호 계산은 변함없음. 동결 기간(90일) 동안 전략 규칙 · 파라미터 변경 금지.
+- 자산 버전: `style.css?v=223`(ai_bots.html 만) · `ai_bots.js?v=67` · `notify.js?v=17`(5개 템플릿) · SW `sa-v225`. 마이그레이션 · 패키지 · 스레드 0.
+- 백엔드 변경은 상세 보유 행 `leg_type` · `weight`(`app._regime_ls_pos_meta`, evidence 만) 하나.
+- 사양 해석: 카드 레짐 배지는 한 시장만 기록이 있을 때 그 시장 기준(BULL 이면 `BULL 섹터`). 동결 시작 전(12-11)은 '1일차'(최소 1). Veto 각주는 백엔드 `basis` 문자열 그대로 표시(사양 예시 문구와 다름).
+- 기존 테스트 변경: `test_trade_exit_badge` 자산 버전 고정 비교 → '이 버전 이상' 비교. `test_veto_scorecard` · `test_regime_longshort` 버전 기대값.
+- 브라우저 확인(Playwright, 데이터는 가짜 응답 주입): 360 · 390 · 424 · 1280px 가로 스크롤 없음, 모바일 카드 65 → 47px, 콘솔 오류 없음. 실제 운영 데이터(레짐 · LLM 심사 · Veto 표본)로는 확인 못 함 — 첫 배치 뒤 화면 확인 필요.
+
 ## 🔄 PR 2: 코어-위성 안정형 은퇴 + 섹터 롱숏 (AI) 전략 엔진 (2026-12-11, 백엔드만)
 
 - 범위: 백엔드만 (화면 · 정적 파일 · SW 버전 변경 없음 — UI 는 PR 3). DB 마이그레이션 0 · 새 패키지 · 스레드 · 유료 API 0. 버전 태그 `v2.3-pre` / 229 유지.

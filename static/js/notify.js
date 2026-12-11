@@ -279,7 +279,7 @@
 
   // ── 알림 설정 모달 (시안 A: 고정 헤더 · 스크롤 본문 · 고정 푸터, 모바일은 바텀시트) ─────────
   // 봇 색은 /ai-bots 와 같은 값(app.BOT_COLORS) — API 에 color 가 오면 그것을 우선
-  const SUB_BOT_COLOR = { aggressive_momentum: '#f59e0b', balanced_swing: '#3b82f6', intraday_scalp: '#14b8a6',
+  const SUB_BOT_COLOR = { aggressive_momentum: '#f59e0b', regime_longshort: '#3b82f6', intraday_scalp: '#14b8a6',
     trend_long: '#38bdf8', baseline_quant: '#94a3b8' };
   const SUB_SCOPE_SHORT = { all: '전체 종목', portfolio: '보유 종목', watchlist: '관심종목' };
   const SUB_PRESETS = [50, 65, 70, 80, 95];
