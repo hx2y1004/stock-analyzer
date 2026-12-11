@@ -951,6 +951,19 @@
     TARGET_HIT: ['목표가 익절', 'win'], STOP_LOSS: ['손절', 'loss'], TRAILING_STOP: ['트레일링 스탑', 'trail'],
     TIME_STOP: ['시간 청산', 'time'], EOD_CLOSE: ['마감 청산', 'time'], TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], RS_EXIT: ['RS 순위 이탈', 'trail'], REGIME_EXIT: ['120일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 매도', 'loss'],
   };
+  // sa-v224 매매 이력 매도 배지: 초단기 세부 사유(SCALP_EXIT)가 최우선 → 신호 사후 검증과 같은 이름 · 색.
+  // 신호가 연결돼 있으면 ⓘ 버튼으로 같은 근거 모달(openWhy)을 연다.
+  const tradeExitBadge = (t) => {
+    const sc = t.scalp_exit_reason && SCALP_EXIT[t.scalp_exit_reason];
+    const ex = sc || EXIT[t.exit_status];
+    if (!ex) return '';
+    const cls = !sc && PNL_COLOR.has(t.exit_status) ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1];
+    const why = t.signal_id && (sc || t.exit_status === 'AI_RISK_EXIT' || t.exit_reason);
+    if (!why) return `<span class="ab-badge ab-b-${cls}">${esc(ex[0])}</span>`;
+    const tip = t.exit_reason || ex[0];
+    return `<button type="button" class="ab-badge ab-b-${cls} ab-badge-info ab-tr-exit" data-id="${t.signal_id}" title="${esc(tip)}"
+      aria-label="${esc(ex[0])} 근거 보기: ${esc(tip)}">${esc(ex[0])} <span aria-hidden="true">ⓘ</span></button>`;
+  };
   const fmtShort = (iso) => { if (!iso) return '—'; const d = new Date(iso); if (isNaN(d)) return '—'; const z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}.${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
   const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '—';
 
@@ -1009,9 +1022,8 @@
           <th class="num">거래 금액</th><th class="num">수수료</th><th class="num">실현 손익</th><th>사유 / 근거</th></tr></thead>
         <tbody>${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
           const sell = t.side === 'sell';
-          const ex = EXIT[t.exit_status];
           const reason = sell
-            ? (ex ? `<span class="ab-badge ab-b-${PNL_COLOR.has(t.exit_status) ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '<span class="ab-muted">—</span>')
+            ? (tradeExitBadge(t) || '<span class="ab-muted">—</span>')
               + (t.holding_days != null ? ` <span class="ab-muted">보유 ${t.holding_days}일</span>` : '')
             : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">${t.has_ai ? 'AI 근거' : '진입 근거'}</button>` : '<span class="ab-muted">—</span>');
           return `<tr>
@@ -1027,9 +1039,8 @@
         }).join('')}</tbody></table></div>
       ${mHead('종목 · 구분', '실현 손익 · 금액')}<div class="ab-mlist">${(T.sort === 'ret' ? [...T.items].sort((p, q) => (q.pnl_pct ?? -Infinity) - (p.pnl_pct ?? -Infinity)) : T.items).map((t) => {
         const sell = t.side === 'sell';
-        const ex = EXIT[t.exit_status];
         const act = sell
-          ? (ex ? `<span class="ab-badge ab-b-${PNL_COLOR.has(t.exit_status) ? ((t.pnl_pct || 0) >= 0 ? 'win' : 'loss') : ex[1]}">${ex[0]}</span>` : '')
+          ? tradeExitBadge(t)
           : (t.signal_id ? `<button type="button" class="ab-why" data-id="${t.signal_id}">근거</button>` : '');
         const right = sell ? pnl2(t.pnl_pct, t.realized_pnl_krw) : `<span class="ab-muted ab-amt" title="거래 금액">${krw(t.amount_krw)}</span>`;
         const meta = `<span title="${esc(fmtTime(t.time))}">${esc(fmtShort(t.time))}</span> · ${px(t.price, t.currency)} · ${Number(t.quantity).toLocaleString('ko-KR')}주`;
@@ -1038,7 +1049,7 @@
 `;
     if (foot) foot.innerHTML = `${d.has_more ? '<button type="button" class="ab-more" id="abMore">더보기</button>' : ''}
       <p class="ab-muted ab-trade-note">${SCALP && T.key === SCALP.key ? '실현 손익은 왕복 비용(국내 0.30% · 미국 0.20%)을 매수 · 매도에 나눠 뺀 원화 기준입니다.' : '실현 손익은 매수·매도 수수료(각 0.15%)를 모두 뺀 원화 기준입니다.'} 미국 종목은 체결 당시 환율로 환산합니다.</p>`;
-    box.querySelectorAll('.ab-why').forEach((btn) => btn.addEventListener('click', () => openWhy(btn.dataset.id)));
+    box.querySelectorAll('.ab-why, .ab-tr-exit').forEach((btn) => btn.addEventListener('click', () => openWhy(btn.dataset.id)));
     if (prevTop) { const sc = box.querySelector('.ab-scroll'); if (sc) sc.scrollTop = prevTop; }
     const ml = box.querySelector('.ab-mlist');
     if (T.page === 1) T.mAll = false;                   // 필터·정렬 변경(1쪽부터 다시) → 5개로

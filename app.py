@@ -10094,7 +10094,9 @@ def ai_bots_trades(key):
                 it["pnl_pct"] = round((r.realized_pnl_krw or 0) / cost * 100, 2) if cost else None
                 it["pnl_basis"] = "gross"
             it["exit_status"] = sig.status if sig else None
-            it["exit_reason"] = sig.status_reason if sig else None
+            it["exit_reason"] = sig.status_reason if sig else None          # 하위 호환: 상태 사유 문구
+            # sa-v224 초단기 세부 청산 사유(EOD_LOSS_CUT · AI_EOD_EXIT · BREAKEVEN_STOP 등) — 신호 사후 검증 배지와 1:1
+            it["scalp_exit_reason"] = _scalp_exit_reason(sig) if sig else None
             it["holding_days"] = sig.holding_days if sig else None
         else:
             it["realized_pnl_krw"] = None          # 매수는 실현손익 없음 (화면은 거래금액 표시)

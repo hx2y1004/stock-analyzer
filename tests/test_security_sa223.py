@@ -174,7 +174,8 @@ A._RL_HITS.clear()
 
 # ── 6. 서비스 워커 ────────────────────────────────────────────────────────────
 sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
-check("const CACHE_VERSION = 'sa-v223';" in sw, "서비스 워커 캐시 버전 sa-v223")
+_cv = re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", sw)
+check(_cv and int(_cv.group(1)) >= 223, "서비스 워커 캐시 버전 sa-v223 이상")
 m = re.search(r"PRIVATE_PREFIXES\s*=\s*\[(.*?)\]", sw, re.S)
 pref = re.findall(r"'([^']+)'", m.group(1)) if m else []
 check(pref == ['/api/portfolio', '/api/trading', '/api/me', '/api/watchlist', '/api/alerts', '/api/admin', '/api/push', '/api/bots/'],
