@@ -5,6 +5,17 @@
 
 ---
 
+## 🔒 보안 · 개인 캐시 차단 · 비로그인 속도 제한 · CI (2026-12-11, `sa-v223`)
+
+- 서비스 워커: 개인 데이터 API 8개 접두사(`PRIVATE_PREFIXES`)는 캐시 저장 · 오프라인 폴백 없이 네트워크만. 런타임 캐시는 최대 50개(오래된 것부터 삭제). 마지막 cache-first 분기도 정상(basic · ok) 응답만 저장하도록 같이 정리. `sa-v223`.
+- 로그아웃 `Clear-Site-Data: "cache"`. OAuth state(CSRF): 시작 때 세션 저장 · 콜백에서 1회용 상수 시간 비교, 없거나 다르면 토큰 교환 없이 400 안내 페이지.
+- 쿠키 HttpOnly · SameSite=Lax, 운영 Secure(BASE_URL 이 `http://` 로 설정된 운영이면 로그인 끊김 방지로 Secure 생략). CORS 는 BASE_URL 출처만(화면은 같은 출처 · 웹훅은 서버 간 호출이라 영향 없음). debug 는 `FLASK_DEBUG=1` 일 때만.
+- 비로그인 속도 제한(메모리, 워커 1개 전제): 무거운 API 분당 20 · `/api/analyze/extra` 분당 6 + 하루 30. IP 는 `X-Forwarded-For` 첫 값(사양) — 운영 앞단에 XFF 를 덮어쓰는 프록시가 없으면 클라이언트가 값을 바꿔 우회할 수 있음(운영 구성은 이 환경에서 확인 불가). 재시작하면 카운트 초기화.
+- `/api/analyze` 비정상 티커 400(외부 조회 · 캐시 기록 전). `005930.KS` · `0023A0.KS` · `8058.T` · `0700.HK` · `BRK-B` · `^KS11` · `KRW=X` 통과 확인.
+- CI `.github/workflows/ci.yml`(3.11 · pip 캐시 · compileall → import app → pytest). 로컬 DB 없는 새 작업 사본에서 같은 단계 재현. 새 DB 에서 실패하던 테스트 2건은 테스트 전제만 고침: `test_bot_phase1` 은퇴 전략(`conservative_value`) 계좌가 없으면 그 검사 동안만 임시 생성 후 삭제, `test_snapshot_warm_fill` 스냅샷이 없으면 sector 코드 비교를 건너뛰고 sector_universe 키 형식만 확인. 새 사본 3회 · 기존 로컬 DB 모두 49 passed.
+- 정리: `tests/test_bot_scalp.py` 연쇄 비교(`< 1e-6 is False`, SyntaxWarning) 의도대로 수정, `ai_analysis.py` 미사용 `fund_score` 제거, lightweight-charts SRI.
+- 확인 못 한 것: iOS PWA(standalone)에서 OAuth 왕복 시 세션 쿠키가 유지되는지 실제 기기 확인은 못 함 — 지금까지 PWA 로그인(remember 쿠키)이 되었다면 같은 쿠키 저장소라 state 도 유지될 것으로 봄. 문제가 생기면 콜백이 400 안내 페이지를 보여 줌.
+
 ## 🌙 초단기 모멘텀 한국 2-Stage AI 오버나잇 가드 (2026-12-11, `sa-v222`)
 
 - 배경: 초단기 봇이 -3% 고정 손절인데 한국 종목을 최대 5거래일 오버나잇 → 미국장 충격 다음 날 09:00 동시호가 -8%~-9% 갭하락 손절 누적.

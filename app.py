@@ -184,7 +184,29 @@ def _us_display_names(resp):
         pass
     return resp
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-CORS(app)
+
+# ── 쿠키 보안 (sa-v223) ── JS 접근 차단 · 다른 사이트에서 보낸 POST 에 쿠키 미첨부(Lax: OAuth 콜백 같은 최상위 GET 이동은 허용)
+# 운영은 HTTPS 전용(Secure). BASE_URL 을 일부러 http:// 로 둔 운영이면 로그인이 끊기지 않게 Secure 를 켜지 않는다.
+_COOKIE_SECURE = IS_PRODUCTION and not os.environ.get("BASE_URL", "").strip().lower().startswith("http://")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    REMEMBER_COOKIE_HTTPONLY=True,
+    REMEMBER_COOKIE_SAMESITE="Lax",
+)
+if _COOKIE_SECURE:
+    app.config.update(SESSION_COOKIE_SECURE=True, REMEMBER_COOKIE_SECURE=True)
+
+# ── CORS ── 예전엔 모든 출처 허용(CORS(app)). 화면은 같은 출처에서만 API 를 부르고 웹훅은 서버 간 호출이라
+# CORS 가 필요 없으므로, BASE_URL 이 있을 때 그 출처 하나만 허용한다(없으면 CORS 헤더 없음 = 같은 출처만).
+def _base_origin():
+    from urllib.parse import urlsplit
+    u = urlsplit(os.environ.get("BASE_URL", "").strip())
+    return f"{u.scheme}://{u.netloc}" if u.scheme in ("http", "https") and u.netloc else None
+
+
+if _base_origin():
+    CORS(app, origins=[_base_origin()])
 
 db.init_app(app)
 ai_cache.init(app, db, AiCache, app.logger)   # AI 결과 영구 캐시 (ai_cache 테이블은 아래 db.create_all() 이 만든다)
@@ -201,6 +223,86 @@ def unauthorized():
     return jsonify({"error": "로그인이 필요합니다"}), 401
 
 app.register_blueprint(auth_bp)
+
+
+# ── 비로그인 무거운 API 속도 제한 (sa-v223) ──────────────────────────────────────
+# 메모리 슬라이딩 윈도(IP 별 deque, 단일 프로세스 전제 — gunicorn 워커 1개). 로그인 사용자는 제외.
+# 규칙: (규칙 이름, 창 길이 초, 허용 횟수). 같은 경로에 여러 규칙이면 모두 통과해야 한다.
+_RL_HEAVY = (("min", 60, 20),)
+_RL_RULES = {
+    "/api/analyze":        _RL_HEAVY,
+    "/api/chart":          _RL_HEAVY,
+    "/api/compare":        _RL_HEAVY,
+    "/api/trends/refresh": _RL_HEAVY,
+    "/api/analyze/extra":  (("min", 60, 6), ("day", 86400, 30)),
+}
+_RL_MAX_KEYS = 5000
+_RL_HITS = {}                 # (ip, 경로, 규칙) → deque[시각]
+_RL_LOCK = threading.Lock()
+_RL_MSG = {
+    "min": "요청이 너무 잦습니다. 1분 뒤 다시 시도하거나 로그인하면 제한 없이 이용할 수 있습니다.",
+    "day": "오늘 비로그인 이용 한도를 모두 썼습니다. 로그인하면 계속 이용할 수 있습니다.",
+}
+
+
+def _client_ip():
+    """프록시 뒤면 X-Forwarded-For 첫 값, 아니면 접속 주소."""
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    return xff[:64] or (request.remote_addr or "unknown")
+
+
+def _rl_prune(now):
+    """키가 너무 많으면 창이 지난 항목을 지우고, 그래도 많으면 가장 오래 안 쓴 것부터 지운다. 락 안에서 호출."""
+    for k in [k for k, dq in _RL_HITS.items() if not dq or now - dq[-1] > 86400]:
+        _RL_HITS.pop(k, None)
+    if len(_RL_HITS) > _RL_MAX_KEYS:
+        for k in sorted(_RL_HITS, key=lambda k: _RL_HITS[k][-1])[:len(_RL_HITS) - _RL_MAX_KEYS]:
+            _RL_HITS.pop(k, None)
+
+
+def rate_limit_hit(ip, path, now=None):
+    """허용이면 None, 초과면 (규칙 이름, 재시도까지 초). 허용일 때만 기록한다(초과 요청은 창을 늘리지 않음)."""
+    from collections import deque
+    rules = _RL_RULES.get(path)
+    if not rules:
+        return None
+    now = time.time() if now is None else now
+    with _RL_LOCK:
+        qs = []
+        for name, win, limit in rules:
+            dq = _RL_HITS.get((ip, path, name))
+            if dq is None:
+                dq = _RL_HITS[(ip, path, name)] = deque()
+            while dq and now - dq[0] >= win:
+                dq.popleft()
+            if len(dq) >= limit:
+                return name, max(1, int(win - (now - dq[0])) + 1)
+            qs.append(dq)
+        for dq in qs:
+            dq.append(now)
+        if len(_RL_HITS) > _RL_MAX_KEYS:
+            _rl_prune(now)
+    return None
+
+
+@app.before_request
+def _anon_rate_limit():
+    if request.path not in _RL_RULES or request.method == "OPTIONS":
+        return None
+    try:
+        if current_user.is_authenticated:
+            return None
+    except Exception:
+        pass
+    hit = rate_limit_hit(_client_ip(), request.path)
+    if not hit:
+        return None
+    name, retry = hit
+    resp = jsonify({"error": _RL_MSG[name], "rate_limited": True, "retry_after": retry})
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(retry)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def ensure_holdings_source(engine):
@@ -4804,6 +4906,9 @@ def analyze():
 
     if not ticker:
         return jsonify({"error": "티커를 입력해주세요"}), 400
+    # 비정상 티커는 외부 조회 · 캐시 기록 전에 바로 거절 (관심종목과 같은 규칙: 영문 대문자 · 숫자 · . - ^ =, 30자 이하)
+    if not _norm_ticker(ticker):
+        return jsonify({"error": "종목 코드 형식이 올바르지 않습니다"}), 400
 
     # 5분 안에 같은 종목·봉을 분석했으면 그 결과를 쓰고, 내 포지션만 새로 붙인다
     cached = _analyze_cache_get((ticker, interval))
@@ -10333,4 +10438,4 @@ def compare_api():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", host="0.0.0.0", port=5000)

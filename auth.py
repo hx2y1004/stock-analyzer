@@ -1,6 +1,8 @@
+import hmac
 import os
+import secrets
 import requests as http
-from flask import Blueprint, redirect, request, current_app
+from flask import Blueprint, redirect, request, current_app, session
 from flask_login import login_user, logout_user
 from urllib.parse import urlencode
 from models import db, User
@@ -15,6 +17,30 @@ def _cb(provider):
     return f"{_base()}/auth/{provider}/callback"
 
 
+# ── OAuth state (CSRF 방어) ──────────────────────────────────────────────────────
+# 로그인 시작 때 임의 값을 세션에 두고 공급자에게 state 로 보낸다. 콜백에서 세션 값을 꺼내(1회용)
+# 돌아온 state 와 상수 시간 비교 — 없거나 다르면 남이 만든 콜백 링크로 보고 토큰 교환 전에 거절한다.
+def _new_state(provider):
+    st = secrets.token_urlsafe(24)
+    session[f"oauth_state_{provider}"] = st
+    return st
+
+
+def _state_ok(provider):
+    expected = session.pop(f"oauth_state_{provider}", None)
+    got = request.args.get("state") or ""
+    return bool(expected) and bool(got) and hmac.compare_digest(str(expected), str(got))
+
+
+def _state_fail(provider):
+    current_app.logger.warning(f"[auth] {provider} OAuth state 불일치 — 로그인 거절")
+    html = ('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>로그인 실패</title><body style="font-family:sans-serif;padding:24px;line-height:1.6">'
+            '<p>로그인 요청이 만료되었거나 올바르지 않습니다. 다시 시도해 주세요.</p>'
+            '<p><a href="/">처음 화면으로</a></p></body>')
+    return html, 400, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}
+
+
 # ── Google ─────────────────────────────────────────────────────────────────────
 @auth_bp.route("/auth/google")
 def google_login():
@@ -23,12 +49,15 @@ def google_login():
         "redirect_uri":  _cb("google"),
         "response_type": "code",
         "scope":         "openid email profile",
+        "state":         _new_state("google"),
     }
     return redirect("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params))
 
 
 @auth_bp.route("/auth/google/callback")
 def google_callback():
+    if not _state_ok("google"):
+        return _state_fail("google")
     code = request.args.get("code")
     if not code:
         return redirect("/")
@@ -72,12 +101,15 @@ def kakao_login():
         "client_id":     os.environ.get("KAKAO_REST_API_KEY", ""),
         "redirect_uri":  _cb("kakao"),
         "response_type": "code",
+        "state":         _new_state("kakao"),
     }
     return redirect("https://kauth.kakao.com/oauth/authorize?" + urlencode(params))
 
 
 @auth_bp.route("/auth/kakao/callback")
 def kakao_callback():
+    if not _state_ok("kakao"):
+        return _state_fail("kakao")
     code = request.args.get("code")
     if not code:
         return redirect("/")
@@ -128,4 +160,7 @@ def kakao_callback():
 @auth_bp.route("/auth/logout")
 def logout():
     logout_user()
-    return redirect("/")
+    resp = redirect("/")
+    # 공용 기기에서 로그아웃 뒤 브라우저 · 서비스 워커 캐시에 남은 개인 화면 · API 응답을 지운다
+    resp.headers["Clear-Site-Data"] = '"cache"'
+    return resp

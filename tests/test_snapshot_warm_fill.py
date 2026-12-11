@@ -116,7 +116,12 @@ with A.app.app_context():
     uni, names = MR._universe()
     kr_keys = {s for (m, s) in uni.values() if m == "KR"}
     snap_keys = {s for (s,) in M.query.with_entities(M.sector).filter(M.market == "KR", M.sector.isnot(None)).distinct().all()}
-    check(snap_keys and snap_keys <= kr_keys | {"etf"} | kr_keys, f"스냅샷 sector = sector_universe 코드 형식 ({sorted(snap_keys)[:5]})")
+    if snap_keys:
+        check(snap_keys <= kr_keys | {"etf"}, f"스냅샷 sector = sector_universe 코드 형식 ({sorted(snap_keys)[:5]})")
+    else:                                   # 새 DB(CI): 스냅샷이 아직 없으면 비교할 대상이 없다 — 데이터가 있을 때만 확인
+        print("! 한국 스크리너 스냅샷이 없어 sector 코드 형식 확인은 건너뜀")
+    check(bool(kr_keys) and all(k and k == k.lower() and " " not in k for k in kr_keys),
+          f"sector_universe 한국 섹터 키는 코드 형식 ({sorted(kr_keys)[:5]})")
     rows = [{"ticker": f"Z{i}", "sector": s, "ret20": r, "market_cap": 1e9} for i, (s, r) in
             enumerate([("semi", 9.0)] * 3 + [("bio", 5.0)] * 3 + [("etc", 20.0)] * 3)]
     ls = MR.leading_sectors(rows, "KR")

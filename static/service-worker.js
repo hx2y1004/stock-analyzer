@@ -4,9 +4,30 @@
  *
  * 캐시 버전을 올리면 사용자는 다음 방문 시 새 자산을 받습니다.
  */
-const CACHE_VERSION = 'sa-v222';
+const CACHE_VERSION = 'sa-v223';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
+const RUNTIME_MAX   = 50;    // 런타임 캐시 최대 항목 수 (넘으면 오래된 것부터 삭제)
+
+// 개인 데이터 API: 기기에 남지 않도록 캐시에 절대 저장하지 않고 네트워크로만 보낸다
+const PRIVATE_PREFIXES = ['/api/portfolio', '/api/trading', '/api/me', '/api/watchlist',
+                          '/api/alerts', '/api/admin', '/api/push', '/api/bots/'];
+const isPrivate = (path) => PRIVATE_PREFIXES.some((p) => path.startsWith(p));
+
+// 런타임 캐시 상한: cache.keys() 는 넣은 순서이므로 앞쪽(오래된 것)부터 지운다
+function trimCache(name, max) {
+  return caches.open(name).then((c) => c.keys().then((keys) => {
+    if (keys.length <= max) return;
+    return Promise.all(keys.slice(0, keys.length - max).map((k) => c.delete(k)));
+  })).catch(() => {});
+}
+function putRuntime(req, res) {
+  const copy = res.clone();
+  caches.open(RUNTIME_CACHE)
+    .then((c) => c.put(req, copy))
+    .then(() => trimCache(RUNTIME_CACHE, RUNTIME_MAX))
+    .catch(() => {});
+}
 
 const PRECACHE_URLS = [
   '/',
@@ -75,6 +96,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 개인 데이터(포트폴리오 · 모의투자 · 관심종목 · 알림 등): 캐시 저장 · 폴백 없이 네트워크만
+  if (isPrivate(url.pathname)) {
+    event.respondWith(fetch(req));
+    return;
+  }
+
   // 폴링용 status 엔드포인트: 절대 캐싱 안 함 (실시간 진행률)
   if (url.pathname === '/api/trends/status') {
     event.respondWith(fetch(req));
@@ -87,8 +114,7 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           if (res.ok && !res.redirected && res.type === 'basic') {      // 정상 응답만 (리다이렉트·오류는 저장 안 함)
-            const copy = res.clone();
-            caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy)).catch(() => {});
+            putRuntime(req, res);
           }
           return res;
         })
@@ -103,8 +129,7 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           if (res.ok && !res.redirected && res.type === 'basic') {      // 정상 응답만 (리다이렉트·오류는 저장 안 함)
-            const copy = res.clone();
-            caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy)).catch(() => {});
+            putRuntime(req, res);
           }
           return res;
         })
@@ -118,8 +143,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(req).then((cached) => {
       if (cached) return cached;
       return fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy)).catch(() => {});
+        if (res.ok && res.type === 'basic') putRuntime(req, res);
         return res;
       });
     })

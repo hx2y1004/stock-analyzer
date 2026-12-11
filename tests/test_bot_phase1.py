@@ -4,6 +4,7 @@
 확인하고 끝나면 지운다. 실제 매수 함수(paper_buy)·현재가·알림은 가짜로 바꿔 계좌에는 손대지 않는다.
 실행:  python tests/test_bot_phase1.py      (저장소 루트에서, 외부 테스트 도구 불필요)
 """
+import json
 import os
 import sys
 from datetime import date, datetime, timedelta
@@ -225,6 +226,17 @@ with A.app.app_context():
         realT = {k: BT.D.get(k) for k in ("paper_buy", "price", "breadth", "macro_cached")}
         real_hv = BT.holding_values
         bought = []
+        # 새 DB(CI)에는 은퇴 전략 행 · 계좌가 없다 → 이 검사 동안만 임시로 만들고 끝나면 지운다 (기존 DB 는 그대로 사용)
+        tmp_rows = []
+        if not A.BotStrategy.query.filter_by(key="conservative_value").first():
+            _rs = next(x for x in BE.RETIRED_STRATEGIES if x["key"] == "conservative_value")
+            _st = A.BotStrategy(key=_rs["key"], name=_rs["name"], emoji=_rs["emoji"], kind=_rs["kind"], use_ai=_rs["use_ai"],
+                                enabled=False, params_json=json.dumps(_rs["params"], ensure_ascii=False))
+            A.db.session.add(_st); A.db.session.commit(); tmp_rows.append(_st)
+        if "conservative_value" not in BT.bot_users():
+            _u = A.User(provider="bot", provider_id="conservative_value", name="ZZTEST 안정형", email=None,
+                        nickname="ZZTEST 안정형 봇", is_public=False, cash_balance=BT.INITIAL, initial_capital=BT.INITIAL)
+            A.db.session.add(_u); A.db.session.commit(); tmp_rows.append(_u)
         BT.D.update(paper_buy=lambda u, t, n, q, px, **k: (bought.append((t, q)) or (SimpleNamespace(currency="KRW"), None)),
                     price=lambda t: None)
         try:
@@ -253,6 +265,10 @@ with A.app.app_context():
         finally:
             BT.D.update(realT)
             BT.holding_values = real_hv
+            cleanup()
+            for _row in reversed(tmp_rows):            # 임시로 만든 은퇴 전략 계좌 정리
+                A.db.session.delete(_row)
+            A.db.session.commit()
     cleanup()
 
 print(f"\n{passed} passed, {failed} failed")

@@ -140,8 +140,8 @@ check(SC.exit_decision(pos(), 97.0) == ("STOP_LOSS", "STOP_LOSS") and SC.exit_de
 p_ = pos()
 check(SC.exit_decision(p_, 103.0)[0] is None and p_["trailing_active"] and abs(p_["stop"] - 103.0 * 0.97) < 1e-6, "+3% → 트레일링 켜짐 (고점 -3%)")
 SC.exit_decision(p_, 110.0)
-check(SC.exit_decision(p_, 106.8) == ("TRAILING_STOP", "TRAILING") and abs(p_["stop"] - 106.7) < 1e-6 is False or
-      SC.exit_decision({"entry": 100.0, "peak": 110.0, "trailing_active": True}, 106.6) == ("TRAILING_STOP", "TRAILING"),
+check(abs(p_["stop"] - 110.0 * 0.97) < 1e-6
+      and SC.exit_decision({"entry": 100.0, "peak": 110.0, "trailing_active": True}, 106.6) == ("TRAILING_STOP", "TRAILING"),
       "고점 110 × 0.97 = 106.7 아래 → 트레일링 청산")
 check(SC.exit_decision({"entry": 100.0, "peak": 110.0, "trailing_active": True}, 106.8)[0] is None, "트레일링선 위면 보유")
 T = 1_000_000.0
