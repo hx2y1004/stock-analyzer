@@ -9502,3 +9502,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 .im-est { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700; line-height: 16px;
   background: rgba(245, 158, 11, 0.16); color: #fcd34d; cursor: help; vertical-align: 1px; }
+
+/* sa-v224 매매 이력 매도 청산 배지 (ⓘ → 근거 모달) — 폴드 커버 등 좁은 화면에서도 한 줄 유지 */
+.ab-tr-exit { display: inline-flex; align-items: center; white-space: nowrap; flex-shrink: 0; cursor: pointer; border: 0; }
+.ab-mr-act .ab-tr-exit { max-width: 100%; }

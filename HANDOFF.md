@@ -5,6 +5,14 @@
 
 ---
 
+## 🏷️ 매매 이력 ↔ 신호 사후 검증 청산 배지 1:1 통일 (2026-12-11, `sa-v224`)
+
+- 문제: 초단기 한국 오버나잇 가드 청산(`EOD_LOSS_CUT` · `AI_EOD_EXIT` · `BREAKEVEN_STOP`)이 신호 사후 검증에서는 세부 이름인데 매매 이력에서는 상위 상태(`AI_RISK_EXIT`)만 보고 'AI 악재 매도'로 표시 · 클릭 불가.
+- `app.py` 매매 이력 매도 항목에 `scalp_exit_reason`(기존 `_scalp_exit_reason`, 초단기만). `signal_id` · `exit_reason` 은 원래 있던 그대로.
+- `ai_bots.js` `tradeExitBadge` — PC 표 · 모바일 행 공통, SCALP_EXIT 우선 · 나머지는 기존 EXIT/손익 부호 색. 신호가 연결돼 있고 세부 사유 · AI_RISK_EXIT · 상태 사유 문구 중 하나가 있으면 ⓘ 버튼 → 기존 근거 모달 `openWhy`(15:10 심사 · 08:50 장전 정책 줄 포함). CSS `.ab-tr-exit` nowrap. ai_bots.js v66 · style.css v222 · SW `sa-v224`.
+- 참고: REDUCE_50 절반 매도 거래 행도 같은 신호라 최종 청산 뒤에는 최종 사유 배지가 붙음(기존 `exit_status` 표시와 같은 방식).
+- 테스트 `tests/test_trade_exit_badge.py` 17건(API 응답 + node 로 배지 함수 실행). 실제 화면(폴드 424px) 브라우저 확인은 못 함.
+
 ## 🔒 보안 · 개인 캐시 차단 · 비로그인 속도 제한 · CI (2026-12-11, `sa-v223`)
 
 - 서비스 워커: 개인 데이터 API 8개 접두사(`PRIVATE_PREFIXES`)는 캐시 저장 · 오프라인 폴백 없이 네트워크만. 런타임 캐시는 최대 50개(오래된 것부터 삭제). 마지막 cache-first 분기도 정상(basic · ok) 응답만 저장하도록 같이 정리. `sa-v223`.
