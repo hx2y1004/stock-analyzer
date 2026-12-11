@@ -5,6 +5,18 @@
 
 ---
 
+## 🔄 PR 2: 코어-위성 안정형 은퇴 + 섹터 롱숏 (AI) 전략 엔진 (2026-12-11, 백엔드만)
+
+- 범위: 백엔드만 (화면 · 정적 파일 · SW 버전 변경 없음 — UI 는 PR 3). DB 마이그레이션 0 · 새 패키지 · 스레드 · 유료 API 0. 버전 태그 `v2.3-pre` / 229 유지.
+- `balanced_swing` 은퇴: 시작 때 `seed_strategies` 가 `enabled=False` 로 바꿈. 남은 보유는 예전 RS 15위 · 120일선 규칙으로만 청산(신규 없음). 목록 · 상세 API 에서 숨김.
+- `regime_longshort` 등록: 시작 때 전략 행 · 봇 계좌(1억)가 자동 생성됨. 첫 장 마감 배치부터 레짐 판정 · 신호 생성. 규칙 요약은 CLAUDE.md 표 참고.
+- 사양 해석: 레짐 판정 지수는 한국 KOSPI(^KS11) · 미국 S&P 500(^GSPC). 114800 기초지수는 ^KS200 이 있으면 그것, 없으면 ^KS11. 롱 RS 는 t-60 → t-5 · t-20 → t-5 수익률(최근 5일 제외). 슬롯 = min(시장별 슬롯 − 그 시장 진행 중, 전체 4 − 진행 중, 하루 4). 인버스 15거래일은 체결 뒤 `holding_days` 기준. LLM 은 BEAR 에서 인버스 후보가 있을 때만 호출(BULL · NEUTRAL 은 AI 0회).
+- 고변동 차단 · 과매도 가드에 걸리면 status `why` 에 사유. 대표 지수 일봉이 123일 미만이면 판정 보류(청산 · 신규 없음).
+- SQLite 참고: `ai_cache.put` 은 별도 세션이라 배치 세션에 미커밋 쓰기가 있으면 잠김 → `run_market` 이 섹터 롱숏 직전 1번 커밋하고, `run` 은 ai_cache 저장 뒤 청산을 반영. PostgreSQL 운영은 영향 없음.
+- 기존 테스트 기대값 변경(은퇴 반영): `test_bot_v2_pr3`(코어-위성 정의를 RETIRED 에서 · overview 5봇에 섹터 롱숏) · `test_bot_killswitch_and_freshness`(overview 킬 스위치 키) · `test_bot_pnl_fields`(상세 API 키).
+- 테스트 `tests/test_regime_longshort.py` 62건. 로컬 52 passed · 로컬 DB 없는 새 사본(CI 재현) 52 passed.
+- 확인 못 한 것: 실제 yfinance 에서 한국 ETF(466920 · 487240 등 최근 상장) 일봉 길이 · ^KS200 심볼 제공 여부는 이 환경에서 조회 불가 — 65일 미만이거나 없으면 조용히 빠지고 114800 은 ^KS11 로 대체됨.
+
 ## 📏 PR 1: AI 봇 측정 인프라 · 공통 리스크 고도화 · AI Veto 짝 비교 API (2026-12-11, 백엔드만)
 
 - 범위: 백엔드만 (화면 · 정적 파일 · SW 버전 변경 없음). DB 마이그레이션 0 · 새 패키지 · 스레드 · 유료 API 0. 새 값은 전부 `AiSignal.evidence_json`.

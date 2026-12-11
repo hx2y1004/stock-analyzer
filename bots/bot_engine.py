@@ -27,6 +27,7 @@ import market.market_hours as market_hours
 import market.market_regime as market_regime
 
 import bots.bot_risk as bot_risk
+import bots.bot_regime_ls as bot_regime_ls
 
 D = {}                      # app.py 가 넘겨주는 의존성 (app, db, 모델, 헬퍼 함수)
 _RUN_LOCK = threading.Lock()
@@ -69,17 +70,16 @@ DEFAULT_STRATEGIES = [
         "params": B4_PARAMS,
     },
     {
-        # B5 코어-위성: 시장마다 코어 지수 ETF 25%(QQQ · KODEX 200) + 위성 RS 상위 4위 안 종목 2개 × 12.5% (시장별 3슬롯)
-        "key": "balanced_swing", "name": "코어-위성 안정형", "emoji": "⚖️", "kind": "core", "use_ai": False,
+        # PR 2 (2026-12): 섹터 롱숏 (AI) — 코어-위성 안정형 자리 대체. 지수 레짐(BULL · BEAR · NEUTRAL)에 따라
+        # 섹터 ETF 롱 / 인버스 ETF 숏 레그를 고정 ETF 유니버스로만 매매 (bots/bot_regime_ls.py, 장 마감 배치).
+        # 인버스만 ATR 손절 · +4% 뒤 고점 -3% 트레일링 (롱 레그는 stop_price None → 장중 판정 없음), 목표가 없음.
+        "key": "regime_longshort", "name": "섹터 롱숏 (AI)", "emoji": "🔄", "kind": "regime_ls", "use_ai": True,
         "params": {
-            "horizon_days": 60,
-            "entry": {"rs_rank_max": 4, "regime_ma": 120, "core": {"KR": "069500.KS", "US": "QQQ"},
-                      "core_name": {"KR": "KODEX 200", "US": "Invesco QQQ"}, "core_weight": 0.25, "sat_weight": 0.125},
-            # 청산: 위성은 RS 15위 밖 또는 지수 120일선 이탈, 코어는 지수 120일선 이탈 (장 마감 종가, 손절 · 익절 없음)
-            "exit": {"mode": "rs", "rs_exit_rank": 15, "regime_exit": True, "rr_min": 0},
-            "risk": {"max_weight": 0.125, "max_positions": 6, "market_max_positions": {"KR": 3, "US": 3},
-                     "max_new_per_day": 6, "max_sector_weight": 1.0, "mdd_kill_pct": -15.0},
-            "fee_pct": 0.15,
+            "horizon_days": 20,
+            "exit": {"mode": "regime_ls", "trail_trigger_pct": 4.0, "trail_pct": 3.0, "rr_min": 0},
+            "risk": {"max_positions": 4, "market_max_positions": {"KR": 2, "US": 2}, "max_new_per_day": 4,
+                     "max_sector_weight": 1.0, "mdd_kill_pct": -15.0},
+            "fee_pct": 0.15,          # 실제 비용은 신호 evidence 수수료 분리 (한국 ETF 0.115/0.115 · 미국 0.20/0.20)
         },
     },
     {
@@ -115,7 +115,7 @@ DEFAULT_STRATEGIES = [
         "params": None,     # → aggressive_momentum 파라미터를 그대로 복사
     },
 ]
-V2_KINDS = ("b4", "leader", "core")          # v2 PR 3 전략 (매크로 · 주도 섹터 · 추세 3상태 보정 없음)
+V2_KINDS = ("b4", "leader", "core", "regime_ls")   # v2 PR 3 전략 (매크로 · 주도 섹터 · 추세 3상태 보정 없음)
 ROTATION_KINDS = ("leader", "core")          # RS 순위 회전형 (장 마감 배치에서 별도 처리, 손절 · 익절 없음)
 V2_RESET_FLAG = "bot_v2_reset_pr3_4bots"
 V2_RESET_KEYS = ("trend_long", "balanced_swing", "aggressive_momentum", "baseline_quant")
@@ -123,7 +123,7 @@ V2_RESET_KEYS = ("trend_long", "balanced_swing", "aggressive_momentum", "baselin
 
 def strategy_params(key):
     """DEFAULT_STRATEGIES 기준 params (기준선 정량 = 공격형 복사)."""
-    by = {s["key"]: s for s in DEFAULT_STRATEGIES}
+    by = {s["key"]: s for s in DEFAULT_STRATEGIES + RETIRED_STRATEGIES}
     s = by.get(key)
     if not s:
         return None
@@ -132,8 +132,22 @@ def strategy_params(key):
 
 # 은퇴한 전략 (2026-12-07 장중 단타로 교체): DB 행이 남아 있어도 신규 진입 · 화면 목록에서 빠진다.
 # 남은 진행 중 신호는 기존 규칙으로 추적 · 청산되도록 load_strategies(include_retired=True) 로만 불러온다.
-RETIRED_KEYS = ("conservative_value",)
+RETIRED_KEYS = ("conservative_value", "balanced_swing")     # PR 2: 코어-위성 안정형 은퇴 (남은 보유는 기존 RS · 120일선 규칙으로 청산)
 RETIRED_STRATEGIES = [
+    {
+        # (PR 2 은퇴, 섹터 롱숏 (AI) 로 대체) B5 코어-위성: 시장마다 코어 지수 ETF 25%(QQQ · KODEX 200) + 위성 RS 상위 4위 안 종목 2개 × 12.5% (시장별 3슬롯)
+        "key": "balanced_swing", "name": "코어-위성 안정형", "emoji": "⚖️", "kind": "core", "use_ai": False,
+        "params": {
+            "horizon_days": 60,
+            "entry": {"rs_rank_max": 4, "regime_ma": 120, "core": {"KR": "069500.KS", "US": "QQQ"},
+                      "core_name": {"KR": "KODEX 200", "US": "Invesco QQQ"}, "core_weight": 0.25, "sat_weight": 0.125},
+            # 청산: 위성은 RS 15위 밖 또는 지수 120일선 이탈, 코어는 지수 120일선 이탈 (장 마감 종가, 손절 · 익절 없음)
+            "exit": {"mode": "rs", "rs_exit_rank": 15, "regime_exit": True, "rr_min": 0},
+            "risk": {"max_weight": 0.125, "max_positions": 6, "market_max_positions": {"KR": 3, "US": 3},
+                     "max_new_per_day": 6, "max_sector_weight": 1.0, "mdd_kill_pct": -15.0},
+            "fee_pct": 0.15,
+        },
+    },
     {
         "key": "conservative_value", "name": "안정형 가치", "emoji": "🛡️", "kind": "value", "use_ai": True,
         "params": {
@@ -278,6 +292,17 @@ def b4_mode(ex):
 def rotation_mode(ex):
     """v2 회전형 (B2 중장기 주도주 · B5 코어-위성): 장중 손절 · 익절 없음, 장 마감 RS 순위 · 지수 120일선으로만 청산."""
     return (ex or {}).get("mode") == "rs"
+
+
+def regime_ls_mode(ex):
+    """PR 2 섹터 롱숏 (AI): 저장된 stop_price(인버스만) · +4% 뒤 고점 -3% 트레일링 (B4 분기 공용), 목표가 · 최대 보유 없음,
+    장 마감 청산은 bot_regime_ls (RS 5위 밖 · 레짐 전환 · 인버스 15거래일). 20일선 청산 · 한국 단기 RS 경로 아님."""
+    return (ex or {}).get("mode") == "regime_ls"
+
+
+def no_gap_guard(ex):
+    """시가 갭 가드 미적용 (회전형 · 섹터 롱숏 ETF)."""
+    return rotation_mode(ex) or regime_ls_mode(ex)
 
 
 def is_kr_short_rs(sig, ex=None):
@@ -460,7 +485,7 @@ def reset_v2_pr3(deps=None, initial=100_000_000):
     표시가 이미 있으면 이름 · 종류 · use_ai 만 맞춘다(튜닝된 params 는 존중). → 'done' | 'skipped' | 'no_account'."""
     deps = deps or D
     db, A, St, U = deps["db"], deps["AiCache"], deps["BotStrategy"], deps["User"]
-    defaults = {s["key"]: s for s in DEFAULT_STRATEGIES if s["key"] in V2_RESET_KEYS}
+    defaults = {s["key"]: s for s in DEFAULT_STRATEGIES + RETIRED_STRATEGIES if s["key"] in V2_RESET_KEYS}   # PR 2: 은퇴한 코어-위성 포함
     rows = {r.key: r for r in St.query.filter(St.key.in_(list(V2_RESET_KEYS))).all()}
     if A.query.filter_by(cache_key=V2_RESET_FLAG).first():
         if any(_sync_meta(rows[k], defaults[k]) for k in list(rows)):
@@ -485,7 +510,7 @@ def reset_v2_pr3(deps=None, initial=100_000_000):
         for k in keys:
             s, row, u = defaults[k], rows[k], users[k]
             _sync_meta(row, s)
-            row.enabled = True
+            row.enabled = k not in RETIRED_KEYS
             row.params_json = json.dumps(strategy_params(k), ensure_ascii=False)
             u.cash_balance = initial
             u.initial_capital = initial
@@ -1233,7 +1258,7 @@ def is_kr_etf(ticker, name=None, ev=None):
     t = (ticker or "").upper()
     if not t.endswith((".KS", ".KQ")):
         return False
-    if (ev or {}).get("role") == "core" or t in KR_ETF_CODES:
+    if (ev or {}).get("role") == "core" or (ev or {}).get("is_etf") or t in KR_ETF_CODES:   # PR 2: 섹터 롱숏 is_etf
         return True
     nm = (name or "").strip().upper()
     return bool(nm) and any(nm.startswith(b.upper() + " ") or nm == b.upper() for b in KR_ETF_BRANDS)
@@ -1318,7 +1343,7 @@ def track_signals(market, data, strategies, commit=True):
             if bars.empty:
                 continue
             _try_fill(sig, float(bars.iloc[0]["Open"]), bars.index[0].date(), ex,
-                      guard=(None if rotation_mode(ex) else bot_risk.entry_guard(st["key"], p)), ref=sig.price_at_signal)
+                      guard=(None if no_gap_guard(ex) else bot_risk.entry_guard(st["key"], p)), ref=sig.price_at_signal)
             changed += 1
             if sig.status != "ACTIVE":
                 continue
@@ -1392,8 +1417,8 @@ def _bar_exit(sig, ex, o, h, l, first_bar, floor=None):
     stop = sig.stop_price
     if floor is not None and floor > stop:
         stop = floor
-    if b4_mode(ex):
-        # v2 B4: 초기 손절 · +15% 도달 뒤 고점 대비 -10% 트레일링만 (목표가 없음, 20일선 이탈은 장 마감 배치에서)
+    if b4_mode(ex) or regime_ls_mode(ex):
+        # v2 B4 · 섹터 롱숏 인버스: 초기 손절 · +15% 도달 뒤 고점 대비 -10% 트레일링만 (목표가 없음, 20일선 이탈은 장 마감 배치에서)
         if ex.get("trail_trigger_pct") and sig.peak_price and sig.fill_price:
             if sig.peak_price >= sig.fill_price * (1 + ex["trail_trigger_pct"] / 100):
                 stop = max(stop, sig.peak_price * (1 - ex["trail_pct"] / 100))
@@ -1443,7 +1468,7 @@ def _advance_active(sig, bars, st, fee, ma20=None, low20=None):
     ex = st["params"]["exit"]
     ma_mode = ma20_close_exit(ex)
     dc_mode = donchian_mode(ex)
-    if dc_mode or b4_mode(ex) or rotation_mode(ex):          # 최대 보유 기간 없음 (돈치안 · v2 B4 · 회전형)
+    if dc_mode or b4_mode(ex) or rotation_mode(ex) or regime_ls_mode(ex):          # 최대 보유 기간 없음 (돈치안 · v2 B4 · 회전형)
         max_days = None
     else:
         max_days = ex.get("ma20_max_days", 60) if ma_mode else ex["time_stop_days"]
@@ -1957,6 +1982,8 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
         S, db = D["AiSignal"], D["db"]
         strategies = load_strategies()
         all_strats = load_strategies(include_retired=True)      # 추적 · 추가 청산은 은퇴 전략의 남은 신호까지
+        rls = [s for s in strategies if s["kind"] == "regime_ls"]     # PR 2 섹터 롱숏: 후보 · AI 평가 단계 밖, 마지막에 따로
+        strategies = [s for s in strategies if s["kind"] != "regime_ls"]
         names = dict(universe(market))
         if tickers is None:
             tickers = list(names)
@@ -1997,13 +2024,23 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
                 log(f"스크리너 반영 실패: {e}")
         as_of = max((x["date"] for x in feats.values()), default=None)
         # v2 PR 3: 코어-위성 코어 ETF 일봉 (유니버스 밖 — 후보 · 스크리너에는 넣지 않고 추적 · 계좌 평가에만 씀)
-        core_set = set(core_tickers(strategies, market))
+        core_set = set(core_tickers(all_strats, market))        # PR 2: 은퇴한 코어-위성의 남은 코어 보유도 추적
         miss = [t for t in core_set if t not in data]
         if miss and not external:
             try:
                 data = dict(data, **_drop_unfinished_bar(market, download_daily(miss, chunk=len(miss), pause=0)))
             except Exception as e:
                 log(f"코어 ETF 일봉 실패 {miss}: {e}")
+        # PR 2 섹터 롱숏: 섹터 · 인버스 ETF + 대표 지수 · 인버스 기초지수 일봉 (유니버스 밖 — 후보 · RS 순위에는 안 넣음)
+        if any(s["kind"] == "regime_ls" for s in all_strats):
+            rls_set = set(bot_regime_ls.all_tickers(market))
+            miss = [t for t in rls_set if t not in data]
+            if miss and not external:
+                try:
+                    data = dict(data, **_drop_unfinished_bar(market, download_daily(miss, chunk=len(miss), pause=0)))
+                except Exception as e:
+                    log(f"섹터 롱숏 ETF 일봉 실패: {e}")
+            core_set |= rls_set
         # v2 RS 순위 (on_features 훅이 방금 확정한 TrendSetup → 없으면 이 일봉으로 예비 계산) · 지수 120일선 국면
         v2_on = any(s["kind"] in V2_KINDS for s in strategies)
         rs_src = "param" if rs is not None else None
@@ -2443,6 +2480,21 @@ def run_market(market, dry_run=False, tickers=None, data=None, vix=None, macro=N
             dropped = len(proposals[st["key"]]) - len(picks)
             if dropped > 0:
                 summary["rejected"].setdefault(st["key"], []).append({"ticker": "*", "why": f"하루 신규·최대 보유 제한으로 {dropped}건 보류"})
+        if rls and not dry_run:                         # 섹터 롱숏의 ai_cache 저장(별도 세션)이 SQLite 쓰기 잠금에 막히지 않게 먼저 확정
+            db.session.commit()
+        for st in rls:                                  # PR 2 섹터 롱숏 (AI): 레짐 판정 · 장 마감 청산 · 신규 (스퀴즈 심판 하루 1회)
+            try:
+                objs, info = bot_regime_ls.run(market, data, as_of, st, vix=vix, macro=macro, dry_run=dry_run)
+            except Exception as e:
+                log(f"섹터 롱숏 실패 {market}: {e}")
+                objs, info = [], {"error": str(e)[:200]}
+            summary.setdefault("regime_ls", {})[st["key"]] = info
+            for sig in objs:
+                if not dry_run:
+                    db.session.add(sig)
+                    new_objs.append(sig)
+                created.append((st["key"], sig.ticker))
+            summary.setdefault("signals", {})[st["key"]] = [t for k, t in created if k == st["key"]]
         if dry_run:
             db.session.rollback()
         else:
@@ -3049,7 +3101,7 @@ def intraday_check(market, quotes=None):
         if sig.status == "PENDING":
             krx_prev = D["krx_prev"](sig.ticker) if (market == "KR" and D.get("krx_prev") and day == today) else None
             ref, ref_src = bot_risk.pick_ref(sig.price_at_signal, krx_prev)
-            guard = None if rotation_mode(ex) else bot_risk.entry_guard(st["key"], st["params"])   # 회전형은 갭 가드 없음
+            guard = None if no_gap_guard(ex) else bot_risk.entry_guard(st["key"], st["params"])   # 회전형 · 섹터 롱숏은 갭 가드 없음
             if not _try_fill(sig, o, day, ex, guard=guard, ref=ref, ref_src=ref_src):
                 continue
             filled += 1

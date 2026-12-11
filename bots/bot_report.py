@@ -43,7 +43,8 @@ TAG_LABEL = {"momentum": "모멘텀 돌파", "breakout": "추세 돌파", "rebou
              "intraday_breakout": "⚡ 장중 돌파", "leading_pullback": "주도 섹터 눌림목", "donchian_breakout": "55일 신고가 돌파",
              "b4_breakout": "20일 고가 돌파 · RS 15%", "kr_short_rs": "한국 단기RS Top 6 (20/5일)", "rs_leader": "RS 주도주", "rs_satellite": "RS 위성", "core_etf": "코어 ETF"}
 BOT_LABEL = {"aggressive_momentum": "공격형 모멘텀 (AI)", "balanced_swing": "코어-위성 안정형", "conservative_value": "안정형 가치",
-             "baseline_quant": "기준선 정량", "trend_long": "중장기 주도주", "intraday_scalp": "초단기 모멘텀"}
+             "baseline_quant": "기준선 정량", "trend_long": "중장기 주도주", "intraday_scalp": "초단기 모멘텀",
+             "regime_longshort": "섹터 롱숏 (AI)"}
 
 
 def init(deps):

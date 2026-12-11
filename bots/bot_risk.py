@@ -324,7 +324,7 @@ def is_stale_live(live_at_utc, now_utc=None, max_minutes=STALE_LIVE_MIN):
 
 # ── 계좌 MDD 킬 스위치 (판정만 — 잠금 저장 · 알림은 bot_trader) ──────────────────────────
 KILL_KEYS = ("aggressive_momentum", "balanced_swing", "conservative_value", "trend_long",
-             "intraday_scalp", "baseline_quant")
+             "intraday_scalp", "baseline_quant", "regime_longshort")   # PR 2: 섹터 롱숏 (AI)
 # 초단기 모멘텀은 v2 PR 2, 기준선 정량은 v2 PR 3 부터 같은 누적 MDD -15% (공격형 (AI) 과 리스크 조건을 같게 — AI 효과만 비교)
 KILL_DEFAULT_PCT = -15.0
 

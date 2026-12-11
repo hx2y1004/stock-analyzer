@@ -217,7 +217,7 @@ with A.app.app_context():
             ov = cl.get("/api/ai-bots/overview").get_json()
             bm = {b["key"]: b for b in ov["bots"]}
             check(bm["aggressive_momentum"]["killswitch"]["active"] is True and bm["aggressive_momentum"]["killswitch"]["dd_pct"] <= -15
-                  and bm["baseline_quant"]["killswitch"]["active"] is True and bm["balanced_swing"]["killswitch"]["active"] is False
+                  and bm["baseline_quant"]["killswitch"]["active"] is True and bm["regime_longshort"]["killswitch"]["active"] is False and "balanced_swing" not in bm
                   and "can_manage" in ov, "overview: 봇별 killswitch(active · dd_pct · threshold), 기준선도 표시, can_manage")
             rr = cl.post("/api/ai-bots/aggressive_momentum/killswitch/reset")
             j = rr.get_json()
