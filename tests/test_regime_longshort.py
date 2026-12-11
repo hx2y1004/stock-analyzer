@@ -357,6 +357,33 @@ with A.app.app_context(), NoNetwork() as nn:
         check(sh.status == "TIME_STOP" and xl.status == "RS_EXIT", f"인버스 15거래일 TIME_STOP · 롱 RS 5위 밖 RS_EXIT ({sh.status} {xl.status})")
         cleanup()
 
+        # 핫픽스: 거래대금 하한은 신규 진입 후보에만 — 보유 롱 섹터 청산은 일봉 있는 전체 풀 RS 순위로 판정
+        d_tv = us_data([110, 110])
+        UL = list(RL.US_LONG)                              # us_data: 앞쪽일수록 강함
+        top1, top2 = UL[0], UL[1]                          # RS 1 · 2위
+        d_tv[top1] = bars(trend(0.004), vol=10)            # 보유 · 20일 평균 거래대금 $5M 미만
+        d_tv[top2] = bars(trend(0.004 - 0.0004), vol=10)   # 미보유 · 같은 조건
+        gone = UL[6]
+        d_tv.pop(gone)                                     # 일봉 자체가 없는 보유(대기) 종목
+        check(not RL.eligible(d_tv[top1], "US")[0] and RL.long_ranking(d_tv, "US", min_turnover=False)[0][0] == top1,
+              "거래대금 미달 ETF: 신규 자격 없음 · 청산용 전체 순위는 1위")
+        hold_lo = held(top1, "LONG_SECTOR")                # 시장 슬롯 2 중 1 → 신규 1자리
+        objs, info = RL.run("US", d_tv, AS_OF, ST, vix=20.0)
+        A.db.session.commit(); A.db.session.refresh(hold_lo)
+        picked = [o.ticker for o in objs]
+        check(info["regime"] == "BULL" and hold_lo.status == "ACTIVE" and all(x["ticker"] != top1 for x in info["exits"]),
+              f"보유 롱 섹터: 거래대금 하한 미달이어도 전체 RS 5위 안이면 유지 ({hold_lo.status} {info['exits']})")
+        check(top2 not in picked and top1 not in picked and top2 not in [x["ticker"] for x in info["long_rank"]],
+              f"미보유 거래대금 미달 ETF 는 신규 후보 제외 ({picked})")
+        check(picked == [UL[2]], f"신규는 거래대금 통과 상위 종목 ({picked})")
+        cleanup()
+        hold_gone = held(gone, "LONG_SECTOR", status="PENDING")
+        objs, info = RL.run("US", d_tv, AS_OF, ST, vix=20.0)
+        A.db.session.commit(); A.db.session.refresh(hold_gone)
+        check(hold_gone.status == "PENDING" and all(x["ticker"] != gone for x in info["exits"]),
+              f"일봉 없는 날은 청산(취소) 없이 유지 ({hold_gone.status})")
+        cleanup()
+
         # 한국: RV20 ≥ 28 차단 · ETF 수수료 0.115/0.115
         kd = {t: bars(trend(0.004 - i * 0.0003, base=10_000.0), vol=1e6) for i, t in enumerate(RL.KR_LONG)}
         kd["^KS11"] = bars(hi[-N:] if len(hi) >= N else ([100.0] * (N - len(hi)) + hi), vol=0)

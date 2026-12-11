@@ -5,6 +5,13 @@
 
 ---
 
+## 🩹 핫픽스: 섹터 롱숏 거래대금 청산 방지 · rollback · Veto 180일 (2026-12-11, 백엔드만)
+
+- `bot_regime_ls`: 거래대금 하한은 신규 진입 후보에만. 보유 롱 섹터 `RS_EXIT` 는 일봉(65일↑) 있는 전체 롱 풀 RS 순위(`long_ranking(min_turnover=False)`)로 판정, 일봉이 아예 없는 날은 판정 없이 유지(대기 신호도 취소 안 함). status `long_rank` 표시는 예전처럼 신규 후보 순위.
+- `bot_engine.run_market`: 섹터 롱숏 예외 시 `db.session.rollback()`.
+- `bot_report.build_veto_scorecard`: 최근 180일(KST) 평가 · 기준선 신호만 조회. 테스트는 기준일 `today` 고정.
+- 버전 상수 · 프론트 · SW 변경 없음.
+
 ## 🧊 PR 3: AI 봇 UI 통합 + v2.3 규칙 동결 확정 (2026-12-11)
 
 - 버전: `STRATEGY_VERSION` `v2.3` · `STRATEGY_VERSION_NUM` 230 · `FREEZE_START_DATE` `2026-12-12`. 수수료 분리 기준(`FEE_SPLIT_MIN_VERSION`)은 229 그대로라 PR 1 이후 신호 계산은 변함없음. 동결 기간(90일) 동안 전략 규칙 · 파라미터 변경 금지.
