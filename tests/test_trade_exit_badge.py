@@ -107,9 +107,10 @@ with A.app.app_context():
 
 # ── 프론트: tradeExitBadge 를 node 로 직접 실행 ────────────────────────────────
 src = open(os.path.join(ROOT, "static", "js", "ai_bots.js"), encoding="utf-8").read()
-check("ai_bots.js?v=66" in open(os.path.join(ROOT, "templates", "ai_bots.html"), encoding="utf-8").read(), "ai_bots.js?v=66")
-check("const CACHE_VERSION = 'sa-v224';" in open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read(),
-      "서비스 워커 sa-v224")
+_mv = re.search(r"ai_bots\.js\?v=(\d+)", open(os.path.join(ROOT, "templates", "ai_bots.html"), encoding="utf-8").read())
+check(_mv and int(_mv.group(1)) >= 66, "ai_bots.js?v=66 이상")
+_ms = re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read())
+check(_ms and int(_ms.group(1)) >= 224, "서비스 워커 sa-v224 이상")
 check(".ab-why, .ab-tr-exit" in src, "매매 이력 ⓘ 배지 클릭 → openWhy 연결")
 
 

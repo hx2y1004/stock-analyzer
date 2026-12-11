@@ -9506,3 +9506,90 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* sa-v224 매매 이력 매도 청산 배지 (ⓘ → 근거 모달) — 폴드 커버 등 좁은 화면에서도 한 줄 유지 */
 .ab-tr-exit { display: inline-flex; align-items: center; white-space: nowrap; flex-shrink: 0; cursor: pointer; border: 0; }
 .ab-mr-act .ab-tr-exit { max-width: 100%; }
+
+/* ══ PR 3 (/ai-bots v2.3 동결 · 섹터 롱숏 UI · Veto 성적표) — 다크 슬레이트 팔레트만 (그라데이션 · 네온 없음) ══ */
+.ab-freeze { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  color: #34d399; background: rgba(52, 211, 153, .12); border: 1px solid rgba(52, 211, 153, .32); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
+.ab-card-bdgs { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+@media (min-width: 641px) {   /* PC: 배지가 늘어나면(주의 0.5x · 레짐) 이름을 자르지 않고 배지를 다음 줄로 */
+  .ab-card-top { flex-wrap: wrap; row-gap: 4px; }
+  .ab-card-top .ab-card-name { flex: 1 1 auto; }
+}
+.ab-lsb { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; line-height: 1.5;
+  white-space: nowrap; border: 1px solid transparent; font-variant-numeric: tabular-nums; }
+.ab-lsb-up { color: #f04452; background: rgba(240, 68, 82, .12); border-color: rgba(240, 68, 82, .35); }
+.ab-lsb-short { color: #3182f6; background: rgba(49, 130, 246, .13); border-color: rgba(49, 130, 246, .38); }
+.ab-lsb-neu, .ab-lsb-warn { color: #f59e0b; background: rgba(245, 158, 11, .12); border-color: rgba(245, 158, 11, .35); }
+.ab-lsb-wait { color: var(--text2); background: var(--bg3); border-color: var(--border); }
+/* 국면 카드: 섹터 롱숏 1줄 · 스퀴즈 심사 줄 */
+.ab-reg-ls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 6px; font-size: 12px; color: var(--text2); word-break: keep-all; }
+.ab-reg-ls-t { font-weight: 600; color: var(--text); }
+.ab-reg-ls-v { font-variant-numeric: tabular-nums; } .ab-reg-ls-v b { color: var(--text); font-weight: 700; }
+.ab-ls-flag { padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #f59e0b; background: rgba(245, 158, 11, .1); white-space: nowrap; }
+.ab-reg-sq { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg3); font-size: 12.5px; color: var(--text2); word-break: keep-all; }
+.ab-reg-sq-t { min-width: 0; font-variant-numeric: tabular-nums; }
+.ab-sq-btn { flex-shrink: 0; font: inherit; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer;
+  color: var(--text); background: transparent; border: 1px solid var(--border); white-space: nowrap; }
+.ab-sq-btn:hover { border-color: #14b8a6; color: #14b8a6; }
+.ab-sq-btn:focus-visible, .ab-veto-tg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ab-us-meta .ab-sq-btn { margin-left: 6px; padding: 2px 8px; font-size: 11.5px; }
+/* 스퀴즈 근거 모달 */
+.ab-sq-m + .ab-sq-m { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ab-sq-h { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; }
+.ab-sq-kv { font-size: 13px; color: var(--text2); font-variant-numeric: tabular-nums; } .ab-sq-kv b { color: var(--text); }
+.ab-sq-sum { margin: 6px 0; font-size: 13.5px; line-height: 1.55; word-break: keep-all; }
+.ab-sq-case { margin-top: 6px; font-size: 13px; line-height: 1.5; word-break: keep-all; }
+.ab-sq-case > span { display: block; font-size: 11.5px; font-weight: 700; color: var(--text2); margin-bottom: 2px; }
+.ab-sq-ul { margin: 0; padding-left: 18px; }
+.ab-sq-meta { margin: 6px 0 0; font-size: 11.5px; }
+/* 보유 레그 배지 · 비중 칩 · 과세 안내 */
+.ab-leg-b { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.ab-leg-b.long { color: #f04452; background: rgba(240, 68, 82, .12); }
+.ab-leg-b.short { color: #3182f6; background: rgba(49, 130, 246, .13); }
+.ab-wt-chip { display: inline-block; padding: 0 5px; border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--text2); background: var(--bg3);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ab-tax-note { margin: 10px 0 0; font-size: 12px; word-break: keep-all; }
+/* AI 기각(Veto) 짝 비교 성적표 */
+.ab-veto { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ab-veto-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ab-veto-head .ab-h3 { margin: 0; }
+.ab-veto-tg { font: inherit; font-size: 12.5px; font-weight: 600; color: var(--text2); background: transparent; border: 1px solid var(--border);
+  border-radius: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.ab-veto-tg[aria-expanded="true"] { color: #14b8a6; border-color: #14b8a6; }
+.ab-veto-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ab-veto-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 11px; border-radius: 10px; background: var(--bg3); }
+.ab-veto-kpi > span { font-size: 11.5px; color: var(--text2); }
+.ab-veto-kpi > b { font-size: 18px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ab-veto-kpi > b.up { color: var(--sem-up, #34d399); } .ab-veto-kpi > b.down { color: var(--sem-down, #f87171); }
+.ab-veto-kpi > em { font-style: normal; font-size: 11.5px; color: var(--text2); font-variant-numeric: tabular-nums; word-break: keep-all; }
+.ab-veto-empty { margin: 4px 0; font-size: 13px; color: var(--text2); line-height: 1.55; word-break: keep-all; }
+.ab-veto-tbl { margin-top: 8px; }
+.ab-veto-why { font-size: 12px; color: var(--text2); word-break: keep-all; } .ab-veto-why small { font-size: 11px; opacity: .8; }
+.ab-veto-basis { margin: 8px 0 0; font-size: 11.5px; color: var(--text2); word-break: keep-all; }
+@media (max-width: 640px) {
+  /* 시안 A: 5봇 카드 슬림 — 패딩 · 글자 줄여 높이 약 25~30% 감소, 보조 줄은 승률 · 보유 · MDD */
+  .ab-main .ab-cards, .ab-main .ab-cards.n5 { gap: 5px; }
+  .ab-main .ab-card { padding: 6px 11px; row-gap: 0; }
+  .ab-main .ab-card .ab-card-name { font-size: 13.5px; line-height: 1.3; }
+  .ab-main .ab-card .ab-card-mid { gap: 0; }
+  .ab-main .ab-card .ab-card-ret { font-size: 17.5px; line-height: 1.1; }
+  .ab-main .ab-card .ab-card-eq { font-size: 11.5px; line-height: 1.2; }
+  .ab-main .ab-card .ab-card-mini { font-size: 11px; line-height: 1.3; }
+  .ab-main .ab-card .ab-card-top { justify-content: flex-start; }
+  .ab-card-bdgs .ab-lsb { font-size: 10px; padding: 0 5px; }
+  .ab-veto-kpis { gap: 4px; }
+  .ab-veto-kpi { padding: 8px 8px; }
+  .ab-veto-kpi > b { font-size: 15.5px; }
+  .ab-veto-kpi > em { font-size: 10.5px; }
+  .ab-reg-sq { font-size: 12px; }
+  /* Veto 표: 390px 에서 4칸이 가로 스크롤 없이 들어가게 */
+  .ab-veto-tbl .ab-table { min-width: 0; table-layout: auto; }
+  .ab-veto-tbl .ab-table.ab-compact th, .ab-veto-tbl .ab-table.ab-compact td { padding: 7px 4px; font-size: 12px; }
+  .ab-veto-tbl .ab-tk { display: none; }
+  .ab-veto-tbl .ab-table.ab-compact th { white-space: normal; word-break: keep-all; font-size: 11.5px; }
+  .ab-veto-tbl .ab-table.ab-compact td.num { font-size: 11.5px; }
+  .ab-veto-tbl .ab-table.ab-compact td:not(.num) { white-space: normal; }
+  .ab-veto-tbl .ab-veto-why { white-space: normal; overflow-wrap: anywhere; }
+  .ab-veto-tbl .ab-veto-nm { word-break: keep-all; }
+}

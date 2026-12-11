@@ -35,9 +35,9 @@ _RUN_LOCK = threading.Lock()
 # ── 측정 인프라 (PR 1): 전략 버전 태그 ─────────────────────────────────────────────
 # 새 AiSignal evidence_json 에 strategy_version · strategy_version_num 을 남긴다. 버전 비교는 항상 정수
 # (int(ev.get("strategy_version_num") or 0) >= 229). 버전이 없거나 229 미만인 예전 신호는 손익 · 수수료를 소급 변경하지 않는다.
-STRATEGY_VERSION = "v2.3-pre"
-STRATEGY_VERSION_NUM = 229
-FREEZE_START_DATE = None        # 전략 동결(측정 시작)일 — 정해지면 "YYYY-MM-DD"
+STRATEGY_VERSION = "v2.3"           # PR 3: 규칙 동결 확정 (수수료 분리 기준은 FEE_SPLIT_MIN_VERSION 229 그대로)
+STRATEGY_VERSION_NUM = 230
+FREEZE_START_DATE = "2026-12-12"    # v2.3 규칙 동결(90일 측정) 시작일 — 이 날부터 전략 규칙 · 파라미터를 바꾸지 않는다
 FEE_SPLIT_MIN_VERSION = 229     # 이 버전부터 매수 · 매도 수수료를 따로 적용
 
 # ── 기본 전략 (DB 에 없을 때만 넣는다. 이후 튜닝은 DB 의 params_json 으로) ──────────────

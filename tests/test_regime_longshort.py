@@ -261,8 +261,8 @@ with A.app.app_context(), NoNetwork() as nn:
         check(info["regime"] == "BULL" and [o.ticker for o in objs] == ["XLK", "XLF"]
               and all(x["weight"] == 0.25 and x["leg_type"] == "LONG_SECTOR" and x["is_etf"] is True for x in e)
               and all(o.stop_price is None and o.target_price is None for o in objs), f"BULL: RS 상위 2 × 25% · 손절 없음 {[o.ticker for o in objs]}")
-        check(all(x["strategy_version"] == BE.STRATEGY_VERSION and x["strategy_version_num"] == 229 for x in e),
-              "evidence strategy_version · num 229")
+        check(all(x["strategy_version"] == BE.STRATEGY_VERSION and x["strategy_version_num"] == BE.STRATEGY_VERSION_NUM for x in e),
+              "evidence strategy_version · num (현재 버전)")
         check(sh.status == "REGIME_EXIT" and sh.exit_price == 40.0 and "BULL" in (sh.status_reason or ""), f"BULL 전환 → 인버스 종가 청산 ({sh.status})")
         check(calls == [], "BULL 은 LLM 호출 없음")
         cleanup()

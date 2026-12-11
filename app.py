@@ -9356,6 +9356,22 @@ def _v2_pos_meta(kind, sig, ticker, cur, rs, short_rs=None):
     return out
 
 
+def _regime_ls_pos_meta(sig):
+    """PR 3 섹터 롱숏 보유 표시: evidence leg_type(LONG_SECTOR · SHORT_INVERSE) · weight(목표 비중 0~1)."""
+    ev = {}
+    try:
+        ev = json.loads(sig.evidence_json or "{}") if sig else {}
+    except Exception:
+        pass
+    w = ev.get("weight")
+    try:
+        w = round(float(w), 4) if w is not None else None
+    except (TypeError, ValueError):
+        w = None
+    leg = ev.get("leg_type")
+    return {"leg_type": leg if leg in ("LONG_SECTOR", "SHORT_INVERSE") else None, "weight": w}
+
+
 BENCH_COLORS = {"KOSPI": "#d55181", "S&P 500": "#9085e9"}
 
 
@@ -9866,6 +9882,7 @@ def ai_bots_detail(key):
                 "low20": _exit_line(sig).get("low20") if key == "trend_long" else None,
                 "scalp": bot_scalp.position_meta(sig) if (is_scalp and sig) else None,      # ⚡ 트랙 · 보유일/5일 · 트레일링 배지
                 **(_v2_pos_meta(st.kind, sig, pos.ticker, cur, v2_rs, short_rs=b3_srs) if v2_rs is not None and st.kind in ("leader", "core", "b4") else {}),
+                **(_regime_ls_pos_meta(sig) if st.kind == "regime_ls" else {}),
             })
     account = _bot_account(u, fx) if u else None
     if account is not None:
