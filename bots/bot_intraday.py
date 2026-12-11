@@ -906,6 +906,7 @@ def _run(market, now, cands, macro, quotes=None):
                 lead_txt = f"주도 모멘텀({lt['name']}) · " if lt else "주도 섹터 모멘텀 · "
             head = (f"{TAG} · {lead_txt}{c.get('pivot_kind') or '기준가'} {c['pivot']:,.2f} 돌파 · "
                     f"{int(mult * 100)}% 분할 진입 · 손익비 {rr:.1f}")
+        be.stamp_evidence(ev, market, t, base.get("name"), model_used=getattr(a, "model_used", None))
         sig = S(**base, confidence=int(conf), assessment_id=a.id,
                 reason=(head + (f" · {a.summary}" if a.summary else ""))[:300],
                 evidence_json=json.dumps(ev, ensure_ascii=False, default=str),

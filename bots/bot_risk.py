@@ -243,6 +243,12 @@ def portfolio_check(strategy_key, params, *, open_count, total, cash, new_amount
             w = (same + new_amount) / total
             if w > lim + 1e-9:
                 return False, f"[리스크] 섹터 {sec.split(':', 1)[1]} 비중 {w * 100:.0f}% > {lim * 100:.0f}%", {"sector": sec, "weight": round(w, 4)}
+        mmw = risk.get("max_market_weight")          # PR 1: 시장별 비중 상한 (이 키가 있는 전략만 — 공격형 · 기준선)
+        if mmw is not None:
+            mk = market_of_ticker(ticker)
+            w = (sum(v for t, v in holdings if market_of_ticker(t) == mk) + new_amount) / total
+            if w > float(mmw) + 1e-9:
+                return False, f"[리스크] {'한국' if mk == 'KR' else '미국'} 시장 비중 {w * 100:.0f}% > {float(mmw) * 100:.0f}%", {"market": mk, "weight": round(w, 4)}
         buf = cash_buffer(strategy_key, params, level, bull=bull)
         if buf is not None:
             left = (cash - new_amount * (1 + fee)) / total
@@ -338,6 +344,23 @@ def drawdown_pct(cur, peak):
         return round((float(cur) / float(peak) - 1) * 100, 2) if cur is not None and peak else None
     except (TypeError, ValueError, ZeroDivisionError):
         return None
+
+
+KILL_WARN_PCT = -10.0             # PR 1 무상태 단계: 낙폭 -10% 이하 WARN(신규 0.5x) · 임계(-15%) 잠금 STOPPED
+
+
+def kill_stage(dd_pct, blocked=False):
+    """"NORMAL" | "WARN" | "STOPPED" — 저장 상태 없이 낙폭과 잠금 여부로만 판정."""
+    if blocked:
+        return "STOPPED"
+    try:
+        return "WARN" if dd_pct is not None and float(dd_pct) <= KILL_WARN_PCT else "NORMAL"
+    except (TypeError, ValueError):
+        return "NORMAL"
+
+
+def market_of_ticker(t):
+    return "KR" if (t or "").upper().endswith((".KS", ".KQ")) else "US"
 
 
 def kill_triggered(strategy_key, dd_pct, threshold):

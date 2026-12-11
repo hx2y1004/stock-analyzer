@@ -229,8 +229,9 @@ try:
         check(s0.stop_price is None and s0.target_price is None and s0.rr is None, "한국 신호: stop_price · target_price · rr 모두 None")
         check(ev0["path"] == "kr_short_rs" and ev0["short_rs_rank"] == 1 and ev0["turnover20"] > 1e10
               and ev0["regime"] == {"index": "KOSPI", "above_ma120": True} and ev0.get("size_mult") == 1.0
-              and abs(BT.buy_weight(s0, pa["risk"]) - 0.10) < 1e-9,
-              "근거: path · 단기 RS 순위 · 거래대금 · KOSPI 국면 · 일반 재료 비중 10%")
+              and ev0.get("vol_20d") and abs(BT.buy_weight(s0, pa["risk"])
+                                             - min(0.12, max(0.05, 0.0025 / max(ev0["vol_20d"], 0.005)))) < 1e-9,
+              "근거: path · 단기 RS 순위 · 거래대금 · KOSPI 국면 · 일반 재료 비중 = PR 1 변동성 비중 (5~12%)")
         check(any("단기RS순위" in p_ for p_ in prompts) and "ZZBLOW.KS" not in res.get("signals", {}).get("baseline_quant", []),
               "AI 프롬프트에 단기RS순위 · 100억 미만 종목 신호 없음")
         check(res["v2"]["short_rs_count"] == 14 and BE.SHORT_RS_CACHE in fc.store, "summary short_rs_count · ai_cache 단기 RS 저장")

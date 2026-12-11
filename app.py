@@ -9581,7 +9581,7 @@ def ai_bots_overview():
             "enabled": st.enabled, "color": BOT_COLORS.get(st.key, "#3987e5"),
             "nickname": u.nickname if u else None, "summary": _bot_summary(st, p),
             "account": _bot_account(u, fx) if u else None, "stats": bot_trader.stats(st.key),
-            "killswitch": _killswitch_info(st.key, p),
+            "killswitch": _killswitch_info(st.key, p, u),
             **({"scalp_status": _scalp_daily()} if st.key == "intraday_scalp" else {}),
             **_market_slots(st.key, p, u.id if u else None, st.kind),
             "signals": {"total": sum(sig_counts.values()), "pending": sig_counts.get("PENDING", 0),
@@ -9619,10 +9619,19 @@ def ai_bots_overview():
         db.session.rollback()
         app.logger.warning(f"[BOTREPORT] overview: {e}")
         roi, postmortem = None, None
+    try:
+        veto_sc = bot_report.build_veto_scorecard()     # PR 1: AI Veto ↔ 기준선 정량 1:1 짝 비교 (DB 만)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[BOTREPORT] veto scorecard: {e}")
+        veto_sc = None
     return jsonify({"bots": bots, "comparison": cmp_, "ai_comparison": cmp_, "next_batch": bot_engine.next_batch_times(),
                     "ma120_regime": _ma120_regime(),
                     "can_manage": _is_toss_owner(),
-                    "roi": roi, "weekly_postmortem": postmortem,
+                    "roi": roi, "weekly_postmortem": postmortem, "veto_scorecard": veto_sc,
+                    "strategy_version": bot_engine.STRATEGY_VERSION,
+                    "strategy_version_num": bot_engine.STRATEGY_VERSION_NUM,
+                    "freeze_start_date": bot_engine.FREEZE_START_DATE,
                     "intraday_status": _intraday_status(),
                     "initial_capital": bot_trader.INITIAL, "recent_runs": runs,
                     "ai_budget_limit": bot_engine.ai_budget_limit(), "kr_earnings_filter": "active",
@@ -9643,13 +9652,21 @@ def _ma120_regime():
     return out
 
 
-def _killswitch_info(key, params):
-    """/ai-bots 카드용 킬 스위치 상태. 대조군은 대상 아님(None)."""
+def _killswitch_info(key, params, u=None):
+    """/ai-bots 카드용 킬 스위치 상태. 대상 아니면 None. PR 1: 무상태 단계 stage(NORMAL · WARN · STOPPED) · drawdown_pct
+    — 계좌 평가는 _bot_account 60초 캐시 재사용 (역대 최고 총자산 대비)."""
     if key not in bot_risk.KILL_KEYS:
         return None
     st = bot_trader.killswitch_state(key)
+    stage = {"stage": "STOPPED" if st else "NORMAL", "drawdown_pct": (st or {}).get("dd_pct") or 0.0}
+    if u is not None and not st:
+        try:
+            stage = bot_trader.killswitch_stage(key, u, total=(_bot_account(u) or {}).get("total_krw")) or stage
+        except Exception:
+            db.session.rollback()
     return {"active": bool(st), "dd_pct": (st or {}).get("dd_pct"), "triggered_at": (st or {}).get("triggered_at"),
-            "threshold": (st or {}).get("threshold", bot_risk.kill_threshold(params))}
+            "threshold": (st or {}).get("threshold", bot_risk.kill_threshold(params)),
+            "stage": stage["stage"], "drawdown_pct": stage["drawdown_pct"], "warn_pct": bot_risk.KILL_WARN_PCT}
 
 
 @app.route("/api/ai-bots/<key>/killswitch/reset", methods=["POST"])

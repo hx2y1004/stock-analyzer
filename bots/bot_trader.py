@@ -172,19 +172,19 @@ def killswitch_reset(strategy_key):
 
 
 def check_killswitch(strategy_key, user, params, prices=None, fx=None, values=None, name=None):
-    """매수 직전 확인 → (차단 여부, 사유). 잠금이 있으면 바로 차단. 없으면 낙폭을 계산해 임계치 이하면 잠금 저장 +
-    최초 1회 알림. 대조군(baseline_quant)은 대상 아님."""
+    """매수 직전 확인 → (차단 여부, 사유, 낙폭 %). 잠금이 있으면 바로 차단. 없으면 낙폭을 계산해 임계치 이하면 잠금 저장 +
+    최초 1회 알림. KILL_KEYS 밖 봇은 (False, None, 0.0). PR 1: 낙폭 -10% 이하(잠금 전)는 _sync 가 WARN 0.5x 로 매수 수량 축소."""
     if strategy_key not in bot_risk.KILL_KEYS:
-        return False, None
+        return False, None, 0.0
     st = killswitch_state(strategy_key)
     if st:
-        return True, f"[리스크] MDD 킬 스위치 정지 중 ({st.get('dd_pct')}%)"
+        return True, f"[리스크] MDD 킬 스위치 정지 중 ({st.get('dd_pct')}%)", _num(st.get("dd_pct"))
     thr = bot_risk.kill_threshold(params)
     tot, _, _ = equity(user, prices, fx, values=values)
     peak = max(peak_equity(user), tot)
     dd = bot_risk.drawdown_pct(tot, peak)
     if not bot_risk.kill_triggered(strategy_key, dd, thr):
-        return False, None
+        return False, None, _num(dd)
     state = {"triggered_at": datetime.utcnow().isoformat() + "Z", "dd_pct": dd, "peak_equity": round(peak),
              "cur_equity": round(tot), "threshold": thr}
     D["ai_cache"].put(KILL_PREFIX + strategy_key, None, "bot_killswitch", state, None, None, use_mem=False)
@@ -196,7 +196,32 @@ def check_killswitch(strategy_key, user, params, prices=None, fx=None, values=No
                              f"/ai-bots 에서 수동 재가동할 수 있어요.", f"bot-kill-{strategy_key}")
         except Exception as e:
             log(f"킬 스위치 알림 실패 {strategy_key}: {e}")
-    return True, f"[리스크] MDD 킬 스위치 정지 중 ({dd}%)"
+    return True, f"[리스크] MDD 킬 스위치 정지 중 ({dd}%)", _num(dd)
+
+
+def _num(v):
+    try:
+        return float(v) if v is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def killswitch_stage(strategy_key, user=None, total=None):
+    """무상태 단계 판정 → {"stage": NORMAL|WARN|STOPPED, "drawdown_pct"} | None(대상 아님).
+    잠금이 있으면 STOPPED(잠금 때 낙폭). 없으면 total(없으면 현재 평가) ÷ 역대 최고 총자산으로 낙폭 → -10% 이하 WARN."""
+    if strategy_key not in bot_risk.KILL_KEYS:
+        return None
+    st = killswitch_state(strategy_key)
+    if st:
+        return {"stage": "STOPPED", "drawdown_pct": _num(st.get("dd_pct"))}
+    dd = 0.0
+    if user is not None:
+        try:
+            tot = float(total) if total is not None else equity(user)[0]
+            dd = _num(bot_risk.drawdown_pct(tot, max(peak_equity(user), tot)))
+        except Exception:
+            dd = 0.0
+    return {"stage": bot_risk.kill_stage(dd, False), "drawdown_pct": dd}
 
 
 def day_change_pct(strategy_key, prices=None):
@@ -249,8 +274,9 @@ def _sync(prices):
         mp = bot_risk.max_positions(sig.strategy_key, risk)
         if sig.strategy_key not in kills:                # 계좌 MDD 킬 스위치 — 신규 매수만 차단 (아래 매도는 그대로)
             kills[sig.strategy_key] = check_killswitch(sig.strategy_key, u, params, prices, fx, name=st.name)
-        if kills[sig.strategy_key][0]:
-            reason = kills[sig.strategy_key][1]
+        blocked, kill_why, kill_dd = kills[sig.strategy_key]
+        if blocked:
+            reason = kill_why
         elif open_n >= mp:
             reason = f"[리스크] 최대 보유 {mp}종목 도달"
         else:
@@ -258,10 +284,10 @@ def _sync(prices):
             tot, cash, _ = equity(u, prices, fx, values=vals)
             px_krw = sig.fill_price * (1 if sig.market == "KR" else fx)
             # Phase 3: 공격형 ⚡ 장중 진입은 일반 1종목 비중의 50% · 눌림 재돌파 / 당일 +8% 초과는 35% (evidence_json size_mult 우선)
-            import bots.bot_scalp as bot_scalp
-            if bot_scalp.is_scalp(sig):                  # ⚡ 장중 단타: 비용은 신호별
-                fee = bot_scalp.fee_rate(sig, fee)
+            fee = buy_fee_rate(sig, params)              # 매수 수수료 (단타 · 버전 229↑ 신호는 신호별)
             qty = math.floor(tot * buy_weight(sig, risk) / px_krw)
+            if bot_risk.kill_stage(kill_dd, False) == "WARN":    # PR 1: 낙폭 -10% 이하 → 신규 매수 수량 0.5x
+                qty = math.floor(qty * WARN_MULT)
             qty = min(qty, math.floor(cash / (px_krw * (1 + fee))))
             if qty < 1:
                 reason = "현금 또는 종목당 비중 한도로 1주도 살 수 없음"
@@ -306,10 +332,9 @@ def _sync(prices):
             continue
         u = users.get(pos.strategy_key)
         st = strategies.get(pos.strategy_key)
-        fee = json.loads(st.params_json).get("fee_pct", 0.15) / 100 if st else 0.0015
-        import bots.bot_scalp as bot_scalp
-        if bot_scalp.is_scalp(sig):
-            fee = bot_scalp.fee_rate(sig, fee)
+        sp = json.loads(st.params_json) if st else {"fee_pct": 0.15}
+        fee = sell_fee_rate(sig, sp)                     # 매도 수수료
+        buy_fee = buy_fee_rate(sig, sp)                  # 원가는 매수 수수료 (position_cost_krw 와 같은 식)
         tx, err = D["paper_sell"](u, pos.ticker, pos.quantity, float(sig.exit_price), fee_rate=fee,
                                   note=f"[BOT] 신호 #{sig.id} {sig.status}", fx=fx, commit=False)
         if err:
@@ -317,7 +342,7 @@ def _sync(prices):
             log(f"매도 실패 pos={pos.id}: {err}")
             continue
         exit_fx = fx if pos.currency == "USD" else 1.0
-        cost = pos.entry_price * pos.quantity * (pos.entry_fx or 1) * (1 + fee)
+        cost = pos.entry_price * pos.quantity * (pos.entry_fx or 1) * (1 + buy_fee)
         proceeds = sig.exit_price * pos.quantity * exit_fx * (1 - fee)
         # sa-v196 초단기 절반 리밸런싱 · sa-v210 B3 비중 조절 부분 매도로 먼저 판 몫도 포지션 실현손익에 합산
         if _rebal(sig, "cost_krw") or _rebal(sig, "proceeds_krw"):
@@ -370,9 +395,28 @@ def catalyst_mult(sig):
     return max(0.75, min(1.25, v))
 
 
+TARGET_DAILY_VOL = 0.0025          # PR 1 변동성 비중: 목표 일간 변동 기여 0.25%
+VOL_FLOOR = 0.005                  # vol_20d 하한 (너무 작은 변동성으로 비중이 커지지 않게)
+VOL_W_MIN, VOL_W_MAX = 0.05, 0.12  # 변동성 기본 비중 범위 · 배수 적용 뒤 최종 상한 0.12
+WARN_MULT = 0.5                    # 킬 스위치 WARN(낙폭 -10% 이하) 신규 매수 배수
+
+
+def vol_weight(sig):
+    """evidence vol_20d → clamp(0.0025 / max(vol, 0.005), 0.05, 0.12) | None (값 없음)."""
+    try:
+        v = (json.loads(sig.evidence_json) if sig.evidence_json else {}).get("vol_20d")
+        v = float(v) if v is not None else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if v is None or not (v > 0):
+        return None
+    return min(VOL_W_MAX, max(VOL_W_MIN, TARGET_DAILY_VOL / max(v, VOL_FLOOR)))
+
+
 def buy_weight(sig, risk):
     """1종목 매수 비중 (총자산 대비). 단타 = max_weight × 단타 배수 · v2 코어-위성 = evidence weight ·
-    그 밖 = max_weight × 장중 배수(Phase 3, 0.35~0.5) × 촉매 차등(공격형 모멘텀 (AI) 0.75~1.25, 기준선 정량 1.0)."""
+    그 밖 = 기본 비중 × 장중 배수(Phase 3, 0.35~0.5) × 촉매 차등(공격형 모멘텀 (AI) 0.75~1.25, 기준선 정량 1.0).
+    PR 1: evidence vol_20d 가 있으면 기본 비중 = 변동성 비중(5~12%) · 배수 적용 뒤 최종 상한 12%, 없으면 예전 max_weight 그대로."""
     import bots.bot_intraday as bot_intraday
     import bots.bot_scalp as bot_scalp
     mw = (risk or {}).get("max_weight", 0.1)
@@ -381,6 +425,9 @@ def buy_weight(sig, risk):
     w = signal_weight(sig)                               # v2 코어-위성: 코어 ETF 25% · 위성 12.5% (evidence weight 우선)
     if w is not None:
         return w
+    vw = vol_weight(sig)
+    if vw is not None:
+        return min(VOL_W_MAX, vw * bot_intraday.size_mult(sig) * catalyst_mult(sig))
     return mw * bot_intraday.size_mult(sig) * catalyst_mult(sig)
 
 
@@ -394,8 +441,7 @@ def signal_weight(sig):
         return None
 
 
-def buy_fee_rate(sig, params):
-    """매수 때 쓴 수수료율 (청산 손익과 같은 기준: 전략 fee_pct, 단타는 신호별)."""
+def _base_fee_rate(sig, params):
     fee = (params or {}).get("fee_pct", 0.15) / 100
     try:
         import bots.bot_scalp as bot_scalp
@@ -404,6 +450,27 @@ def buy_fee_rate(sig, params):
     except Exception:
         pass
     return fee
+
+
+def _split_fee(sig, params, i):
+    fee = _base_fee_rate(sig, params)
+    if sig is None:
+        return fee
+    try:
+        import bots.bot_engine as bot_engine
+        return bot_engine.signal_fees(sig, fee * 100)[i] / 100     # 버전 229↑ 신호만 매수 · 매도 따로
+    except Exception:
+        return fee
+
+
+def buy_fee_rate(sig, params):
+    """매수 수수료율 (소수). 버전 229↑ 신호는 evidence buy_fee_pct, 아니면 전략 fee_pct (단타는 신호별 fee_pct)."""
+    return _split_fee(sig, params, 0)
+
+
+def sell_fee_rate(sig, params):
+    """매도 수수료율 (소수). 버전 229↑ 신호는 evidence sell_fee_pct, 아니면 매수와 같은 예전 값."""
+    return _split_fee(sig, params, 1)
 
 
 def position_cost_krw(pos, sig=None, params=None):

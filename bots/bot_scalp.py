@@ -373,6 +373,7 @@ def _new_signal(D, market, c, track, price, session, now, day):
           "size_mult": 1.0, "weight": BASE_WEIGHT, "fee_pct": fee_side_pct(market), "scalp_day": day.isoformat(),
           "entered_at": now.astimezone(timezone.utc).isoformat(), "held_days": 1, "max_hold_days": MAX_HOLD_DAYS,
           "trailing_active": False, "peak_pct": 0.0, "exit_reason": None, "last_px": price, "engine": "v2"}
+    be.stamp_evidence(ev, market, c["ticker"], c.get("name"))      # PR 1: 전략 버전 · 매수/매도 수수료 (LLM 0 → model_used 없음)
     S = D["AiSignal"]
     sig = S(strategy_key=KEY, ticker=c["ticker"], name=c.get("name"), market=market, side="BUY",
             signal_date=now.date(), price_at_signal=price, entry_price=price, target_price=None, stop_price=stop, rr=None,
@@ -1192,10 +1193,12 @@ def reduce_half(D, sig, px):
     sell, remain = qty // 2, qty - qty // 2
     rate = 1.0 if (pos.currency or "KRW") == "KRW" else float(pos.entry_fx or 1.0)
     fee = fee_rate(sig, 0.0015)
+    bf, sf = (x / 100 for x in _be().signal_fees(sig, fee * 100))     # PR 1: 버전 229↑ 신호는 매수 · 매도 수수료 따로
+    fee = sf
     amount_krw = px * sell * rate
     fee_krw = round(amount_krw * fee)
     proceeds = amount_krw - fee_krw
-    buy_cost = float(pos.entry_price or hold.purchase_price) * sell * (pos.entry_fx or rate) * (1 + fee)
+    buy_cost = float(pos.entry_price or hold.purchase_price) * sell * (pos.entry_fx or rate) * (1 + bf)
     pos.quantity = remain
     hold.quantity = max(1, round(hold.quantity - sell, 6))
     u.cash_balance = (u.cash_balance or 0) + proceeds

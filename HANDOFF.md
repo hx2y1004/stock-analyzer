@@ -5,6 +5,18 @@
 
 ---
 
+## 📏 PR 1: AI 봇 측정 인프라 · 공통 리스크 고도화 · AI Veto 짝 비교 API (2026-12-11, 백엔드만)
+
+- 범위: 백엔드만 (화면 · 정적 파일 · SW 버전 변경 없음). DB 마이그레이션 0 · 새 패키지 · 스레드 · 유료 API 0. 새 값은 전부 `AiSignal.evidence_json`.
+- 버전 태그 `v2.3-pre` / 229 (`FREEZE_START_DATE` None). 새 신호 evidence 에 버전 · 매수/매도 수수료 · `vol_20d` · `model_used`(AI 사용 시). 버전 비교는 정수.
+- 수수료 분리(버전 229↑만): 한국 개별주 0.115/0.315 · 한국 ETF 0.115/0.115 · 미국 0.20/0.20. 예전 신호(버전 없음 · 229 미만)는 전략 `fee_pct` 그대로 — 완료 거래 손익 소급 변경 없음. `_sync` 매도 원가를 `buy_fee_rate` 로(예전 신호는 매수 = 매도라 결과 동일).
+- 한국 ETF 판별은 이름 · 코드 기반 추정(`is_kr_etf`): 코어 ETF 역할 · 알려진 지수 ETF 코드 · KODEX/TIGER/RISE/ACE/SOL 등 브랜드 접두. stock_db 에 ETF 가 없어서 이 방법을 씀 — 브랜드 목록 밖 ETF 는 개별주 수수료로 계산될 수 있음.
+- 초단기 봇도 새 신호부터 매수/매도 수수료 분리(사양 '모든 새 AiSignal' 해석). 예전 초단기 신호는 `fee_pct` 그대로. 1회성 정리 함수(`rebalance_half_125` · `b3_rebalance`)는 예전 신호 대상이라 건드리지 않음.
+- 비중: `vol_20d` 있으면 변동성 비중 5~12% × 기존 배수 → 최종 12% 상한, 없으면 예전 비중. 공격형 · 기준선만 시장별 비중 50% 상한(시작 때 `_fill_missing` 이 DB params 에 키 추가). 미국 B4 후보 정렬을 RS 순위 → 정량 점수로 통일.
+- 킬 스위치 3-tuple · WARN(-10% 이하) 신규 0.5x · overview `stage` · `drawdown_pct`(계좌 평가는 `_bot_account` 60초 캐시 재사용).
+- Veto 스코어카드: overview `veto_scorecard`. 기존 테스트 1건 기대값 변경 — `tests/test_bot_b3.py` 한국 배치 신호 비중이 고정 10% → 변동성 비중(새 신호에 vol_20d 가 생겨서).
+- 테스트 `tests/test_veto_scorecard.py` 45건. 로컬 51 passed · 로컬 DB 없는 새 사본(CI 재현) 51 passed. 참고: 새 DB 를 `DATABASE_URL` 로 흉내 내면 `IS_PRODUCTION` 이 켜져 `test_bot_killswitch_and_freshness` 소유자 검사 2건이 실패함(기존 코드도 동일) — CI 재현은 `instance/` 없는 사본으로 할 것.
+
 ## 🏷️ 매매 이력 ↔ 신호 사후 검증 청산 배지 1:1 통일 (2026-12-11, `sa-v224`)
 
 - 문제: 초단기 한국 오버나잇 가드 청산(`EOD_LOSS_CUT` · `AI_EOD_EXIT` · `BREAKEVEN_STOP`)이 신호 사후 검증에서는 세부 이름인데 매매 이력에서는 상위 상태(`AI_RISK_EXIT`)만 보고 'AI 악재 매도'로 표시 · 클릭 불가.
