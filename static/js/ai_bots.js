@@ -30,6 +30,12 @@
     TREND_EXIT: ['추세 이탈', 'time'], MA20_EXIT: ['20일선 이탈', 'trail'], LOW20_EXIT: ['20일 저점 이탈', 'trail'], RS_EXIT: ['RS 순위 이탈', 'trail'], REGIME_EXIT: ['120일선 이탈', 'trail'], AI_RISK_EXIT: ['AI 악재 청산', 'loss'], CANCELLED: ['취소', 'off'],
     SKIPPED_GAP: ['갭 과열 보류', 'gap'], EOD_CLOSE: ['마감 청산', 'time'],
   };
+  // sa-v222 초단기 한국 오버나잇 가드 청산 세부 사유 (evidence exit_reason) — 상태 배지 이름만 바꿈
+  const SCALP_EXIT = {
+    EOD_LOSS_CUT: ['마감 손실 컷', 'loss'], AI_EOD_EXIT: ['AI 마감 청산', 'time'], BREAKEVEN_STOP: ['본전 스탑', 'trail'],
+    CIRCUIT_BREAKER: ['갭 서킷브레이커', 'loss'], WAIT_5M_FAILED: ['5분 쿨다운 청산', 'loss'],
+  };
+  const stInfo = (x) => (x.exit_reason && SCALP_EXIT[x.exit_reason]) || STATUS[x.status] || [x.status, 'off'];
   const PNL_COLOR = new Set(['TRAILING_STOP', 'MA20_EXIT', 'LOW20_EXIT', 'RS_EXIT', 'REGIME_EXIT']);   // 손익 부호로 색
   const badge = (st, pnl) => {
     const [label, cls] = STATUS[st] || [st, 'off'];
@@ -583,7 +589,7 @@
   const mmdd = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[1]}.${m[2]}` : (d || '—'); };
   // 사유가 있는 결과(주로 '취소')는 배지 1줄 + ⓘ: 마우스를 올리면 사유 전체(title), 누르면 근거 모달(맨 위에 사유)
   const reasonBadge = (x) => {
-    const [label, cls] = STATUS[x.status] || [x.status, 'off'];
+    const [label, cls] = stInfo(x);
     const c = PNL_COLOR.has(x.status) ? ((x.pnl_pct || 0) >= 0 ? 'win' : 'loss') : cls;
     return `<button type="button" class="ab-badge ab-b-${c} ab-badge-info" data-id="${x.id}" title="${esc(x.status_reason)}"
       aria-label="${esc(label)} 사유: ${esc(x.status_reason)}">${esc(label)} <span aria-hidden="true">ⓘ</span></button>`;
@@ -1079,6 +1085,27 @@ const verdictLabel = (v) => VERDICT_LABELS[String(v || '').toLowerCase()] || (v 
 // 공격형 등 AI 봇이 1차 시가 갭 가드에서 먼저 보류한 SKIPPED_GAP 은 AI 를 부르기 전이고,
 // 기준선 정량(AI 미적용 대조군)만 원래 AI 를 쓰지 않는다.
 const NO_AI_STRATEGIES = new Set(['baseline_quant', 'trend_long', 'balanced_swing', 'intraday_scalp']);
+// sa-v222 초단기 한국 오버나잇 가드 근거 (evidence eod_ai · preopen_ai · open_5m_low)
+const EOD_ACT = { HOLD: '보유', REDUCE_50: '절반 축소 + 본전 스탑', EXIT_EOD: '장 마감 청산' };
+const GAP_POL = { EXIT_NOW: '개장 즉시 청산', WAIT_5M: '5분 쿨다운 뒤 판단' };
+const GAP_CAUSE = { IDIOSYNCRATIC: '개별 악재', MACRO_SYMPATHY: '미국 · 섹터 동반 약세', NONE: '특이 악재 없음' };
+function scalpGuard(ev, cur) {
+  const e = ev.eod_ai, p = ev.preopen_ai;
+  if (!e && !p) return '';
+  const esc2 = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const rows = [];
+  if (e) {
+    const how = e.rule === 'EOD_LOSS_CUT' ? `수익률 ${Number(e.ret_pct).toFixed(1)}% · -1% 이하 자동 청산 (AI 미호출)`
+      : `${EOD_ACT[e.action] || e.action}${e.risk_score != null ? ` · 위험 ${e.risk_score}점` : ''}${e.forced ? ' · 코드 가드레일로 하향' : ''}${e.failsafe ? ' · AI 응답 없음(자동 판단)' : ''}`;
+    rows.push(`<div class="ab-why-status"><b>${esc2(e.date)} 15:10 오버나잇 심사</b><span>${esc2(how)}${e.reason_short ? ` — ${esc2(e.reason_short)}` : ''}${e.bear_case ? `<br>위험: ${esc2(e.bear_case)}` : ''}${e.bull_case ? `<br>보유 근거: ${esc2(e.bull_case)}` : ''}</span></div>`);
+  }
+  if (p) {
+    const low = ev.open_5m_low != null && ev.open_5m_day === p.date ? ` · 개장 5분 저점 ${esc2(Number(ev.open_5m_low).toLocaleString())}` : '';
+    rows.push(`<div class="ab-why-status"><b>${esc2(p.date)} 08:50 장전 갭 정책</b><span>${esc2(GAP_POL[p.gap_policy] || p.gap_policy)} · ${esc2(GAP_CAUSE[p.cause_type] || p.cause_type)}${low}${p.reason_short ? ` — ${esc2(p.reason_short)}` : ''}</span></div>`);
+  }
+  return rows.join('');
+}
+
 function noAiNote(d) {
   // 기준선 정량은 갭 가드로 보류돼도 원래 AI 를 쓰지 않는 봇이라 기존 문구 그대로
   if (NO_AI_STRATEGIES.has(d.strategy)) return '이 신호는 AI 검증 없이 정량 규칙으로만 만들어졌습니다.';
@@ -1103,12 +1130,13 @@ async function openWhy(id) {
       : '';
     const path = WHY_PATH[ev.path] || (ev.scalp_track ? `초단기 · ${SCALP_TRACK[ev.scalp_track] || ev.scalp_track}` : (ev.path || '—'));
     $('#abModalTitle').textContent = `${d.name || d.ticker} · ${d.signal_date} 진입 근거`;
-    const st = (STATUS[d.status] || [d.status])[0];
+    const st = stInfo({ status: d.status, exit_reason: ev.exit_reason })[0];
     const kind = ai ? ['ai', 'AI 검증 적용'] : (NO_AI_STRATEGIES.has(d.strategy) ? ['quant', '순수 정량 · AI 미사용'] : ['quant', '정량 단계 · AI 검증 전']);
     body.innerHTML = `
       <div class="ab-tl-sub"><span class="ab-tl-kind is-${kind[0]}">${kind[1]}</span><span class="ab-tl-path">${esc(path)}</span></div>
       ${d.account && d.account.status === 'SKIPPED' ? `<div class="ab-why-unfilled"><b>계좌 미체결 · 실제 손실 0원</b><span>${esc(d.account.skip_reason || '계좌 리스크 가드로 매수 보류')} — 실제 봇 계좌에서는 매수하지 않았으며, 표시된 수익률은 AI 신호 자체의 사후 추적 결과입니다.</span></div>` : ''}
       ${d.status_reason ? `<div class="ab-why-status"><b>${esc(st)} 사유</b><span>${esc(d.status_reason)}</span></div>` : ''}
+      ${scalpGuard(ev, cur)}
       ${ai ? tlAi(d, ev, f, fd, lv, cur, ai, path, ibLine) : tlQuant(d, ev, f, fd, lv, cur, path, ibLine)}
       ${(fd.missing || []).length ? `<p class="ab-muted">당시 비어 있던 데이터: ${esc(fd.missing.map(missingLabel).join(', '))}</p>` : ''}`;
   }
