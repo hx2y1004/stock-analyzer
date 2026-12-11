@@ -91,7 +91,7 @@ with A.app.app_context():
 
         # 보유 0종목 봇: 0 / 0.0
         A._fetch_current_price = lambda t: None
-        for k2 in ("trend_long", "baseline_quant", "balanced_swing", "intraday_scalp"):
+        for k2 in ("trend_long", "baseline_quant", "regime_longshort", "intraday_scalp"):   # PR 2: 코어-위성 은퇴 → 섹터 롱숏
             d2 = c.get(f"/api/ai-bots/{k2}").get_json() or {}
             a2 = d2.get("account") or {}
             if not d2.get("positions") and d2.get("account") is not None:

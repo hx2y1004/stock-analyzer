@@ -1993,6 +1993,7 @@ def _inject_logo_tpl():
     return {"logo_url_template": LOGO_URL_TEMPLATE}
 import market.krx_ref as krx_ref
 import bots.bot_risk as bot_risk
+import bots.bot_regime_ls as bot_regime_ls
 
 
 def _no_store(resp):
@@ -9304,7 +9305,7 @@ BOT_DISCLAIMER = "AI 매매 신호 및 가상 봇 수익률은 알고리즘 검�
 # 전략 색 (카드 왼쪽 3px 막대 · 누적 수익률 차트 · 범례 공통, 표시 전용 — UI 통일 2차)
 BOT_COLORS = {"aggressive_momentum": "#f59e0b", "balanced_swing": "#3b82f6",
               "conservative_value": "#22c55e", "baseline_quant": "#94a3b8", "trend_long": "#38bdf8",
-              "intraday_scalp": "#14b8a6"}
+              "intraday_scalp": "#14b8a6", "regime_longshort": "#3b82f6"}
 
 
 def _live_strategies(enabled_only=False):
@@ -9415,6 +9416,24 @@ def _bot_summary(st, p):
                 "guard": "시가 갭 가드 · 실적 블랙아웃 · 섹터 상한 미적용(순위 회전 전략) · 최소 거래대금은 RS 순위 산정 단계에서 적용 · 누적 MDD -15% 킬 스위치",
                 "data": "AI 호출 0회 — 장 마감 배치 일봉으로 확정한 RS 순위(추세 셋업 DB) · 지수 120일선",
                 "intraday": None, "lead": "주도 섹터 · 테마 보정 미적용 (RS 순위만)"}
+    if st.kind == "regime_ls":
+        # PR 2: 🔄 섹터 롱숏 (AI) — 지수 레짐별 섹터 ETF 롱 / 인버스 ETF 숏, AI 는 인버스 스퀴즈 위험 심판만
+        mmp = r.get("market_max_positions") or {"KR": 2, "US": 2}
+        return {"rule": ("대표 지수(KOSPI · S&P 500) 레짐 — BULL(종가 > 120일선 2일 연속): 섹터 ETF RS(0.6×60일 + 0.4×20일, 최근 5일 제외) "
+                         "상위 2개 × 25% · BEAR(종가 < 120일선 · 20일선 3일 연속): 기초지수가 가장 약한 인버스 ETF 최대 2개 × 20% × 스퀴즈 배수 "
+                         "(과매도 가드 · 고변동 차단) · NEUTRAL: 보유 유지, 저변동일 때만 RS 1위 × 12.5%"),
+                "exit": (f"롱 섹터: RS {bot_regime_ls.LONG_EXIT_RANK}위 밖 또는 BEAR 전환 시 종가 청산 (손절 없음) · "
+                         f"인버스: 손절 max(-8%, min(-4%, -2×ATR20%)) · +{ex.get('trail_trigger_pct', 4):g}% 뒤 고점 -{ex.get('trail_pct', 3):g}% 트레일링 · "
+                         f"보유 {bot_regime_ls.SHORT_MAX_HOLD}거래일 또는 BULL 전환 시 종가 청산"),
+                "limits": f"시장별 {mmp.get('KR', 2)} · {mmp.get('US', 2)}슬롯(한국 · 미국) · 최대 {r.get('max_positions', 4)}종목 · ETF 만",
+                "fee": "한국 ETF 매수 · 매도 각 0.115% · 미국 각 0.20%",
+                "macro": (f"고변동 차단(BEAR · NEUTRAL 신규): 미국 VIX ≥ {bot_regime_ls.VIX_BLOCK:g} · "
+                          f"한국 KOSPI 20일 실현 변동성 ≥ {bot_regime_ls.KR_RV20_BLOCK:g}%"),
+                "guard": (f"최소 20일 평균 거래대금 한국 {bot_regime_ls.REGIME_LS_MIN_TURNOVER_KR / 1e8:g}억 · 미국 "
+                          f"${bot_regime_ls.REGIME_LS_MIN_TURNOVER_US / 1e6:g}M · 일봉 {bot_regime_ls.MIN_BARS}일 미만 제외 · "
+                          "시가 갭 가드 미적용 · 누적 MDD -15% 킬 스위치"),
+                "data": "AI 는 인버스 진입 후보가 있을 때만 시장별 하루 1회 스퀴즈 위험(LOW · MEDIUM · HIGH) 판정 — 실패하면 MEDIUM(비중 50%)",
+                "intraday": "인버스만 장중 5분 손절 · 트레일링", "lead": "주도 섹터 · 테마 보정 미적용 (ETF RS 순위만)"}
     if st.kind == "b4":
         # sa-v210 B3: 공격형 모멘텀 (AI) · 기준선 정량 — 한 · 미 분리 규칙, 차이는 AI 검증 유무 하나
         en, g = p.get("entry", {}), bot_risk.entry_guard(st.key, p)
@@ -9625,10 +9644,17 @@ def ai_bots_overview():
         db.session.rollback()
         app.logger.warning(f"[BOTREPORT] veto scorecard: {e}")
         veto_sc = None
+    try:
+        rls_status = bot_regime_ls.overview_status(ai_cache)   # PR 2: 섹터 롱숏 (AI) 시장별 레짐 · 스퀴즈 판정 (ai_cache 만)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[BOT] regime_ls status: {e}")
+        rls_status = None
     return jsonify({"bots": bots, "comparison": cmp_, "ai_comparison": cmp_, "next_batch": bot_engine.next_batch_times(),
                     "ma120_regime": _ma120_regime(),
                     "can_manage": _is_toss_owner(),
                     "roi": roi, "weekly_postmortem": postmortem, "veto_scorecard": veto_sc,
+                    "regime_ls_status": rls_status,
                     "strategy_version": bot_engine.STRATEGY_VERSION,
                     "strategy_version_num": bot_engine.STRATEGY_VERSION_NUM,
                     "freeze_start_date": bot_engine.FREEZE_START_DATE,

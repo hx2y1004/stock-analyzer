@@ -66,7 +66,7 @@ def bars(closes, end=AS_OF, vol=5e6):
 
 
 # ── 1) B4 쌍 ──────────────────────────────────────────────────────────────────────
-DS = {s["key"]: s for s in BE.DEFAULT_STRATEGIES}
+DS = {s["key"]: s for s in BE.DEFAULT_STRATEGIES + BE.RETIRED_STRATEGIES}   # PR 2: 코어-위성은 은퇴 (정의는 RETIRED 에 유지)
 ag, bq = DS["aggressive_momentum"], DS["baseline_quant"]
 pa, pb = BE.strategy_params("aggressive_momentum"), BE.strategy_params("baseline_quant")
 check(ag["kind"] == bq["kind"] == "b4" and ag["use_ai"] is True and bq["use_ai"] is False and pa == pb,
@@ -124,7 +124,12 @@ def cleanup():
 with A.app.app_context():
     cleanup()
     ST = {s_["key"]: s_ for s_ in BE.load_strategies()}
-    tl, bs = ST["trend_long"], ST["balanced_swing"]
+    tl = ST["trend_long"]
+    # PR 2: 코어-위성 안정형 은퇴 — 정의(RETIRED_STRATEGIES)로 남은 보유 청산 규칙만 검증 (새 DB 엔 행이 없을 수 있음)
+    _bsd = DS["balanced_swing"]
+    bs = {"key": "balanced_swing", "name": _bsd["name"], "emoji": _bsd["emoji"], "kind": _bsd["kind"], "use_ai": _bsd["use_ai"],
+          "params": BE.strategy_params("balanced_swing"), "retired": True}
+    check("balanced_swing" not in ST and "balanced_swing" in BE.RETIRED_KEYS, "PR 2: 코어-위성 안정형 은퇴 (활성 목록에서 빠짐)")
     check(tl["kind"] == "leader" and tl["name"] == "중장기 주도주" and tl["use_ai"] is False
           and tl["params"]["entry"]["rs_rank_max"] == 6 and tl["params"]["risk"]["max_weight"] == 0.17 and tl["params"]["risk"]["max_positions"] == 6,
           "B2 등록: 중장기 주도주 · RS 6위 · 17% · 6종목 · AI 미사용")
@@ -242,7 +247,7 @@ with iso.app_context():
         st = Stg.query.filter_by(key=k).first()
         u = U.query.filter_by(provider="bot", provider_id=k).first()
         d0 = DS[k]
-        check(st.name == d0["name"] and st.kind == d0["kind"] and st.use_ai == d0["use_ai"]
+        check(st.name == d0["name"] and st.kind == d0["kind"] and st.use_ai == d0["use_ai"] and st.enabled == (k not in BE.RETIRED_KEYS)
               and json.loads(st.params_json) == BE.strategy_params(k) and u.cash_balance == 100_000_000 and u.initial_capital == 100_000_000
               and u.nickname == f"{d0['name']} 봇" and S.query.filter_by(strategy_key=k).count() == 0
               and P.query.filter_by(strategy_key=k).count() == 0 and PH.query.filter_by(user_id=u.id).count() == 0
@@ -282,17 +287,17 @@ with A.app.app_context():
     check(set(m) == {"US", "KR"} and m["US"]["index"] == "S&P 500" and m["KR"]["index"] == "KOSPI"
           and all("above_ma120" in v and "ma120_dist_pct" in v for v in m.values()), f"overview ma120_regime (S&P 500 · KOSPI) {m}")
     sm = {b["key"]: b for b in ov.get("bots", [])}
-    check({"aggressive_momentum", "balanced_swing", "intraday_scalp", "trend_long", "baseline_quant"} <= set(sm),
-          "overview 5개 봇 (은퇴한 안정형 숨김)")
+    check({"aggressive_momentum", "regime_longshort", "intraday_scalp", "trend_long", "baseline_quant"} <= set(sm)
+          and "balanced_swing" not in sm, "overview 5개 봇 (은퇴한 안정형 · 코어-위성 숨김, 섹터 롱숏 노출)")
     check("20" in sm["aggressive_momentum"]["summary"]["rule"] and "AI Veto" in sm["aggressive_momentum"]["summary"]["rule"]
           and "AI 미적용" in sm["baseline_quant"]["summary"]["rule"]
           and sm["aggressive_momentum"]["summary"]["exit"] == sm["baseline_quant"]["summary"]["exit"],
           "요약: B4 두 봇 청산 문구 동일 · 진입은 AI 유무만 다름")
     check("120일선" in sm["trend_long"]["summary"]["rule"] and "6위" in sm["trend_long"]["summary"]["rule"]
-          and "QQQ" in sm["balanced_swing"]["summary"]["rule"] and "4위" in sm["balanced_swing"]["summary"]["rule"],
-          "요약: 주도주 (120일선 · RS 6위) · 코어-위성 (QQQ · RS 4위)")
-    check(sm["trend_long"]["use_ai"] is False and sm["balanced_swing"]["use_ai"] is False and sm["aggressive_momentum"]["use_ai"] is True,
-          "use_ai: 공격형(AI)만 True")
+          and "BULL" in sm["regime_longshort"]["summary"]["rule"] and "인버스" in sm["regime_longshort"]["summary"]["exit"],
+          "요약: 주도주 (120일선 · RS 6위) · 섹터 롱숏 (레짐 · 인버스)")
+    check(sm["trend_long"]["use_ai"] is False and sm["regime_longshort"]["use_ai"] is True and sm["aggressive_momentum"]["use_ai"] is True,
+          "use_ai: 공격형(AI) · 섹터 롱숏 (AI) True")
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
