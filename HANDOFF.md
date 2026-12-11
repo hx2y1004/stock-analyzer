@@ -5,6 +5,11 @@
 
 ---
 
+## 🕘 시황 브리핑 미국 슬롯 22:50 · 서머타임 자동 전환 (2026-12-11, sa-v226)
+- `analysis/muse_briefing.py`: `SLOTS` us_pre 기본값 22:30 → 22:50, `slot_time` · `slot_meta`(표준 라이브러리 `zoneinfo`) 추가 — us_pre 08:50 ET · us_close 전날 16:30 ET 를 KST 로 변환(EST 22:50/06:30 · EDT 21:50/05:30), 실패 시 기본값. `slots_status` · `get_briefing` 이 날짜 기준 시각 사용.
+- `static/js/screener.js`(`?v=41`): 미수신 안내 시각을 응답 슬롯 시각으로 조합(비면 기본 문자열). SW `sa-v226`.
+- 테스트: `tests/test_muse_briefing.py` 동절기 · 서머타임 · 전환 경계(3/9 · 11/2) · 폴백. AI 봇 · DB 무변경.
+
 ## 🩹 핫픽스: 섹터 롱숏 거래대금 청산 방지 · rollback · Veto 180일 (2026-12-11, 백엔드만)
 
 - `bot_regime_ls`: 거래대금 하한은 신규 진입 후보에만. 보유 롱 섹터 `RS_EXIT` 는 일봉(65일↑) 있는 전체 롱 풀 RS 순위(`long_ranking(min_turnover=False)`)로 판정, 일봉이 아예 없는 날은 판정 없이 유지(대기 신호도 취소 안 함). status `long_rank` 표시는 예전처럼 신규 후보 순위.

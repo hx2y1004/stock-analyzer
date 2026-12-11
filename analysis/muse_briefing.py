@@ -20,8 +20,8 @@ SLOTS = [                                # (키, 라벨, KST 시각) — 화면 
     ("kr_noon", "12시", "12:00"),
     ("kr_close", "한국 마감", "15:45"),
     ("kr_eve", "20시", "20:00"),
-    ("us_pre", "미국 장전", "22:30"),
-    ("us_close", "미국 마감", "06:30"),
+    ("us_pre", "미국 장전", "22:50"),           # 기본값 = 동절기(EST) 08:50 ET · 실제는 slot_time
+    ("us_close", "미국 마감", "06:30"),          # 기본값 = 동절기(EST) 16:30 ET 전날 · 실제는 slot_time
 ]
 SLOT_KEYS = [s[0] for s in SLOTS]
 SLOT_META = {k: {"slot": k, "label": l, "time": t} for k, l, t in SLOTS}
@@ -66,6 +66,41 @@ def _parse_iso(s):
 
 def kst_today(now=None):
     return (now or _now()).astimezone(KST).date()
+
+
+US_SLOT_ET = {"us_pre": (0, 8, 50), "us_close": (-1, 16, 30)}  # (KST 날짜 대비 미국 날짜 차이, 시, 분) — 미국 동부 시각
+
+
+def _as_date(d):
+    if d is None:
+        return kst_today()
+    if isinstance(d, datetime):
+        return d.date()
+    if isinstance(d, date):
+        return d
+    return datetime.strptime(str(d)[:10], "%Y-%m-%d").date()
+
+
+def slot_time(slot, d=None):
+    """KST 날짜 d 의 슬롯 시각 "HH:MM"(KST). 미국 슬롯은 서머타임(EDT/EST)을 자동 반영:
+    us_pre = d 의 08:50 ET(EST 22:50 · EDT 21:50), us_close = d-1 의 16:30 ET(EST 06:30 · EDT 05:30).
+    한국 슬롯은 고정 시각. 시간대 자료가 없거나 실패하면 SLOT_META 기본값."""
+    base = (SLOT_META.get(slot) or {}).get("time")
+    if slot not in US_SLOT_ET:
+        return base
+    try:
+        from zoneinfo import ZoneInfo
+        off, hh, mm = US_SLOT_ET[slot]
+        us_day = _as_date(d) + timedelta(days=off)
+        et = datetime(us_day.year, us_day.month, us_day.day, hh, mm, tzinfo=ZoneInfo("America/New_York"))
+        return et.astimezone(KST).strftime("%H:%M")
+    except Exception:
+        return base
+
+
+def slot_meta(slot, d=None):
+    """SLOT_META[slot] 복사본 + 날짜 d 기준 time."""
+    return dict(SLOT_META[slot], time=slot_time(slot, d))
 
 
 def _key(d, slot):
@@ -382,7 +417,7 @@ def _enrich(items, now, themes=None):
 # ── 조회 ──────────────────────────────────────────────────────────────────────
 def slots_status(d):
     day = (_cache_get(_day_key(d)) or {}).get("slots") or {}
-    return [dict(SLOT_META[k], received=k in day, received_at=(day.get(k) or {}).get("received_at"),
+    return [dict(slot_meta(k, d), received=k in day, received_at=(day.get(k) or {}).get("received_at"),
                  market=(day.get(k) or {}).get("market")) for k in SLOT_KEYS]
 
 
@@ -397,13 +432,13 @@ def get_briefing(d=None, slot=None, now=None):
     if slot is None:                                             # 날짜만 → 그날 가장 늦게 받은 슬롯
         got = [s for s in st if s["received"]]
         slot = max(got, key=lambda s: s["received_at"] or "")["slot"] if got else None
-    base = {"date": d, "slot": slot, "slots": [SLOT_META[k] for k in SLOT_KEYS], "slots_status": st}
+    base = {"date": d, "slot": slot, "slots": [slot_meta(k, d) for k in SLOT_KEYS], "slots_status": st}
     body = _cache_get(_key(d, slot)) if slot in SLOT_KEYS else None
     if not body:
         return dict(base, available=False)
     items = _enrich(body.get("items") or [], now)
     counts = {k: sum(1 for x in items if x["stage"] == k) for k in STAGE_LABEL}
-    return dict(base, available=True, slot_label=SLOT_META[slot]["label"], slot_time=SLOT_META[slot]["time"],
+    return dict(base, available=True, slot_label=SLOT_META[slot]["label"], slot_time=slot_time(slot, d),
                 market=body.get("market"), summary_lines=body.get("summary_lines") or [], items=items,
                 stage_counts=counts, received_at=body.get("received_at"), dropped_spam=body.get("dropped_spam", 0))
 

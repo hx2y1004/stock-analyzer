@@ -1400,8 +1400,10 @@
     renderSlots();
     $('#mbAsof').textContent = j.available ? `${kstAt(j.received_at, true)} 수신` : '';
     if (!j.available) {
+      const times = (j.slots_status || j.slots || []).map((s) => s.time).filter(Boolean).join(' · ')
+        || '08:20 · 12:00 · 15:45 · 20:00 · 22:50 · 06:30';
       body.innerHTML = `<div class="card mb-wait"><p class="mb-wait-t">아직 도착한 시황 브리핑이 없어요</p>
-        <p class="mb-wait-s">하루 6번 · 08:20 · 12:00 · 15:45 · 20:00 · 22:30 · 06:30 (KST) 에 자동으로 도착해요.</p></div>`;
+        <p class="mb-wait-s">하루 6번 · ${esc(times)} (KST) 에 자동으로 도착해요.</p></div>`;
       return;
     }
     const items = j.items || [], c = j.stage_counts || {};
