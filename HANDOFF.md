@@ -5,6 +5,11 @@
 
 ---
 
+## 🧾 /ai-bots AI 실증 리포트 시안 B (2026-12-11, sa-v227, 프론트만)
+- `AI 검증 효과` · `AI 기각(Veto)` · `AI ROI 실증`을 `#abCompare` 한 카드 3탭(봇 대결 · 기각 성적 · ROI 실증)으로 통합. `#abRoi` 섹션 · `renderRoi` 제거. API · DB · v2.3 동결 무변경.
+- `vetoHtml` · `wireVeto` 그대로 재사용(문구 · 클래스 하위 호환). 새 순수 함수 `compareHtml` · `roiHtml` · `verifyReportHtml` 을 `window.__abPr3` 로 노출.
+- 자산: 전 템플릿 `style.css?v=224`, `ai_bots.js?v=68`, SW `sa-v227`. 테스트 `tests/test_ai_bots_pr3_ui.py` 67건.
+
 ## 🕘 시황 브리핑 미국 슬롯 22:50 · 서머타임 자동 전환 (2026-12-11, sa-v226)
 - `analysis/muse_briefing.py`: `SLOTS` us_pre 기본값 22:30 → 22:50, `slot_time` · `slot_meta`(표준 라이브러리 `zoneinfo`) 추가 — us_pre 08:50 ET · us_close 전날 16:30 ET 를 KST 로 변환(EST 22:50/06:30 · EDT 21:50/05:30), 실패 시 기본값. `slots_status` · `get_briefing` 이 날짜 기준 시각 사용.
 - `static/js/screener.js`(`?v=41`): 미수신 안내 시각을 응답 슬롯 시각으로 조합(비면 기본 문자열). SW `sa-v226`.
