@@ -1369,6 +1369,11 @@
     const disc = !md ? '' : /^https?:\/\//i.test(md.source_url || '')
       ? `<a class="mb-disc-link" href="${esc(md.source_url)}" target="_blank" rel="noopener noreferrer"${mdTip}>${mdTxt} ↗</a>`
       : `<span class="mb-disc-link"${mdTip}>${mdTxt}</span>`;
+    const om = x.official_meta && typeof x.official_meta === 'object' ? x.official_meta : null;
+    const cited = om && om.origin === 'reported' ? '<span class="mb-b mb-cited" title="언론 보도를 근거로 확인한 1차 공식 행위 (원문 대조 아님)">보도 인용</span>' : '';
+    const offLine = !om || md ? ''
+      : om.origin === 'reported' ? `<p class="mb-off-line">공식 행위 · ${esc(om.label || '공식 행위')}${om.reason ? ` — ${esc(om.reason)}` : ''}</p>`
+        : om.origin === 'direct' ? `<p class="mb-off-line">공식 출처 · ${esc(om.label || '공식 출처')}</p>` : '';
     const plat = x.platform ? `<span class="mb-b">${esc(x.platform)}</span>` : '';
     const sent = MB_SENT[x.sentiment] ? `<span class="mb-b mb-sent-${x.sentiment}">${MB_SENT[x.sentiment]}</span>` : '';
     const at = kstAt(x.at || x.published_at || (S.mb && S.mb.received_at), withDay);
@@ -1376,10 +1381,10 @@
     const link = x.source_url ? `<a class="mb-src" href="${esc(x.source_url)}" target="_blank" rel="noopener noreferrer">원문 보기 ↗</a>` : '';
     const tks = (x.enriched_tickers || []).map(mbTicker).join('');
     return `<article class="mb-card ${sc}">
-      <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
+      <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${cited}${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
       <h4 class="mb-title">${esc(x.title)}</h4>
       ${x.summary ? `<p class="mb-sum">${esc(x.summary)}</p>` : ''}
-      ${disc}
+      ${disc}${offLine}
       ${tks ? `<div class="mb-tks">${tks}</div>` : ''}
       ${link || mc ? `<div class="mb-foot">${mc}${link}</div>` : ''}
     </article>`;

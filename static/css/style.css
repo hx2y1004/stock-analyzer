@@ -9676,3 +9676,8 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .ab-verdict-n { font-size: 18px; }
   .ab-roi-gap { font-size: 22px; }
 }
+
+/* ══ sa-v228 시황 브리핑 공식 확인 근거 — 보도 인용 배지 · 공식 행위/출처 1줄 (다크 슬레이트, 네온 없음) ══ */
+.mb-b.mb-cited { color: var(--text2); background: var(--bg3); border: 1px solid var(--border); }
+.mb-off-line { margin: 8px 0 0; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg3);
+  color: var(--text2); font-size: 12px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }

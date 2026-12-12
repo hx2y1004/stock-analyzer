@@ -5,6 +5,12 @@
 
 ---
 
+## 🛡️ 시황 브리핑 공식 확인(s3) 3층 하이브리드 검증 (2026-12-12, sa-v228)
+- `analysis/muse_briefing.py`: 수신(POST) 때만 L1 URL 허용 목록(`OFFICIAL_SOURCES` · `OFFICIAL_DENY` · `_official_source`) → L2 공시 DB 대조(news 까지 확장, 최대 8) → L3 news 1차 공식 행위 LLM 분류(최대 10, 키워드 사전/사후 차단, 행위자-사건 조합 검사). LLM 은 L2+L3 합쳐 1회. 조회는 외부 호출 0. sns_rumor 는 L1/L2 로만 s3.
+- `_clean_item` 이 위조된 서버 전용 키 제거, `_enrich` 가 `official_meta`(direct · db_disclosure · reported) 생성. `_verify_disclosures` 는 하위 호환 별칭.
+- 화면: `보도 인용` 배지 · `공식 행위/공식 출처` 근거 줄. 자산 `screener.js?v=42` · 전 템플릿 `style.css?v=225` · SW `sa-v228`. DB · 패키지 · 스레드 · AI 봇 무변경.
+- 테스트 `tests/test_muse_briefing.py` (3층 시나리오 19종 + 예전 캐시 호환).
+
 ## 🧾 /ai-bots AI 실증 리포트 시안 B (2026-12-11, sa-v227, 프론트만)
 - `AI 검증 효과` · `AI 기각(Veto)` · `AI ROI 실증`을 `#abCompare` 한 카드 3탭(봇 대결 · 기각 성적 · ROI 실증)으로 통합. `#abRoi` 섹션 · `renderRoi` 제거. API · DB · v2.3 동결 무변경.
 - `vetoHtml` · `wireVeto` 그대로 재사용(문구 · 클래스 하위 호환). 새 순수 함수 `compareHtml` · `roiHtml` · `verifyReportHtml` 을 `window.__abPr3` 로 노출.

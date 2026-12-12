@@ -99,23 +99,26 @@ DISC = [
 
 
 class FakeAI:
-    """muse_briefing 의 ai_json 자리. mode: match(501) | nomatch | none | raise | badid"""
+    """muse_briefing 의 ai_json 자리. mode: match(501) | nomatch | none | raise | badid, fn 이 있으면 fn(payload) 응답."""
     def __init__(self):
-        self.calls, self.mode, self.last_user = 0, "match", None
+        self.calls, self.mode, self.last_user, self.fn, self.last_payload = 0, "match", None, None, None
 
     def __call__(self, system_msg, user_msg, max_tokens, label, ticker=None, temperature=0.3, tier="fast", schema=None):
         self.calls += 1
         self.last_user, self.kw = user_msg, {"max_tokens": max_tokens, "label": label, "temperature": temperature, "tier": tier}
+        import json
+        self.last_payload = json.loads(user_msg.split("\n", 1)[1])
         if self.mode == "raise":
             raise TimeoutError("timeout")
         if self.mode == "none":
             return None
-        import json
-        idxs = [x["idx"] for x in json.loads(user_msg.split("\n", 1)[1])]
+        if self.fn:
+            return self.fn(self.last_payload)
+        idxs = [x["idx"] for x in self.last_payload.get("disclosure_candidates", [])]
         if self.mode == "nomatch":
-            return {"matches": [{"idx": i, "match": False, "disclosure_id": None, "reason": "주제 다름"} for i in idxs]}
+            return {"disclosure_matches": [{"idx": i, "match": False, "disclosure_id": None, "reason": "주제 다름"} for i in idxs]}
         did = 999 if self.mode == "badid" else 501
-        return {"matches": [{"idx": i, "match": True, "disclosure_id": did, "reason": "같은 일정 지연 사건"} for i in idxs]}
+        return {"disclosure_matches": [{"idx": i, "match": True, "disclosure_id": did, "reason": "같은 일정 지연 사건"} for i in idxs]}
 
 
 AI = FakeAI()
@@ -256,10 +259,13 @@ def test_all_checks_passed():
                  "platform": "Instagram", "market": "US", "tickers": ["NVDA"]}
         base = dict(GOOD, slot="us_close", market="US", summary_lines=["미국 마감"], items=[rumor])
         print("  AI 호출 수(본 흐름):", AI.calls)
-        check(AI.kw == {"max_tokens": 500, "label": "muse_disc_verify", "temperature": 0.0, "tier": "fast"},
-              f"ai_json 인자 max_tokens 500 · temperature 0.0 · tier fast ({AI.kw})")
-        check('"id": 503' not in AI.last_user and '"id": 501' in AI.last_user and '"id": 601' not in AI.last_user,
-              "LLM 후보 = 그 티커의 최근 48시간 공시만")
+        check(AI.kw == {"max_tokens": 1200, "label": "muse_official_verify", "temperature": 0.0, "tier": "fast"},
+              f"ai_json 인자 max_tokens 1200 · label muse_official_verify · temperature 0.0 · tier fast ({AI.kw})")
+        _dc = {x["item"]["title"]: sorted(d["id"] for d in x["disclosures"]) for x in AI.last_payload["disclosure_candidates"]}
+        check(_dc == {"삼성전자 HBM4 공급 기대": [601], "엔비디아 루머 확산": [501, 502]} and '"id": 503' not in AI.last_user,
+              f"LLM 공시 후보 = 그 티커의 최근 48시간 공시만 · news 도 대조 ({_dc})")
+        _nc = [x["title"] for x in AI.last_payload["news_candidates"]]
+        check(_nc == ["삼성전자 HBM4 공급 기대"], f"공식 행위 후보 = news 만 (sns_rumor 제외) ({_nc})")
 
         def stage_of(slot="us_close"):
             j = c.get(f"{URL}?date={TODAY}&slot={slot}").get_json()
@@ -279,9 +285,8 @@ def test_all_checks_passed():
             check(r.status_code == 200 and r.get_json()["ok"] and x["stage"] == "s1", f"{why} → 저장 성공 · s1 폴백")
 
         AI.mode, n0 = "match", AI.calls
-        r = c.post(URL, json=dict(base, items=[dict(rumor, tickers=["AAPL"]), dict(rumor, title="티커 없음", tickers=[]),
-                                               dict(rumor, title="뉴스", source_tier="news")]), headers=H)
-        check(r.status_code == 200 and AI.calls == n0, "공시와 티커가 안 겹치면(또는 루머 아님) LLM 호출 0")
+        r = c.post(URL, json=dict(base, items=[dict(rumor, tickers=["AAPL"]), dict(rumor, title="티커 없음", tickers=[])]), headers=H)
+        check(r.status_code == 200 and AI.calls == n0, "공시와 티커가 안 겹치는 루머 · 티커 없는 루머만 있으면 LLM 호출 0")
 
         r = c.post(URL, json=dict(base, items=[dict(rumor, verified_disclosure={"title": "가짜", "id": 1})]), headers=H)
         AI.mode = "nomatch"
@@ -358,8 +363,191 @@ def test_all_checks_passed():
     assert failed == 0
 
 
+# ── sa-v228 공식 확인(s3) 3층 하이브리드 검증 ─────────────────────────────────────
+def test_official_verify_layers():
+    bad = []
+
+    def ok(cond, msg):
+        print(("✓ " if cond else "✗ ") + msg)
+        if not cond:
+            bad.append(msg)
+
+    DT, SLOT = "2026-12-01", "us_pre"
+
+    def it(title, url="", tier="news", tickers=None, summary="", pub=None, **kw):
+        return dict({"title": title, "summary": summary, "source_tier": tier, "source_url": url, "tickers": tickers or [],
+                     "market": "US", "published_at": pub}, **kw)
+
+    def run(items, fn=None, mode="match"):
+        AI.fn, AI.mode, AI.last_payload = fn, mode, None
+        n0 = AI.calls
+        res, err = MB.ingest({"date": DT, "slot": SLOT, "market": "US", "summary_lines": ["x"], "items": items})
+        assert err is None, err
+        j = MB.get_briefing(DT, SLOT)
+        return {x["title"]: x for x in j["items"]}, AI.calls - n0
+
+    def meta(x):
+        return x.get("official_meta") or {}
+
+    def news_titles():
+        return [x["title"] for x in (AI.last_payload or {}).get("news_candidates", [])]
+
+    def idx_of(title, key="news_candidates"):
+        for x in (AI.last_payload or {}).get(key, []):
+            if (x.get("title") or (x.get("item") or {}).get("title")) == title:
+                return x["idx"]
+        return None
+
+    try:
+        # 1) Layer 1 허용 경로 → LLM 0회 · s3 · direct
+        L1 = [it("A1 EDGAR", "https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm"),
+              it("A2 DART", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261211000123"),
+              it("A3 KIND", "https://kind.krx.co.kr/common/disclsviewer.do?method=search&acptno=20261211000123")]
+        got, calls = run(L1)
+        ok(calls == 0, f"[1] Layer 1 만 있는 배치 → LLM 호출 0 ({calls})")
+        ok(all(got[t]["stage"] == "s3" and meta(got[t]).get("origin") == "direct" for t in got), "[1] Layer 1 → s3 · origin direct")
+        ok([meta(got[t])["label"] for t in ("A1 EDGAR", "A2 DART", "A3 KIND")] == ["SEC EDGAR", "DART", "KRX KIND"], "[1] 라벨 SEC EDGAR · DART · KRX KIND")
+        ok(MB._official_source(L1[0]["source_url"])["rule"] == "sec_edgar", "[1] EDGAR 규칙 id")
+        ok(MB._official_source("https://www.federalreserve.gov/newsevents/pressreleases/monetary20261210a.htm")["label"] == "Fed"
+           and MB._official_source("https://home.treasury.gov/news/press-releases/sb0001")["rule"] == "treasury", "[1] Fed · 재무부 보도자료")
+        # 2) 비허용 경로
+        for u in ("https://www.federalreserve.gov/newsevents/speech/powell20261201a.htm",
+                  "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0001045810",
+                  "https://www.sec.gov/newsroom/speeches-statements/gensler-2026",
+                  "https://dart.fss.or.kr/dsaf001/main.do", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=",
+                  "https://www.bea.gov/news/blog/2026-12-01", "https://www.sec.gov/about"):
+            ok(MB._official_source(u) is None, f"[2] 비허용 · 차단 경로 미통과 {u[:60]}")
+        ok(MB._official_source("https://www.bea.gov/news/2026/gdp-third-estimate")["rule"] == "bea", "[2] BEA 일반 보도는 통과 (blog 만 차단)")
+        # 3) 비활성 규칙
+        for u in ("https://www.bok.or.kr/portal/bbs/B0000169/view.do?nttId=1", "https://www.krx.co.kr/main/main.jsp",
+                  "https://www.nyse.com/notices", "https://www.fsc.go.kr/no010101/1"):
+            ok(MB._official_source(u) is None, f"[3] 비활성 규칙 미적용 {u[:40]}")
+        # 4) 주소 조작
+        for u in ("https://sec.gov.evil.com/Archives/edgar/data/1/x.htm", "https://notsec.gov/Archives/edgar/data/1/x.htm",
+                  "https://sec.gov@evil.com/Archives/edgar/data/1/x.htm", "https://evil.com\\@sec.gov/Archives/edgar/data/1/x.htm",
+                  "https://user:pw@www.sec.gov/Archives/edgar/data/1/x.htm", "ftp://www.sec.gov/Archives/edgar/data/1/x.htm",
+                  "javascript:alert(1)//www.sec.gov/Archives/edgar/data/1", "https://www.sec.gov/Archives/edgar/data/../../cgi-bin/x",
+                  "https://www.sec.gov/Archives/edgar/data/%2E%2E/x", "https://www.sec.gov:99999/Archives/edgar/data/1/x.htm", "", None):
+            ok(MB._official_source(u) is None, f"[4] 주소 조작 차단 {str(u)[:50]}")
+        # 5) 정상 변형
+        for u in ("https://www.sec.gov./Archives/edgar/data/1/x.htm", "https://WWW.SEC.GOV:443/Archives/edgar/data/1/x.htm",
+                  "  http://sec.gov/archives/EDGAR/data/1/x.htm  "):
+            m = MB._official_source(u)
+            ok(m and m["rule"] == "sec_edgar" and m["domain"] in ("www.sec.gov", "sec.gov"), f"[5] 정상 변형 허용 {u.strip()[:45]}")
+        # 6) LLM 장애에도 Layer 1 유지
+        for mode, fn, why in (("raise", None, "타임아웃"), ("match", lambda p: '{"official_events": [{"idx": 1', "잘린 JSON(문자열)"),
+                              ("none", None, "None")):
+            got, calls = run([L1[0], it("뉴스 B1 Acme 10-Q 제출")], fn=fn, mode=mode)
+            ok(calls == 1 and got["A1 EDGAR"]["stage"] == "s3" and meta(got["A1 EDGAR"]).get("origin") == "direct"
+               and got["뉴스 B1 Acme 10-Q 제출"]["stage"] == "s2", f"[6] LLM {why} → Layer 1 s3 유지 · 뉴스 s2")
+        # 7) Layer 2 news ↔ 공시 DB
+        t7 = "엔비디아 8-K 제출, 차세대 칩 일정 조정"
+        got, calls = run([it(t7, tickers=["NVDA"])], fn=lambda p: {"disclosure_matches": [
+            {"idx": p["disclosure_candidates"][0]["idx"], "match": True, "disclosure_id": 501, "reason": "같은 8-K 일정 공시"}]})
+        x = got[t7]
+        ok(calls == 1 and x["stage"] == "s3" and (x["matched_disclosure"] or {}).get("id") == 501, "[7] news + 공시 일치 → s3 · matched_disclosure")
+        ok(meta(x) == {"origin": "db_disclosure", "event_type": "contract", "label": "SEC", "reason": "같은 8-K 일정 공시"}, f"[7] official_meta db_disclosure ({meta(x)})")
+        # 8) Layer 2 상한 8 · Layer 3 상한 10
+        got, calls = run([it(f"루머 {i}", tier="sns_rumor", tickers=["NVDA"]) for i in range(11)], mode="nomatch")
+        ok(calls == 1 and len(AI.last_payload["disclosure_candidates"]) == 8 and len(got) == 11, "[8] 공시 대조 후보 11개 → 8개만 전송 · 저장은 11건")
+        many = [it(f"뉴스 {i:02d}", pub=f"2026-12-01T0{i % 10}:{i:02d}:00+09:00") for i in range(12)]
+        got, calls = run(many, fn=lambda p: {})
+        nt = news_titles()
+        ok(len(nt) == 10 and "뉴스 00" not in nt and "뉴스 10" not in nt and "뉴스 09" in nt, f"[8] 공식 행위 후보 12개 → 최신 10개 ({nt[:3]}…)")
+        # 9) Layer 3 공식 행위
+        t9 = "Acme files 10-Q with record revenue"
+        got, _ = run([it(t9)], fn=lambda p: {"official_events": [
+            {"idx": idx_of(t9), "is_official": True, "actor": "company", "event_type": "filing", "reason": "회사가 분기보고서 제출"}]})
+        ok(got[t9]["stage"] == "s3" and meta(got[t9]) == {"origin": "reported", "event_type": "filing", "label": "발행·공시", "reason": "회사가 분기보고서 제출"},
+           f"[9] news 1차 공식 행위 → s3 · reported ({meta(got[t9])})")
+        # 10) sns_rumor 는 Layer 3 승격 금지
+        t10 = "커뮤니티: 엔비디아 자사주 소각 공식 발표"
+        got, _ = run([it(t10, tier="sns_rumor"), it("일반 뉴스 C1")], fn=lambda p: {"official_events": [
+            {"idx": 0, "is_official": True, "actor": "company", "event_type": "filing", "reason": "회사 공시"}]})
+        ok(t10 not in news_titles() and got[t10]["stage"] == "s1" and got[t10]["official_meta"] is None, "[10] sns_rumor 후보 제외 · 임의 idx 끼워 넣어도 s1")
+        # 11) actor · 주체-행위 불일치 기권
+        cases = [("D1", {"event_type": "filing"}), ("D2", {"actor": "analyst", "event_type": "earnings"}),
+                 ("D3", {"actor": "other", "event_type": "filing"}), ("D4", {"actor": "company", "event_type": "policy"}),
+                 ("D5", {"actor": "central_bank", "event_type": "earnings"}), ("D6", {"actor": "company", "event_type": "other"})]
+        got, _ = run([it(t) for t, _ in cases], fn=lambda p: {"official_events": [
+            dict({"idx": idx_of(t), "is_official": True, "reason": "공식 발표"}, **kv) for t, kv in cases]})
+        ok(all(got[t]["stage"] == "s2" and got[t]["official_meta"] is None for t, _ in cases), "[11] actor 누락 · analyst · other · 불일치 → 기권")
+        # 12) 1단계 사전 키워드
+        pre = ["삼성 M&A 추진설", "소식통 \"애플 인수\"", "Apple reportedly in deal", "Deal rumored by traders", "Sources say merger near"]
+        keep = "금리 인상 우려 속 Acme 실적 발표"
+        got, _ = run([it(t) for t in pre] + [it(keep), it("NVDA 추진설 기사", tickers=["NVDA"])], fn=lambda p: {})
+        nt = news_titles()
+        ok(not set(pre) & set(nt) and keep in nt, f"[12] 추진설 · 소식통 · reportedly · rumored · sources say 제외, '우려' 기사 유지 ({nt})")
+        ok("NVDA 추진설 기사" not in nt and idx_of("NVDA 추진설 기사", "disclosure_candidates") is not None, "[12] 사전 차단 news 도 공시 대조 후보로는 유지")
+        ok(MB._kw_hit("Psychoanalyst view", ("analyst",)) is False and MB._kw_hit("Two  ANALYSTS said", ("analyst",)) is True
+           and MB._kw_hit("rumors swirl", ("rumor",)) is True, "[12] 영어 단어 시작 경계 접두 일치")
+        # 13) 2단계 사후 reason 키워드
+        rs = {"E1": "회사 실적 전망 발표", "E2": "자사주 소각 검토 공시", "E3": "규제 우려 속 공시", "E4": "목표주가 상향 보고서", "E5": "company plans to file"}
+        got, _ = run([it(t) for t in rs], fn=lambda p: {"official_events": [
+            {"idx": idx_of(t), "is_official": True, "actor": "company", "event_type": "filing", "reason": r} for t, r in rs.items()]})
+        ok(all(got[t]["stage"] == "s2" for t in rs), "[13] reason 에 전망 · 검토 · 우려 · 목표주가 · plans to → 기권")
+        # 14) Layer 2 > Layer 3
+        f1, f2 = "엔비디아 8-K 공시 보도 F1", "엔비디아 실적 발표 F2"
+        def fn14(p):
+            return {"disclosure_matches": [{"idx": idx_of(f1, "disclosure_candidates"), "match": True, "disclosure_id": 501, "reason": "같은 공시"},
+                                           {"idx": idx_of(f2, "disclosure_candidates"), "match": True, "disclosure_id": 999, "reason": "없는 id"}],
+                    "official_events": [{"idx": idx_of(t), "is_official": True, "actor": "company", "event_type": "earnings",
+                                         "reason": "회사 분기 실적 공식 발표"} for t in (f1, f2)]}
+        got, _ = run([it(f1, tickers=["NVDA"]), it(f2, tickers=["NVDA"])], fn=fn14)
+        ok(meta(got[f1]).get("origin") == "db_disclosure" and meta(got[f2]).get("origin") == "reported", "[14] 둘 다 → db_disclosure, Layer 2 미매칭 → reported")
+        # 15) 부분 스키마 오류
+        g1, g2 = "G1 Acme 10-K 제출", "G2 Acme 8-K 제출"
+        got, _ = run([it(g1), it(g2)], fn=lambda p: {"disclosure_matches": "oops", "official_events": [
+            "bad", {"idx": "abc", "is_official": True}, {"idx": idx_of(g1), "is_official": "true", "actor": "company", "event_type": "filing"},
+            {"idx": idx_of(g2), "is_official": True, "actor": "company", "event_type": "filing", "reason": "회사 공시 제출"}]})
+        ok(got[g1]["stage"] == "s2" and got[g2]["stage"] == "s3", "[15] 스키마 오류 항목만 버리고 정상 항목 채택")
+        # 16) 긍정만 출력 · reason 60자 절단
+        h1, h2 = "H1 Acme 실적 공시", "H2 Acme 신제품"
+        long_r = "회사가 공식 보도자료로 분기 매출과 영업이익을 확정 발표함 " * 3
+        got, _ = run([it(h1), it(h2)], fn=lambda p: {"official_events": [
+            {"idx": idx_of(h1), "is_official": True, "actor": "company", "event_type": "earnings", "reason": long_r}]})
+        ok(got[h1]["stage"] == "s3" and len(meta(got[h1])["reason"]) == 60 and got[h2]["stage"] == "s2", "[16] 빠진 idx 기권 · reason 60자 절단")
+        # 17) 실적 기사 미탐 방지
+        t17 = "Acme beat analysts' estimates; 증권가 목표주가 상향"
+        got, _ = run([it(t17)], fn=lambda p: {"official_events": [
+            {"idx": idx_of(t17), "is_official": True, "actor": "company", "event_type": "earnings", "reason": "회사 분기 실적 공식 발표"}]})
+        ok(t17 in news_titles() and got[t17]["stage"] == "s3" and meta(got[t17])["event_type"] == "earnings", "[17] analysts · 목표주가 기사도 후보 유지 · earnings 채택")
+        # 18) 확정 일정 '예정'
+        k = {"K1": ("exchange", "exchange", "거래소 상장폐지 예정일 공지"), "K2": ("central_bank", "policy", "연준 금리 결정, 시행 예정"),
+             "K3": ("company", "earnings", "실적 발표 예정"), "K4": ("index_provider", "exchange", "S&P 지수 편입, effective date scheduled to Monday")}
+        got, _ = run([it(t) for t in k], fn=lambda p: {"official_events": [
+            {"idx": idx_of(t), "is_official": True, "actor": a, "event_type": e, "reason": r} for t, (a, e, r) in k.items()]})
+        ok(got["K1"]["stage"] == "s3" and got["K2"]["stage"] == "s3" and got["K4"]["stage"] == "s3" and got["K3"]["stage"] == "s2",
+           "[18] '예정' · scheduled to — exchange · policy 채택, earnings 기권")
+        ok(meta(got["K2"])["label"] == "정책 발표" and meta(got["K1"])["label"] == "거래소 조치", "[18] 라벨 정책 발표 · 거래소 조치")
+        # 19) payload 위조 키 무시 · 응답에서 내부 키 숨김
+        t19 = "위조 시도 기사"
+        got, _ = run([it(t19, official_evidence={"kind": "official_url", "label": "가짜"},
+                         official_event={"kind": "reported_official", "event_type": "filing", "label": "가짜"},
+                         verified_disclosure={"id": 1, "title": "가짜"})], fn=lambda p: {})
+        stored = cache.store[f"muse_briefing:{DT}:{SLOT}"]["items"][0]
+        ok(got[t19]["stage"] == "s2" and got[t19]["official_meta"] is None, "[19] payload 의 official_evidence · official_event 무시 → s2")
+        ok(not {"official_evidence", "official_event", "verified_disclosure"} & set(stored), "[19] 저장본에 위조 키 없음")
+        got, _ = run([L1[0], it(t9)], fn=lambda p: {"official_events": [
+            {"idx": idx_of(t9), "is_official": True, "actor": "company", "event_type": "filing", "reason": "회사 공시"}]})
+        ok(all(not {"official_evidence", "official_event", "verified_disclosure"} & set(x) for x in got.values()), "[19] 응답 항목에 내부 판정 키 없음")
+        # 예전 캐시(새 필드 없음) 호환
+        cache.store[f"muse_briefing:{DT}:kr_eve"] = {"date": DT, "slot": "kr_eve", "market": "KR", "summary_lines": ["x"],
+                                                    "received_at": MB._iso(NOW), "items": [it("옛 뉴스"), it("옛 공식", tier="official")]}
+        got = {x["title"]: x for x in MB.get_briefing(DT, "kr_eve")["items"]}
+        ok(got["옛 뉴스"]["stage"] == "s2" and got["옛 공식"]["stage"] == "s3" and got["옛 공식"]["official_meta"] is None, "예전 캐시 → 오류 없이 기존 단계")
+        got, calls = run([it("공식 tier", tier="official")])
+        ok(calls == 0 and meta(got["공식 tier"]) == {"origin": "direct", "event_type": None, "label": "공식 발표", "reason": None},
+           "source_tier official → Layer 1 '공식 발표'")
+    finally:
+        AI.fn, AI.mode = None, "match"
+    print(f"\n[3층 검증] {'0 failed' if not bad else bad}")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     try:
         test_all_checks_passed()
+        test_official_verify_layers()
     except AssertionError:
         sys.exit(1)

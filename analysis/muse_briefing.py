@@ -155,6 +155,7 @@ def _norm_ticker(t):
 
 
 def _clean_item(x, mk_default):
+    """허용 필드만 새 dict 로 복사 — payload 의 verified_disclosure · official_evidence · official_event 등 서버 판정 키는 버린다."""
     if not isinstance(x, dict):
         return None
     title = _s(x.get("title"), 200)
@@ -234,7 +235,8 @@ def ingest(payload, now=None):
     now = now or _now()
     rec = _iso(now)
     body.update(received_at=rec, dropped_spam=spam)
-    _verify_disclosures(body["items"], now)               # 공시 문맥 일치 LLM 판정 (실패해도 저장은 계속)
+    _apply_official_sources(body["items"])                # Layer 1 공식 출처 (LLM 전 · 실패와 무관하게 유지)
+    _verify_official(body["items"], now)                  # Layer 2 공시 대조 + Layer 3 공식 행위 LLM 배치 1회 (실패해도 저장은 계속)
     _cache_put(_key(body["date"], body["slot"]), body, TTL_SLOT)
     day = _cache_get(_day_key(body["date"])) or {"date": body["date"], "slots": {}}
     day.setdefault("slots", {})[body["slot"]] = {"received_at": rec, "market": body["market"], "items": len(body["items"])}
@@ -273,13 +275,135 @@ def _theme_hit(it, th):
 
 
 DISC_HOURS = 48
-DISC_PER_RUMOR = 6                                        # 루머 1건당 LLM 에 넘기는 후보 공시 최대
+DISC_PER_RUMOR = 6                                        # 항목 1건당 LLM 에 넘기는 후보 공시 최대
+MAX_DISC_ITEMS = 8                                        # Layer 2 (공시 DB 교차 검증) 후보 항목 최대
+MAX_NEWS_ITEMS = 10                                       # Layer 3 (1차 공식 행위 분류) 후보 항목 최대
+
+# ── Layer 1: 공식 출처 URL 허용 목록 (차단 규칙이 허용보다 우선, enabled=False 는 판정에 안 씀) ──────────────
+OFFICIAL_SOURCES = (
+    {"id": "dart", "domain": "dart.fss.or.kr", "paths": ("/dsaf001/main.do",), "query": ("rcpno",), "label": "DART", "enabled": True},
+    {"id": "kind", "domain": "kind.krx.co.kr", "paths": ("/common/disclsviewer.do",), "label": "KRX KIND", "enabled": True},
+    {"id": "sec_edgar", "domain": "sec.gov", "paths": ("/archives/edgar/data/",), "label": "SEC EDGAR", "enabled": True},
+    {"id": "sec_press", "domain": "sec.gov", "paths": ("/newsroom/press-releases/", "/news/press-release/"), "label": "SEC", "enabled": True},
+    {"id": "fed", "domain": "federalreserve.gov", "paths": ("/newsevents/pressreleases/",), "label": "Fed", "enabled": True},
+    {"id": "bls", "domain": "bls.gov", "paths": ("/news.release/",), "label": "BLS", "enabled": True},
+    {"id": "bea", "domain": "bea.gov", "paths": ("/news/",), "label": "BEA", "enabled": True},
+    {"id": "treasury", "domain": "treasury.gov", "paths": ("/news/press-releases/",), "label": "美 재무부", "enabled": True},
+    {"id": "krx", "domain": "krx.co.kr", "paths": ("/",), "label": "KRX", "enabled": False},
+    {"id": "bok", "domain": "bok.or.kr", "paths": ("/",), "label": "한국은행", "enabled": False},
+    {"id": "fsc", "domain": "fsc.go.kr", "paths": ("/",), "label": "금융위원회", "enabled": False},
+    {"id": "fss", "domain": "fss.or.kr", "paths": ("/",), "label": "금융감독원", "enabled": False},
+    {"id": "moef", "domain": "moef.go.kr", "paths": ("/",), "label": "기획재정부", "enabled": False},
+    {"id": "nyse", "domain": "nyse.com", "paths": ("/",), "label": "NYSE", "enabled": False},
+    {"id": "nasdaqtrader", "domain": "nasdaqtrader.com", "paths": ("/",), "label": "Nasdaq Trader", "enabled": False},
+)
+OFFICIAL_DENY = (
+    ("sec.gov", ("/newsroom/speeches-statements/", "/cgi-bin/")),
+    ("federalreserve.gov", ("/newsevents/speech/", "/newsevents/testimony/", "/econres/")),
+    ("bea.gov", ("/news/blog",)),
+)
+
+
+def _host_is(host, d):
+    return host == d or host.endswith("." + d)
+
+
+def _official_source(url):
+    """공식 1차 출처 URL 이면 {"domain", "rule", "label"}, 아니면 None. 주소 조작(사용자 정보 · 역슬래시 · 접미 도메인 · 경로 이탈)은 미통과."""
+    try:
+        from urllib.parse import urlparse, parse_qs
+        u = str(url or "").strip()
+        if not u or "\\" in u:
+            return None
+        p = urlparse(u)
+        if p.scheme.lower() not in ("http", "https"):
+            return None
+        if p.username or p.password or "@" in p.netloc or "\\" in p.netloc:
+            return None
+        host = (p.hostname or "").rstrip(".").lower()
+        if not host:
+            return None
+        p.port                                                   # 잘못된 포트면 ValueError → 미통과
+        path = (p.path or "/").lower()
+        if ".." in path or "%2e" in path:
+            return None
+        for d, prefixes in OFFICIAL_DENY:
+            if _host_is(host, d) and any(path.startswith(x) for x in prefixes):
+                return None
+        qs = None
+        for r in OFFICIAL_SOURCES:
+            if not r.get("enabled") or not _host_is(host, r["domain"]):
+                continue
+            if not any(path.startswith(x) for x in r["paths"]):
+                continue
+            if r.get("query"):
+                if qs is None:
+                    qs = {k.lower(): v for k, v in parse_qs(p.query).items()}
+                if not all(any(s.strip() for s in qs.get(k, [])) for k in r["query"]):
+                    continue
+            return {"domain": host, "rule": r["id"], "label": r["label"]}
+    except Exception:
+        return None
+    return None
+
+
+def _apply_official_sources(items):
+    """Layer 1: LLM 호출 전에 공식 발표 tier · 공식 출처 URL 항목에 official_evidence 를 바로 저장 (LLM 실패와 무관하게 유지)."""
+    n = 0
+    for it in items:
+        if it.get("source_tier") == "official":
+            it["official_evidence"] = {"kind": "source_official", "label": "공식 발표"}
+            n += 1
+            continue
+        m = _official_source(it.get("source_url"))
+        if m:
+            it["official_evidence"] = {"kind": "official_url", "domain": m["domain"], "rule": m["rule"], "label": m["label"]}
+            n += 1
+    return n
+
+
+# ── 키워드 2단계 필터 ──────────────────────────────────────────────────────────
+PRE_BLOCK_KW = ("추진설", "소식통", "루머", "찌라시", "reportedly", "sources say", "people familiar", "rumor")
+POST_BLOCK_KW = PRE_BLOCK_KW + ("검토", "추진", "전망", "관측", "기대감", "우려", "가능성", "저울질", "유력", "목표주가", "투자의견",
+                                "plans to", "planning to", "considering", "in talks", "mulls", "weighs", "analyst", "price target")
+POST_BLOCK_KW_PENDING = ("예정", "expected to", "scheduled to")          # earnings · filing 만 추가 차단
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def _kw_hit(text, kws):
+    """한국어 키워드는 부분 문자열, 영어는 소문자 · 공백 정규화 뒤 단어 시작 경계 접두 일치 (rumor → rumors · rumored)."""
+    raw = str(text or "")
+    norm = re.sub(r"\s+", " ", raw.lower())
+    for kw in kws:
+        if _HANGUL.search(kw):
+            if kw in raw:
+                return True
+        elif re.search(r"\b" + re.escape(kw.lower()), norm):
+            return True
+    return False
+
+
+OFFICIAL_EVENT_ACTORS = {
+    "earnings": ("company",),
+    "filing": ("company",),
+    "exchange": ("exchange", "index_provider"),
+    "policy": ("central_bank", "government", "regulator"),
+}
+OFFICIAL_EVENT_LABEL = {"earnings": "실적 발표", "filing": "발행·공시", "exchange": "거래소 조치", "policy": "정책 발표"}
+
 VERIFY_SYSTEM = (
-    "너는 증권 공시 검증관이다. 각 SNS 루머가 후보 공시 중 하나와 '실제로 동일한 사건을 공식 확인하는' 공시인지 엄격하게 판정한다.\n"
-    "- 같은 종목이거나 같은 키워드(예: 자사주)가 들어가도, 공시 주제가 다르거나(예: 임원 지분 보고 vs 자사주 종료설) "
-    "루머의 핵심 주장을 뒷받침하지 않으면 반드시 match: false.\n"
-    "- 확신이 없으면 match: false. disclosure_id 는 그 루머의 후보 목록에 있는 id 만 쓴다.\n"
-    '- JSON 만 출력: {"matches": [{"idx": 0, "match": false, "disclosure_id": null, "reason": "한 줄 근거"}]}'
+    "너는 증권 공시 · 공식 발표 검증관이다. 두 가지를 엄격하게 판정한다.\n"
+    "[A] disclosure_candidates: 각 기사/루머가 후보 공시 중 하나와 '실제로 동일한 사건을 공식 확인하는' 공시인지. "
+    "같은 종목 · 같은 키워드라도 공시 주제가 다르거나 핵심 주장을 뒷받침하지 않으면 일치가 아니다. "
+    "disclosure_id 는 그 항목의 후보 목록에 있는 id 만 쓴다.\n"
+    "[B] news_candidates: 기사가 '이미 일어난 1차 공식 행위'(회사의 실적 발표 · 공시 · 증권 발행, 거래소 · 지수 산출 기관의 조치, "
+    "중앙은행 · 정부 · 규제기관의 정책 발표)를 보도하는지. 계획 · 검토 · 전망 · 루머 · 애널리스트 의견 · 목표주가 · 시장 반응 해설은 아니다.\n"
+    "- actor 는 company · exchange · index_provider · central_bank · government · regulator · analyst · media · other 중 하나.\n"
+    "- event_type 은 earnings · filing · exchange · policy · other 중 하나.\n"
+    "- 확신이 없으면 출력하지 않는다. match: false · is_official: false 항목은 출력하지 않는다(응답에 없는 idx 는 기권).\n"
+    "- reason 은 40자 이내 한 줄.\n"
+    '- JSON 만 출력: {"disclosure_matches": [{"idx": 0, "match": true, "disclosure_id": 123, "reason": "근거"}], '
+    '"official_events": [{"idx": 3, "is_official": true, "actor": "company", "event_type": "filing", "reason": "근거"}]}'
 )
 
 
@@ -307,55 +431,123 @@ def _log(msg):
         pass
 
 
-def _verify_disclosures(items, now):
-    """수신 때만: sns_rumor · 티커 있는 항목 중 최근 48시간 공시와 티커가 겹치는 것만 LLM 배치 1회로 '같은 사건' 판정.
-    match True + 후보에 있는 disclosure_id 일 때만 item["verified_disclosure"] 저장. 후보 0 · ai_json 없음 · 실패면 아무것도 안 함."""
-    try:
-        rumors = [(i, it) for i, it in enumerate(items) if it.get("source_tier") == "sns_rumor" and it.get("tickers")]
-        if not rumors or not D.get("ai_json"):
-            return 0
-        rows = _disc_rows({t for _, it in rumors for t in it["tickers"]}, now)
-        by_t = {}
-        for r in rows:
+def _pub_key(it):
+    return str(it.get("published_at") or "")
+
+
+def _official_candidates(items, now):
+    """→ (disclosure_cand {idx: {id: row}}, disc_payload, news_idx set, news_payload). Layer 1 통과 항목은 둘 다 제외."""
+    pool = [(i, it) for i, it in enumerate(items) if not it.get("official_evidence")]
+    # Layer 2: 티커 있는 sns_rumor · news ↔ 최근 48시간 공시
+    l2 = [(i, it) for i, it in pool if it.get("source_tier") in ("sns_rumor", "news") and it.get("tickers")]
+    by_t = {}
+    if l2:
+        for r in _disc_rows({t for _, it in l2 for t in it["tickers"]}, now):
             by_t.setdefault(r.ticker, []).append(r)
-        cand, payload = {}, []
-        for i, it in rumors:
-            ds = [r for t in it["tickers"] for r in by_t.get(t, [])]
-            ds = sorted({r.id: r for r in ds}.values(), key=lambda r: r.disclosed_at or datetime.min, reverse=True)[:DISC_PER_RUMOR]
-            if not ds:
-                continue
-            cand[i] = {r.id: r for r in ds}
-            payload.append({"idx": i, "rumor": {"title": it.get("title", ""), "summary": it.get("summary", ""),
-                                                "tickers": it["tickers"]},
-                            "disclosures": [{"id": r.id, "ticker": r.ticker, "source": r.source, "category": r.category,
-                                             "title": (r.title or "")[:200], "summary": (r.summary or "")[:300]} for r in ds]})
-        if not payload:
-            return 0                                                     # 티커가 겹치는 공시 없음 → LLM 호출 안 함
+    rows = []
+    for i, it in l2:
+        allds = {r.id: r for t in it["tickers"] for r in by_t.get(t, [])}
+        if not allds:
+            continue
+        ds = sorted(allds.values(), key=lambda r: r.disclosed_at or datetime.min, reverse=True)
+        rows.append((i, it, len(ds), ds[:DISC_PER_RUMOR]))
+    if len(rows) > MAX_DISC_ITEMS:
+        rows.sort(key=lambda x: (x[2], _pub_key(x[1]), x[3][0].disclosed_at or datetime.min), reverse=True)
+        _log(f"verify: 공시 대조 후보 {len(rows)}건 중 {len(rows) - MAX_DISC_ITEMS}건 제외 (상한 {MAX_DISC_ITEMS})")
+        rows = rows[:MAX_DISC_ITEMS]
+    cand, disc_payload = {}, []
+    for i, it, _, ds in sorted(rows, key=lambda x: x[0]):
+        cand[i] = {r.id: r for r in ds}
+        disc_payload.append({"idx": i, "item": {"title": it.get("title", ""), "summary": it.get("summary", ""),
+                                                "tickers": it["tickers"], "source_tier": it.get("source_tier")},
+                             "disclosures": [{"id": r.id, "ticker": r.ticker, "source": r.source, "category": r.category,
+                                              "title": (r.title or "")[:200], "summary": (r.summary or "")[:300]} for r in ds]})
+    # Layer 3: news 만 (sns_rumor 절대 제외) · 1단계 사전 키워드 차단
+    l3 = [(i, it) for i, it in pool if it.get("source_tier") == "news"
+          and not _kw_hit(f"{it.get('title', '')} {it.get('summary', '')}", PRE_BLOCK_KW)]
+    if len(l3) > MAX_NEWS_ITEMS:
+        l3 = sorted(l3, key=lambda x: _pub_key(x[1]), reverse=True)
+        _log(f"verify: 공식 행위 후보 {len(l3)}건 중 {len(l3) - MAX_NEWS_ITEMS}건 제외 (상한 {MAX_NEWS_ITEMS})")
+        l3 = sorted(l3[:MAX_NEWS_ITEMS], key=lambda x: x[0])
+    news_payload = [{"idx": i, "title": it.get("title", ""), "summary": it.get("summary", ""), "tickers": it.get("tickers") or [],
+                     "platform": it.get("platform", "")} for i, it in l3]
+    return cand, disc_payload, {i for i, _ in l3}, news_payload
+
+
+def _accept_disclosure(items, cand, m):
+    if not isinstance(m, dict) or m.get("match") is not True:
+        return False
+    try:
+        idx, did = int(m.get("idx")), int(m.get("disclosure_id"))
+    except (TypeError, ValueError):
+        return False
+    r = (cand.get(idx) or {}).get(did)
+    if r is None:                                                    # 보낸 후보에 없는 항목 · 공시 id → 무시
+        return False
+    items[idx]["verified_disclosure"] = {"id": r.id, "source": r.source, "category": r.category,
+                                         "title": (r.title or "")[:160], "source_url": r.source_url or "",
+                                         "reason": str(m.get("reason") or "")[:60]}
+    return True
+
+
+def _accept_official(items, news_idx, m):
+    if not isinstance(m, dict) or m.get("is_official") is not True:
+        return False
+    try:
+        idx = int(m.get("idx"))
+    except (TypeError, ValueError):
+        return False
+    if idx not in news_idx or not 0 <= idx < len(items):
+        return False
+    it = items[idx]
+    if it.get("source_tier") != "news" or it.get("official_evidence") or it.get("verified_disclosure"):
+        return False                                                 # Layer 1 > 2 > 3 · sns_rumor 승격 금지
+    ev, actor = m.get("event_type"), m.get("actor")
+    if ev not in OFFICIAL_EVENT_ACTORS or actor not in OFFICIAL_EVENT_ACTORS[ev]:
+        return False
+    reason = m.get("reason")
+    reason = reason if isinstance(reason, str) else ""
+    if _kw_hit(reason, POST_BLOCK_KW) or (ev in ("earnings", "filing") and _kw_hit(reason, POST_BLOCK_KW_PENDING)):
+        return False
+    it["official_event"] = {"kind": "reported_official", "event_type": ev, "actor": actor,
+                            "label": OFFICIAL_EVENT_LABEL[ev], "reason": reason[:60]}
+    return True
+
+
+def _verify_official(items, now):
+    """수신 때만: Layer 2 (sns_rumor · news ↔ 48시간 공시 같은 사건) + Layer 3 (news 의 1차 공식 행위) 를 LLM 배치 1회로 판정.
+    후보 0 · ai_json 없음 · 실패 · 형식 오류면 승격 없이 끝냄 (Layer 1 결과는 그대로). → 채택 건수."""
+    try:
+        if not D.get("ai_json"):
+            return 0
+        cand, disc_payload, news_idx, news_payload = _official_candidates(items, now)
+        if not disc_payload and not news_payload:
+            return 0
         import json
-        user = "다음 SNS 루머 각각에 대해 판정하라. 모든 idx 에 대해 1개씩 답한다.\n" + json.dumps(payload, ensure_ascii=False)
-        res = D["ai_json"](VERIFY_SYSTEM, user, max_tokens=500, label="muse_disc_verify", temperature=0.0, tier="fast")
-        if not isinstance(res, dict) or not isinstance(res.get("matches"), list):
-            _log("verify: LLM 응답 없음/형식 오류 → 판정 없이 저장")
+        user = ("다음 후보를 판정하라. 일치 · 공식 행위로 확신하는 항목만 출력한다.\n"
+                + json.dumps({"disclosure_candidates": disc_payload, "news_candidates": news_payload}, ensure_ascii=False))
+        res = D["ai_json"](VERIFY_SYSTEM, user, max_tokens=1200, label="muse_official_verify", temperature=0.0, tier="fast")
+        if not isinstance(res, dict):
+            _log("verify: LLM 응답 없음/형식 오류 → Layer 2 · 3 승격 없이 저장")
+            return 0
+        dm, oe = res.get("disclosure_matches"), res.get("official_events")
+        if not isinstance(dm, list) and not isinstance(oe, list):
+            _log("verify: LLM 응답 키 없음 → Layer 2 · 3 승격 없이 저장")
             return 0
         n = 0
-        for m in res["matches"]:
-            if not isinstance(m, dict) or m.get("match") is not True:
-                continue
-            try:
-                idx, did = int(m.get("idx")), int(m.get("disclosure_id"))
-            except (TypeError, ValueError):
-                continue
-            r = (cand.get(idx) or {}).get(did)
-            if r is None:                                                # 후보에 없는 id → 무시
-                continue
-            items[idx]["verified_disclosure"] = {"id": r.id, "source": r.source, "category": r.category,
-                                                 "title": (r.title or "")[:160], "source_url": r.source_url or "",
-                                                 "reason": str(m.get("reason") or "")[:120]}
-            n += 1
+        for m in dm if isinstance(dm, list) else []:
+            n += _accept_disclosure(items, cand, m)
+        for m in oe if isinstance(oe, list) else []:
+            n += _accept_official(items, news_idx, m)
         return n
     except Exception as e:
         _log(f"verify {type(e).__name__}: {e}")
         return 0
+
+
+def _verify_disclosures(items, now):
+    """하위 호환 별칭 (sa-v218 이름)."""
+    return _verify_official(items, now)
 
 
 def _snap(tickers):
@@ -382,16 +574,23 @@ def _enrich(items, now, themes=None):
     for it in items:
         x = dict(it)
         stage = TIERS.get(it.get("source_tier"), "s2")
-        x["matched_disclosure"], x["matched_theme"] = None, None
-        x.pop("verified_disclosure", None)
-        if stage == "s1":
-            vd = it.get("verified_disclosure")                           # 수신 때 LLM 이 같은 사건으로 판정한 공시만 (조회 때 외부 호출 0)
-            if isinstance(vd, dict) and vd.get("title"):
-                stage, x["matched_disclosure"] = "s3", vd
-            else:
-                th = next((t for t in hot if _theme_hit(it, t)), None)
-                if th:
-                    stage, x["matched_theme"] = "s2", {"id": th["id"], "name": th["name"], "buzz_ratio": th["buzz_ratio"]}
+        x["matched_disclosure"], x["matched_theme"], x["official_meta"] = None, None, None
+        ev, vd, oe = (x.pop(k, None) for k in ("official_evidence", "verified_disclosure", "official_event"))   # 내부 판정 키는 응답에서 숨김
+        if isinstance(ev, dict):                                         # Layer 1 공식 출처 URL · 공식 발표 tier
+            stage = "s3"
+            x["official_meta"] = {"origin": "direct", "event_type": None, "label": ev.get("label") or "공식 출처", "reason": None}
+        elif isinstance(vd, dict) and vd.get("title"):                   # Layer 2 수신 때 LLM 이 같은 사건으로 판정한 공시 (조회 때 외부 호출 0)
+            stage, x["matched_disclosure"] = "s3", vd
+            x["official_meta"] = {"origin": "db_disclosure", "event_type": vd.get("category"), "label": vd.get("source") or "공시",
+                                  "reason": vd.get("reason")}
+        elif isinstance(oe, dict) and it.get("source_tier") == "news":   # Layer 3 보도된 1차 공식 행위
+            stage = "s3"
+            x["official_meta"] = {"origin": "reported", "event_type": oe.get("event_type"), "label": oe.get("label") or "공식 행위",
+                                  "reason": oe.get("reason")}
+        elif stage == "s1":
+            th = next((t for t in hot if _theme_hit(it, t)), None)
+            if th:
+                stage, x["matched_theme"] = "s2", {"id": th["id"], "name": th["name"], "buzz_ratio": th["buzz_ratio"]}
         x["stage"], x["stage_label"] = stage, STAGE_LABEL[stage]
         ets = []
         for t in it.get("tickers") or []:
