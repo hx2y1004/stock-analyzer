@@ -264,6 +264,11 @@ def on_batch(market, data):
                 _mark_score_current(market)          # 장 마감 확정도 지금 점수 식 → 다음 시작 때 재확정 불필요
                 _mark_state_filled(market)
             fwd = update_signal_logs(market, data, results)
+            if market == "KR":                 # sa-v232 D3: Skip-5 RS 섀도우 (순수 계산 · 외부 호출 0, 실패 격리)
+                try:
+                    record_rs_shadow(market, data, results)
+                except Exception as e:
+                    log(f"{market} RS 섀도우 기록 실패: {e}")
         log(f"{market} 장 마감 확정 {n}종목 ({time.time() - t0:.1f}s) · 전진 검증 {fwd}")
         return n
     except Exception as e:
@@ -596,6 +601,9 @@ def compose_badges(d):
     out = []
     if d.get("intraday_drop"):
         out.append({"t": "⚠️ 장중 급락 · 추세 훼손 주의", "k": "drop"})
+    w = d.get("market_warning")
+    if w:                                      # sa-v232 D7: KRX 시장경보 (투자위험 · 투자경고 · 관리종목)
+        out.append({"t": f"⚠ {w['label']}", "k": "drop", "title": f"KRX {w['label']} 지정 종목 (기준 {w.get('as_of') or ''})"})
     e = d.get("earnings_dday")
     if e is not None:
         out.append({"t": f"실적 임박 D-{e}" if e > 0 else ("실적 발표 D-DAY" if e == 0 else f"실적 발표 D+{-e}"), "k": "warn"})
@@ -696,10 +704,16 @@ def _rank(d):
 def _context(market, tickers, today):
     """선행지표 4종 · 경고 (DB 조인 · 메모리 캐시만, 외부 호출 0): 주도 섹터 Top 2 · 외인·기관 5일 쌍끌이(한국) ·
     3연속 어닝 Beat · 실적일(스냅샷 next_earnings_date) · 최근 14일 유상증자 · 내부자 대량 매도."""
-    ctx = {"leading": [], "flow": set(), "beat": set(), "earn": {}, "caution": {}}
+    ctx = {"leading": [], "flow": set(), "beat": set(), "earn": {}, "caution": {}, "warnings": None}
     if not tickers:
         return ctx
     db = D["db"]
+    if market == "KR":                         # sa-v232 D7: 시장경보 (AiCache use_mem=False 1회 읽기, 외부 호출 0)
+        try:
+            import market.kr_warnings as kr_warnings
+            ctx["warnings"] = kr_warnings.get_all(D.get("ai_cache"))
+        except Exception:
+            db.session.rollback()
     try:
         import market.market_regime as market_regime
         ctx["leading"] = market_regime.get_leading(market) or []
@@ -764,6 +778,13 @@ def enrich(d, ctx, sector_of=None):
     cs = ctx.get("caution", {}).get(t)
     d["caution"] = " · ".join(sorted(cs)) if cs else None
     d["overheated"] = d.get("phase") == "hot"
+    d["market_warning"] = None
+    if ctx.get("warnings"):
+        try:
+            import market.kr_warnings as kr_warnings
+            d["market_warning"] = kr_warnings.lookup(t, ctx["warnings"])
+        except Exception:
+            d["market_warning"] = None
     d["badges"] = compose_badges(d)
     return d
 
@@ -1056,6 +1077,62 @@ def rs_map(market):
     rows = (M.query.with_entities(M.ticker, M.rs_rank, M.rs_pct, M.rs_score, M.high20, M.ma20)
             .filter(M.market == market, M.rs_rank.isnot(None)).all())
     return {t: {"rs_rank": r, "rs_pct": p, "rs_score": s, "high20": h, "ma20": m} for t, r, p, s, h, m in rows}
+
+
+# ── sa-v232 D3: 한국 Skip-5 RS 섀도우 (기존 rs_score · rs_rank 무변경, 비교 기록만) ──────────────
+RS_SHADOW_KEY = "trend_rs_shadow:"
+RS_SHADOW_TOP = 30
+RS_SHADOW_DAYS = 90          # 최근 90거래일(배치 날짜) 롤링
+
+
+def rs_shadow_snapshot(results, data, floor):
+    """거래대금 하한 통과 종목 중 기존 rs_score 상위 30 ∪ Skip-5 RS 상위 30 → {ticker: [close, rs, rs_rank, s5, s5_rank]}.
+    순위는 각 풀 안 1..N 이고 30 밖이면 None. 합집합 티커는 1번만 저장."""
+    pool = [x for x in results if (result_turnover(x) or 0) >= floor]
+    rs_pool = sorted((x for x in pool if x.get("rs_score") is not None), key=lambda x: (-x["rs_score"], x["ticker"]))
+    s5 = {}
+    for x in pool:
+        df = data.get(x["ticker"])
+        if df is None or "Close" not in getattr(df, "columns", ()):
+            continue
+        v = trends_scanner.rs_score_skip5_of(df["Close"])
+        if v is not None:
+            s5[x["ticker"]] = v
+    s5_pool = sorted(s5.items(), key=lambda kv: (-kv[1], kv[0]))
+    rs_rank = {x["ticker"]: i for i, x in enumerate(rs_pool[:RS_SHADOW_TOP], 1)}
+    s5_rank = {t: i for i, (t, _) in enumerate(s5_pool[:RS_SHADOW_TOP], 1)}
+    by_t = {x["ticker"]: x for x in pool}
+    items = {}
+    for t in list(rs_rank) + [t for t in s5_rank if t not in rs_rank]:
+        x = by_t.get(t) or {}
+        px = x.get("price")
+        items[t] = [round(float(px), 4) if px is not None else None, x.get("rs_score"), rs_rank.get(t), s5.get(t), s5_rank.get(t)]
+    return items
+
+
+def record_rs_shadow(market, data, results, today=None):
+    """AiCache trend_rs_shadow:{시장} (use_mem=False) 에 날짜별 [{d, items}] — 같은 날은 덮어쓰고 최근 90개만."""
+    c = D.get("ai_cache")
+    if c is None or market != "KR" or not results:
+        return 0
+    items = rs_shadow_snapshot(results, data, bot_risk.min_turnover(market))
+    if not items:
+        return 0
+    if today is None:
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("Asia/Seoul")).date()
+    d = today.isoformat() if hasattr(today, "isoformat") else str(today)
+    key = RS_SHADOW_KEY + market
+    try:
+        hit = c.get(key, use_mem=False)
+        cur = hit[0] if hit and isinstance(hit[0], list) else []
+    except Exception:
+        cur = []
+    cur = [e for e in cur if isinstance(e, dict) and e.get("d") != d] + [{"d": d, "items": items}]
+    cur.sort(key=lambda e: e["d"])
+    cur = cur[-RS_SHADOW_DAYS:]
+    c.put(key, None, "trend_rs_shadow", cur, None, 400 * 86400, use_mem=False)
+    return len(items)
 
 
 def update_signal_logs(market, data, results):

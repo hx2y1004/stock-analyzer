@@ -113,6 +113,21 @@ def rs_score_of(close):
         return None
 
 
+def rs_score_skip5_of(close):
+    """sa-v232 D3 섀도우: 최근 5거래일을 뺀 RS (0.6 × 60일 + 0.4 × 20일, 끝점 = 5거래일 전 종가, %). 66봉 미만이면 None.
+    기존 rs_score_of 와 별개 — 한국 단기 반전 보정 비교 기록용, 순위 · 봇에는 쓰지 않는다."""
+    try:
+        c = close.dropna() if hasattr(close, "dropna") else close
+        if len(c) < 66:
+            return None
+        c_t5, c_65, c_25 = float(c.iloc[-6]), float(c.iloc[-66]), float(c.iloc[-26])
+        if c_65 <= 0 or c_25 <= 0:
+            return None
+        return round(RS_W60 * (c_t5 / c_65 - 1) * 100 + RS_W20 * (c_t5 / c_25 - 1) * 100, 2)
+    except Exception:
+        return None
+
+
 def defense_fields(df_d) -> dict:
     """추세 셋업 유효성 · 방어선 값 (이미 받은 일봉만): 20·60일 이동평균(마지막 봉 포함, indicators 와 같은 rolling 식),
     직전 20거래일 저가(마지막 봉 제외 — 중장기 추세 청산선과 같은 식), 최근 20거래일 평균 거래대금(종가×거래량, bot_risk 와 같은 식)."""

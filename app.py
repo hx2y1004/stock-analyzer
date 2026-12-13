@@ -74,6 +74,8 @@ from analysis import kr_short
 from analysis import earnings as earnings_mod
 from models import AppliedStockSplit, DropHoldState, DisclosureEvent, StockAlertRule, StockAlertLog, MarketBreadthDaily
 import market.market_breadth as market_breadth
+import market.kr_warnings as kr_warnings        # sa-v232 시장경보 (수집은 _on_roi_batch 에서만)
+import analysis.verdict_forward as verdict_forward  # sa-v232 S1 종합 판정 전진 기록
 import market.market_regime as market_regime
 import market.us_names as us_names
 from analysis import theme_news
@@ -4912,6 +4914,30 @@ def analyze_extra():
     return jsonify(out)
 
 
+def _record_verdict_view(ticker, name, ai_result, price):
+    """sa-v232 S1: 백그라운드에서 일봉 종합 판정 1건 기록 (월별 AiCache, use_mem=False · 외부 호출 0)."""
+    try:
+        with app.app_context():
+            verdict_forward.record_view(ticker, name, verdict_forward.market_of(ticker), ai_result, price, ai_cache)
+    except Exception as e:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        app.logger.warning(f"[verdict_fwd] {ticker} 기록 실패: {e}")
+
+
+@app.route("/api/analyze/verdict-forward", methods=["GET"])
+def analyze_verdict_forward():
+    """종목 상세 종합 판정 전진 성과 요약 (캐시만 읽음, 외부 호출 0)."""
+    try:
+        return jsonify(verdict_forward.summary(ai_cache))
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[verdict_fwd] 요약 실패: {e}")
+        return jsonify({"error": "요약을 불러오지 못했습니다."}), 500
+
+
 @app.route("/api/analyze", methods=["GET"])
 def analyze():
     ticker = request.args.get("ticker", "").strip().upper()
@@ -5595,6 +5621,11 @@ def analyze():
         except Exception:
             db.session.rollback()
             stock_data["leading_theme"] = None
+        try:                                   # sa-v232 S6: KRX 시장경보 배지 (AiCache 만, 외부 호출 0)
+            stock_data["market_warning"] = kr_warnings.get_warning(ticker, ai_cache)
+        except Exception:
+            db.session.rollback()
+            stock_data["market_warning"] = None
 
         def calc_return(days):
             if len(df) > days:
@@ -5700,6 +5731,11 @@ def analyze():
         )
         _ctx = {"stock_data": stock_data, "info": info, "current_price": current_price, "ai_result": ai_result}
         _analyze_cache_put((ticker, interval), base_body, _ctx)
+        if interval == "1d":                   # sa-v232 S1: 일봉 종합 판정 전진 기록 (종목당 하루 1건, 백그라운드 · 외부 호출 0)
+            try:
+                _BG_EXEC.submit(_record_verdict_view, ticker, stock_data.get("name"), ai_result, current_price)
+            except Exception as e:
+                app.logger.warning(f"[verdict_fwd] {ticker} 기록 예약 실패: {e}")
         try:
             # numpy 값 등을 JSON 으로 정리해 DB 에 1시간 보관 (가벼운 맥락만, 차트 제외)
             _ctx_json = json.loads(json.dumps(_ctx, cls=NumpyEncoder, ensure_ascii=False))
@@ -8661,19 +8697,37 @@ with app.app_context():
 
 
 def _on_roi_batch(market, data):
-    """봇 장 마감 배치 맨 끝 후처리: AI ROI 실증(bot_report) → 추세 셋업 전진 검증 지수 초과수익(sa-v230 D1).
-    지수 조회(외부 호출)는 trend_setups.on_batch(on_features 훅) 가 아니라 여기서만, 실패는 격리해 봇 배치를 깨지 않는다."""
+    """봇 장 마감 배치 맨 끝 후처리 (외부 호출은 trend_setups.on_batch(on_features 훅) 가 아니라 여기서만, 단계별 실패 격리):
+    ① 한국 시장경보 수집(sa-v232) → ② AI ROI 실증(bot_report) → ③ 한국 시장경보 봇 섀도우 기록(sa-v232 B7) →
+    ④ 추세 셋업 전진 검증 지수 초과수익(sa-v230 D1) → ⑤ 종목 상세 종합 판정 전진 정산(sa-v232 S1)."""
     res, err = None, None
+    if market == "KR":
+        try:
+            kr_warnings.refresh(ai_cache)
+        except Exception as e:
+            db.session.rollback()
+            app.logger.warning(f"[KRWARN] 시장경보 수집 실패: {e}")
     try:
         res = bot_report.on_batch(market, data)
-    except Exception as e:                    # ROI 실패도 아래 지수 갱신은 진행, 끝에서 다시 올려 기존 'ROI 스냅샷 실패' 로그 유지
+    except Exception as e:                    # ROI 실패도 아래 단계는 진행, 끝에서 다시 올려 기존 'ROI 스냅샷 실패' 로그 유지
         db.session.rollback()
         err = e
+    if market == "KR":
+        try:
+            bot_report.record_warning_shadow(market)
+        except Exception as e:
+            db.session.rollback()
+            app.logger.warning(f"[BOTREPORT] 시장경보 섀도우 기록 실패: {e}")
     try:
         trend_setups.update_signal_benchmarks(market)
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"[TRENDS] {market} 지수 초과수익 갱신 실패: {e}")
+    try:
+        verdict_forward.settle_batch(market, data, _fetch_benchmark_history, ai_cache)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[verdict_fwd] {market} 정산 실패: {e}")
     if err is not None:
         raise err
     return res

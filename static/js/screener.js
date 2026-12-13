@@ -998,7 +998,7 @@
       let c = TR_BADGE[b.k] || 'tr-tag';
       if (b.k === 'pf' && drop) c += ' muted';                 // 급락 중 Perfect Setup 은 '어제 종가 기준'으로 낮춰 표시
       if (b.k === 'tag' && b.t.startsWith('⚠')) c = 'tr-tag warn';
-      const title = b.k === 'drop' ? `어제 종가 기준 패턴이 오늘 ${pct(i.change_pct)} 급락으로 흔들리고 있어요. 장 마감 뒤 다시 확정됩니다.` : (b.title || '');
+      const title = b.title ? b.title : b.k === 'drop' ? `어제 종가 기준 패턴이 오늘 ${pct(i.change_pct)} 급락으로 흔들리고 있어요. 장 마감 뒤 다시 확정됩니다.` : (b.title || '');
       return `<span class="${c}"${title ? ` title="${esc(title)}"` : ''}>${esc(b.t)}</span>`;
     }).join('');
   }
