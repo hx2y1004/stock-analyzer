@@ -5,6 +5,14 @@
 
 ---
 
+## 📐 매매봇 90일 실증 검증력 고도화 B1 · B2 · B3 · B4 · B5 + AI 실증 리포트 시안 A (2026-12-13, sa-v231)
+- `bots/bot_report.py`만 확장, v2.3 동결 봇 파일 6개는 0줄 변경. `app.py`는 `bot_report.init`에 읽기 전용 의존성 5개(`AssetSnapshot` · `BotPosition` · `bot_users` · `fetch_benchmark` · `freeze_start_date`)만 추가.
+- B1 지수 대비 초과수익(KOSPI · 원화 S&P · 실제비중 근사) + 3일 블록 부트스트랩 95% CI, B2 Deflated Sharpe(N=5/10/20), B4 보유 중 MAE · MFE · 반납폭(진입 · 청산 당일 봉 제외), B3 버린 신호(계좌 SKIPPED 리스크 · 슬롯, CANCELLED 5 · 20일), B5 Veto 90일 사전 등록 판정(`preregistered`).
+- 외부 조회는 장 마감 `on_batch`에서만 한다(지수 · 환율 → `bot_bm_history`). overview · 즉석 폴백은 캐시만 읽는다. 마이그레이션 · 패키지 · 스레드 · LLM 호출 추가는 없다.
+- 화면: 봇 대결(Δr CI + 벤치 블록) · 기각 성적(사전 등록 게이지) · ROI 실증(아코디언 2개). `ai_bots.js?v=69`, 전 템플릿 `style.css?v=228`, SW `sa-v231`.
+- 주의: 봇 수익률은 AssetSnapshot 일별 총자산 기준이라 스냅샷이 빠진 날은 다음 스냅샷과 합쳐 하루로 계산된다. 실제비중 벤치는 원가 비중으로 근사한다(시가 비중 아님).
+- 테스트 `tests/test_bot_benchmark_ci.py`(42) · `tests/test_bot_mae_mfe.py`(19) · `tests/test_veto_scorecard.py`(64) · `tests/test_ai_bots_pr3_ui.py`(82).
+
 ## 🧪 발굴 전진검증 고도화(D1 · B12 · D2) + AI 인사이트 수치 검증기(S7) (2026-12-13, sa-v230)
 - `screening/trend_setups.py`: 신호 비용 현실화 — 포착일 2026-12-13↑ KR 0.43% · US 0.40% · 한국 ETF 0.23%, 그 전 기록은 예전 0.25% · 0.10% 유지. 신규 기록 메타(적용 비용 · 점수 구성)는 월별 AiCache `trend_sig_meta:{YYYY-MM}`(`use_mem=False`, 마이그레이션 0). 요약 `avg_ret_pct_v2_fee`.
 - 지수 대비 초과 수익: `app._on_roi_batch` 래퍼에서만 지수 일봉 1회 조회 → `update_signal_benchmarks`(예외 격리, `on_batch` 는 외부 호출 0 유지). 화면 KPI `지수 대비 +X.X%p`(표본 0이면 숨김).

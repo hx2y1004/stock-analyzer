@@ -8648,7 +8648,10 @@ def _latest_prices(tickers):
 
 bot_report.init({"app": app, "db": db, "ai_cache": ai_cache, "AiStockAssessment": AiStockAssessment, "AiSignal": AiSignal,
                  "AiCache": AiCache,
-                 "notify_user": notifier.notify_user, "owner_ids": _owner_user_ids, "latest_prices": _latest_prices})
+                 "notify_user": notifier.notify_user, "owner_ids": _owner_user_ids, "latest_prices": _latest_prices,
+                 # sa-v231 B1 · B4 · B5: 읽기 전용 의존성 (동결 봇 파일은 수정 없이 값만 읽음). 지수 · 환율 조회는 on_batch 에서만
+                 "AssetSnapshot": AssetSnapshot, "BotPosition": BotPosition, "bot_users": bot_trader.bot_users,
+                 "fetch_benchmark": _fetch_benchmark_history, "freeze_start_date": bot_engine.FREEZE_START_DATE})
 with app.app_context():
     try:   # v2 마무리(sa-v192): PR 3 이전 v1 주간 손절 오답노트 캐시 1회 정리 (ai_cache bot_v2_clean_postmortem 으로 멱등)
         bot_report.clean_v1_postmortem()

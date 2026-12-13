@@ -20,8 +20,12 @@
 """
 from __future__ import annotations
 
+import bisect
 import json
+import math
+import random
 import re
+from statistics import NormalDist
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -124,7 +128,9 @@ def update_samples(market, data, today=None):
         return 0
     A, S = D["AiStockAssessment"], D["AiSignal"]
     today = today or date.today()
-    samples = _cache_get(SAMPLE_KEY) or {"a": {}, "g": {}}
+    samples = _cache_get(SAMPLE_KEY) or {}
+    for k in ("a", "g", "p", "d"):
+        samples.setdefault(k, {})
     n = 0
     since = today - timedelta(days=ASSESS_LOOKBACK)
     for a in _q(A).filter(A.as_of >= since).all():
@@ -165,9 +171,16 @@ def update_samples(market, data, today=None):
             samples["g"][key] = {"t": s.ticker, "d": s.signal_date.isoformat(), "entry": entry,
                                  "r5": round((bars[5] / entry - 1) * 100, 2)}
             n += 1
+    for fn in (_update_mae_mfe, _update_cancelled):      # sa-v231 B4 · B3 (같은 배치 일봉, 외부 호출 0)
+        try:
+            n += fn(market, data, samples, today)
+        except Exception as e:
+            D["db"].session.rollback()
+            log(f"{market} {fn.__name__} 실패: {e}")
     cut = (today - timedelta(days=SAMPLE_DAYS)).isoformat()
     samples["a"] = {k: v for k, v in samples["a"].items() if (v.get("as_of") or "") >= cut}
-    samples["g"] = {k: v for k, v in samples["g"].items() if (v.get("d") or "") >= cut}
+    for k in ("g", "p", "d"):
+        samples[k] = {i: v for i, v in samples[k].items() if (v.get("d") or "") >= cut}
     _cache_put(SAMPLE_KEY, samples, ttl_days=SAMPLE_DAYS)
     return n
 
@@ -258,14 +271,24 @@ def _gap_guard(samples, today):
             "status": None if ok else collecting(len(got)), "min_n": MIN_GAP}
 
 
-def build_snapshot(now=None):
-    """표본 · DB 만으로 ROI 3종 계산 → ai_cache 저장 · 반환 (AI · 외부 호출 0)."""
+def build_snapshot(now=None, allow_fetch=False):
+    """표본 · DB 만으로 ROI 3종 + (sa-v231) 벤치마크 초과수익 · CI · DSR(B1 · B2) · MAE/MFE(B4) · 버린 신호(B3) 계산
+    → ai_cache 저장 · 반환 (AI 호출 0). allow_fetch=True(장 마감 배치 on_batch 만)일 때만 지수 · 환율 일봉을 외부에서 받는다."""
     now = now or datetime.now(KST)
     today = now.date()
     samples = _cache_get(SAMPLE_KEY) or {"a": {}, "g": {}}
     snap = {"generated_at": now.isoformat(timespec="minutes"), "as_of": today.isoformat(),
             "approval": _approval(samples), "regime": _regimes(today - timedelta(days=SAMPLE_DAYS)),
             "gap_guard": _gap_guard(samples, today)}
+    for k, fn in (("benchmark", lambda: build_benchmark(today, allow_fetch=allow_fetch)),
+                  ("mae_mfe", lambda: mae_mfe_summary(samples)),
+                  ("dropped", lambda: dropped_summary(samples, today))):
+        try:
+            snap[k] = fn()
+        except Exception as e:                           # 새 지표가 실패해도 기존 ROI 3종은 그대로 저장
+            D["db"].session.rollback()
+            log(f"{k} 계산 실패: {e}")
+            snap[k] = None
     _cache_put(SNAP_KEY, snap, ttl_days=7)
     return snap
 
@@ -276,7 +299,7 @@ def get_snapshot():
     if snap:
         return snap
     try:
-        return build_snapshot()
+        return build_snapshot(allow_fetch=False)          # 조회 경로: DB · 캐시만 (외부 호출 0)
     except Exception as e:
         D["db"].session.rollback()
         log(f"ROI 즉석 계산 실패: {e}")
@@ -287,7 +310,7 @@ def on_batch(market, data, now=None):
     """장 마감 배치 직후 (시장마다 1회): 표본 갱신 → 스냅샷 재계산. 실패해도 배치에 영향 없음."""
     try:
         n = update_samples(market, data, (now or datetime.now(KST)).date())
-        snap = build_snapshot(now)
+        snap = build_snapshot(now, allow_fetch=True)     # 장 마감 배치 맨 끝 — 지수 · 환율 조회는 여기서만
         log(f"{market} ROI 스냅샷 갱신 (표본 +{n}, 승인/기각 {snap['approval']['approved']['n']}/{snap['approval']['rejected']['n']}, "
             f"갭 보류 {snap['gap_guard']['n']})")
         return snap
@@ -295,6 +318,456 @@ def on_batch(market, data, now=None):
         D["db"].session.rollback()
         log(f"{market} ROI 스냅샷 실패: {e}")
         return None
+
+
+# ── sa-v231: 90일 실증 검증력 (B1 · B2 · B3 · B4) ────────────────────────────────────
+# 동결 봇 파일(bot_engine · bot_trader · ...)은 읽기만 한다. 의존성은 app 이 bot_report.init 으로 넘긴다
+# (AssetSnapshot · BotPosition · bot_users · fetch_benchmark · freeze_start_date).
+ACTIVE_BOTS = ("aggressive_momentum", "baseline_quant", "regime_longshort", "trend_long", "intraday_scalp")
+BM_KEY = "bot_bm_history"
+BM_SYMBOLS = ("^KS11", "^GSPC", "KRW=X")
+BM_LOOKBACK = 400
+BOOT_SEED = 20261212
+BOOT_N = 1000
+BLOCK_LEN = 3
+MIN_DAYS, FULL_DAYS = 20, 60
+DSR_TRIALS = (5, 10, 20)
+EULER_GAMMA = 0.5772156649015329
+_ND = NormalDist()
+
+
+def freeze_start():
+    try:
+        return date.fromisoformat(str(D.get("freeze_start_date") or "2026-12-12"))
+    except ValueError:
+        return date(2026, 12, 12)
+
+
+def _day(x):
+    if isinstance(x, datetime):
+        return x.date()
+    if isinstance(x, date):
+        return x
+    try:
+        return date.fromisoformat(str(x)[:10])
+    except ValueError:
+        return None
+
+
+def _norm_points(rows):
+    """[{date, close}] · [(date, close)] → [(date, close)] 날짜순 (잘못된 값 버림)."""
+    out = {}
+    for r in rows or []:
+        d, c = (r.get("date"), r.get("close")) if isinstance(r, dict) else (r[0], r[1])
+        d = _day(d)
+        try:
+            c = float(c)
+        except (TypeError, ValueError):
+            continue
+        if d and c == c and c > 0:
+            out[d] = c
+    return sorted(out.items())
+
+
+def bm_history(allow_fetch=False):
+    """{심볼: [(date, close)]}. allow_fetch=True 면 D['fetch_benchmark'] 로 받아 캐시(실패 · 빈 결과면 기존 캐시),
+    False 면 캐시만 (조회 API 경로 — 외부 호출 0)."""
+    cached = _cache_get(BM_KEY) or {}
+    series = {k: v for k, v in (cached.get("series") or {}).items()}
+    fetch = D.get("fetch_benchmark") if allow_fetch else None
+    if fetch:
+        changed = False
+        for sym in BM_SYMBOLS:
+            try:
+                pts = _norm_points(fetch(sym, lookback_days=BM_LOOKBACK))
+            except Exception as e:
+                log(f"벤치마크 {sym} 조회 실패: {e}")
+                pts = []
+            if pts:
+                series[sym] = [[d.isoformat(), c] for d, c in pts]
+                changed = True
+        if changed:
+            _cache_put(BM_KEY, {"series": series, "fetched_at": datetime.now(KST).isoformat(timespec="minutes")}, ttl_days=30)
+    return {k: _norm_points(v) for k, v in series.items()}
+
+
+def _close_le(pts, d):
+    """d 이하 중 가장 가까운 종가 (당일 우선)."""
+    if not pts:
+        return None
+    i = bisect.bisect_right([p[0] for p in pts], d)
+    return pts[i - 1][1] if i else None
+
+
+def _close_lt(pts, d):
+    """d 미만(미국 직전 거래일) 종가, 없으면 d 이하."""
+    if not pts:
+        return None
+    i = bisect.bisect_left([p[0] for p in pts], d)
+    return pts[i - 1][1] if i else _close_le(pts, d)
+
+
+def _ret(a, b):
+    return (a / b - 1) if (a and b) else None
+
+
+def bm_daily(bm, d, prev):
+    """스냅샷 날짜 d(직전 스냅샷 prev) 하루의 벤치마크 수익률 {kospi, spx, fx, spx_krw} (자료 없으면 None)."""
+    k, s, f = bm.get("^KS11") or [], bm.get("^GSPC") or [], bm.get("KRW=X") or []
+    r_k = _ret(_close_le(k, d), _close_le(k, prev))
+    r_s = _ret(_close_lt(s, d), _close_lt(s, prev))
+    r_f = _ret(_close_le(f, d), _close_le(f, prev))
+    r_sk = (1 + r_s) * (1 + r_f) - 1 if (r_s is not None and r_f is not None) else None
+    return {"kospi": r_k, "spx": r_s, "fx": r_f, "spx_krw": r_sk}
+
+
+def asset_series(user_id, start):
+    """AssetSnapshot → [(date, 전일 총자산, 당일 총자산)] (start 이후 날짜만, 기준은 start 직전 마지막 스냅샷)."""
+    A = D["AssetSnapshot"]
+    rows = _q(A).filter(A.user_id == user_id).order_by(A.date, A.id).all()
+    by = {}
+    for r in rows:
+        if r.total_assets_krw and r.total_assets_krw > 0:
+            by[r.date] = float(r.total_assets_krw)        # 같은 날 여러 행이면 마지막
+    days = sorted(by)
+    pre = [d for d in days if d < start]
+    post = [d for d in days if d >= start]
+    seq = ([pre[-1]] if pre else []) + post
+    return [(seq[i], by[seq[i - 1]], by[seq[i]], seq[i - 1]) for i in range(1, len(seq))]
+
+
+def position_weights(positions, d, base_krw):
+    """d 에 보유 중이던 포지션 매수 원가 ÷ 전일 총자산 → (w_kr, w_us). 합이 1 초과면 정규화 (잔여 = 현금 0%)."""
+    kr = us = 0.0
+    for p in positions:
+        if (p.status or "") == "SKIPPED" or not p.opened_at:
+            continue
+        if _day(p.opened_at) > d or (p.closed_at is not None and _day(p.closed_at) < d):
+            continue
+        cost = float(p.entry_price or 0) * float(p.quantity or 0) * float(p.entry_fx or 1.0)
+        if (p.currency or "").upper() == "USD":
+            us += cost
+        else:
+            kr += cost
+    if not base_krw or base_krw <= 0:
+        return 0.0, 0.0
+    w_kr, w_us = kr / base_krw, us / base_krw
+    tot = w_kr + w_us
+    if tot > 1:
+        w_kr, w_us = w_kr / tot, w_us / tot
+    return w_kr, w_us
+
+
+def _compound(xs):
+    v = 1.0
+    for x in xs:
+        v *= 1 + x
+    return v - 1
+
+
+def _pair_diff(pairs):
+    """[(a, b)] → (Π(1+a) − Π(1+b)) × 100 (%p)."""
+    return (_compound([a for a, _ in pairs]) - _compound([b for _, b in pairs])) * 100
+
+
+def _block_bootstrap_ci(series, block_len=BLOCK_LEN, n_boot=BOOT_N, seed=BOOT_SEED, stat=None):
+    """결정론적 이동 블록 부트스트랩 95% CI (순수 Python). 기본 통계량 = 누적 복리 수익률(%).
+    series 는 float 목록 또는 (a, b) 쌍 목록 (stat 를 넘김). → [low, high] 또는 None."""
+    xs = list(series or [])
+    n = len(xs)
+    if n < 2:
+        return None
+    stat = stat or (lambda v: _compound(v) * 100)
+    L = max(1, min(int(block_len), n))
+    rng = random.Random(seed)
+    nb = -(-n // L)
+    vals = []
+    for _ in range(int(n_boot)):
+        sample = []
+        for _ in range(nb):
+            i = rng.randint(0, n - L)
+            sample.extend(xs[i:i + L])
+        vals.append(stat(sample[:n]))
+    vals.sort()
+    lo = vals[int(math.floor(0.025 * (len(vals) - 1)))]
+    hi = vals[int(math.ceil(0.975 * (len(vals) - 1)))]
+    return [round(lo, 2), round(hi, 2)]
+
+
+def sample_status(n):
+    """표본 규칙: n<20 collecting · 20≤n<60 wide_ci · n≥60 정상."""
+    if n < MIN_DAYS:
+        return {"status": "collecting", "wide_ci": None, "note": f"표본 부족 ({n}/{MIN_DAYS}거래일 · 수집 중)"}
+    if n < FULL_DAYS:
+        return {"status": "ok", "wide_ci": True, "note": f"{n}거래일 누적 · 신뢰구간 넓음 (참고)"}
+    return {"status": "ok", "wide_ci": False, "note": f"{n}거래일 누적"}
+
+
+def _ncdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def sharpe_stats(rets):
+    """일별 수익률 → {sharpe_ann, sr, skew, kurt} (n<20 또는 변동 0 이면 None)."""
+    n = len(rets)
+    if n < MIN_DAYS:
+        return None
+    m = math.fsum(rets) / n                                 # fsum: Python 3.11 · 3.12+ 같은 결과 (정확 합산)
+    ss = math.fsum((x - m) ** 2 for x in rets)
+    if ss <= 1e-24:                                         # 변동 0 (부동소수 잔차 포함)
+        return None
+    var = ss / (n - 1)
+    sd = math.sqrt(var)
+    pv = ss / n                                             # 모멘트용 (모집단 분산)
+    skew = (math.fsum((x - m) ** 3 for x in rets) / n) / (pv ** 1.5)
+    kurt = (math.fsum((x - m) ** 4 for x in rets) / n) / (pv ** 2)
+    sr = m / sd
+    return {"sr": sr, "sharpe_ann": sr * math.sqrt(252), "skew": skew, "kurt": kurt, "n": n}
+
+
+def deflated_sharpe(st, n_trials):
+    """Bailey & López de Prado (2014) Deflated Sharpe Ratio 근사 (일별 SR 기준) → 확률 0~100 또는 None.
+    SR0 = √V · ((1−γ)Φ⁻¹(1−1/N) + γΦ⁻¹(1−1/(Ne))), V = (1 − γ3·SR + (γ4−1)/4·SR²)/(n−1),
+    DSR = Φ((SR − SR0)·√(n−1) / √(1 − γ3·SR + (γ4−1)/4·SR²))."""
+    if not st or n_trials < 2:
+        return None
+    sr, n, g3, g4 = st["sr"], st["n"], st["skew"], st["kurt"]
+    q = 1 - g3 * sr + (g4 - 1) / 4 * sr * sr
+    if q <= 0 or n < 2:
+        return None
+    v = q / (n - 1)
+    sr0 = math.sqrt(v) * ((1 - EULER_GAMMA) * _ND.inv_cdf(1 - 1 / n_trials)
+                          + EULER_GAMMA * _ND.inv_cdf(1 - 1 / (n_trials * math.e)))
+    z = (sr - sr0) * math.sqrt(n - 1) / math.sqrt(q)
+    return round(_ncdf(z) * 100, 1)
+
+
+def _bot_bench(rows, bm, positions):
+    """한 봇의 일별 (봇 수익률, 벤치 3종) → 결과 dict."""
+    days = []
+    for d, prev_a, cur_a, prev_d in rows:
+        r_bot = cur_a / prev_a - 1
+        b = bm_daily(bm, d, prev_d)
+        w_kr, w_us = position_weights(positions, d, prev_a)
+        if (w_kr > 0 and b["kospi"] is None) or (w_us > 0 and b["spx_krw"] is None):
+            r_w = None
+        else:
+            r_w = w_kr * (b["kospi"] or 0.0) + w_us * (b["spx_krw"] or 0.0)
+        days.append((d, r_bot, {"weighted": r_w, "kospi": b["kospi"], "spx_krw": b["spx_krw"]}, (w_kr, w_us)))
+    n = len(days)
+    st = sample_status(n)
+    rets = [x[1] for x in days]
+    out = {"n": n, **st, "cum_ret_pct": round(_compound(rets) * 100, 2) if n else None,
+           "bm_cum": {}, "excess": {}, "ci_95": None, "ci_95_by": {}, "bm_days": {},
+           "avg_w_kr": round(sum(x[3][0] for x in days) / n * 100, 1) if n else None,
+           "avg_w_us": round(sum(x[3][1] for x in days) / n * 100, 1) if n else None}
+    for k in ("weighted", "kospi", "spx_krw"):
+        pairs = [(x[1], x[2][k] if x[2][k] is not None else 0.0) for x in days]   # 벤치 자료 없는 날은 0%
+        have = sum(1 for x in days if x[2][k] is not None)
+        out["bm_days"][k] = have
+        if not n or not have:
+            out["bm_cum"][k] = out["excess"][k] = None
+            out["ci_95_by"][k] = None
+            continue
+        out["bm_cum"][k] = round(_compound([b for _, b in pairs]) * 100, 2)
+        out["excess"][k] = round(_pair_diff(pairs), 2)
+        out["ci_95_by"][k] = _block_bootstrap_ci(pairs, stat=_pair_diff) if st["status"] != "collecting" else None
+    out["ci_95"] = out["ci_95_by"].get("weighted")
+    ss = sharpe_stats(rets)
+    out["sharpe_ann"] = round(ss["sharpe_ann"], 2) if ss else None
+    out["skew"] = round(ss["skew"], 2) if ss else None
+    out["kurt"] = round(ss["kurt"], 2) if ss else None
+    out["dsr_prob"] = {str(t): deflated_sharpe(ss, t) for t in DSR_TRIALS}
+    out["dsr_note"] = "참고" if n < FULL_DAYS else None
+    return out, {x[0]: x[1] for x in days}
+
+
+def build_benchmark(today=None, allow_fetch=False):
+    """B1 · B2: 동결 시작일 이후 활성 5봇 일별 수익률 vs KOSPI · 원화 S&P 500 · 실제비중 가중 근사.
+    외부 호출은 allow_fetch=True(장 마감 배치)일 때 bm_history 에서만."""
+    today = today or datetime.now(KST).date()
+    start = freeze_start()
+    bm = bm_history(allow_fetch=allow_fetch)
+    users = {}
+    try:
+        users = (D.get("bot_users") or (lambda: {}))() or {}
+    except Exception as e:
+        log(f"봇 계좌 조회 실패: {e}")
+    P = D.get("BotPosition")
+    bots, by_day = {}, {}
+    for key in ACTIVE_BOTS:
+        u = users.get(key)
+        if not u:
+            bots[key] = {"label": BOT_LABEL.get(key, key), "n": 0, **sample_status(0), "cum_ret_pct": None,
+                         "bm_cum": {}, "excess": {}, "ci_95": None, "ci_95_by": {}, "dsr_prob": {str(t): None for t in DSR_TRIALS},
+                         "dsr_note": "참고"}
+            continue
+        rows = [r for r in asset_series(u.id, start) if r[0] <= today]
+        positions = []
+        if P is not None:
+            positions = _q(P).filter(P.strategy_key == key).filter(
+                (P.closed_at.is_(None)) | (P.closed_at >= datetime.combine(start, datetime.min.time()))).all()
+        res, daily = _bot_bench(rows, bm, positions)
+        bots[key] = {"label": BOT_LABEL.get(key, key), **res}
+        by_day[key] = daily
+    ai, base = by_day.get("aggressive_momentum") or {}, by_day.get("baseline_quant") or {}
+    common = sorted(set(ai) & set(base))
+    pairs = [(ai[d], base[d]) for d in common]
+    pst = sample_status(len(pairs))
+    paired = {"ai": "aggressive_momentum", "base": "baseline_quant", "n": len(pairs), **pst,
+              "paired_diff_pct": round(_pair_diff(pairs), 2) if pairs else None,
+              "paired_ci_95": _block_bootstrap_ci(pairs, stat=_pair_diff) if pst["status"] != "collecting" else None}
+    return {"start_date": start.isoformat(), "as_of": today.isoformat(), "weighted_is_approx": True,
+            "bm_available": {s: bool(bm.get(s)) for s in BM_SYMBOLS},
+            "basis": "KST 스냅샷 날짜 기준 — KOSPI 당일(이하 최근) 종가 · S&P 500 미국 직전 거래일 종가 × USD/KRW · "
+                     "실제비중 = 그날 보유 원가 ÷ 전일 총자산(KR→KOSPI, US→원화 S&P, 잔여 현금 0%) 근사",
+            "boot": {"block_len": BLOCK_LEN, "n_boot": BOOT_N, "seed": BOOT_SEED},
+            "dsr_trials": list(DSR_TRIALS), "bots": bots, "paired": paired}
+
+
+# ── B4 보유 중 사후 일봉 MAE · MFE ──────────────────────────────────────────────────
+def _col(df, name):
+    try:
+        return df[name] if name in df.columns else df["Close"]
+    except Exception:
+        return None
+
+
+def _update_mae_mfe(market, data, samples, today):
+    """동결 이후 실제 체결 포지션(BotPosition ≠ SKIPPED, filled_date · fill_price 있음)의 MAE · MFE.
+    진입 · 청산 당일 봉 제외(진입 익일 ~ 청산 전일, ACTIVE 는 최신 봉까지), 중간 봉 0개면 청산가 · 최신 종가 폴백."""
+    S, P = D["AiSignal"], D.get("BotPosition")
+    if P is None:
+        return 0
+    start = freeze_start()
+    sigs = _q(S).filter(S.status.in_(list(FINAL) + ["ACTIVE"]), S.filled_date.isnot(None), S.filled_date >= start,
+                        S.fill_price.isnot(None)).all()
+    sigs = [s for s in sigs if (s.market or _market(s.ticker)) == market and s.ticker in data]
+    if not sigs:
+        return 0
+    pos = {}
+    ids = [s.id for s in sigs]
+    for i in range(0, len(ids), 500):
+        for p in _q(P).filter(P.signal_id.in_(ids[i:i + 500])).all():
+            pos[p.signal_id] = p
+    n = 0
+    for s in sigs:
+        p = pos.get(s.id)
+        if not p or (p.status or "") == "SKIPPED":
+            continue
+        key = str(s.id)
+        if (samples["p"].get(key) or {}).get("closed"):
+            continue
+        df = data[s.ticker]
+        closed = s.status in FINAL
+        try:
+            idx = df.index.date
+            m = idx > s.filled_date
+            if closed and s.exit_date:
+                m = m & (idx < s.exit_date)
+            lows = [float(x) for x in _col(df, "Low")[m].tolist() if x == x]
+            highs = [float(x) for x in _col(df, "High")[m].tolist() if x == x]
+        except Exception:
+            lows = highs = []
+        fill = float(s.fill_price)
+        fallback = not (lows and highs)
+        if fallback:
+            px = float(s.exit_price) if (closed and s.exit_price) else None
+            if px is None:
+                c = _closes_after(df, s.filled_date, inclusive=True)
+                px = c[-1] if c else None
+            if not px:
+                continue
+            lows = highs = [px]
+        rec = {"bot": s.strategy_key, "t": s.ticker, "d": s.filled_date.isoformat(),
+               "mae": round((min(lows) / fill - 1) * 100, 2), "mfe": round((max(highs) / fill - 1) * 100, 2),
+               "pnl": round(float(s.pnl_pct), 2) if s.pnl_pct is not None else None, "closed": closed,
+               "boundary_mode": "excl_entry_exit", "fallback": fallback}
+        if rec != samples["p"].get(key):
+            samples["p"][key] = rec
+            n += 1
+    return n
+
+
+def _mae_stats(rows):
+    mae = [r["mae"] for r in rows if r.get("mae") is not None]
+    mfe = [r["mfe"] for r in rows if r.get("mfe") is not None]
+    gb = [r["mfe"] - r["pnl"] for r in rows if r.get("mfe") is not None and r.get("pnl") is not None and r.get("closed")]
+    return {"count": len(rows), "closed": sum(1 for r in rows if r.get("closed")),
+            "avg_mae_pct": _mean(mae), "avg_mfe_pct": _mean(mfe), "avg_giveback_pct": _mean(gb)}
+
+
+def mae_mfe_summary(samples, ids=None):
+    """봇별 평균 MAE · MFE · 고점 반납폭(평균 MFE − 청산 수익률, 청산 건만). ids 를 주면 그 신호만."""
+    rows = [(k, v) for k, v in (samples.get("p") or {}).items() if ids is None or k in ids]
+    by = {}
+    for _, v in rows:
+        by.setdefault(v.get("bot"), []).append(v)
+    return {"by_bot": {b: {"label": BOT_LABEL.get(b, b), **_mae_stats(v)} for b, v in by.items() if b},
+            "total": _mae_stats([v for _, v in rows]),
+            "basis": "진입 · 청산 당일 봉 제외 (진입 익일 ~ 청산 전일 일봉 저가 · 고가, 중간 봉 없으면 청산가 · 최신 종가)"}
+
+
+# ── B3 버린 신호 사후 추적 ─────────────────────────────────────────────────────────
+def _update_cancelled(market, data, samples, today):
+    """미체결 취소(AiSignal CANCELLED, 최근 SAMPLE_DAYS 일): 신호 가격 대비 신호일 뒤 5 · 20거래일 종가 수익률."""
+    S = D["AiSignal"]
+    n = 0
+    for s in _q(S).filter(S.status == "CANCELLED", S.signal_date >= today - timedelta(days=SAMPLE_DAYS)).all():
+        if (s.market or _market(s.ticker)) != market or s.ticker not in data:
+            continue
+        key = str(s.id)
+        cur = samples["d"].get(key) or {}
+        if cur.get("r20") is not None:
+            continue
+        base = float(s.price_at_signal or 0)
+        if base <= 0:
+            continue
+        after = _closes_after(data[s.ticker], s.signal_date)
+        rec = {"bot": s.strategy_key, "t": s.ticker, "d": s.signal_date.isoformat(),
+               "r5": round((after[4] / base - 1) * 100, 2) if len(after) >= 5 else None,
+               "r20": round((after[19] / base - 1) * 100, 2) if len(after) >= 20 else None}
+        if rec != cur:
+            samples["d"][key] = rec
+            n += 1
+    return n
+
+
+def _pnl_group(pnls, total):
+    return {"n": total, "closed": len(pnls), "avg_pnl_pct": _mean(pnls),
+            "avoided_pct": round(sum(1 for x in pnls if x < 0) / len(pnls) * 100, 1) if pnls else None,
+            "status": None if len(pnls) >= MIN_GAP else collecting(len(pnls))}
+
+
+def dropped_summary(samples, today):
+    """계좌 SKIPPED(리스크 · 슬롯) 의 신호 규칙 청산 수익률 재사용 + CANCELLED 5 · 20일 사후 + 기존 갭 보류 (DB · 표본만)."""
+    S, P = D["AiSignal"], D.get("BotPosition")
+    since = today - timedelta(days=SAMPLE_DAYS)
+    risk, slot = {"n": 0, "pnl": []}, {"n": 0, "pnl": []}
+    if P is not None:
+        skipped = _q(P).filter(P.status == "SKIPPED", P.opened_at >= datetime.combine(since, datetime.min.time())).all()
+        ids = [p.signal_id for p in skipped]
+        sig = {}
+        for i in range(0, len(ids), 500):
+            for s in _q(S).filter(S.id.in_(ids[i:i + 500])).all():
+                sig[s.id] = s
+        for p in skipped:
+            g = risk if (p.skip_reason or "").startswith("[리스크]") else slot
+            g["n"] += 1
+            s = sig.get(p.signal_id)
+            if s is not None and s.pnl_pct is not None and s.status in FINAL:
+                g["pnl"].append(float(s.pnl_pct))
+    cut = since.isoformat()
+    canc = [v for v in (samples.get("d") or {}).values() if (v.get("d") or "") >= cut]
+    r5 = [v["r5"] for v in canc if v.get("r5") is not None]
+    r20 = [v["r20"] for v in canc if v.get("r20") is not None]
+    return {"days": SAMPLE_DAYS,
+            "skipped_risk": _pnl_group(risk["pnl"], risk["n"]),
+            "skipped_slot": _pnl_group(slot["pnl"], slot["n"]),
+            "cancelled": {"n": len(canc), "n5": len(r5), "n20": len(r20), "avg5": _mean(r5), "avg20": _mean(r20),
+                          "avoided5_pct": round(sum(1 for x in r5 if x < 0) / len(r5) * 100, 1) if r5 else None,
+                          "status": None if len(r5) >= MIN_GAP else collecting(len(r5))},
+            "basis": "계좌 미체결은 신호 규칙 청산 수익률(이미 추적 중) 재사용 · 취소 신호는 신호 가격 대비 5 · 20거래일 뒤 종가"}
 
 
 # ── PR 1: AI Veto 짝 비교 (Veto 스코어카드) ──────────────────────────────────────────
@@ -323,6 +796,61 @@ def _veto_reason(a, out):
 
 
 VETO_LOOKBACK_DAYS = 180          # 스코어카드 조회 범위 — 전체 이력 전수 스캔 방지 (1GB 서버 장기 운용)
+
+# sa-v231 B5: AI Veto 90일 판정 기준 사전 등록 (동결 시작일에 고정 — 측정 도중 기준을 바꾸지 않는다)
+VETO_PREREG = {"start_date": "2026-12-12", "end_date": "2027-03-12", "days": 90, "min_paired": 20,
+               "keep_hit_min": 55.0, "keep_net_min": 0.0, "sign_p_max": 0.10,
+               "drop_hit_max": 45.0, "drop_net_max": -5.0}
+VETO_CRITERIA = "유지: ≥20쌍 · 적중 ≥55% · 순절감 >0 · (p<0.10 또는 CI 하한>0) / 폐기 검토: 적중 <45% 또는 순절감 ≤-5%p"
+
+
+def veto_prereg():
+    """사전 등록 기준 (start = D['freeze_start_date'] 또는 2026-12-12, end = start + 90일)."""
+    start = freeze_start()
+    return {**VETO_PREREG, "start_date": start.isoformat(),
+            "end_date": (start + timedelta(days=VETO_PREREG["days"])).isoformat()}
+
+
+def _binom_sign_test_p(k, n):
+    """단측 부호 검정 (H0: p = 0.5) P(X ≥ k), X ~ Binom(n, 0.5). n < 1 이면 None."""
+    if n is None or n < 1:
+        return None
+    k = max(0, int(k))
+    return sum(math.comb(n, i) for i in range(k, n + 1)) / (2 ** n)
+
+
+def prereg_verdict(paired, hit, net, p, ci, pr=None):
+    pr = pr or VETO_PREREG
+    if paired < pr["min_paired"]:
+        return "COLLECTING"
+    if (hit is not None and hit >= pr["keep_hit_min"] and net > pr["keep_net_min"]
+            and ((p is not None and p < pr["sign_p_max"]) or (ci and ci[0] > 0.0))):
+        return "KEEP_TRACK"
+    if (hit is not None and hit < pr["drop_hit_max"]) or net <= pr["drop_net_max"] or (ci and ci[1] < 0.0):
+        return "DROP_TRACK"
+    return "REVIEW_TRACK"
+
+
+def veto_preregistered(pnls, today):
+    """청산 짝의 기준선 수익률 목록 → 사전 등록 판정 객체."""
+    pr = veto_prereg()
+    start, end = date.fromisoformat(pr["start_date"]), date.fromisoformat(pr["end_date"])
+    n = len(pnls)
+    saved = [-x for x in pnls]
+    k = sum(1 for x in pnls if x < 0)
+    hit = round(k / n * 100, 1) if n else None
+    net = round(math.fsum(saved), 2)
+    p = _binom_sign_test_p(k, n)
+    p = round(p, 3) if p is not None else None
+    ci = _block_bootstrap_ci(saved, block_len=1, stat=lambda v: math.fsum(v)) if n >= 5 else None
+    return {"start_date": pr["start_date"], "end_date": pr["end_date"],
+            "elapsed_days": max(0, min(pr["days"], (today - start).days)),
+            "remaining_days": max(0, (end - today).days),
+            "min_paired": pr["min_paired"], "paired_progress_pct": round(min(100.0, n / pr["min_paired"] * 100), 1),
+            "sign_test_p": p, "net_saved_ci_95": ci,
+            "verdict_track": prereg_verdict(n, hit, net, p, ci, pr),
+            "thresholds": {k2: pr[k2] for k2 in ("keep_hit_min", "keep_net_min", "sign_p_max", "drop_hit_max", "drop_net_max")},
+            "criteria_summary": VETO_CRITERIA}
 
 
 def build_veto_scorecard(limit=VETO_ITEMS, today=None):
@@ -371,7 +899,16 @@ def build_veto_scorecard(limit=VETO_ITEMS, today=None):
             "hit_rate_pct": round(avoided / len(closed) * 100, 1) if closed else None,
             "net_saved_pct": round(sum(-x for x in pnls), 2),
             "avg_vetoed_base_pnl_pct": round(sum(pnls) / len(pnls), 2) if pnls else None,
-            "items": items, "basis": "기준선 정량 배치 신호 청산 수익률 (수수료 반영) — 장중 돌파 제외 · 청산 건만 지표"}
+            "items": items, "basis": "기준선 정량 배치 신호 청산 수익률 (수수료 반영) — 장중 돌파 제외 · 청산 건만 지표",
+            "preregistered": _safe_prereg(pnls, today)}
+
+
+def _safe_prereg(pnls, today):
+    try:
+        return veto_preregistered(pnls, today)
+    except Exception as e:
+        log(f"Veto 사전 등록 판정 실패: {e}")
+        return None
 
 
 # ── 주간 손절 오답노트 ──────────────────────────────────────────────────────────────
@@ -399,6 +936,10 @@ def postmortem(today, days=30):
     since = today - timedelta(days=days)
     rows = _q(S).filter(S.status.in_(list(FINAL)), S.pnl_pct.isnot(None), S.exit_date >= since).all()
     pats, by_bot = {}, {}
+    try:                                                 # sa-v231 B4: 이번 기간 청산 신호의 보유 중 MAE · MFE · 반납폭
+        mae = mae_mfe_summary(_cache_get(SAMPLE_KEY) or {}, ids={str(s.id) for s in rows})["by_bot"]
+    except Exception:
+        mae = {}
     for s in rows:
         win = (s.pnl_pct or 0) > 0
         k = (s.strategy_key, tag_of(s), rr_bucket(s.rr))
@@ -420,9 +961,16 @@ def postmortem(today, days=30):
             "win_rate": round(wins / len(rows) * 100, 1) if rows else None,
             "avg_pnl": _mean([s.pnl_pct for s in rows]),
             "stop_losses": sum(1 for s in rows if s.status in ("STOP_LOSS", "TRAILING_STOP") and (s.pnl_pct or 0) <= 0),
-            "by_bot": {k: {"label": BOT_LABEL.get(k, k), "n": v["n"], "win_rate": round(v["wins"] / v["n"] * 100, 1)}
+            "by_bot": {k: {"label": BOT_LABEL.get(k, k), "n": v["n"], "win_rate": round(v["wins"] / v["n"] * 100, 1),
+                           **_pm_mae(mae.get(k))}
                        for k, v in by_bot.items()},
             "weak": items[:3]}
+
+
+def _pm_mae(m):
+    m = m or {}
+    return {"avg_mae_pct": m.get("avg_mae_pct"), "avg_mfe_pct": m.get("avg_mfe_pct"),
+            "avg_giveback_pct": m.get("avg_giveback_pct"), "mae_count": m.get("count", 0)}
 
 
 def _owner_ids():

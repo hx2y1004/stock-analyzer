@@ -421,14 +421,143 @@
     const none = !hero && !rows.length ? vrEmpty('아직 기준 표본을 채운 지표가 없어요. 장 마감 배치마다 하루 1번 집계됩니다.') : '';
     return `${hero}${none}${rows.length ? `<div class="ab-roi-rows">${rows.join('')}</div>` : ''}${fold}`;
   }
+  // ── sa-v231 시안 A: 2차 지표 (B1 벤치마크 α · CI · B2 DSR · B4 MAE/MFE · B3 버린 신호 · B5 사전 등록 판정) ──
+  let BM_BASIS = 'weighted', DSR_N = '10';
+  const BM_BASIS_LAB = { weighted: '실제비중', kospi: 'KOSPI', spx_krw: '원화 S&P' };
+  const BENCH_ORDER = ['aggressive_momentum', 'baseline_quant', 'regime_longshort', 'trend_long', 'intraday_scalp'];
+  const AI_BOT_KEYS = ['aggressive_momentum', 'regime_longshort'];
+  const BENCH_LAB = { aggressive_momentum: '공격형 모멘텀 (AI)', baseline_quant: '기준선 정량', regime_longshort: '섹터 롱숏 (AI)',
+    trend_long: '중장기 주도주', intraday_scalp: '초단기 모멘텀' };
+  const ciTxt = (ci) => ci && ci.length === 2 ? `[${pp2(ci[0])} ~ ${pp2(ci[1])}]` : '';
+  const botDot = (k) => `<i class="${AI_BOT_KEYS.includes(k) ? 'ab-dot-ai' : 'ab-dot-bs'}" aria-hidden="true"></i>`;
+  function pairedHtml(p) {
+    if (!p) return '';
+    const coll = p.status === 'collecting' || p.paired_diff_pct == null;
+    const val = coll
+      ? `<b class="ab-dr-v is-flat">수집 중 (${p.n || 0}/20거래일)</b>`
+      : `<b class="ab-dr-v ${gapCls(p.paired_diff_pct)}">${pp2(p.paired_diff_pct)}</b>${p.paired_ci_95 ? `<em class="ab-dr-ci">95% CI ${ciTxt(p.paired_ci_95)}</em>` : ''}`;
+    return `<div class="ab-dr" aria-label="AI 검증 순효과">
+      <div class="ab-dr-l"><span>AI 검증 순효과</span><small>Δr = AI − 정량 · 공통 거래일 누적</small></div>
+      <div class="ab-dr-r">${val}</div>
+      ${!coll && p.wide_ci ? `<p class="ab-dr-note">${esc(p.note || '')}</p>` : ''}</div>`;
+  }
+  function benchHtml(bm, basis = BM_BASIS, dsrN = DSR_N) {
+    if (!bm || !bm.bots) return '';
+    if (!BM_BASIS_LAB[basis]) basis = 'weighted';
+    if (!['5', '10', '20'].includes(String(dsrN))) dsrN = '10';
+    const rows = BENCH_ORDER.filter((k) => bm.bots[k]).map((k) => [k, bm.bots[k]]);
+    let mx = 1;
+    rows.forEach(([, b]) => {
+      const e = (b.excess || {})[basis], ci = (b.ci_95_by || {})[basis] || (basis === 'weighted' ? b.ci_95 : null);
+      [e, ...(ci || [])].forEach((v) => { if (v != null && isFinite(v)) mx = Math.max(mx, Math.abs(v)); });
+    });
+    const X = (v) => Math.round((50 + Math.max(-1, Math.min(1, v / mx)) * 50) * 10) / 10;
+    const lanes = rows.map(([k, b]) => {
+      const e = (b.excess || {})[basis], bc = (b.bm_cum || {})[basis];
+      const ci = (b.ci_95_by || {})[basis] || (basis === 'weighted' ? b.ci_95 : null);
+      const coll = b.status === 'collecting' || e == null;
+      const dsr = (b.dsr_prob || {})[dsrN];
+      const name = esc(bname(b.label) || BENCH_LAB[k] || k);
+      const track = coll
+        ? `<div class="ab-ci-track is-empty"><span>${esc(b.note || '수집 중')}</span></div>`
+        : `<div class="ab-ci-track" role="img" aria-label="${name} 초과수익 ${pp2(e)} ${ci ? '95% 신뢰구간 ' + ciTxt(ci) : ''}">
+            <i class="ab-ci-zero"></i>${ci ? `<i class="ab-ci-bar" style="left:${X(ci[0])}%;width:${Math.max(0.6, X(ci[1]) - X(ci[0]))}%"></i>` : ''}
+            <i class="ab-ci-pt ${gapCls(e)}" style="left:${X(e)}%"></i></div>`;
+      const meta = coll ? '' : `<p class="ab-ci-meta">봇 ${pct(b.cum_ret_pct)} · ${ci ? `95% CI ${ciTxt(ci)} · ` : ''}Sharpe ${b.sharpe_ann == null ? '—' : Number(b.sharpe_ann).toFixed(2)}
+        · DSR(N=${dsrN}) ${dsr == null ? '—' : Number(dsr).toFixed(1) + '%'}${b.dsr_note ? ' <span class="ab-ref">참고</span>' : ''}</p>`;
+      return `<div class="ab-ci-row"><div class="ab-ci-top"><span class="ab-ci-nm">${botDot(k)}${name}</span>
+          <span class="ab-ci-v">${coll ? '<b class="is-flat">—</b>' : `<b class="${gapCls(e)}">${pp2(e)}</b><em>벤치 ${pct(bc)}</em>`}</span></div>
+        ${track}${meta}</div>`;
+    }).join('');
+    const pill = (attr, k, lab, cur) => `<button type="button" class="ab-pill" ${attr}="${k}" aria-pressed="${k === cur}">${lab}</button>`;
+    const anyFull = rows.some(([, b]) => (b.n || 0) >= 60);
+    return `<div class="ab-bench" id="abBench">
+      <div class="ab-bench-h"><h3 class="ab-h3">벤치마크 초과수익(α) · 95% CI · 보정 Sharpe</h3>
+        <span class="ab-muted">${esc(bm.start_date || '')} 동결 이후</span></div>
+      <div class="ab-bench-ctl">
+        <div class="ab-pills" role="group" aria-label="벤치마크 기준">${Object.keys(BM_BASIS_LAB).map((k) => pill('data-bmb', k, BM_BASIS_LAB[k], basis)).join('')}</div>
+        <div class="ab-pills" role="group" aria-label="DSR 시도 횟수">${['5', '10', '20'].map((k) => pill('data-dsr', k, `N=${k}`, String(dsrN))).join('')}${anyFull ? '' : '<span class="ab-ref">참고</span>'}</div>
+      </div>
+      <div class="ab-ci-list">${lanes}</div>
+      <p class="ab-note">${BM_BASIS_LAB[basis]} 기준 누적 초과수익(%p) · 막대 = 3일 블록 부트스트랩 1,000회 95% 신뢰구간 · 가운데 선 = 0.
+        ${bm.weighted_is_approx ? '실제비중은 그날 보유 원가 비중으로 KOSPI · 원화 S&P 를 섞은 근사입니다. ' : ''}DSR 은 시도 N개 중 우연히 고른 전략일 확률을 뺀 Sharpe 유의 확률(60거래일 미만은 참고).</p>
+    </div>`;
+  }
+  function wireBench(el) {
+    if (!el || el.dataset.benchWired) return;
+    el.dataset.benchWired = '1';
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-bmb],[data-dsr]');
+      if (!b || !el.contains(b)) return;
+      if (b.dataset.bmb) BM_BASIS = b.dataset.bmb; else DSR_N = b.dataset.dsr;
+      const box = $('#abBench', el);
+      const bm = ((OV || {}).roi || {}).benchmark;
+      if (box && bm) box.outerHTML = benchHtml(bm);
+    });
+  }
+  const TRACK_LAB = { COLLECTING: ['표본 수집 중', 'is-col'], KEEP_TRACK: ['유지 트랙', 'is-keep'],
+    REVIEW_TRACK: ['검토 구간', 'is-rev'], DROP_TRACK: ['폐기 검토', 'is-drop'] };
+  function preregHtml(pr, paired) {
+    if (!pr) return '';
+    const [lab, cls] = TRACK_LAB[pr.verdict_track] || TRACK_LAB.COLLECTING;
+    const need = pr.min_paired || 20, n = paired || 0;
+    const prog = Math.max(0, Math.min(100, pr.paired_progress_pct != null ? pr.paired_progress_pct : n / need * 100));
+    const p = pr.sign_test_p == null ? '—' : Number(pr.sign_test_p).toFixed(3);
+    const ci = pr.net_saved_ci_95 ? ciTxt(pr.net_saved_ci_95) : '— (5쌍부터)';
+    return `<div class="ab-prereg" aria-label="90일 사전 등록 판정">
+      <div class="ab-prereg-top"><span class="ab-prereg-t">90일 사전 등록 판정</span><span class="ab-track ${cls}">${lab}</span></div>
+      <p class="ab-prereg-d">경과 ${pr.elapsed_days ?? 0}일 · D-${pr.remaining_days ?? 0} <small>(${esc(pr.start_date || '')} ~ ${esc(pr.end_date || '')})</small></p>
+      <div class="ab-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${need}" aria-valuenow="${Math.min(n, need)}" aria-label="청산 짝 진행">
+        <i style="width:${prog}%"></i></div>
+      <p class="ab-prereg-n"><span>청산 짝 <b>${n}</b> / ${need}쌍</span><span>부호검정 p ${p} · 순절감 CI ${ci}</span></p>
+      <p class="ab-prereg-c">${esc(pr.criteria_summary || '')}</p></div>`;
+  }
+  function maeHtml(m) {
+    if (!m || !m.by_bot) return '';
+    const keys = [...BENCH_ORDER, ...Object.keys(m.by_bot).filter((k) => !BENCH_ORDER.includes(k))].filter((k) => m.by_bot[k]);
+    if (!keys.length) return `<p class="ab-muted">동결 이후 실제 체결 포지션이 쌓이면 표시돼요.</p>`;
+    let mx = 1;
+    keys.forEach((k) => { const b = m.by_bot[k]; [b.avg_mae_pct, b.avg_mfe_pct].forEach((v) => { if (v != null) mx = Math.max(mx, Math.abs(v)); }); });
+    const w = (v) => v == null ? 0 : Math.round(Math.min(1, Math.abs(v) / mx) * 500) / 10;
+    return keys.map((k) => {
+      const b = m.by_bot[k];
+      return `<div class="ab-mm-row"><div class="ab-mm-top"><span class="ab-ci-nm">${botDot(k)}${esc(bname(b.label) || BENCH_LAB[k] || k)}</span>
+          <span class="ab-mm-n">${b.count || 0}건${b.avg_giveback_pct != null ? ` · 반납 <b>-${Math.abs(Number(b.avg_giveback_pct)).toFixed(1)}%p</b>` : ''}</span></div>
+        <div class="ab-mm-bar" role="img" aria-label="MAE ${pct(b.avg_mae_pct, 1)} MFE ${pct(b.avg_mfe_pct, 1)}">
+          <span class="ab-mm-l"><i style="width:${w(b.avg_mae_pct) * 2}%"></i></span><span class="ab-mm-r"><i style="width:${w(b.avg_mfe_pct) * 2}%"></i></span></div>
+        <p class="ab-mm-v"><span class="down">MAE ${pct(b.avg_mae_pct, 1)}</span><span class="up">MFE ${pct(b.avg_mfe_pct, 1)}</span></p></div>`;
+    }).join('') + `<p class="ab-note">${esc(m.basis || '진입 · 청산 당일 봉 제외')} · 반납폭 = 평균 MFE − 청산 수익률 (청산 건만)</p>`;
+  }
+  function droppedHtml(d, g) {
+    if (!d) return '';
+    const grp = (lab, x, sub) => `<div class="ab-roi-row"><div class="ab-roi-row-l"><span>${lab}</span>
+      <em>${x.status ? esc(x.status) : `규칙 청산 평균 ${pct(x.avg_pnl_pct)} · 손실 회피 ${x.avoided_pct}%`} · 총 ${x.n || 0}건 (청산 ${x.closed || 0})${sub ? ' · ' + sub : ''}</em></div>
+      <b class="${x.status ? 'is-flat' : dirCls(x.avg_pnl_pct)}">${x.status ? '—' : pct(x.avg_pnl_pct)}</b></div>`;
+    const c = d.cancelled || {};
+    const canc = `<div class="ab-roi-row"><div class="ab-roi-row-l"><span>미체결 취소 (CANCELLED)</span>
+      <em>${c.status ? esc(c.status) : `5일 뒤 ${pct(c.avg5)} · 20일 뒤 ${c.avg20 == null ? '수집 중' : pct(c.avg20)} · 하락 ${c.avoided5_pct}%`} · ${c.n || 0}건</em></div>
+      <b class="${c.status ? 'is-flat' : dirCls(c.avg5)}">${c.status ? '—' : pct(c.avg5)}</b></div>`;
+    const gap = g ? `<div class="ab-roi-row"><div class="ab-roi-row-l"><span>시가 갭 보류 (SKIPPED_GAP)</span>
+      <em>${g.status ? esc(g.status) : `보류 뒤 평균 ${pct(g.avg_after)} · 손실 회피 ${g.avoided}/${g.n}건`}</em></div>
+      <b class="${g.status ? 'is-flat' : ''}">${g.status || g.avoided_pct == null ? '—' : g.avoided_pct + '%'}</b></div>` : '';
+    return `<div class="ab-roi-rows">${grp('계좌 미체결 · 리스크 가드', d.skipped_risk || {})}${grp('계좌 미체결 · 현금 · 슬롯', d.skipped_slot || {})}${canc}${gap}</div>
+      <p class="ab-note">${esc(d.basis || '')}</p>`;
+  }
+  function roiExtraHtml(r) {
+    if (!r || (!r.mae_mfe && !r.dropped)) return '';
+    const acc = (id, title, body) => `<details class="ab-acc" id="${id}"><summary><span>${title}</span><span aria-hidden="true">▾</span></summary><div class="ab-acc-b">${body}</div></details>`;
+    return `<div class="ab-acc-wrap">${r.mae_mfe ? acc('abAccMae', '보유 중 사후 일봉 MAE · MFE · 반납폭 <small>(B4)</small>', maeHtml(r.mae_mfe)) : ''}
+      ${r.dropped ? acc('abAccDrop', `버린 신호 사후 추적 <small>(B3 · 최근 ${r.dropped.days || 120}일)</small>`, droppedHtml(r.dropped, r.gap_guard)) : ''}</div>`;
+  }
   function verifyReportHtml(ov, tab = VERIFY_TAB) {
     const c = ov.ai_comparison || ov.comparison, v = ov.veto_scorecard, r = ov.roi;
     if (!c && !v && !r) return '';
     const ap = ((r || {}).approval || {});
     const tabs = [
-      ['compare', '봇 대결', c && c.ai ? (c.ai.trades || 0) : null, () => compareHtml(c)],
+      ['compare', '봇 대결', c && c.ai ? (c.ai.trades || 0) : null,
+        () => compareHtml(c) + (r && r.benchmark ? pairedHtml(r.benchmark.paired) + benchHtml(r.benchmark) : '')],
       ['veto', '기각 성적', v ? (v.paired_count || 0) : null, () => (v ? vetoHtml(v) : vrEmpty(VETO_EMPTY))],
-      ['roi', 'ROI 실증', r ? ((ap.approved || {}).n || 0) + ((ap.rejected || {}).n || 0) : null, () => roiHtml(r)],
+      ['roi', 'ROI 실증', r ? ((ap.approved || {}).n || 0) + ((ap.rejected || {}).n || 0) : null, () => roiHtml(r) + roiExtraHtml(r)],
     ];
     const cur = VR_TABS.includes(tab) ? tab : 'compare';
     return `<div class="ab-vr-head"><h2 class="card-title" id="abCmpTitle">AI 실증 리포트</h2>
@@ -446,6 +575,7 @@
     el.classList.remove('hidden');
     el.innerHTML = html;
     wireVeto(el);
+    wireBench(el);
     const btns = Array.from(el.querySelectorAll('[data-vtab]'));
     const pick = (k, focus) => {
       VERIFY_TAB = k;
@@ -479,7 +609,7 @@
     const head = `<div class="ab-veto-head"><h3 class="ab-h3" id="abVetoTitle">AI 기각(Veto) 짝 비교 성적표</h3>
       ${items.length ? `<button type="button" class="ab-veto-tg" aria-expanded="${VETO_OPEN}" aria-controls="abVetoTbl">종목별 대조 <span aria-hidden="true">${VETO_OPEN ? '▴' : '▾'}</span></button>` : ''}</div>`;
     if (!n && !act) {
-      return `<div class="ab-veto" aria-labelledby="abVetoTitle">${head}<p class="ab-veto-empty">${VETO_EMPTY}</p>${v.basis ? `<p class="ab-veto-basis">${esc(v.basis)}</p>` : ''}</div>`;
+      return `<div class="ab-veto" aria-labelledby="abVetoTitle">${head}${preregHtml(v.preregistered, n)}<p class="ab-veto-empty">${VETO_EMPTY}</p>${v.basis ? `<p class="ab-veto-basis">${esc(v.basis)}</p>` : ''}</div>`;
     }
     const kpi = (lab, big, sub, cls = '') => `<div class="ab-veto-kpi"><span>${lab}</span><b class="${cls}">${big}</b><em>${sub}</em></div>`;
     const kpis = kpi('기각 대조', `${n}건`, `진행 중 ${act}건`)
@@ -493,7 +623,7 @@
         <td class="num">${on ? '<span class="ab-badge ab-b-live">진행 중</span>' : `<span class="${dirCls(x.baseline_pnl_pct)}">${pct(x.baseline_pnl_pct)}</span>`}</td>
         <td class="num">${on ? '—' : `<b class="${dirCls(x.saved_pct)}">${pp2(x.saved_pct)}</b>`}</td></tr>`;
     }).join('');
-    return `<div class="ab-veto" aria-labelledby="abVetoTitle">${head}
+    return `<div class="ab-veto" aria-labelledby="abVetoTitle">${head}${preregHtml(v.preregistered, n)}
       <div class="ab-veto-kpis">${kpis}</div>
       ${items.length ? `<div class="ab-veto-tbl" id="abVetoTbl" ${VETO_OPEN ? '' : 'hidden'}><div class="ab-scroll"><table class="ab-table ab-compact">
         <thead><tr><th>일자</th><th>AI 기각 종목 · 사유</th><th class="num">기준선 손익</th><th class="num">방어 효과</th></tr></thead>
@@ -1338,7 +1468,7 @@ function noAiNote(d) {
     if (t) { e.preventDefault(); e.stopPropagation(); openSqueeze(); }
   });
   // 테스트용 순수 함수 노출 (node 단위 테스트)
-  if (typeof window !== 'undefined') window.__abPr3 = { freezeDays, freezeBadge, lsCardBadge, warnBadge, legBadge, vetoHtml, squeezeBody, squeezeText,
+  if (typeof window !== 'undefined') window.__abPr3 = { freezeDays, freezeBadge, lsCardBadge, warnBadge, legBadge, vetoHtml, pairedHtml, benchHtml, preregHtml, maeHtml, droppedHtml, roiExtraHtml, squeezeBody, squeezeText,
     compareHtml, roiHtml, verifyReportHtml };
 
 async function openWhy(id) {
