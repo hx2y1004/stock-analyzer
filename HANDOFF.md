@@ -5,6 +5,14 @@
 
 ---
 
+## 🧪 발굴 전진검증 고도화(D1 · B12 · D2) + AI 인사이트 수치 검증기(S7) (2026-12-13, sa-v230)
+- `screening/trend_setups.py`: 신호 비용 현실화 — 포착일 2026-12-13↑ KR 0.43% · US 0.40% · 한국 ETF 0.23%, 그 전 기록은 예전 0.25% · 0.10% 유지. 신규 기록 메타(적용 비용 · 점수 구성)는 월별 AiCache `trend_sig_meta:{YYYY-MM}`(`use_mem=False`, 마이그레이션 0). 요약 `avg_ret_pct_v2_fee`.
+- 지수 대비 초과 수익: `app._on_roi_batch` 래퍼에서만 지수 일봉 1회 조회 → `update_signal_benchmarks`(예외 격리, `on_batch` 는 외부 호출 0 유지). 화면 KPI `지수 대비 +X.X%p`(표본 0이면 숨김).
+- `analysis/insight_guard.py` + `get_stock_insight`: 새로 생성한 등락 사유 · DCF 해설 수치를 프롬프트 수치와 대조, `INSIGHT_GUARD_ENFORCE = False`(로그 `[AI-GUARD]` · 플래그만). 화면은 `false` 일 때만 작은 안내.
+- v2.3 동결 6개 봇 파일 0줄 변경. 자산: 전 템플릿 `style.css?v=227`, `screener.js?v=44`, `main.js?v=157`, SW `sa-v230`.
+- 측정 후 할 일: `[AI-GUARD]` 로그 빈도 확인 뒤 ENFORCE 전환 여부 결정(현재가가 프롬프트에 없어 가격 언급은 미확인으로 잡힘).
+- 테스트 `tests/test_trend_signal_logs.py`(78) · `tests/test_insight_guard.py`.
+
 ## 📌 시황 브리핑 품질 2단계: 지표 박제 · 신선도 · 정정 표시 (2026-12-13, sa-v229)
 - `analysis/muse_briefing.py`: 수신(`ingest`) 때만 홈 시황 6대 지표(KOSPI · KOSDAQ · S&P 500 · 나스닥 · USD/KRW · VIX)를 `market_snapshot` 으로 박제(app 주입 콜백, 실패해도 저장 계속). 같은 날짜 + 슬롯 재전송은 `first_received_at` 유지 · `revision` · `corrected_at`. `published_at` 이 브리핑 수신 시각 기준 48시간↑ 전이면 `is_stale`.
 - 화면: 요약 카드 지표 스트립(PC 6열 · 모바일 3×2) · `수정됨 · HH:MM` · 카드 `이전 기사` 배지. 자산 `screener.js?v=43` · 전 템플릿 `style.css?v=226` · SW `sa-v229`.

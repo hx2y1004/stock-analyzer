@@ -460,7 +460,8 @@ class TrendSetup(db.Model):
 class TrendSignalLog(db.Model):
     """추세 셋업 신호 전진(Forward) 검증 기록. 장 마감 배치(trend_setups.update_signal_logs)가
     신호 포착 → 익일 시가 체결(pending → open) → 매일 종가 · MFE · MAE 갱신 → 청산(closed)까지 추적한다.
-    수익률(current_ret_pct · final_ret_pct)은 왕복 비용(한국 0.25% · 미국 0.10%) 차감 후, MFE · MAE 는 비용 전."""
+    수익률(current_ret_pct · final_ret_pct)은 왕복 비용 차감 후(포착일 2026-12-13 부터 한국 0.43% · ETF 0.23% · 미국 0.40%,
+    그 전 포착은 한국 0.25% · 미국 0.10%), MFE · MAE 는 비용 전. 지수 초과수익 · 점수 구성은 AiCache trend_sig_meta:YYYY-MM."""
     __tablename__ = "trend_signal_logs"
     __table_args__ = (db.UniqueConstraint("ticker", "signal_type", "signal_date", name="uq_trend_sig_log"),)
     id              = db.Column(db.Integer, primary_key=True)

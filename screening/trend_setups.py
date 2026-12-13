@@ -819,7 +819,18 @@ def sort_key(sort):
 
 # ── 신호 전진(Forward) 검증: 포착 → 익일 시가 체결 → 매일 종가 · MFE · MAE → 청산 (장 마감 배치에 동기 흡수) ──
 SIG_TYPES = ("turning_up", "uptrend", "setup_60")
-SIG_FEE = {"KR": 0.25, "US": 0.10}   # 왕복 거래비용 % (수익률에서 차감)
+# 왕복 거래비용 % (수익률에서 차감). sa-v230(B12): 봇 기준(bot_engine.fee_split)과 맞춤 — 한국 개별주 0.115+0.315 · 한국 ETF
+# 0.115+0.115 · 미국 0.20+0.20. 포착일이 SIG_FEE_V2_SINCE 이전인 기록은 pending · open 이어도 예전 비용을 계속 쓴다
+# (같은 기록의 수익률이 배포일에 갑자기 바뀌지 않게). 요약은 avg_ret_pct(적용 비용) 와 avg_ret_pct_v2_fee(전부 신기준 환산)를 함께 준다.
+SIG_FEE_LEGACY = {"KR": 0.25, "US": 0.10}
+SIG_FEE = {"KR": 0.43, "US": 0.40}
+SIG_FEE_KR_ETF = 0.23
+SIG_FEE_V2_SINCE = date(2026, 12, 13)
+SIG_META_PREFIX = "trend_sig_meta:"      # 월별 AiCache (use_mem=False): {log.id: {fee_pct, bm_ret_pct, excess_ret_pct, bm_end_date, score_parts}}
+SIG_META_TTL = 365 * 86400
+BM_SYMBOL = {"KR": "^KS11", "US": "^GSPC"}
+BM_LOOKBACK_DAYS = 180                    # 지수 초과수익 계산 대상: 포착일 최근 180일
+BM_MAX_GAP_DAYS = 5                       # 진입일 · 종료일 이하 가장 가까운 지수 종가가 이보다 멀면 계산 안 함
 # v2 청산 (sa-v189 · SCORE_VERSION 3): 종가 < 20일선(ma20_break) 또는 MFE +15% 도달 뒤 고점 대비 -10% 이하 종가(trail_10pct).
 # 예전 -7% 손절 · 60일선 이탈 · 60거래일 만기는 쓰지 않는다 (이미 closed 된 기록은 다시 계산하지 않으므로 그대로 남음).
 SIG_EXIT_MA = 20
@@ -841,6 +852,101 @@ def _pos(v):
     except (TypeError, ValueError):
         return None
     return f if f == f and f > 0 else None
+
+
+def _as_day(v):
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def _is_kr_etf(ticker, name=None):
+    """봇과 같은 한국 ETF 판별(bot_engine.is_kr_etf 읽기만, 수정 없음). 불러오기 실패면 개별주로 본다."""
+    try:
+        import bots.bot_engine as bot_engine
+        return bool(bot_engine.is_kr_etf(ticker, name))
+    except Exception:
+        return False
+
+
+def _sig_fee_for(market, ticker=None, name=None, signal_date=None):
+    """기록 1건에 적용하는 왕복 비용 %. 포착일이 신기준일 이전이면 예전 비용, 아니면(또는 날짜 없음) 신기준(한국 ETF 0.23)."""
+    sd = _as_day(signal_date)
+    if sd is not None and sd < SIG_FEE_V2_SINCE:
+        return SIG_FEE_LEGACY.get(market, 0.0)
+    if market == "KR" and ticker and _is_kr_etf(ticker, name):
+        return SIG_FEE_KR_ETF
+    return SIG_FEE.get(market, 0.0)
+
+
+def _meta_key(month):
+    return f"{SIG_META_PREFIX}{month}"
+
+
+def _month_of(d):
+    d = _as_day(d)
+    return d.strftime("%Y-%m") if d else None
+
+
+def _meta_get(month):
+    """월별 메타 1개 (DB 만 · use_mem=False — 메모리 LRU 에 올리지 않음). 없거나 실패면 {}."""
+    c = D.get("ai_cache")
+    if c is None or not month:
+        return {}
+    try:
+        hit = c.get(_meta_key(month), use_mem=False)
+        v = hit[0] if hit else None
+        return dict(v) if isinstance(v, dict) else {}
+    except Exception as e:
+        log(f"전진 검증 메타 읽기 실패 {month}: {e}")
+        return {}
+
+
+def _meta_merge(month, updates):
+    """월별 메타에 {id: {필드}} 를 항목 단위로 병합 저장 (use_mem=False)."""
+    c = D.get("ai_cache")
+    if c is None or not month or not updates:
+        return False
+    cur = _meta_get(month)
+    for k, v in updates.items():
+        e = dict(cur.get(str(k)) or {})
+        e.update(v)
+        cur[str(k)] = e
+    try:
+        c.put(_meta_key(month), None, "trend_sig_meta", cur, ttl_seconds=SIG_META_TTL, use_mem=False)
+        return True
+    except Exception as e:
+        log(f"전진 검증 메타 저장 실패 {month}: {e}")
+        return False
+
+
+def _meta_for(rows):
+    """기록들이 속한 달의 메타만 읽어 {str(id): 엔트리} 로 합침 (조회 때 외부 호출 0)."""
+    out = {}
+    for m in sorted({_month_of(r.signal_date) for r in rows if r.signal_date} - {None}):
+        out.update(_meta_get(m))
+    return out
+
+
+def _applied_fee(r, meta=None):
+    m = (meta or {}).get(str(r.id)) or {}
+    f = m.get("fee_pct")
+    return float(f) if isinstance(f, (int, float)) else _sig_fee_for(r.market, r.ticker, r.name, r.signal_date)
+
+
+def _v2_ret(r, meta=None):
+    """적용 비용 대신 신기준 비용으로 환산한 수익률 (구기준 기록: 한국 -0.18%p · 미국 -0.30%p)."""
+    ret = _log_ret(r)
+    if ret is None:
+        return None
+    return ret + _applied_fee(r, meta) - _sig_fee_for(r.market, r.ticker, r.name, None)
 
 
 def valid_result(x, floor):
@@ -890,7 +996,7 @@ def track_log(r, df, market):
         return r.status
     k0 = dates.index(r.entry_date)
     e = float(r.entry_price)
-    fee = SIG_FEE.get(market, 0.0)
+    fee = _sig_fee_for(market, r.ticker, r.name, r.signal_date)
     ma = df["Close"].rolling(SIG_EXIT_MA).mean()
     hi = lo = last = None
     n = 0
@@ -961,6 +1067,7 @@ def update_signal_logs(market, data, results):
     db = D["db"]
     now = datetime.utcnow()
     stat = {"filled": 0, "closed": 0, "dropped": 0, "new": 0}
+    fresh = []                                            # (새 기록, 결과) — 커밋 뒤 월별 메타에 점수 구성 · 적용 비용 저장
     try:
         for r in L.query.filter(L.market == market, L.status.in_(("pending", "open"))).all():
             before = r.status
@@ -994,15 +1101,116 @@ def update_signal_logs(market, data, results):
             for st in signal_types_of(x, floor):
                 if (x["ticker"], st) in active or (x["ticker"], st, bd) in taken:
                     continue
-                db.session.add(L(ticker=x["ticker"], name=x.get("name"), market=market, signal_type=st, signal_date=bd,
-                                 status="pending", current_price=x.get("price"), hold_days=0, created_at=now, updated_at=now))
+                row = L(ticker=x["ticker"], name=x.get("name"), market=market, signal_type=st, signal_date=bd,
+                        status="pending", current_price=x.get("price"), hold_days=0, created_at=now, updated_at=now)
+                db.session.add(row)
+                fresh.append((row, x))
                 active.add((x["ticker"], st))
                 stat["new"] += 1
+        db.session.flush()                                # id 확보
         db.session.commit()
     except Exception as e:
         log(f"{market} 전진 검증 기록 실패: {e}")
         db.session.rollback()
         stat["error"] = str(e)[:120]
+        return stat
+    stat["meta"] = _save_new_meta(market, fresh)
+    return stat
+
+
+def score_parts_of(x):
+    """신호 포착 시점 점수 구성 스냅샷 (D2)."""
+    return {"total": x.get("total_score"), "tech": x.get("tech_score"), "momentum": x.get("momentum_score"),
+            "fund": x.get("fund_score"), "rs_score": x.get("rs_score"), "rs_pct": x.get("rs_pct"),
+            "trend_state": x.get("trend_state")}
+
+
+def _save_new_meta(market, fresh):
+    """새 기록의 적용 비용 · 점수 구성을 포착 월 메타에 저장. 실패해도 기록 자체는 이미 커밋됨. → 저장한 건수."""
+    by = {}
+    for row, x in fresh:
+        if row.id is None or not row.signal_date:
+            continue
+        by.setdefault(_month_of(row.signal_date), {})[row.id] = {
+            "fee_pct": _sig_fee_for(market, row.ticker, row.name, row.signal_date), "score_parts": score_parts_of(x)}
+    n = 0
+    for m, ups in by.items():
+        if _meta_merge(m, ups):
+            n += len(ups)
+    return n
+
+
+def _bm_points(series):
+    """[{date, close}] 또는 [(date, close)] → 날짜순 [(date, close)] (양수 종가만)."""
+    pts = []
+    for p in series or []:
+        d, c = (p.get("date"), p.get("close")) if isinstance(p, dict) else (p[0], p[1]) if len(p) >= 2 else (None, None)
+        d, c = _as_day(d), _pos(c)
+        if d and c:
+            pts.append((d, c))
+    pts.sort()
+    return pts
+
+
+def _close_on_or_before(pts, d):
+    d = _as_day(d)
+    best = None
+    for pd_, c in pts:
+        if pd_ > d:
+            break
+        best = (pd_, c)
+    if best is None or (d - best[0]).days > BM_MAX_GAP_DAYS:
+        return None
+    return best
+
+
+def _bm_return(series, entry_date, end_date):
+    """지수 수익률 % = 종료일 이하 가장 가까운 종가 ÷ 진입일 이하 가장 가까운 종가 - 1 (각각 최대 5일 안). 못 구하면 None."""
+    pts = series if series and isinstance(series[0], tuple) and isinstance(series[0][0], date) else _bm_points(series)
+    if not pts or not entry_date or not end_date:
+        return None
+    a, b = _close_on_or_before(pts, entry_date), _close_on_or_before(pts, end_date)
+    if not a or not b or b[0] < a[0]:
+        return None
+    return round((b[1] / a[1] - 1) * 100, 2)
+
+
+def update_signal_benchmarks(market, today=None):
+    """봇 배치 맨 끝(app._on_roi_batch, on_batch 밖)에서만 호출 — 지수 일봉 1회 조회 후 최근 180일 open · closed 기록의
+    지수 수익률 · 초과수익을 월별 메타에 저장. 이미 지수 값이 있는 closed 기록은 건너뜀. 실패는 로그만."""
+    L, fb = D.get("LogModel"), D.get("fetch_benchmark")
+    if L is None or not callable(fb) or D.get("ai_cache") is None or market not in BM_SYMBOL:
+        return {"skipped": "no_deps"}
+    try:
+        pts = _bm_points(fb(BM_SYMBOL[market], lookback_days=400))
+    except Exception as e:
+        log(f"{market} 지수 벤치마크 조회 실패: {e}")
+        return {"skipped": "fetch_error"}
+    if not pts:
+        log(f"{market} 지수 벤치마크 비어 있음")
+        return {"skipped": "empty"}
+    since = (today or market_today(market)) - timedelta(days=BM_LOOKBACK_DAYS)
+    rows = (L.query.filter(L.market == market, L.status.in_(("open", "closed")), L.entry_date.isnot(None),
+                           L.signal_date >= since).all())
+    meta = _meta_for(rows)
+    ups, stat = {}, {"updated": 0, "skipped_closed": 0, "no_bm": 0}
+    for r in rows:
+        m = meta.get(str(r.id)) or {}
+        if r.status == "closed" and m.get("bm_ret_pct") is not None:
+            stat["skipped_closed"] += 1
+            continue
+        end = r.exit_date if r.status == "closed" else pts[-1][0]
+        bm = _bm_return(pts, r.entry_date, end)
+        if bm is None:
+            stat["no_bm"] += 1
+            continue
+        ret = _log_ret(r)
+        ups.setdefault(_month_of(r.signal_date), {})[r.id] = {
+            "bm_ret_pct": bm, "excess_ret_pct": round(ret - bm, 2) if ret is not None else None,
+            "bm_end_date": _as_day(end).isoformat()}
+        stat["updated"] += 1
+    for mo, u in ups.items():
+        _meta_merge(mo, u)
     return stat
 
 
@@ -1010,8 +1218,11 @@ def _log_ret(r):
     return r.final_ret_pct if r.status == "closed" else r.current_ret_pct
 
 
-def forward_summary_of(rows):
-    """기록 목록 → 요약 (비용 차감 후 평균 수익 · 승률(> 0) · 평균 MFE · MAE + 신호 종류별). 합계도 같이 (시장 합산용)."""
+def forward_summary_of(rows, meta=None):
+    """기록 목록 → 요약 (비용 차감 후 평균 수익 · 승률(> 0) · 평균 MFE · MAE + 신호 종류별). 합계도 같이 (시장 합산용).
+    meta(월별 메타 {id: …}, 없으면 DB 에서 읽음): 신기준 비용 환산 평균 · 지수 대비 초과수익(지수 값이 있는 기록만)."""
+    if meta is None:
+        meta = _meta_for(rows)
     pend = sum(1 for r in rows if r.status == "pending")
     opened = [r for r in rows if r.status == "open"]
     closed = [r for r in rows if r.status == "closed"]
@@ -1028,6 +1239,12 @@ def forward_summary_of(rows):
         by[k] = {"count": kn, "sum_ret": round(ksr, 4), "wins": kw,
                  "avg_ret_pct": round(ksr / kn, 2) if kn else None, "win_rate": round(kw / kn * 100, 1) if kn else None}
     dates = [r.signal_date for r in rows if r.signal_date]
+    v2 = [_v2_ret(r, meta) for r in xs]
+    sv2 = sum(v for v in v2 if v is not None)
+    bm = [(m["bm_ret_pct"], m["excess_ret_pct"]) for m in ((meta.get(str(r.id)) or {}) for r in xs)
+          if m.get("bm_ret_pct") is not None and m.get("excess_ret_pct") is not None]
+    bn, sb, se = len(bm), sum(b for b, _ in bm), sum(e for _, e in bm)
+    ew = sum(1 for _, e in bm if e > 0)
     return {
         "open_count": len(opened), "closed_count": len(closed), "total_count": len(opened) + len(closed), "pending_count": pend,
         "since_date": min(dates).isoformat() if dates else None,
@@ -1036,7 +1253,15 @@ def forward_summary_of(rows):
         "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(w / n * 100, 1) if n else None,
         "avg_mfe_pct": round(sum(mf) / len(mf), 2) if mf else None, "avg_mae_pct": round(sum(ma) / len(ma), 2) if ma else None,
         "by_signal_type": by,
+        **_bm_fields(n, sv2, bn, sb, se, ew),
     }
+
+
+def _bm_fields(n, sv2, bn, sb, se, ew):
+    return {"sum_ret_v2_fee": round(sv2, 4), "avg_ret_pct_v2_fee": round(sv2 / n, 2) if n else None,
+            "bm_paired_count": bn, "sum_bm_ret": round(sb, 4), "sum_excess_ret": round(se, 4), "excess_wins": ew,
+            "avg_bm_ret_pct": round(sb / bn, 2) if bn else None, "avg_excess_ret_pct": round(se / bn, 2) if bn else None,
+            "excess_win_rate": round(ew / bn * 100, 1) if bn else None}
 
 
 def merge_forward(parts):
@@ -1060,6 +1285,7 @@ def merge_forward(parts):
         "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(w / n * 100, 1) if n else None,
         "avg_mfe_pct": round(g("sum_mfe") / nf, 2) if nf else None, "avg_mae_pct": round(g("sum_mae") / nm, 2) if nm else None,
         "by_signal_type": by,
+        **_bm_fields(n, g("sum_ret_v2_fee"), g("bm_paired_count"), g("sum_bm_ret"), g("sum_excess_ret"), g("excess_wins")),
     }
 
 
@@ -1076,9 +1302,12 @@ def forward_summary(market):
         return None
 
 
-def log_dict(r):
+def log_dict(r, meta=None):
     d = lambda v: v.isoformat() if v else None
-    return {"id": r.id, "ticker": r.ticker, "name": r.name, "market": r.market, "signal_type": r.signal_type,
+    m = (meta or {}).get(str(r.id)) or {}
+    return {"fee_pct": _applied_fee(r, meta), "bm_ret_pct": m.get("bm_ret_pct"), "excess_ret_pct": m.get("excess_ret_pct"),
+            "bm_end_date": m.get("bm_end_date"), "score_parts": m.get("score_parts"),
+            "id": r.id, "ticker": r.ticker, "name": r.name, "market": r.market, "signal_type": r.signal_type,
             "signal_date": d(r.signal_date), "status": r.status, "entry_date": d(r.entry_date), "entry_price": r.entry_price,
             "current_price": r.current_price, "current_ret_pct": r.current_ret_pct, "mfe_pct": r.mfe_pct, "mae_pct": r.mae_pct,
             "exit_date": d(r.exit_date), "exit_price": r.exit_price, "exit_reason": r.exit_reason,
@@ -1097,9 +1326,11 @@ def signal_logs(market="ALL", status="all", limit=50):
     if status != "all":
         q = q.filter(L.status == status)
     rows = q.order_by(L.signal_date.desc(), L.id.desc()).limit(limit).all()
-    return {"market": market, "status": status, "limit": limit, "items": [log_dict(r) for r in rows],
+    meta = _meta_for(rows)
+    return {"market": market, "status": status, "limit": limit, "items": [log_dict(r, meta) for r in rows],
             "summary": merge_forward([forward_summary(m) for m in markets]),
-            "fee_pct": SIG_FEE, "rules": {"exit_ma": SIG_EXIT_MA, "trail_trigger_pct": SIG_TRAIL_TRIGGER * 100,
+            "fee_pct": SIG_FEE, "fee_pct_kr_etf": SIG_FEE_KR_ETF, "fee_pct_legacy": SIG_FEE_LEGACY,
+            "fee_v2_since": SIG_FEE_V2_SINCE.isoformat(), "rules": {"exit_ma": SIG_EXIT_MA, "trail_trigger_pct": SIG_TRAIL_TRIGGER * 100,
                                           "trail_stop_pct": SIG_TRAIL_STOP * 100,
                                           "uptrend_max_days": SIG_UPTREND_MAX_DAYS}}
 

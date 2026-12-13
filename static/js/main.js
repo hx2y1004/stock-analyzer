@@ -1483,7 +1483,7 @@ async function analyze() {
       loadAnalyzeExtras(data.stock.ticker, data);
     } else {
       renderAnalysts(data.analysts, data.stock);
-      renderPriceMoveBanner(data.stock, data.move_reason);
+      renderPriceMoveBanner(data.stock, data.move_reason, data.move_num_verified);
       renderNews(data.news);
     }
 
@@ -1606,8 +1606,8 @@ async function loadAnalyzeExtras(ticker, data, refill = 0) {
     renderNews(ex.news);
     // AI 결과를 아직 기다리는 중(ai_pending)이면 실패 배너를 띄우지 않는다 → 다 받은 뒤에만 판단
     _renderAiStatus(ex.ai_pending ? null : ex.ai_status);
-    if (ex.valuation_comment) renderDcfComment(ex.valuation_comment);
-    renderPriceMoveBanner(data.stock, ex.move_reason);
+    if (ex.valuation_comment) renderDcfComment(ex.valuation_comment, ex.val_num_verified);
+    renderPriceMoveBanner(data.stock, ex.move_reason, ex.move_num_verified);
     if (ex.company_overview) {
       // AI 기업 소개가 오면 투자 판단 탭의 회사 소개만 다시 그린다
       data.stock.company_overview = ex.company_overview;
@@ -2335,12 +2335,20 @@ function escapeHtmlMain(s) {
   ));
 }
 
-function renderDcfComment(text) {
+// AI 문장 속 수치가 입력 지표와 맞지 않을 때(서버 insight_guard 판정 === false)만 붙는 작은 안내 (sa-v230)
+// null · undefined(예전 캐시 · 검사 안 함) · true 는 아무것도 붙이지 않는다
+function aiNumNote(numVerified) {
+  return numVerified === false
+    ? '<p class="ai-num-note" title="AI 문장의 숫자 일부가 분석에 넘긴 지표 값과 자동 대조되지 않았습니다">일부 수치 자동 확인 미일치 · 원문 지표 참고</p>'
+    : '';
+}
+
+function renderDcfComment(text, numVerified) {
   const el = document.getElementById('dcfComment');
   if (!el) return;
   if (!text) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.innerHTML = `<div class="dcf-comment-label">AI 해설</div>` +
-                 `<p>${escapeHtmlMain(text).replace(/\n/g, '<br>')}</p>`;
+                 `<p>${escapeHtmlMain(text).replace(/\n/g, '<br>')}</p>` + aiNumNote(numVerified);
   el.classList.remove('hidden');
 }
 
@@ -2354,9 +2362,7 @@ async function loadDcfComment(ticker) {
     if (!r.ok) return;
     const d = await r.json();
     if (!d || !d.comment) return;
-    el.innerHTML = `<div class="dcf-comment-label">AI 해설</div>` +
-                   `<p>${escapeHtmlMain(d.comment).replace(/\n/g, '<br>')}</p>`;
-    el.classList.remove('hidden');
+    renderDcfComment(d.comment, d.val_num_verified);
   } catch (e) { /* 해설 실패는 조용히 무시 — 숫자는 이미 표시됨 */ }
 }
 
@@ -3931,7 +3937,7 @@ function _anRow(t, currency) {
 }
 
 // ── 뉴스 ──────────────────────────────────────────────
-function renderPriceMoveBanner(stock, moveReason) {
+function renderPriceMoveBanner(stock, moveReason, numVerified) {
   const el = document.getElementById('priceMoveBanner');
   if (!el) return;
 
@@ -3964,6 +3970,7 @@ function renderPriceMoveBanner(stock, moveReason) {
       </div>
     </div>
     <div class="move-reason-text">${escapeHtmlMain(moveReason).replace(/\n/g, '<br>')}</div>
+    ${aiNumNote(numVerified)}
   `;
   el.classList.remove('hidden');
 }
