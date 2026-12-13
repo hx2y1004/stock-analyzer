@@ -834,6 +834,10 @@
       open_count: g('open_count'), closed_count: g('closed_count'), total_count: g('total_count'), pending_count: g('pending_count'),
       count: n, since_date: since,
       avg_ret_pct: n ? g('sum_ret') / n : null, win_rate: n ? (g('wins') / n) * 100 : null, avg_mfe_pct: nf ? g('sum_mfe') / nf : null,
+      // 지수 대비 초과 수익 (KOSPI · S&P 500 같은 기간 수익률과 짝지은 기록만 — 시장별 합계를 더해 평균)
+      bm_count: g('bm_paired_count'),
+      avg_excess_pct: g('bm_paired_count') ? g('sum_excess_ret') / g('bm_paired_count') : null,
+      excess_win_rate: g('bm_paired_count') ? (g('excess_wins') / g('bm_paired_count')) * 100 : null,
     };
   }
   function renderTrendState(d, markets) {
@@ -852,11 +856,12 @@
     const fw = trForward(d, markets);
     const mode = S.tKpi || (fw.total_count >= 10 ? 'fwd' : 'live');
     $$('#trKpiMode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === mode ? 'true' : 'false'));
-    const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid');
+    const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid'), ex = $('#trKpiEx');
     empty.hidden = true; grid.classList.remove('is-empty');
+    if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }
     if (mode === 'fwd') {
       cap.innerHTML = '신호 포착 후 수익률 <span>(비용 차감)</span>';
-      cap.title = `추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — 왕복 비용 한국 0.25% · 미국 0.10% 차감, 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
+      cap.title = `추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
       if (!fw.total_count) {
         empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
         empty.hidden = false; grid.classList.add('is-empty');
@@ -865,6 +870,14 @@
         setV($('#trKpiRet'), fw.avg_ret_pct, pct(fw.avg_ret_pct, 1));
         setV($('#trKpiWin'), null, `${fw.win_rate.toFixed(0)}%`);
         if (fw.avg_mfe_pct != null) setV($('#trKpiMfe'), fw.avg_mfe_pct, pct(fw.avg_mfe_pct, 1)); else setV($('#trKpiMfe'), null, '-');
+        // 지수 대비 초과 수익: 짝지은 표본이 0이면 숨김
+        if (ex && fw.bm_count && fw.avg_excess_pct != null && isFinite(fw.avg_excess_pct)) {
+          const e = fw.avg_excess_pct;
+          ex.textContent = `지수 대비 ${e > 0 ? '+' : e < 0 ? '-' : ''}${Math.abs(e).toFixed(1)}%p`;
+          ex.className = `tr-kpi-s tr-kpi-x ${sign(e)}`;
+          ex.title = `같은 기간 KOSPI · S&P 500 수익률 대비 평균 초과 수익 (${fw.bm_count.toLocaleString('ko-KR')}건, 지수를 이긴 비율 ${fw.excess_win_rate.toFixed(0)}%)`;
+          ex.hidden = false;
+        }
       } else {
         ['#trKpiRet', '#trKpiWin', '#trKpiMfe'].forEach((q) => setV($(q), null, '-'));
       }

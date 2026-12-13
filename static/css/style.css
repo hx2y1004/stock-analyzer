@@ -5083,6 +5083,9 @@ body.has-basket .sc-main { padding-bottom: 120px; }
 .tr-kpi-v.up { color: #34d399; }
 .tr-kpi-v.down { color: #fb7185; }
 .tr-kpi-s { font-size: 11px; color: var(--text2); font-variant-numeric: tabular-nums; }
+.tr-kpi-x { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }   /* sa-v230 지수 대비 초과 수익 */
+.tr-kpi-x.up { color: #34d399; }
+.tr-kpi-x.down { color: #fb7185; }
 .tr-statebar { display: flex; flex-direction: column; gap: 8px; }
 .tr-states { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .tr-states::-webkit-scrollbar { display: none; }
@@ -9697,3 +9700,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .mb-mkt-item { padding: 5px 7px; }
   .mb-mkt-v { font-size: 13px; }
 }
+
+/* sa-v230 AI 문장 수치 자동 확인 미일치 안내 (종목 상세 등락 사유 · DCF 해설) — 다크 슬레이트, 작게 */
+.ai-num-note { margin: 6px 0 0; padding: 0; font-size: 11px; line-height: 1.4; color: #94a3b8; letter-spacing: -0.1px; }
+.ai-num-note::before { content: 'ⓘ '; color: #64748b; }

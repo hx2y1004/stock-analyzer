@@ -2,10 +2,11 @@
 
   1) 신규 pending 생성 (상승 임박 · 상승 지속 초입 3거래일 이하 · 유효 셋업 60) + (종목, 신호) 중복 방지
   2) 포착 다음 첫 유효 시가로 체결 (NaN 시가는 건너뜀) · 5거래일 동안 유효 시가가 없으면 정리
-  3) MFE(고가) · MAE(저가) · 왕복 비용 차감 (한국 0.25% · 미국 0.10%)
+  3) MFE(고가) · MAE(저가) · 왕복 비용 차감 (기준일 이전 포착: 한국 0.25% · 미국 0.10%)
   4) v2 청산: 종가 < 20일선(ma20_break) · MFE +15% 도달 뒤 고점 대비 -10% 이하 종가(trail_10pct). 만기 · 손절 · MA60 없음
      · 예전 규칙으로 closed 된 기록은 다시 계산하지 않음
   5) forward_summary 집계 (시장별 · 합산 · 신호 종류별) · /api/screener/trend-setups · /api/screener/trend-signal-logs
+  6) sa-v230: 수수료 v2(한국 0.43 · 미국 0.40 · 기준일 분기) · 월별 메타(use_mem=False) · 지수 초과수익 · _on_roi_batch 격리
 
 로컬 DB(instance/portfolio.db)에 'ZZF' 시험 행을 만들었다가 끝나면 지운다.
 실행:  python tests/test_trend_signal_logs.py      (저장소 루트에서 · pytest 도 가능)
@@ -40,6 +41,25 @@ import app as A
 import screening.trend_setups as TS
 
 L = A.TrendSignalLog
+
+
+class FakeCache:
+    """월별 메타(trend_sig_meta:YYYY-MM) 가짜 저장소 — 로컬 ai_cache 를 더럽히지 않고 use_mem 전달 여부를 기록."""
+    def __init__(self):
+        self.store, self.get_mem, self.put_mem = {}, [], []
+
+    def get(self, key, use_mem=True):
+        self.get_mem.append((key, use_mem))
+        return (self.store[key], None) if key in self.store else None
+
+    def put(self, key, ticker, cache_type, payload, model=None, ttl_seconds=None, use_mem=True, **kw):
+        self.put_mem.append((key, use_mem, cache_type, ttl_seconds))
+        import copy
+        self.store[key] = copy.deepcopy(payload)
+
+
+CACHE = FakeCache()
+TS.D["ai_cache"] = CACHE
 
 
 def mk(closes, opens=None, highs=None, lows=None, start="2026-01-05"):
@@ -221,6 +241,157 @@ with A.app.app_context():
           "trend-signal-logs: market · status 필터 + summary")
     j = c.get("/api/screener/trend-signal-logs?limit=9999").get_json()
     check(j["limit"] == 200, "limit 상한 200")
+    clean()
+
+# ── 6) sa-v230: 수수료 v2(B12) · 월별 메타(D2) · 지수 초과수익(D1) · _on_roi_batch 격리 ──────────────
+with A.app.app_context():
+    clean()
+    V2 = TS.SIG_FEE_V2_SINCE
+    check(TS.SIG_FEE == {"KR": 0.43, "US": 0.40} and TS.SIG_FEE_LEGACY == {"KR": 0.25, "US": 0.10}, "SIG_FEE v2 · LEGACY 상수")
+    check(TS._sig_fee_for("KR", "ZZX.KS", None, V2) == 0.43 and TS._sig_fee_for("US", "ZZX", None, V2) == 0.40, "기준일 이후 → 신기준")
+    check(TS._sig_fee_for("KR", "ZZX.KS", None, V2 - timedelta(days=1)) == 0.25
+          and TS._sig_fee_for("US", "ZZX", None, V2 - timedelta(days=1)) == 0.10, "기준일 이전 → 구기준")
+    check(TS._sig_fee_for("KR", "069500.KS", None, V2) == 0.23 and TS._sig_fee_for("KR", "999999.KS", "KODEX 반도체", V2) == 0.23,
+          "한국 ETF(코드 · 브랜드 이름) → 0.23")
+    check(TS._sig_fee_for("KR", "ZZX.KS") == 0.43, "포착일 없음 → 신기준")
+
+    # (a) 신기준 기록 수익률: 포착일 ≥ 기준일
+    flat = [100.0] * 70
+    cl = flat + [104.0, 106.0, 105.0]
+    op = flat + [100.0, 104.0, 106.0]
+    dfn = mk(cl, opens=op, start="2026-09-10")
+    sig_new = dfn.index[69].date()
+    check(sig_new >= V2, f"시험 포착일 {sig_new} ≥ 기준일")
+    for t, m in (("ZZFN.KS", "KR"), ("ZZFU", "US")):
+        mklog(t, m, sig_new)
+        TS.update_signal_logs(m, {t: dfn}, [])
+    kn, un = get("ZZFN.KS", "setup_60"), get("ZZFU", "setup_60")
+    check(kn.current_ret_pct == 4.57 and un.current_ret_pct == 4.6, f"신기준 한국 +5%-0.43 · 미국 +5%-0.40 ({kn.current_ret_pct}, {un.current_ret_pct})")
+    # (b) 구기준 기록(포착일 < 기준일)은 open 이어도 0.25 유지
+    dfo = mk(cl, opens=op)
+    mklog("ZZFO.KS", "KR", dfo.index[69].date())
+    TS.update_signal_logs("KR", {"ZZFO.KS": dfo}, [])
+    ko = get("ZZFO.KS", "setup_60")
+    check(ko.status == "open" and ko.current_ret_pct == 4.75, f"구기준 open 기록은 0.25 유지 ({ko.current_ret_pct})")
+    # (c) 기존 closed 행은 손대지 않음
+    oc = mklog("ZZFQ.KS", "KR", sig_new, status="closed", entry_date=dfn.index[70].date(), entry_price=100.0)
+    oc.exit_reason, oc.final_ret_pct, oc.exit_date = "ma20_break", -1.11, dfn.index[-1].date()
+    A.db.session.commit()
+    TS.update_signal_logs("KR", {"ZZFQ.KS": dfn}, [])
+    check(get("ZZFQ.KS", "setup_60").final_ret_pct == -1.11, "closed 행 무변경 (신기준일 이후여도)")
+
+    # (d) 신규 기록 → 월별 메타에 fee_pct · score_parts (use_mem=False)
+    CACHE.put_mem.clear(); CACHE.get_mem.clear()
+    d0 = TS.market_today("KR")
+    x = res("ZZFM.KS", d0, None, None, score=72)
+    x.update(tech_score=30, momentum_score=25, fund_score=17, rs_score=12.3, rs_pct=8.0)
+    st = TS.update_signal_logs("KR", {}, [x])
+    row = get("ZZFM.KS", "setup_60")
+    key = f"{TS.SIG_META_PREFIX}{d0.strftime('%Y-%m')}"
+    ent = (CACHE.store.get(key) or {}).get(str(row.id)) or {}
+    check(st.get("new") == 1 and st.get("meta") == 1, f"신규 1건 · 메타 1건 ({st})")
+    check(ent.get("fee_pct") == 0.43 and ent.get("score_parts") == {"total": 72, "tech": 30, "momentum": 25, "fund": 17,
+                                                                     "rs_score": 12.3, "rs_pct": 8.0, "trend_state": None},
+          f"메타 fee_pct · score_parts ({ent})")
+    check(CACHE.put_mem and all(u is False for _, u, *_ in CACHE.put_mem) and all(u is False for _, u in CACHE.get_mem),
+          "메타 읽기 · 쓰기 모두 use_mem=False")
+    check(all(k.startswith("trend_sig_meta:") and ttl == 365 * 86400 for k, _, _, ttl in CACHE.put_mem), "월별 키 · TTL 365일")
+
+    # (e) 요약: 신기준 환산 · 지수 결측 폴백
+    rows = [kn, ko]
+    fs = TS.forward_summary_of(rows, meta={})
+    check(fs["avg_ret_pct"] == round((4.57 + 4.75) / 2, 2) and fs["avg_ret_pct_v2_fee"] == 4.57,
+          f"avg_ret_pct(적용 비용) · avg_ret_pct_v2_fee(구기준 -0.18%p) ({fs['avg_ret_pct']}, {fs['avg_ret_pct_v2_fee']})")
+    check(fs["bm_paired_count"] == 0 and fs["avg_bm_ret_pct"] is None and fs["avg_excess_ret_pct"] is None and fs["excess_win_rate"] is None,
+          "지수 값 없으면 초과수익 None · 0건")
+    fu = TS.forward_summary_of([un], meta={})
+    check(fu["avg_ret_pct_v2_fee"] == 4.6, "미국 신기준 기록은 환산 그대로")
+    meta = {str(kn.id): {"bm_ret_pct": 2.0, "excess_ret_pct": 2.57}, str(ko.id): {"bm_ret_pct": 6.0, "excess_ret_pct": -1.25}}
+    fs = TS.forward_summary_of(rows, meta=meta)
+    check(fs["bm_paired_count"] == 2 and fs["avg_bm_ret_pct"] == 4.0 and fs["avg_excess_ret_pct"] == 0.66 and fs["excess_win_rate"] == 50.0
+          and fs["excess_wins"] == 1, f"지수 평균 4.0 · 초과 평균 0.66 · 초과 승률 50% ({fs['avg_excess_ret_pct']})")
+    um = {str(un.id): {"bm_ret_pct": 1.0, "excess_ret_pct": 3.6}}
+    fu = TS.forward_summary_of([un], meta=um)
+    mg = TS.merge_forward([fs, fu])
+    check(mg["bm_paired_count"] == 3 and mg["avg_excess_ret_pct"] == round((2.57 - 1.25 + 3.6) / 3, 2) and mg["excess_win_rate"] == 66.7
+          and mg["avg_ret_pct_v2_fee"] == round((4.57 + 4.57 + 4.6) / 3, 2), f"merge_forward 합계 기반 합산 ({mg['avg_excess_ret_pct']}, {mg['avg_ret_pct_v2_fee']})")
+    check(TS.merge_forward([fs, None])["avg_excess_ret_pct"] == fs["avg_excess_ret_pct"], "None 섞여도 합산")
+
+    # (f) 지수 수익률 헬퍼
+    ser = [{"date": "2026-12-14", "close": 100.0}, {"date": "2026-12-15", "close": 102.0}, {"date": "2026-12-18", "close": 105.0}]
+    check(TS._bm_return(ser, date(2026, 12, 14), date(2026, 12, 18)) == 5.0, "진입 · 종료 종가 → +5%")
+    check(TS._bm_return(ser, date(2026, 12, 16), date(2026, 12, 20)) == round((105 / 102 - 1) * 100, 2), "주말 · 결측 → 이하 가장 가까운 거래일")
+    check(TS._bm_return(ser, date(2026, 12, 1), date(2026, 12, 18)) is None, "진입일 5일 안 종가 없음 → None")
+    check(TS._bm_return([], date(2026, 12, 14), date(2026, 12, 18)) is None and TS._bm_return(ser, None, date(2026, 12, 18)) is None, "빈 시계열 · 날짜 없음 → None")
+
+    # (g) update_signal_benchmarks: 1회 조회 · 저장 · closed 재계산 생략 · 조회 실패 조용히 종료
+    calls = []
+    entry = dfn.index[70].date()
+    last = dfn.index[-1].date()
+    bm_ser = [{"date": entry.isoformat(), "close": 200.0}, {"date": last.isoformat(), "close": 210.0}]
+
+    def fake_bm(sym, lookback_days=400):
+        calls.append((sym, lookback_days))
+        return bm_ser
+    TS.D["fetch_benchmark"] = fake_bm
+    st = TS.update_signal_benchmarks("KR", today=last)
+    mkey = f"{TS.SIG_META_PREFIX}{sig_new.strftime('%Y-%m')}"
+    e1 = CACHE.store.get(mkey, {}).get(str(kn.id)) or {}
+    check(calls == [("^KS11", 400)], f"한국 → ^KS11 · lookback 400 1회 ({calls})")
+    check(e1.get("bm_ret_pct") == 5.0 and e1.get("excess_ret_pct") == round(4.57 - 5.0, 2) and e1.get("bm_end_date") == last.isoformat(),
+          f"open 기록 지수 +5% · 초과 -0.43 ({e1})")
+    eq = CACHE.store.get(mkey, {}).get(str(get("ZZFQ.KS", "setup_60").id)) or {}
+    check(eq.get("bm_ret_pct") is not None and eq.get("excess_ret_pct") == round(-1.11 - eq["bm_ret_pct"], 2), "closed 기록도 1회 계산")
+    st2 = TS.update_signal_benchmarks("KR", today=last)
+    check(st2.get("skipped_closed", 0) >= 1, f"이미 지수 값 있는 closed 는 건너뜀 ({st2})")
+    TS.update_signal_benchmarks("US", today=last)
+    check(calls[-1][0] == "^GSPC", "미국 → ^GSPC")
+
+    def bad_bm(sym, lookback_days=400):
+        raise TimeoutError("network")
+    TS.D["fetch_benchmark"] = bad_bm
+    check(TS.update_signal_benchmarks("KR", today=last) == {"skipped": "fetch_error"}, "지수 조회 실패 → 예외 없이 종료")
+    TS.D["fetch_benchmark"] = lambda s, lookback_days=400: []
+    check(TS.update_signal_benchmarks("KR", today=last) == {"skipped": "empty"}, "빈 지수 → 종료")
+
+    # (h) 조회 API: 외부 호출 0 · 메타 조인 · 수수료 기준 노출
+    TS.D["fetch_benchmark"] = bad_bm
+    j = A.app.test_client().get("/api/screener/trend-signal-logs?market=KR&limit=200").get_json()
+    it = next((x for x in j["items"] if x["id"] == kn.id), None)
+    check(j["fee_pct"] == {"KR": 0.43, "US": 0.40} and j["fee_v2_since"] == V2.isoformat(), "API fee_pct · fee_v2_since")
+    check(it is not None and it["bm_ret_pct"] == 5.0 and it["excess_ret_pct"] == -0.43 and it["fee_pct"] == 0.43, f"API 항목 지수 · 초과 · 비용 ({it and it['bm_ret_pct']})")
+    check("avg_excess_ret_pct" in j["summary"] and "avg_ret_pct_v2_fee" in j["summary"] and j["summary"]["bm_paired_count"] >= 1, "API 요약 새 필드")
+
+    # (i) _on_roi_batch: 벤치마크 예외에도 ROI 정상 · ROI 예외에도 벤치마크 실행 후 다시 올림
+    import bots.bot_engine as BE
+    check(BE.D.get("roi_batch") is A._on_roi_batch, "봇 roi_batch = _on_roi_batch 래퍼")
+    seen = []
+    orig_roi, orig_bm = A.bot_report.on_batch, TS.update_signal_benchmarks
+    try:
+        A.bot_report.on_batch = lambda m, d: seen.append(("roi", m)) or "ok"
+
+        def boom(m, today=None):
+            seen.append(("bm", m))
+            raise RuntimeError("bm fail")
+        TS.update_signal_benchmarks = boom
+        r = A._on_roi_batch("KR", {})
+        check(r == "ok" and seen == [("roi", "KR"), ("bm", "KR")], f"벤치마크 예외 → ROI 결과 그대로 · 예외 삼킴 ({seen})")
+        seen.clear()
+
+        def roi_boom(m, d):
+            seen.append(("roi", m))
+            raise ValueError("roi fail")
+        A.bot_report.on_batch = roi_boom
+        TS.update_signal_benchmarks = lambda m, today=None: seen.append(("bm", m))
+        try:
+            A._on_roi_batch("US", {})
+            raised = False
+        except ValueError:
+            raised = True
+        check(raised and seen == [("roi", "US"), ("bm", "US")], "ROI 예외 → 벤치마크는 실행 후 예외 다시 올림")
+    finally:
+        A.bot_report.on_batch, TS.update_signal_benchmarks = orig_roi, orig_bm
+    TS.D.pop("fetch_benchmark", None)
     clean()
 
 print(f"\n{passed} passed, {failed} failed")

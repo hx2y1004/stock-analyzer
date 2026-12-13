@@ -77,6 +77,7 @@ import market.market_breadth as market_breadth
 import market.market_regime as market_regime
 import market.us_names as us_names
 from analysis import theme_news
+from analysis import insight_guard
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
                     BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog)
@@ -4566,6 +4567,21 @@ def _short_brief(si):
     return ", ".join(p) + f" · 단계: {si.get('label')} (FINRA 반월 공시, 약 2주 지연)"
 
 
+INSIGHT_GUARD_ENFORCE = False     # sa-v230 S7: 처음 2주는 표시 · 로그 전용 (원문 대체 없음) → 오탐률 측정 뒤 결정
+
+
+def _insight_guard(text, allowed):
+    """AI 인사이트 문장 1개 수치 검증 → (bool | None, [미확인 토큰]). 문장이 없으면 (None, [])."""
+    if not text:
+        return None, []
+    try:
+        r = insight_guard.verify_insight_numbers(text, allowed)
+        return bool(r["ok"]), list(r["unverified"])
+    except Exception as e:
+        app.logger.warning(f"[AI-GUARD] 검증 실패: {e}")
+        return None, []
+
+
 def get_stock_insight(ticker, name, stock_data, ai_result, news, is_kr, disclosures_recent=None):
     """→ {"move_reason", "valuation_comment", "news_tr": {id: {"title","summary"}}, "ai": bool}
 
@@ -4604,9 +4620,13 @@ def get_stock_insight(ticker, name, stock_data, ai_result, news, is_kr, disclosu
 
     def _result(src, used_ai):
         mv = (src or {}).get("move_reason") if want_move else None
+        vc = (src or {}).get("valuation_comment") if want_val else None
         return {"move_reason": mv or _move_reason_fallback(chg, [
                     {"title": (tr.get(_news_id(n)) or {}).get("title") or n["title"]} for n in news], disc),
-                "valuation_comment": (src or {}).get("valuation_comment") if want_val else None,
+                "valuation_comment": vc,
+                # 수치 검증(S7): AI 문장을 그대로 쓸 때만 · 예전 캐시(키 없음)와 규칙 기반 폴백은 None
+                "move_num_verified": (src or {}).get("move_num_verified") if mv else None,
+                "val_num_verified": (src or {}).get("val_num_verified") if vc else None,
                 "news_tr": tr, "ai": used_ai}
 
     if not has_ai or recently_failed or (not need_ins and not news_ok):
@@ -4705,6 +4725,16 @@ def get_stock_insight(ticker, name, stock_data, ai_result, news, is_kr, disclosu
             new["chg"] = chg
             if ask_move:
                 new["disc"] = disc_sig               # 이 사유가 어떤 공시 구성으로 만들어졌는지
+            # S7 수치 근거 검증: 이번에 새로 쓴 문장만 이번 프롬프트 숫자와 대조 (이어받은 문장은 예전 판정 유지)
+            allowed = insight_guard.extract_allowed_numbers("\n\n".join(lines))
+            for fld, flag, lst, asked in (("move_reason", "move_num_verified", "unv_move", ask_move and out.get("move_reason")),
+                                          ("valuation_comment", "val_num_verified", "unv_val", ask_val and out.get("valuation_comment"))):
+                if asked:
+                    ok, miss = _insight_guard(new.get(fld), allowed)
+                    new[flag], new[lst] = ok, miss[:10]
+                    if ok is False:
+                        app.logger.warning(f"[AI-GUARD] ticker={ticker} field={fld} unverified={miss[:10]}")
+            new["unverified_nums"] = (list(new.get("unv_move") or []) + list(new.get("unv_val") or []))[:10]
             if new.get("move_reason") or new.get("valuation_comment"):
                 ai_cache.put(key, ticker, "daily_insight", new, model, _INSIGHT_TTL)
                 ins = new
@@ -4752,7 +4782,7 @@ def analyze_extra():
     stock = yf.Ticker(ticker)
     code = ticker.split(".")[0]
     out = {"news": [], "analysts": None, "move_reason": None, "company_overview": None,
-           "valuation_comment": None}
+           "valuation_comment": None, "move_num_verified": None, "val_num_verified": None}
     timing, problems = {}, []
 
     def _timed(name, fn, *a):
@@ -4848,6 +4878,8 @@ def analyze_extra():
         if ins:
             out["move_reason"] = ins.get("move_reason")
             out["valuation_comment"] = ins.get("valuation_comment")
+            out["move_num_verified"] = ins.get("move_num_verified")
+            out["val_num_verified"] = ins.get("val_num_verified")
             tr = ins.get("news_tr") or {}
             for n in news_list:
                 t = tr.get(_news_id(n))
@@ -7977,7 +8009,7 @@ def dcf_comment():
     text = (hit[0] or {}).get("valuation_comment") if hit else None
     if not text:
         return jsonify({"error": "아직 해설이 없습니다"}), 404
-    return jsonify({"ok": True, "comment": text, "cached": True})
+    return jsonify({"ok": True, "comment": text, "cached": True, "val_num_verified": (hit[0] or {}).get("val_num_verified")})
 
 
 # ── AI 포트폴리오 점검 ──────────────────────────────────────
@@ -8623,7 +8655,28 @@ with app.app_context():
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"[BOTREPORT] v1 오답노트 정리 실패: {e}")
-bot_engine.D["roi_batch"] = bot_report.on_batch
+
+
+def _on_roi_batch(market, data):
+    """봇 장 마감 배치 맨 끝 후처리: AI ROI 실증(bot_report) → 추세 셋업 전진 검증 지수 초과수익(sa-v230 D1).
+    지수 조회(외부 호출)는 trend_setups.on_batch(on_features 훅) 가 아니라 여기서만, 실패는 격리해 봇 배치를 깨지 않는다."""
+    res, err = None, None
+    try:
+        res = bot_report.on_batch(market, data)
+    except Exception as e:                    # ROI 실패도 아래 지수 갱신은 진행, 끝에서 다시 올려 기존 'ROI 스냅샷 실패' 로그 유지
+        db.session.rollback()
+        err = e
+    try:
+        trend_setups.update_signal_benchmarks(market)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[TRENDS] {market} 지수 초과수익 갱신 실패: {e}")
+    if err is not None:
+        raise err
+    return res
+
+
+bot_engine.D["roi_batch"] = _on_roi_batch
 bot_engine.D["weekly_tick"] = bot_report.weekly_tick
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
@@ -8775,6 +8828,8 @@ trend_setups.init({
     "kv_put": lambda k, v: ai_cache.put(k, None, "trend_regime", v, ttl_seconds=7 * 86400),
     "download_daily": bot_engine.download_daily, "drop_unfinished": bot_engine._drop_unfinished_bar,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
+    # sa-v230: 전진 검증 월별 메타(trend_sig_meta:YYYY-MM, use_mem=False) · 지수 일봉(봇 배치 끝 _on_roi_batch 에서만 호출)
+    "ai_cache": ai_cache, "fetch_benchmark": _fetch_benchmark_history,
 })
 
 
