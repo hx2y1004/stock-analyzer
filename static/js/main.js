@@ -1672,6 +1672,17 @@ function renderStockInfo(stock) {
   document.getElementById('stockExchange').textContent = stock.exchange ? `· ${exchangeKo(stock.exchange)}` : '';
   // 주도 배지 + 미니 팝오버 (AI 봇과 같은 market_regime 기준: 주도 섹터 Top 2 · 세부 주도 테마 Top 2 — 둘 다 20일 기준)
   _renderLeadBadge(stock.leading_sector, stock.leading_theme);
+  // KRX 시장경보 배지 (sa-v232 S6: 투자위험 · 투자경고 · 관리종목 — 장 마감 배치가 모은 목록)
+  const _mw = document.getElementById('mktWarnBadge'), _w = stock.market_warning;
+  if (_mw) {
+    _mw.hidden = !(_w && _w.label);
+    if (_w && _w.label) {
+      _mw.textContent = `⚠ ${_w.label}`;
+      _mw.className = `mkt-warn-badge ${_w.level === 'danger' ? 'is-danger' : 'is-warn'}`;
+      _mw.title = `KRX ${_w.label} 지정 종목${_w.as_of ? ` (기준 ${_w.as_of})` : ''}`;
+      _mw.setAttribute('aria-label', _mw.title);
+    }
+  }
 
   const cur = stock.currency;
   document.getElementById('currentPrice').textContent = fmt(stock.current_price, cur);

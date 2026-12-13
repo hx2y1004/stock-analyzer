@@ -5,6 +5,14 @@
 
 ---
 
+## sa-v232 (3차 PR): 시장경보 배지(D7 · S6 · B7 섀도우) + 한국 Skip-5 RS 섀도우(D3) + 상세 종합판정 전진 기록(S1)
+
+- 새 모듈 `market/kr_warnings.py` · `analysis/verdict_forward.py`. 동결 봇 파일 6개 0줄, 마이그레이션 · 새 패키지 · 새 스레드 · LLM 호출 0, 새 AiCache 키 4종 모두 `use_mem=False`.
+- 외부 호출은 `app._on_roi_batch` 에서만(경보 수집 → ROI → 경보 섀도우 → 지수 초과수익 → 판정 정산). `trend_setups.on_batch` 에는 순수 계산(RS 섀도우)만.
+- 네이버 구 페이지(`finance.naver.com/sise/investment_alert.naver` · `management.naver`)는 2026-12-13 확인 결과 `stock.naver.com` 새 화면으로 302 이동해 정규식 0건 → 새 화면 공개 JSON 을 1순위, 구 HTML 정규식은 예비. 이 환경에서 실제 응답 확인: 투자위험 1 · 투자경고 32 · 관리종목 195. 운영 서버에서 `stock.naver.com` 접속 여부는 미확인 — 실패면 캐시 유지 · 경고 로그 `[KRWARN]`.
+- 종합 판정 기록은 분석 캐시가 비어 새로 계산할 때만(일봉) 남는다. 정산은 봇 배치 일봉에 있는 종목만.
+- 캐시: `style.css?v=229` · `main.js?v=158` · `screener.js?v=45` · SW `sa-v232`.
+
 ## 📐 매매봇 90일 실증 검증력 고도화 B1 · B2 · B3 · B4 · B5 + AI 실증 리포트 시안 A (2026-12-13, sa-v231)
 - `bots/bot_report.py`만 확장, v2.3 동결 봇 파일 6개는 0줄 변경. `app.py`는 `bot_report.init`에 읽기 전용 의존성 5개(`AssetSnapshot` · `BotPosition` · `bot_users` · `fetch_benchmark` · `freeze_start_date`)만 추가.
 - B1 지수 대비 초과수익(KOSPI · 원화 S&P · 실제비중 근사) + 3일 블록 부트스트랩 95% CI, B2 Deflated Sharpe(N=5/10/20), B4 보유 중 MAE · MFE · 반납폭(진입 · 청산 당일 봉 제외), B3 버린 신호(계좌 SKIPPED 리스크 · 슬롯, CANCELLED 5 · 20일), B5 Veto 90일 사전 등록 판정(`preregistered`).

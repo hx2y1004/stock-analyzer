@@ -9781,3 +9781,10 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .ab-dr-v { font-size: 15px; }
   .ab-ci-v em { display: none; }
 }
+
+/* sa-v232 S6: 종목 헤더 KRX 시장경보 배지 (투자위험 빨강 · 투자경고/관리종목 앰버, 글로우 없음) */
+.mkt-warn-badge { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 700; line-height: 1; padding: 3px 8px;
+  border-radius: 999px; white-space: nowrap; flex: none; word-break: keep-all; border: 1px solid transparent; }
+.mkt-warn-badge[hidden] { display: none; }
+.mkt-warn-badge.is-danger { color: #f04452; background: rgba(240, 68, 82, 0.14); border-color: rgba(240, 68, 82, 0.45); }
+.mkt-warn-badge.is-warn { color: #f59e0b; background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.42); }

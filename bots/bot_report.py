@@ -770,6 +770,43 @@ def dropped_summary(samples, today):
             "basis": "계좌 미체결은 신호 규칙 청산 수익률(이미 추적 중) 재사용 · 취소 신호는 신호 가격 대비 5 · 20거래일 뒤 종가"}
 
 
+# ── sa-v232 B7: 시장경보 섀도우 (매매 차단 없음 · v2.4 분석용 기록만) ────────────────────────
+WARN_SHADOW_KEY = "bot_warning_shadow"
+
+
+def record_warning_shadow(market, warnings_payload=None, today=None):
+    """오늘(KST) 만든 한국 AiSignal 마다 시장경보 매칭 결과를 AiCache bot_warning_shadow(use_mem=False) 에 기록.
+    {str(id): {d, t, bot, level, label, warn_as_of}} — 경보 없으면 level/label None. 최근 SAMPLE_DAYS 일만 유지.
+    동결 기간이라 매매 판단에는 쓰지 않는다. warnings_payload 가 없으면 kr_warnings 캐시(DB) 를 읽는다 → 기록 건수."""
+    if market != "KR":
+        return 0
+    Sig = D.get("AiSignal")
+    if Sig is None or D.get("ai_cache") is None:
+        return 0
+    if warnings_payload is None:
+        import market.kr_warnings as kr_warnings
+        warnings_payload = kr_warnings.get_all(D["ai_cache"])
+    import market.kr_warnings as kr_warnings
+    today = today or datetime.now(KST).date()
+    start = datetime.combine(today, datetime.min.time(), KST).astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+    end = start + timedelta(days=1)
+    rows = (_q(Sig).filter(Sig.market == "KR", Sig.created_at >= start, Sig.created_at < end).all())
+    cur = _cache_get(WARN_SHADOW_KEY) or {}
+    if not isinstance(cur, dict):
+        cur = {}
+    n = 0
+    for sig in rows:
+        w = kr_warnings.lookup(sig.ticker, warnings_payload) or {}
+        cur[str(sig.id)] = {"d": today.isoformat(), "t": sig.ticker, "bot": sig.strategy_key,
+                            "level": w.get("level"), "label": w.get("label"),
+                            "warn_as_of": (warnings_payload or {}).get("as_of")}
+        n += 1
+    cut = (today - timedelta(days=SAMPLE_DAYS)).isoformat()
+    cur = {k: v for k, v in cur.items() if isinstance(v, dict) and (v.get("d") or "") >= cut}
+    _cache_put(WARN_SHADOW_KEY, cur, ttl_days=SAMPLE_DAYS + 30)
+    return n
+
+
 # ── PR 1: AI Veto 짝 비교 (Veto 스코어카드) ──────────────────────────────────────────
 # AI 가 Veto(거부)한 종목을 같은 날 기준선 정량(같은 B4 규칙 · AI 없음)이 실제로 샀다면 → 그 기준선 신호의 청산 수익률이
 # 'AI 가 피한 손익'. (as_of, ticker) == (signal_date, ticker) 1:1 짝, 장중 돌파 신호 제외, 지표는 청산(pnl_pct 있음)만.
