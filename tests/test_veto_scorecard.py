@@ -342,6 +342,48 @@ with A.app.app_context():
             REP.D["scope"] = saved_scope
         cleanup()
 
+    # ── sa-v231 B5: 90일 사전 등록 판정 ──
+    pr0 = REP.veto_prereg()
+    check(pr0["start_date"] == "2026-12-12" and pr0["end_date"] == "2027-03-12" and pr0["min_paired"] == 20
+          and pr0["keep_hit_min"] == 55.0 and pr0["sign_p_max"] == 0.10 and pr0["drop_hit_max"] == 45.0 and pr0["drop_net_max"] == -5.0,
+          "사전 등록 상수: 2026-12-12 ~ 2027-03-12 · 20쌍 · 55% · p 0.10 · 45% · -5%p")
+    check(abs(REP._binom_sign_test_p(11, 20) - 0.4119) < 1e-3 and abs(REP._binom_sign_test_p(15, 20) - 0.0207) < 1e-3
+          and REP._binom_sign_test_p(0, 5) == 1.0 and REP._binom_sign_test_p(3, 0) is None, "단측 부호 검정 P(X ≥ k)")
+    T0 = date(2026, 12, 13)
+    loss = lambda k, n, lv=-1.0, gv=1.2: [lv] * k + [gv] * (n - k)
+    p19 = REP.veto_preregistered(loss(15, 19, -2.0, 1.0), T0)
+    check(p19["verdict_track"] == "COLLECTING" and p19["paired_progress_pct"] == 95.0 and p19["sign_test_p"] is not None,
+          f"n=19 → COLLECTING (진행 95%) {p19['verdict_track']}")
+    p11 = REP.veto_preregistered(loss(11, 20), T0)
+    check(p11["verdict_track"] == "REVIEW_TRACK" and p11["sign_test_p"] > 0.10 and p11["net_saved_ci_95"][0] <= 0,
+          f"n=20 적중 55% · p {p11['sign_test_p']} > 0.10 · CI 하한 {p11['net_saved_ci_95']} ≤ 0 → REVIEW_TRACK")
+    p15 = REP.veto_preregistered(loss(15, 20, -2.0, 1.0), T0)
+    check(p15["verdict_track"] == "KEEP_TRACK" and p15["sign_test_p"] < 0.10, f"n=20 적중 75% · p {p15['sign_test_p']} → KEEP_TRACK")
+    p8 = REP.veto_preregistered(loss(8, 20), T0)
+    check(p8["verdict_track"] == "DROP_TRACK", f"n=20 적중 40% → DROP_TRACK {p8['verdict_track']}")
+    pn = REP.veto_preregistered(loss(10, 20, -0.5, 1.5), T0)
+    check(pn["verdict_track"] == "DROP_TRACK", "순절감 ≤ -5%p → DROP_TRACK (적중 50%)")
+    check(REP.veto_preregistered([], T0)["sign_test_p"] is None and REP.veto_preregistered([-1, 1, 2, 3], T0)["net_saved_ci_95"] is None
+          and REP.veto_preregistered([-1, 1, 2, 3, -2], T0)["net_saved_ci_95"] is not None, "p 는 n≥1 · CI 는 n≥5 부터")
+    check(p15["elapsed_days"] == 1 and p15["remaining_days"] == 89 and "유지: ≥20쌍" in p15["criteria_summary"],
+          "경과일 · 남은 일수 · 기준 요약")
+    check(REP.veto_preregistered(loss(15, 20, -2.0, 1.0), T0) == p15, "결정론적 (같은 입력 → 같은 CI)")
+    check(REP.prereg_verdict(20, 60.0, 1.0, 0.2, [0.1, 3.0]) == "KEEP_TRACK", "p ≥ 0.10 이어도 CI 하한 > 0 이면 KEEP_TRACK")
+    check(REP.prereg_verdict(20, 50.0, 1.0, 0.3, [-4.0, -0.1]) == "DROP_TRACK", "CI 상한 < 0 → DROP_TRACK")
+    with A.app.app_context():
+        saved_scope = REP.D.get("scope")
+        REP.D["scope"] = lambda m, q: q.filter(m.ticker.like("ZZVSNONE%"))
+        try:
+            e2 = REP.build_veto_scorecard(today=T0)
+        finally:
+            if saved_scope is None:
+                REP.D.pop("scope", None)
+            else:
+                REP.D["scope"] = saved_scope
+    check(e2["preregistered"]["verdict_track"] == "COLLECTING" and all(k in e2 for k in (
+        "paired_count", "active_count", "avoided_loss_count", "hit_rate_pct", "net_saved_pct", "avg_vetoed_base_pnl_pct", "items", "basis")),
+          "build_veto_scorecard: preregistered 추가 · 기존 필드 유지")
+
     # overview 키
     import socket
     net_calls, orig_connect = [], socket.socket.connect
@@ -362,6 +404,7 @@ with A.app.app_context():
         A._get_usd_krw_rate = saved_fx
         BT.D["price"] = saved_price
         A._BOT_ACCT_CACHE.clear()
+    check(not net_calls and "roi" in j and "preregistered" in (j.get("veto_scorecard") or {}), "overview: 외부 호출 0 · roi · 사전 등록 판정")
     check(r.status_code == 200 and "veto_scorecard" in j and j.get("strategy_version") == "v2.3"
           and j.get("strategy_version_num") == 230 and j.get("freeze_start_date") == "2026-12-12",
           "overview: veto_scorecard · strategy_version · strategy_version_num · freeze_start_date")

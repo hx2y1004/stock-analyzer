@@ -217,8 +217,14 @@ with A.app.app_context():
                     recent_disclosures=lambda t: (disc_calls.append(t), ["11/27 [긍정] 수주: 계약금액 500억 원"] if t == "ZZTC" else [])[1],
                     on_features=None, sync=lambda px: {}, snapshot=lambda px: None, notify=lambda a, b: 0, day_change=lambda k, px: 0.0,
                     split_market=None, drop_decision=None)
-        with NoNetwork() as nn:
-            res = BE.run_market("US", tickers=tickers, data=data, vix=15.0, rs=RS, regime=True)
+        import bots.bot_report as REP_
+        saved_bm = REP_.D.get("fetch_benchmark")
+        REP_.D["fetch_benchmark"] = lambda *a, **k: []   # sa-v231: 배치 끝 ROI 후처리의 지수 · 환율 조회는 tests/test_bot_benchmark_ci.py 에서 검증
+        try:
+            with NoNetwork() as nn:
+                res = BE.run_market("US", tickers=tickers, data=data, vix=15.0, rs=RS, regime=True)
+        finally:
+            REP_.D["fetch_benchmark"] = saved_bm
         check(nn.calls == [], "배치(공시 조회 · 실적일 조회 · 프롬프트 생성): 외부 네트워크 호출 0건")
         check(res["earnings_blackout"] == {"ZZTA": "D-2", "ZZTB": "D+1"}, f"실적 블랙아웃 후보 {res['earnings_blackout']}")
         check(set(prompts) == {"ZZTC", "ZZTD"}, f"블랙아웃 종목은 AI 평가 호출 안 함 (AI 예산 절약) → 호출 {sorted(prompts)}")

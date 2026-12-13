@@ -99,6 +99,26 @@ console.log(JSON.stringify({
   l_none: F.legBadge({ leg_type: null }), l_half: F.legBadge({ leg_type: 'LONG_SECTOR', weight: 0.125 }),
   v0: F.vetoHtml(veto0), v: F.vetoHtml(veto), vnull: F.vetoHtml({ ...veto, hit_rate_pct: null }),
   sq: F.squeezeBody(st), sq0: F.squeezeBody({}), sqt: F.squeezeText(),
+  ...(() => {   // sa-v231 시안 A
+    const bb = (ex, ci, st = 'ok') => ({ label: 'x', n: st === 'collecting' ? 8 : 30, status: st, note: st === 'collecting' ? '표본 부족 (8/20거래일 · 수집 중)' : 'n',
+      cum_ret_pct: 3, bm_cum: { weighted: 1, kospi: 2, spx_krw: 0.5 }, excess: { weighted: ex, kospi: ex == null ? null : ex - 1, spx_krw: ex },
+      ci_95: ci, ci_95_by: { weighted: ci, kospi: ci, spx_krw: ci }, sharpe_ann: 1.2, dsr_prob: { '5': 60.1, '10': 45.2, '20': 30.3 }, dsr_note: '참고' });
+    const bm = { start_date: '2026-12-12', weighted_is_approx: true, bots: { aggressive_momentum: bb(2.5, [-1, 6]), baseline_quant: bb(-1.5, [-4, 1]), intraday_scalp: bb(null, null, 'collecting') } };
+    const pr = { start_date: '2026-12-12', end_date: '2027-03-12', elapsed_days: 3, remaining_days: 87, min_paired: 20, paired_progress_pct: 35,
+      sign_test_p: 0.2512, net_saved_ci_95: [-1.5, 4.2], verdict_track: 'REVIEW_TRACK', criteria_summary: '유지: ≥20쌍' };
+    return {
+      bh: F.benchHtml(bm), bhk: F.benchHtml(bm, 'kospi', '20'), bh0: F.benchHtml(null),
+      pd: F.pairedHtml({ n: 25, status: 'ok', wide_ci: true, note: '25거래일 누적 · 신뢰구간 넓음 (참고)', paired_diff_pct: 1.84, paired_ci_95: [-2.1, 5.6] }),
+      pdc: F.pairedHtml({ n: 7, status: 'collecting', paired_diff_pct: null }),
+      pr: F.preregHtml(pr, 7), pr0: F.preregHtml(null, 0),
+      vpr: F.vetoHtml({ ...veto, preregistered: pr }), v0pr: F.vetoHtml({ ...veto0, preregistered: { ...pr, verdict_track: 'COLLECTING' } }),
+      mm: F.maeHtml({ by_bot: { aggressive_momentum: { label: '공격형 모멘텀 (AI)', count: 4, avg_mae_pct: -3.4, avg_mfe_pct: 8.1, avg_giveback_pct: 5.2 } }, basis: '진입 · 청산 당일 봉 제외' }),
+      dr: F.droppedHtml({ days: 120, skipped_risk: { n: 4, closed: 3, avg_pnl_pct: -1.8, avoided_pct: 66.7, status: null },
+        skipped_slot: { n: 1, closed: 0, status: '표본 수집 중 (0건)' }, cancelled: { n: 3, avg5: -0.9, avg20: null, avoided5_pct: 66.7, status: null } },
+        { status: '표본 수집 중 (0건)' }),
+      rx0: F.roiExtraHtml({ approval: {} }), rx: F.roiExtraHtml({ mae_mfe: { by_bot: {} }, dropped: { days: 120 } }),
+    };
+  })(),
   ...(() => {
     const bot = (name, r, w, m, p, t) => ({ name, return_pct: r, win_rate: w, mdd_pct: m, payoff: p, trades: t });
     const cmpUp = { ai: bot('⚡ 공격형 모멘텀 (AI)', 3.5, 60, -4.1, 1.8, 5), baseline: bot('기준선 정량', 1.2, 50, -6.0, 1.1, 6), label: 'L' };
@@ -204,6 +224,26 @@ else:
         check("국면별 · Risk-Off" not in fold and "20거래일 격차" not in rr[:rr.index('<details')], "준비된 지표는 접기 밖 · 20일 격차 행 없음")
         rg = o["rg"]
         check("AI 선별 유효" in rg and "승인 종목이 기각 종목보다 더 많이 올랐어요" in rg and "20거래일 격차" in rg and "+0.70%p" in rg and "표본 수집 중인 지표 3개" in rg, "ROI 유효 · 20일 격차 행 · 접기 3개")
+        # sa-v231 시안 A
+        bh = o["bh"]
+        check('id="abBench"' in bh and "벤치마크 초과수익(α)" in bh and bh.count("data-bmb=") == 3 and bh.count("data-dsr=") == 3, "벤치 블록 · 기준 3 · DSR 3 필")
+        check(_re.search(r'data-bmb="weighted" aria-pressed="true"', bh) and _re.search(r'data-dsr="10" aria-pressed="true"', bh), "기본: 실제비중 · N=10")
+        check("+2.50%p" in bh and "-1.50%p" in bh and "ab-ci-bar" in bh and "ab-ci-pt is-up" in bh and "ab-ci-pt is-dn" in bh and "DSR(N=10) 45.2%" in bh, "CI 레인 · 점추정 · DSR")
+        check("표본 부족 (8/20거래일 · 수집 중)" in bh and "참고" in bh and "근사" in bh, "수집 중 봇 · 참고 · 근사 안내")
+        check(_re.search(r'data-bmb="kospi" aria-pressed="true"', o["bhk"]) and "DSR(N=20) 30.3%" in o["bhk"] and "+1.50%p" in o["bhk"], "KOSPI · N=20 전환")
+        check(o["bh0"] == "", "벤치 없음 → 빈 문자열")
+        check("AI 검증 순효과" in o["pd"] and "+1.84%p" in o["pd"] and "[-2.10%p ~ +5.60%p]" in o["pd"] and "신뢰구간 넓음" in o["pd"], "Δr 요약 바 · CI")
+        check("수집 중 (7/20거래일)" in o["pdc"], "Δr 수집 중")
+        check("90일 사전 등록 판정" in o["pr"] and "검토 구간" in o["pr"] and "D-87" in o["pr"] and "7</b> / 20쌍" in o["pr"]
+              and "p 0.251" in o["pr"] and "[-1.50%p ~ +4.20%p]" in o["pr"] and 'role="progressbar"' in o["pr"], "사전 등록 게이지")
+        check(o["pr0"] == "", "preregistered 없음 → 게이지 없음 (구버전 호환)")
+        vpr = o["vpr"]
+        check(vpr.index("ab-prereg") < vpr.index("ab-veto-kpis") and "방어 적중률" in vpr, "게이지가 KPI 위 · 기존 KPI 유지")
+        check("표본 수집 중" in o["v0pr"] and "v2.3 동결 이후 AI가 기각한 신호가 쌓이면" in o["v0pr"] and "ab-veto-kpi" not in o["v0pr"], "0건 + 게이지")
+        check("MAE -3.4%" in o["mm"] and "MFE +8.1%" in o["mm"] and "반납 <b>-5.2%p</b>" in o["mm"] and "당일 봉 제외" in o["mm"], "MAE · MFE · 반납폭")
+        dr = o["dr"]
+        check("리스크 가드" in dr and "-1.80%" in dr and "현금 · 슬롯" in dr and "CANCELLED" in dr and "SKIPPED_GAP" in dr and "표본 수집 중 (0건)" in dr, "버린 신호 3+1행")
+        check(o["rx0"] == "" and 'id="abAccMae"' in o["rx"] and 'id="abAccDrop"' in o["rx"] and "최근 120일" in o["rx"], "ROI 아코디언 2개 (없으면 없음)")
         r0 = o["r0"]
         check("ab-roi-hero" not in r0 and "표본 수집 중인 지표 3개" in r0 and "AI 승인 vs 기각 (5거래일)" in r0 and "ab-veto-empty" in r0, "ROI 전부 수집 중 → 안내 + 접기")
 
