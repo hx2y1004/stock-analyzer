@@ -1375,13 +1375,14 @@
       : om.origin === 'reported' ? `<p class="mb-off-line">공식 행위 · ${esc(om.label || '공식 행위')}${om.reason ? ` — ${esc(om.reason)}` : ''}</p>`
         : om.origin === 'direct' ? `<p class="mb-off-line">공식 출처 · ${esc(om.label || '공식 출처')}</p>` : '';
     const plat = x.platform ? `<span class="mb-b">${esc(x.platform)}</span>` : '';
+    const stale = x.is_stale ? `<span class="mb-b mb-stale" title="발행 후 ${Number(x.stale_hours) || 48}시간 이상 지난 기사입니다">이전 기사</span>` : '';
     const sent = MB_SENT[x.sentiment] ? `<span class="mb-b mb-sent-${x.sentiment}">${MB_SENT[x.sentiment]}</span>` : '';
     const at = kstAt(x.at || x.published_at || (S.mb && S.mb.received_at), withDay);
     const mc = x.mention_count ? `<span class="mb-mc">언급 ${Number(x.mention_count).toLocaleString('ko-KR')}회</span>` : '';
     const link = x.source_url ? `<a class="mb-src" href="${esc(x.source_url)}" target="_blank" rel="noopener noreferrer">원문 보기 ↗</a>` : '';
     const tks = (x.enriched_tickers || []).map(mbTicker).join('');
     return `<article class="mb-card ${sc}">
-      <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${cited}${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
+      <div class="mb-badges">${mk}<span class="mb-b mb-stage ${sc}">${sl}${why}</span>${cited}${stale}${plat}${sent}${at ? `<span class="mb-at">${at}</span>` : ''}</div>
       <h4 class="mb-title">${esc(x.title)}</h4>
       ${x.summary ? `<p class="mb-sum">${esc(x.summary)}</p>` : ''}
       ${disc}${offLine}
@@ -1398,6 +1399,24 @@
         aria-pressed="${on}"${s.received ? '' : ' disabled'} title="${esc(s.label)} ${esc(s.time)}${s.received ? ` · ${kstAt(s.received_at, true)} 수신` : ' · 아직 안 옴'}">
         <span class="mb-slot-l">${esc(s.label)}</span><span class="mb-slot-t">${s.received ? esc(s.time) : '대기'}</span></button>`;
     }).join('');
+  }
+  // 수신 시점 박제 지표 (서버 ingest 때 저장 · 조회 때 외부 호출 없음)
+  function mbSnapNum(it) {
+    const v = Number(it.value);
+    if (!isFinite(v)) return '-';
+    const d = it.kind === 'fx' ? (Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1) : 2;
+    return v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function mbSnapStrip(ms) {
+    const rows = ms && Array.isArray(ms.items) ? ms.items : [];
+    if (!rows.length) return '';
+    const cells = rows.slice(0, 6).map((it) => {
+      const c = it.change_pct == null || !isFinite(Number(it.change_pct)) ? null : Number(it.change_pct);
+      const cls = c == null || it.kind === 'vix' ? '' : c > 0 ? ' is-up' : c < 0 ? ' is-dn' : '';
+      const ch = c == null ? '' : `<span class="mb-mkt-c${cls}">${c > 0 ? '+' : ''}${c.toFixed(2)}%</span>`;
+      return `<div class="mb-mkt-item"><span class="mb-mkt-l">${esc(it.label || it.symbol || '')}</span><span class="mb-mkt-v">${mbSnapNum(it)}</span>${ch}</div>`;
+    }).join('');
+    return `<div class="mb-mkt-strip" title="${esc(kstAt(ms.as_of, true))} 브리핑 수신 시점 시세">${cells}</div>`;
   }
   function renderBrief() {
     const j = S.mb, body = $('#mbBody');
@@ -1417,7 +1436,8 @@
     const chips = [['all', '전체', items.length], ['s1', 'SNS 선행', c.s1 || 0], ['s2', '뉴스 확산', c.s2 || 0], ['s3', '공식 확인', c.s3 || 0]]
       .map(([k, l, n]) => `<button type="button" data-st="${k}" class="${S.mbStage === k ? 'active' : ''}" aria-pressed="${S.mbStage === k}">${l} <span class="mb-n">${n}</span></button>`).join('');
     body.innerHTML = `<section class="card mb-summary">
-        <header class="mb-sum-h"><h3>${esc(j.slot_label)} 브리핑</h3><span class="mb-b mb-mk">${mk}</span><span class="mb-at">${esc(String(j.date).slice(5).replace('-', '/'))} · ${kstAt(j.received_at)} 수신</span></header>
+        <header class="mb-sum-h"><h3>${esc(j.slot_label)} 브리핑</h3><span class="mb-b mb-mk">${mk}</span><span class="mb-at">${esc(String(j.date).slice(5).replace('-', '/'))} · ${kstAt(j.received_at)} 수신</span>${Number(j.revision) > 1 && j.corrected_at ? `<span class="mb-rev" title="최초 수신 ${esc(kstAt(j.first_received_at, true))} · ${Number(j.revision)}차 수정">수정됨 · ${kstAt(j.corrected_at)}</span>` : ''}</header>
+        ${mbSnapStrip(j.market_snapshot)}
         <ul class="mb-lines">${(j.summary_lines || []).slice(0, 3).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
       </section>
       ${items.length ? `<div class="sc-seg mb-stagef" role="group" aria-label="단계 필터" id="mbStage">${chips}</div>` : ''}

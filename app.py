@@ -8735,7 +8735,8 @@ def _premarket_recipients():
 # 시황 브리핑 Webhook (발굴 > 시황 · 뉴스): 외부 시황 봇이 POST → AiCache 저장, 조회는 DB/캐시만 (새 스레드 · 외부 호출 0)
 from analysis import muse_briefing
 muse_briefing.init({"app": app, "db": db, "ai_cache": ai_cache, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent,
-                    "theme_news": theme_news, "ai_json": _ai_json})   # ai_json: 수신 때만 SNS 루머 ↔ 공시 같은 사건 판정 1회
+                    "theme_news": theme_news, "ai_json": _ai_json,   # ai_json: 수신 때만 공식 확인 LLM 판정 1회
+                    "market_snapshot": lambda: _market_overview_payload(force_refresh=False)})   # 수신 때만 6대 지표 박제
 premarket_news.init({"app": app, "db": db, "ai_cache": ai_cache, "ai_json": _ai_json, "Disclosure": DisclosureEvent,
                      "notify_user": notifier.notify_user, "recipients": _premarket_recipients,
                      "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None)})

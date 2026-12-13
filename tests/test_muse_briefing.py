@@ -138,7 +138,8 @@ class FakeTN:
 
 cache = FakeCache()
 MB.D.update({"ai_cache": cache, "Snapshot": model(SNAP, "ticker"), "Disclosure": model(DISC, "ticker", "disclosed_at"),
-             "theme_news": FakeTN, "ai_json": AI})
+             "theme_news": FakeTN, "ai_json": AI,
+             "market_snapshot": None})                     # 실제 앱의 시세 콜백(네트워크) 차단 — v229 테스트가 가짜로 넣음
 MB._MEMO["themes"] = (0.0, None)
 
 TODAY = str(MB.kst_today())
@@ -545,9 +546,106 @@ def test_official_verify_layers():
     assert not bad, bad
 
 
+def test_quality_v229():
+    """sa-v229: 수신 시점 시장 스냅샷 박제 · published_at 신선도 · 재전송 정정 이력."""
+    bad = []
+
+    def ok(cond, msg):
+        print(("✓ " if cond else "✗ ") + msg)
+        if not cond:
+            bad.append(msg)
+
+    DT, SLOT = "2026-12-02", "kr_close"
+    T0 = datetime(2026, 12, 2, 7, 0, tzinfo=timezone.utc)
+    IDX = [{"symbol": "^KS11", "label": "KOSPI", "market": "KR", "kind": "index", "value": 2650.12, "change_pct": -0.41, "trend": {"x": 1}},
+           {"symbol": "KRW=X", "label": "USD/KRW", "market": "KR", "kind": "fx", "value": 1387.5, "change_pct": 0.12},
+           {"symbol": "^VIX", "label": "VIX", "market": "US", "kind": "vix", "value": 15.3, "change_pct": 3.2},
+           {"symbol": "^IXIC", "label": "나스닥", "market": "US", "kind": "index", "value": None, "change_pct": None}]
+    snap_calls = [0]
+
+    def snap_ok():
+        snap_calls[0] += 1
+        return {"indices": IDX, "macro": {"x": 1}}
+
+    def snap_raise():
+        snap_calls[0] += 1
+        raise RuntimeError("yf down")
+
+    def send(items, now, fn):
+        MB.D["market_snapshot"] = fn
+        res, err = MB.ingest({"date": DT, "slot": SLOT, "market": "KR", "summary_lines": ["x"], "items": items}, now=now)
+        assert err is None, err
+        return res
+
+    prev_ai, prev_snap = MB.D.get("ai_json"), MB.D.get("market_snapshot")
+    MB.D["ai_json"] = None                                   # 공식 확인 LLM 은 이 테스트와 무관
+    try:
+        cache.store.pop(f"muse_briefing:{DT}:{SLOT}", None)
+        news = lambda t, pub: {"title": t, "source_tier": "news", "published_at": pub}
+        items = [news("50시간 전", MB._iso(T0 - timedelta(hours=50))), news("10시간 전", MB._iso(T0 - timedelta(hours=10))),
+                 news("미기재", None), news("미래", MB._iso(T0 + timedelta(hours=3))),
+                 news("정확히 48시간", MB._iso(T0 - timedelta(hours=48)))]
+        # 1) 스냅샷 박제 · 조회 때 재호출 없음
+        r1 = send(items, T0, snap_ok)
+        ok(snap_calls[0] == 1 and r1["revision"] == 1, "[1] ingest 때 스냅샷 콜백 1회 · revision 1")
+        j = MB.get_briefing(DT, SLOT, now=T0 + timedelta(hours=100))
+        ms = j["market_snapshot"]
+        ok(snap_calls[0] == 1, "[1] get_briefing 은 콜백을 다시 부르지 않음")
+        ok(ms["as_of"] == MB._iso(T0) and [x["symbol"] for x in ms["items"]] == ["^KS11", "KRW=X", "^VIX"], "[1] as_of · value None 제외")
+        ok(set(ms["items"][0]) == {"symbol", "label", "market", "kind", "value", "change_pct"} and ms["items"][0]["value"] == 2650.12
+           and ms["items"][0]["change_pct"] == -0.41, "[1] 6개 키만 · 값 그대로")
+        # 3) 신선도 (기준 = 수신 시각, 조회 시각 아님)
+        g = {x["title"]: x for x in j["items"]}
+        ok(g["50시간 전"]["is_stale"] is True and g["50시간 전"]["stale_hours"] == 50, "[3] 50시간 전 → is_stale · 50")
+        ok(g["정확히 48시간"]["is_stale"] is True and g["정확히 48시간"]["stale_hours"] == 48, "[3] 정확히 48시간 → is_stale")
+        for t in ("10시간 전", "미기재", "미래"):
+            ok(g[t]["is_stale"] is False and g[t]["stale_hours"] is None, f"[3] {t} → is_stale False · None")
+        ok(g["10시간 전"]["is_stale"] is False, "[3] 조회가 100시간 뒤여도 수신 시각 기준")
+        # 4) 재전송 정정 이력 (+ 2) 스냅샷 예외에도 저장)
+        T1, T2 = T0 + timedelta(minutes=20), T0 + timedelta(minutes=45)
+        r2 = send(items, T1, snap_raise)
+        ok(r2 is not None and r2["revision"] == 2, "[2] 스냅샷 예외에도 ingest 성공 · revision 2")
+        j2 = MB.get_briefing(DT, SLOT)
+        ok(j2["market_snapshot"] is None, "[2] 스냅샷 예외 → market_snapshot None")
+        ok(j2["first_received_at"] == MB._iso(T0) and j2["revision"] == 2 and j2["corrected_at"] == MB._iso(T1)
+           and j2["received_at"] == MB._iso(T1), "[4] 2차: first_received_at 유지 · corrected_at = 2차 수신")
+        send(items, T2, lambda: {"indices": []})
+        j3 = MB.get_briefing(DT, SLOT)
+        ok(j3["first_received_at"] == MB._iso(T0) and j3["revision"] == 3 and j3["corrected_at"] == MB._iso(T2), "[4] 3차: revision 3 · corrected_at 갱신")
+        ok(j3["market_snapshot"] is None, "[2] 빈 지표 → None")
+        MB.D.pop("market_snapshot", None)
+        cache.store.pop(f"muse_briefing:{DT}:kr_noon", None)
+        res, _ = MB.ingest({"date": DT, "slot": "kr_noon", "market": "KR", "summary_lines": ["x"], "items": []}, now=T0)
+        ok(res["revision"] == 1 and MB.get_briefing(DT, "kr_noon")["market_snapshot"] is None, "[2] 콜백 미주입 → None · 다른 슬롯은 revision 1")
+        # 5) 예전 캐시(새 필드 없음)
+        cache.store[f"muse_briefing:{DT}:kr_eve"] = {"date": DT, "slot": "kr_eve", "market": "KR", "summary_lines": ["x"],
+                                                    "received_at": MB._iso(T0), "items": [{"title": "옛 기사", "source_tier": "news",
+                                                                                           "published_at": MB._iso(T0 - timedelta(hours=1))}]}
+        j5 = MB.get_briefing(DT, "kr_eve")
+        x5 = j5["items"][0]
+        ok(j5["market_snapshot"] is None and j5["revision"] == 1 and j5["corrected_at"] is None and j5["first_received_at"] == MB._iso(T0)
+           and x5["is_stale"] is False and x5["stale_hours"] is None, "[5] 예전 캐시 → 기본값으로 호환")
+        # 예전 캐시를 재전송하면 2차로 이어짐
+        MB.D["market_snapshot"] = snap_ok
+        res, _ = MB.ingest({"date": DT, "slot": "kr_eve", "market": "KR", "summary_lines": ["y"], "items": []}, now=T1)
+        j6 = MB.get_briefing(DT, "kr_eve")
+        ok(res["revision"] == 2 and j6["first_received_at"] == MB._iso(T0) and j6["corrected_at"] == MB._iso(T1), "[5] 예전 캐시 재전송 → revision 2 · 최초 = 예전 received_at")
+        # SNS 피드는 기존처럼 now 기준 (필드만 존재)
+        ok(all("is_stale" in x for x in MB.get_sns_feed(now=T0).get("items", [])), "SNS 피드 항목에도 is_stale 필드")
+    finally:
+        MB.D["ai_json"] = prev_ai
+        if prev_snap is None:
+            MB.D.pop("market_snapshot", None)
+        else:
+            MB.D["market_snapshot"] = prev_snap
+    print(f"\n[v229 품질] {'0 failed' if not bad else bad}")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     try:
         test_all_checks_passed()
         test_official_verify_layers()
+        test_quality_v229()
     except AssertionError:
         sys.exit(1)

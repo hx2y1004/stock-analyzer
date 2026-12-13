@@ -33,6 +33,8 @@ TTL_SLOT = TTL_DAY = 14 * 86400
 TTL_LATEST = 30 * 86400
 THEME_MIN_RATIO = 1.5                    # 테마 뉴스 평소 1.5배↑면 SNS 선행 → 뉴스 확산
 VOL_FLOW, VOL_COLD, DROP_WARN = 1.5, 1.2, -3.0
+STALE_HOURS = 48                         # 브리핑 수신 시각 기준 이보다 오래 전 발행이면 '이전 기사'
+SNAP_KEYS = ("symbol", "label", "market", "kind", "value", "change_pct")
 
 SPAM_WORDS = ("카톡", "오픈채팅", "텔레그램", "무료추천", "리딩방", "체험반", "선착순", "수익인증", "원금회복", "단타방",
               "VIP방", "프로필 링크", "비밀번호", "입장문의", "무조건 상한가", "세력 매집")
@@ -235,6 +237,16 @@ def ingest(payload, now=None):
     now = now or _now()
     rec = _iso(now)
     body.update(received_at=rec, dropped_spam=spam)
+    prev = _cache_get(_key(body["date"], body["slot"]))           # 같은 날짜 + 슬롯 재전송 → 정정 이력 (조용한 덮어쓰기 방지)
+    if isinstance(prev, dict):
+        try:
+            rev = int(prev.get("revision") or 1) + 1
+        except (TypeError, ValueError):
+            rev = 2
+        body.update(first_received_at=prev.get("first_received_at") or prev.get("received_at") or rec, revision=rev, corrected_at=rec)
+    else:
+        body.update(first_received_at=rec, revision=1, corrected_at=None)
+    body["market_snapshot"] = _capture_market_snapshot(now)        # 수신 시점 시세 박제 (실패해도 저장은 계속)
     _apply_official_sources(body["items"])                # Layer 1 공식 출처 (LLM 전 · 실패와 무관하게 유지)
     _verify_official(body["items"], now)                  # Layer 2 공시 대조 + Layer 3 공식 행위 LLM 배치 1회 (실패해도 저장은 계속)
     _cache_put(_key(body["date"], body["slot"]), body, TTL_SLOT)
@@ -243,7 +255,32 @@ def ingest(payload, now=None):
     _cache_put(_day_key(body["date"]), day, TTL_DAY)
     _cache_put("muse_briefing:latest", {"date": body["date"], "slot": body["slot"], "received_at": rec}, TTL_LATEST)
     return {"ok": True, "date": body["date"], "slot": body["slot"], "saved_items": len(body["items"]),
-            "dropped_spam": spam, "received_at": rec}, None
+            "dropped_spam": spam, "received_at": rec, "revision": body["revision"]}, None
+
+
+def _capture_market_snapshot(now):
+    """수신 시점 6대 지표(홈 시황 캐시) → {as_of, items} | None. 조회 때는 다시 부르지 않는다."""
+    fn = D.get("market_snapshot")
+    if not callable(fn):
+        return None
+    try:
+        res = fn()
+        rows = res.get("indices") if isinstance(res, dict) else None
+        items = []
+        for r in rows or []:
+            if not isinstance(r, dict) or r.get("value") is None:
+                continue
+            it = {k: r.get(k) for k in SNAP_KEYS}
+            try:
+                it["value"] = float(it["value"])
+                it["change_pct"] = float(it["change_pct"]) if it["change_pct"] is not None else None
+            except (TypeError, ValueError):
+                continue
+            items.append(it)
+        return {"as_of": _iso(now), "items": items} if items else None
+    except Exception as e:
+        _log(f"market snapshot fail: {e}")
+        return None
 
 
 # ── 단계 · 종목 보강 (DB 만) ────────────────────────────────────────────────────
@@ -564,8 +601,10 @@ def _r(v, n=2):
     return round(float(v), n) if v is not None else None
 
 
-def _enrich(items, now, themes=None):
-    """항목마다 stage · stage_label · matched_disclosure · matched_theme · enriched_tickers (원본은 그대로)."""
+def _enrich(items, now, themes=None, ref_time=None):
+    """항목마다 stage · stage_label · matched_disclosure · matched_theme · enriched_tickers · is_stale (원본은 그대로).
+    ref_time: 신선도 기준 시각(브리핑 수신 시각), 없으면 now."""
+    ref = ref_time or now
     allt = {t for it in items for t in it.get("tickers") or []}
     snap = _snap(allt)
     hot = [t for t in (themes if themes is not None else _theme_rows())
@@ -592,6 +631,10 @@ def _enrich(items, now, themes=None):
             if th:
                 stage, x["matched_theme"] = "s2", {"id": th["id"], "name": th["name"], "buzz_ratio": th["buzz_ratio"]}
         x["stage"], x["stage_label"] = stage, STAGE_LABEL[stage]
+        pub = _parse_iso(it.get("published_at")) if it.get("published_at") else None
+        hrs = (ref - pub).total_seconds() / 3600 if pub else None
+        x["is_stale"] = bool(hrs is not None and hrs >= STALE_HOURS)
+        x["stale_hours"] = int(hrs) if x["is_stale"] else None
         ets = []
         for t in it.get("tickers") or []:
             r = snap.get(t)
@@ -635,11 +678,21 @@ def get_briefing(d=None, slot=None, now=None):
     body = _cache_get(_key(d, slot)) if slot in SLOT_KEYS else None
     if not body:
         return dict(base, available=False)
-    items = _enrich(body.get("items") or [], now)
+    items = _enrich(body.get("items") or [], now, ref_time=_parse_iso(body.get("received_at")) or now)
     counts = {k: sum(1 for x in items if x["stage"] == k) for k in STAGE_LABEL}
     return dict(base, available=True, slot_label=SLOT_META[slot]["label"], slot_time=slot_time(slot, d),
                 market=body.get("market"), summary_lines=body.get("summary_lines") or [], items=items,
-                stage_counts=counts, received_at=body.get("received_at"), dropped_spam=body.get("dropped_spam", 0))
+                stage_counts=counts, received_at=body.get("received_at"), dropped_spam=body.get("dropped_spam", 0),
+                market_snapshot=body.get("market_snapshot"),
+                first_received_at=body.get("first_received_at") or body.get("received_at"),
+                revision=_rev(body.get("revision")), corrected_at=body.get("corrected_at"))
+
+
+def _rev(v):
+    try:
+        return max(1, int(v or 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _recent_items(hours, now):

@@ -5,6 +5,12 @@
 
 ---
 
+## 📌 시황 브리핑 품질 2단계: 지표 박제 · 신선도 · 정정 표시 (2026-12-13, sa-v229)
+- `analysis/muse_briefing.py`: 수신(`ingest`) 때만 홈 시황 6대 지표(KOSPI · KOSDAQ · S&P 500 · 나스닥 · USD/KRW · VIX)를 `market_snapshot` 으로 박제(app 주입 콜백, 실패해도 저장 계속). 같은 날짜 + 슬롯 재전송은 `first_received_at` 유지 · `revision` · `corrected_at`. `published_at` 이 브리핑 수신 시각 기준 48시간↑ 전이면 `is_stale`.
+- 화면: 요약 카드 지표 스트립(PC 6열 · 모바일 3×2) · `수정됨 · HH:MM` · 카드 `이전 기사` 배지. 자산 `screener.js?v=43` · 전 템플릿 `style.css?v=226` · SW `sa-v229`.
+- 주의: 콜백은 홈 시황 캐시(1분)가 만료면 수신 요청 안에서 yfinance 를 1회 받는다(조회 때는 0회). DB · 패키지 · 스레드 · AI 봇 · 3층 검증 무변경.
+- 테스트 `tests/test_muse_briefing.py` `test_quality_v229`.
+
 ## 🛡️ 시황 브리핑 공식 확인(s3) 3층 하이브리드 검증 (2026-12-12, sa-v228)
 - `analysis/muse_briefing.py`: 수신(POST) 때만 L1 URL 허용 목록(`OFFICIAL_SOURCES` · `OFFICIAL_DENY` · `_official_source`) → L2 공시 DB 대조(news 까지 확장, 최대 8) → L3 news 1차 공식 행위 LLM 분류(최대 10, 키워드 사전/사후 차단, 행위자-사건 조합 검사). LLM 은 L2+L3 합쳐 1회. 조회는 외부 호출 0. sns_rumor 는 L1/L2 로만 s3.
 - `_clean_item` 이 위조된 서버 전용 키 제거, `_enrich` 가 `official_meta`(direct · db_disclosure · reported) 생성. `_verify_disclosures` 는 하위 호환 별칭.
