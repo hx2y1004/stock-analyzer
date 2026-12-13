@@ -512,14 +512,15 @@ def sharpe_stats(rets):
     n = len(rets)
     if n < MIN_DAYS:
         return None
-    m = sum(rets) / n
-    var = sum((x - m) ** 2 for x in rets) / (n - 1)
-    if var <= 0:
+    m = math.fsum(rets) / n                                 # fsum: Python 3.11 · 3.12+ 같은 결과 (정확 합산)
+    ss = math.fsum((x - m) ** 2 for x in rets)
+    if ss <= 1e-24:                                         # 변동 0 (부동소수 잔차 포함)
         return None
+    var = ss / (n - 1)
     sd = math.sqrt(var)
-    pv = sum((x - m) ** 2 for x in rets) / n                # 모멘트용 (모집단 분산)
-    skew = (sum((x - m) ** 3 for x in rets) / n) / (pv ** 1.5) if pv > 0 else 0.0
-    kurt = (sum((x - m) ** 4 for x in rets) / n) / (pv ** 2) if pv > 0 else 3.0
+    pv = ss / n                                             # 모멘트용 (모집단 분산)
+    skew = (math.fsum((x - m) ** 3 for x in rets) / n) / (pv ** 1.5)
+    kurt = (math.fsum((x - m) ** 4 for x in rets) / n) / (pv ** 2)
     sr = m / sd
     return {"sr": sr, "sharpe_ann": sr * math.sqrt(252), "skew": skew, "kurt": kurt, "n": n}
 
@@ -838,10 +839,10 @@ def veto_preregistered(pnls, today):
     saved = [-x for x in pnls]
     k = sum(1 for x in pnls if x < 0)
     hit = round(k / n * 100, 1) if n else None
-    net = round(sum(saved), 2)
+    net = round(math.fsum(saved), 2)
     p = _binom_sign_test_p(k, n)
     p = round(p, 3) if p is not None else None
-    ci = _block_bootstrap_ci(saved, block_len=1, stat=lambda v: sum(v)) if n >= 5 else None
+    ci = _block_bootstrap_ci(saved, block_len=1, stat=lambda v: math.fsum(v)) if n >= 5 else None
     return {"start_date": pr["start_date"], "end_date": pr["end_date"],
             "elapsed_days": max(0, min(pr["days"], (today - start).days)),
             "remaining_days": max(0, (end - today).days),
