@@ -270,6 +270,9 @@ _AUTH_RL_RULES = {
     "/api/portfolio/parse-import": (("min", 60, 5), ("day", 86400, 20)),
     "/api/analyze/extra":          (("min", 60, 15), ("day", 86400, 150)),
     "/api/analyze":                (("min", 60, 30), ("day", 86400, 300)),
+    # sa-v234 공시 AI 해설: 실제 요청 경로는 /api/disclosures/<id>/explain — 미들웨어가 아니라
+    # disclosure_explain.explain_disclosure 가 전역 상한 잠금 안에서 이 규칙으로 직접 센다 (캐시 히트 · busy 는 안 셈)
+    "/api/disclosures/explain":    (("min", 60, 5), ("day", 86400, 8)),
 }
 _AUTH_RL_MSG = {
     "min": "요청이 너무 잦습니다. 1분 뒤 다시 시도해 주세요.",
@@ -8924,6 +8927,12 @@ muse_briefing.init({"app": app, "db": db, "ai_cache": ai_cache, "Snapshot": Scre
 premarket_news.init({"app": app, "db": db, "ai_cache": ai_cache, "ai_json": _ai_json, "Disclosure": DisclosureEvent,
                      "notify_user": notifier.notify_user, "recipients": _premarket_recipients,
                      "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None)})
+# 공시 AI 해설 (sa-v234): 사용자가 누를 때만 1건 생성 · AiCache 캐시 · 하루 전역 상한 (새 스레드 0)
+from analysis import disclosure_explain
+disclosure_explain.init({"app": app, "db": db, "ai_cache": ai_cache, "AiCache": AiCache, "Disclosure": DisclosureEvent,
+                         "ai_json": _ai_json, "ai_last_model": _AI_LAST_MODEL, "has_any_ai_key": _has_any_ai_key,
+                         "rate_limit_hit": rate_limit_hit, "auth_rl_rules": _AUTH_RL_RULES, "auth_rl_msg": _AUTH_RL_MSG,
+                         "is_toss_owner": lambda: _is_toss_owner()})
 with app.app_context():
     try:
         theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)
@@ -9423,9 +9432,82 @@ def disclosures_list():
         can_refresh = bool(current_user.is_authenticated and _is_toss_owner())
     except Exception:
         can_refresh = False
+    # sa-v234: 각 공시에 AI 해설 캐시 여부 (DB 조회 2번 · 외부 호출 0, external_id 는 응답에 넣지 않는다)
+    try:
+        ids = [it["id"] for it in items if it.get("id") is not None]
+        rows = db.session.query(DisclosureEvent.id, DisclosureEvent.external_id).filter(DisclosureEvent.id.in_(ids)).all() if ids else []
+        have = disclosure_explain.has_explain_map(rows)
+    except Exception:
+        db.session.rollback()
+        have = {}
+    for it in items:
+        it["has_ai_explain"] = bool(have.get(it.get("id")))
     return jsonify({"items": items, "status": disclosures.STATUS, "days": disclosures.RETENTION_DAYS if q else days,
                     "can_refresh": can_refresh, "sources": {"KR": "OpenDART", "US": "SEC EDGAR"},
                     "q": q, "mine": mine, "can_mine": logged_in, "mine_count": len(tickers) if tickers is not None else None})
+
+
+def _disc_explain_resp(res, uid):
+    """explain_disclosure 결과 → (응답, 상태). 원본 dict 은 다른 대기자와 공유되므로 복사해서 고친다."""
+    body = dict(res)
+    st = body.pop("_status", None)
+    body.pop("_uid", None)
+    if not st:
+        return jsonify(body), 200
+    retry = body.pop("retry_after", None)
+    msg = body.pop("msg", None)
+    body["ok"] = False
+    if st == "busy":
+        body["error"] = "지금 다른 공시 해설을 만드는 중입니다. 잠시 후 다시 눌러 주세요."
+        resp = jsonify(body); resp.status_code = 429
+    elif st == "rate_limited":
+        body.update({"error": msg or _AUTH_RL_MSG["min"], "rate_limited": True, "retry_after": retry})
+        resp = jsonify(body); resp.status_code = 429
+        resp.headers["Retry-After"] = str(max(1, int(retry or 60)))
+        resp.headers["Cache-Control"] = "no-store"
+    elif st == "cap":
+        body["error"] = "오늘 공시 AI 해설 생성 한도를 모두 썼습니다. 이미 만든 해설은 계속 볼 수 있어요."
+        resp = jsonify(body); resp.status_code = 503
+    else:
+        body["error"] = "AI 해설을 만들지 못했습니다. 잠시 후 다시 시도해 주세요."
+        resp = jsonify(body); resp.status_code = 503
+    return resp, resp.status_code
+
+
+@app.route("/api/disclosures/<int:disc_id>/explain", methods=["POST"])
+def disclosure_explain_api(disc_id):
+    """공시 AI 해설 (sa-v234). 캐시 히트는 누구나 즉시, 새 생성은 로그인 · 하루 전역 상한 · 계정 한도 안에서만."""
+    ev = db.session.get(DisclosureEvent, disc_id)
+    if ev is None:
+        return jsonify({"ok": False, "error": "공시를 찾을 수 없습니다."}), 404
+    hit = disclosure_explain.cached(ev)
+    if hit:
+        return jsonify({"ok": True, "cached": True, "explain": hit})
+    if not current_user.is_authenticated:
+        return jsonify({"ok": False, "login_required": True,
+                        "error": "새 공시 AI 해설 생성은 로그인 후 이용할 수 있습니다."}), 401
+    if disclosure_explain.daily_cap() <= 0 or not _has_any_ai_key():
+        return jsonify({"ok": False, "error": "지금은 공시 AI 해설을 새로 만들 수 없습니다. 이미 만든 해설만 볼 수 있어요."}), 503
+    uid = current_user.id
+    try:
+        is_owner = bool(_is_toss_owner())
+    except Exception:
+        is_owner = False
+    res = disclosure_explain.explain_disclosure(ev, uid, is_owner)
+    if res is None:
+        return jsonify({"ok": False, "error": "다른 요청에서 해설을 생성 중입니다. 잠시 후 다시 눌러 캐시된 해설을 확인해 주세요."}), 503
+    other = res.get("_uid") is not None and res.get("_uid") != uid
+    if other and (res.get("_status") == "rate_limited" or (res.get("_status") == "cap" and is_owner)):
+        # 같은 공시를 동시에 누른 다른 사람의 계정 한도 · 일반 상한 결과 → 내 자격으로 1번 다시
+        res = disclosure_explain.explain_disclosure(ev, uid, is_owner)
+        if res is None:
+            return jsonify({"ok": False, "error": "다른 요청에서 해설을 생성 중입니다. 잠시 후 다시 눌러 캐시된 해설을 확인해 주세요."}), 503
+        if res.get("_status") and res.get("_uid") is not None and res.get("_uid") != uid:
+            resp = jsonify({"ok": False, "error": "잠시 후 다시 시도해 주세요."})
+            resp.status_code = 429
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+    return _disc_explain_resp(res, uid)
 
 
 @app.route("/api/disclosures/refresh", methods=["POST"])

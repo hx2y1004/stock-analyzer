@@ -5,6 +5,15 @@
 
 ---
 
+## sa-v234 공시 AI 해설 (시안 A · 인라인 아코디언)
+
+- 새 모듈 `analysis/disclosure_explain.py` + 라우트 `POST /api/disclosures/<id>/explain` + 공용 프론트 `static/js/disc_explain.js`. 동결 봇 파일 6개 · `trends_scanner.rs_score_of` 0줄, 마이그레이션 · 새 패키지 · 새 스레드 0.
+- 쿼터: `DISC_EXPLAIN_DAILY_CAP`(기본 20 = 일반 15 + 소유자 예비 5, 0 이하 킬스위치 — 캐시 보기만). 로그인 일반 사용자 계정당 분 5 · 일 8. 캐시 히트는 비로그인도 무제한.
+- 캐시: 원문 기반 + 수치 대조 통과 30일, 원문 실패 · 수치 미통과 6시간, 실패 · 한도 · busy 는 저장 안 함.
+- 생성 1건당 `ai_json` 의 JSON 재시도 · 모델 폴백으로 실제 모델 호출은 여러 번 나갈 수 있다(하루 상한은 '해설 건수' 기준).
+- DART `document.xml` · SEC 본문 실제 응답 형식은 이 클라우드 환경에서 접속할 수 없어 확인하지 못함 — 실패하면 `metadata_only`(제목 · 요약 기반 해설)로 폴백. 운영 로그 `[DISC-EXPLAIN]` 확인 필요.
+- 기존 `tests/test_security_hardening.py` 의 SW 버전 검사를 `sa-v233 이상` 으로 완화.
+
 ## sa-v233 보안 하드닝 (2026-12-14 보안 점검 반영)
 
 - 동결 봇 파일 6개 0줄, 마이그레이션 · 새 pip 패키지 · 새 스레드 0. 운영 `.env` 무변경으로 동작.
