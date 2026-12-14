@@ -1694,7 +1694,7 @@ function renderStockInfo(stock) {
   const freshEl = document.getElementById('priceFreshness');
   if (freshEl) {
     freshEl.innerHTML = _freshnessHtml(stock);
-    freshEl.className = 'price-freshness fx';
+    freshEl.className = 'price-freshness fx' + (_hasExtRow(stock) ? ' fx-quiet' : '');
   }
 
   // 정규장 1초 · 미국 시간외(야간 · 프리 · 애프터) 10초 저주기 갱신, 점검 · 휴장은 중지
@@ -1785,7 +1785,7 @@ function _renderExtRow(stock) {
   }
   const base = (chg && ext.base_label) ? `<span class="ext-lbl">${_esc(ext.base_label)}</span>` : '';
   const tm = (live && ext.as_of) ? _extTimeKst(ext.as_of) : '';
-  el.innerHTML = `<span class="ext-dot ${dot}" aria-hidden="true"></span><span class="ext-lbl">${_esc(lbl)}</span>`
+  el.innerHTML = `<span class="s-badge ext-badge ${dot}"><span class="s-dot" aria-hidden="true"></span>${_esc(lbl)}</span>`
     + `<span class="ext-val">${fmt(ext.price, cur, krw)}</span>${base}${chg}`
     + (tm ? `<span class="ext-time">· ${tm}</span>` : '');
   el.hidden = false;
@@ -1804,7 +1804,7 @@ function _extFromPoll(stock, d) {
 }
 function _refreshFreshness(stock) {
   const freshEl = document.getElementById('priceFreshness');
-  if (freshEl) { freshEl.innerHTML = _freshnessHtml(stock); freshEl.className = 'price-freshness fx'; }
+  if (freshEl) { freshEl.innerHTML = _freshnessHtml(stock); freshEl.className = 'price-freshness fx' + (_hasExtRow(stock) ? ' fx-quiet' : ''); }
 }
 // 다음 세션 전환 1회 예약 (서버가 2시간 안일 때만 줌): 남은 초 + 5초 뒤 조용히 재분석
 function _scheduleNextSession(sec, iso) {
@@ -1910,6 +1910,15 @@ function _freshnessHtml(stock) {
       : '$' + Number(stock.regular_close).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
   const extTitle = '현재가는 정규장 이후(또는 이전) 시간외 체결가를 반영했습니다. 차트 일봉은 정규장 종가 기준이라 다를 수 있어요.';
+  // sa-v236 시안 A: 장외 1줄이 보이면 세션명은 그 줄 배지에만 — 여기는 시간 · 갱신 주기 메타만 (배지 없음)
+  if (_hasExtRow(stock)) {
+    const live = stock.ext_market && stock.ext_market.is_live;
+    const kst = stock.us_session ? stock.us_session_kst : stock.kr_session_kst;
+    if (live && kst) meta.push(`<span title="현재 구간 (한국 시간${stock.us_session ? ' · 서머타임 자동 반영' : ''})">KST ${_esc(kst)}</span>`);
+    else meta.push(`<span>${_formatBarTimestamp(stock.data_timestamp)} 기준</span>`);
+    meta.push(`<span class="fx-rate">${_rateTxt(_stockPollMs(stock))}</span>`);
+    return `<span class="fx-meta">${meta.join(SEP)}</span>`;
+  }
   let badge;
   const ses = stock.us_session;
   if (ses && _US_SESSION_LABEL[ses]) {
