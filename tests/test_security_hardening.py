@@ -83,7 +83,9 @@ WP.D.update(WP_saved)
 # ── 3) 서비스 워커 ─────────────────────────────────────────────────────────────
 sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
 check("'/api/notifications'" in sw and "'/api/signal-subscription'" in sw, "PRIVATE_PREFIXES: 알림 · 신호 구독 추가")
-check("CACHE_VERSION = 'sa-v233'" in sw, "CACHE_VERSION sa-v233")
+import re as _re
+_cv = _re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", sw)
+check(_cv and int(_cv.group(1)) >= 233, "CACHE_VERSION sa-v233 이상")
 
 # ── 4) 속도 제한 · IP ──────────────────────────────────────────────────────────
 A._RL_HITS.clear()

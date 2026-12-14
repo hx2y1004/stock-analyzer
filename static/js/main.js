@@ -1577,6 +1577,7 @@ function renderDisclosures(items) {
       const tone = d.sentiment === 'positive' ? 'pos' : d.sentiment === 'negative' ? 'neg' : 'neu';
       const label = d.category === 'contract' && d.sentiment === 'negative' ? '계약 해지' : (_DISC_LABEL[d.category] || '공시');
       const url = safeUrl(d.source_url);
+      const dx = window.DiscExplain ? DiscExplain.controls(d, 'sd') : { button: '', panel: '' };   // sa-v234 AI 해설
       return `<li class="disc-item">
         <span class="disc-badge ${tone}">${esc(label)}</span>
         <div class="disc-main">
@@ -1586,9 +1587,12 @@ function renderDisclosures(items) {
         <div class="disc-side">
           <time datetime="${esc(d.disclosed_at || '')}">${esc(day(d.disclosed_at))}</time>
           ${url ? `<a class="disc-src" href="${url}" target="_blank" rel="noopener noreferrer" aria-label="${esc(d.source || '')} 공시 원문 (새 창)">원문 ↗</a>` : ''}
+          ${dx.button}
         </div>
+        ${dx.panel}
       </li>`;
     }).join('')}</ul>`;
+  if (window.DiscExplain) DiscExplain.bind(el);      // 바깥 #discBlock 에 1번만 위임 (종목 전환 때 중복 없음)
   el.classList.remove('hidden');
 }
 

@@ -1156,6 +1156,7 @@
       const label = e.category === 'contract' && e.sentiment === 'negative' ? '계약 해지' : (D_LABEL[e.category] || e.category);
       const tk = isKR(e.ticker) ? e.ticker.split('.')[0] : e.ticker;
       const logo = window.renderStockLogo ? renderStockLogo(e.ticker, e.name, 'md') : '';
+      const dx = window.DiscExplain ? DiscExplain.controls(e, 'ds') : { button: '', panel: '' };   // sa-v234 AI 해설
       // 추세 셋업 · 스크리너와 같은 3단 플랫 카드: ① 로고 · 이름 · 티커·출처 / 소프트 배지 · ★ ② 제목 + 틴트 요약 스트립 ③ 구분선 아래 날짜 · 공시 원문 링크
       return `<article class="card ds-item ds-${tone}" data-t="${esc(e.ticker)}" data-c="${esc(e.category)}">
         <div class="ds-top">${logo}
@@ -1168,8 +1169,10 @@
         ${e.summary ? `<div class="ds-sum">${esc(e.summary)}</div>` : ''}
         <div class="ds-foot">
           <time datetime="${esc(t.iso || '')}" title="${esc(t.abs || '')}">${esc(t.abs || '')} · ${esc(t.rel || '')}</time>
-          ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">공시 원문${DS_EXT}</a>` : ''}
+          <span class="ds-foot-r">${dx.button}
+          ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">공시 원문${DS_EXT}</a>` : ''}</span>
         </div>
+        ${dx.panel}
       </article>`;
     }).join('');
     $$('.sc-star', list).forEach((b) => b.addEventListener('click', () => toggleStar(b)));
@@ -1248,6 +1251,7 @@
     cl.addEventListener('click', () => { qi.value = ''; cl.hidden = true; apply(); qi.focus(); });
     mb.addEventListener('click', () => { S.dMine = !S.dMine; mb.blur(); writeUrl(); loadDisclosures(); });
     $('#dsList').addEventListener('click', (e) => {
+      if (window.DiscExplain && DiscExplain.handleClick(e)) return;   // sa-v234 AI 해설 아코디언 (위임 1회)
       if (!e.target.closest('#dsReset')) return;
       clearTimeout(timer); qi.value = ''; S.dQ = ''; S.dMine = false; writeUrl(); loadDisclosures();
     });
