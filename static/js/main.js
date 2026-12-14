@@ -1457,10 +1457,8 @@ async function analyze() {
       return;
     }
 
-    if (data.stock && 'us_session' in data) {   // 응답 최상위의 '지금' 세션이 캐시된 본문 값보다 우선
-      data.stock.us_session = data.us_session;
-      data.stock.us_session_kst = data.us_session_kst;
-    }
+    _copyTopSession(data);   // 응답 최상위의 '지금' 세션 · 다음 전환 시각이 캐시된 본문 값보다 우선
+    window._lastAnalyzedAt = Date.now();
     currentAnalysisTicker = data.stock.ticker;
     _showInputName(data.stock.ticker, data.stock.name);
     chartData = data.chart;
@@ -1688,15 +1686,9 @@ function renderStockInfo(stock) {
     }
   }
 
-  const cur = stock.currency;
-  document.getElementById('currentPrice').textContent = fmt(stock.current_price, cur);
-
-  const changeEl = document.getElementById('priceChange');
-  if (stock.price_change != null) {
-    const sign = stock.price_change >= 0 ? '+' : '';
-    changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${sign}${fmt(stock.price_change, cur)} (${fmtPct(stock.price_change_pct)})`;
-    changeEl.className = 'price-change ' + (stock.price_change >= 0 ? 'up' : 'down');
-  }
+  // 상단 가격: 장외 1줄이 있으면 확정 정규장 종가 + 정규장 등락, 없으면 기존 현재가 (원화 1원 단위 · 달러 $ 없이)
+  _renderTopPrice(stock);
+  _renderExtRow(stock);
 
   // ── 가격 신선도 (시안 C 초압축 인라인): 소프트 배지 1개 + '·' 구분 1줄 메타 ──
   const freshEl = document.getElementById('priceFreshness');
@@ -1712,19 +1704,198 @@ function renderStockInfo(stock) {
 // ── 분석 페이지 헤더 현재가 실시간 폴링 ──
 let _stockPriceTimer = null;
 let _stockPrevClose = null;
+let _nextSessionTimer = null;     // 다음 세션 전환(2시간 안) 1회 예약 — 장 마감 · 점검 · 휴장일 때만
 function stopStockPricePolling() {
   if (_stockPriceTimer) { clearInterval(_stockPriceTimer); _stockPriceTimer = null; }
+  if (_nextSessionTimer) { clearTimeout(_nextSessionTimer); _nextSessionTimer = null; }
 }
 // 미국 23시간 세션: 시간외(야간 · 프리 · 애프터)는 10초 저주기, 점검 · 휴장은 갱신 없음
 const _US_EXT_SESSIONS = { overnight: 1, premarket: 1, afterhours: 1 };
+// 한국 장외(sa-v235): 프리 08:00~08:50 · 애프터 15:40~20:00 — 장외 체결 줄이 있으면 30초, 아직 없으면 60초
+const _KR_EXT_SESSIONS = { premarket: 1, afterhours: 1 };
+const _EXT_SES_LABEL = { overnight: '야간장', premarket: '프리마켓', afterhours: '애프터마켓' };
+function _hasExtRow(stock) {
+  return Boolean(stock && !stock.is_market_open && stock.regular_close_exact !== false && stock.ext_market
+    && stock.ext_market.price != null && stock.regular_close != null);
+}
 function _stockPollMs(stock) {
   if (!stock) return 0;
   if (stock.is_market_open) return 1000;                          // 정규장: 기존 1초
   if (_US_EXT_SESSIONS[stock.us_session]) return 10000;           // 미국 시간외: 10초
+  if (_KR_EXT_SESSIONS[stock.kr_session]) return _hasExtRow(stock) ? 30000 : 60000;   // 한국 장외
   return 0;                                                       // 장 마감 · 점검 · 휴장
+}
+function _copyTopSession(data) {
+  if (!data || !data.stock) return;
+  for (const k of ['us_session', 'us_session_kst', 'kr_session', 'kr_session_kst', 'next_session_at', 'next_session_in']) {
+    if (k in data) data.stock[k] = data[k];
+  }
+}
+function _isKrw(stock) { return stock && stock.currency === 'KRW'; }
+function _signed(v, cur) {
+  const krw = cur === 'KRW';
+  return (v > 0 ? '+' : '') + fmt(v, cur, krw);
+}
+function _renderTopPrice(stock) {
+  const cur = stock.currency, krw = cur === 'KRW';
+  const priceEl = document.getElementById('currentPrice');
+  const changeEl = document.getElementById('priceChange');
+  if (_hasExtRow(stock)) {
+    if (priceEl) priceEl.textContent = fmt(stock.regular_close, cur, krw);
+    if (changeEl) {
+      if (stock.regular_change != null && stock.regular_change_pct != null) {
+        const c = stock.regular_change;
+        changeEl.innerHTML = `<span class="price-change-label">전일 대비</span> ${_signed(c, cur)} (${fmtPct(stock.regular_change_pct)})`;
+        changeEl.className = 'price-change ' + (c >= 0 ? 'up' : 'down');
+      } else {
+        changeEl.innerHTML = '';
+        changeEl.className = 'price-change';
+      }
+    }
+    return;
+  }
+  if (priceEl) priceEl.textContent = fmt(stock.current_price, cur, krw);
+  if (changeEl && stock.price_change != null) {
+    changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${_signed(stock.price_change, cur)} (${fmtPct(stock.price_change_pct)})`;
+    changeEl.className = 'price-change ' + (stock.price_change >= 0 ? 'up' : 'down');
+  }
+}
+function _extTimeKst(iso) {
+  if (!iso) return '';
+  const t = Date.parse(iso);
+  if (isNaN(t)) return '';
+  try {
+    return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(t));
+  } catch (e) { return ''; }
+}
+// 시안 D: '● 애프터마켓 175,900원 전일 대비 +100원 (+0.06%) · 19:00' 한 줄 (aria-live 없음, 점은 장식)
+function _renderExtRow(stock) {
+  const el = document.getElementById('extPriceRow');
+  if (!el) return;
+  if (!_hasExtRow(stock)) { el.hidden = true; el.innerHTML = ''; return; }
+  const ext = stock.ext_market, cur = stock.currency, krw = cur === 'KRW';
+  const live = ext.is_live && _EXT_SES_LABEL[ext.session];
+  const dot = live ? `ses-${ext.session}` : 'ses-off';
+  const lbl = live ? (ext.label || _EXT_SES_LABEL[ext.session]) : '시간외 마감';
+  let chg = '';
+  if (ext.change != null && ext.change_pct != null && isFinite(ext.change) && isFinite(ext.change_pct)) {
+    const dir = ext.change > 0 ? 'up' : ext.change < 0 ? 'down' : 'flat';
+    const sign = ext.change > 0 ? '+' : '';
+    chg = `<span class="ext-chg ${dir}">${sign}${fmt(ext.change, cur, krw)} (${sign}${Number(ext.change_pct).toFixed(2)}%)</span>`;
+  }
+  const base = (chg && ext.base_label) ? `<span class="ext-lbl">${_esc(ext.base_label)}</span>` : '';
+  const tm = (live && ext.as_of) ? _extTimeKst(ext.as_of) : '';
+  el.innerHTML = `<span class="ext-dot ${dot}" aria-hidden="true"></span><span class="ext-lbl">${_esc(lbl)}</span>`
+    + `<span class="ext-val">${fmt(ext.price, cur, krw)}</span>${base}${chg}`
+    + (tm ? `<span class="ext-time">· ${tm}</span>` : '');
+  el.hidden = false;
+}
+// 폴링 응답(ext_*) → 서버 build_ext_market 과 같은 모양
+function _extFromPoll(stock, d) {
+  const krw = _isKrw(stock);
+  const base = d.ext_base_price != null ? Number(d.ext_base_price) : (krw ? stock.regular_prev : stock.regular_close);
+  const price = Number(d.ext_price);
+  const ch = (base && isFinite(price)) ? price - base : null;
+  return {
+    session: d.ext_session, label: _EXT_SES_LABEL[d.ext_session] || '장외', is_live: true,
+    price, change: ch, change_pct: (ch != null && base) ? Math.round(ch / base * 10000) / 100 : null,
+    base_price: base, base_label: krw ? '전일 대비' : '정규장 대비', as_of: d.ext_as_of || null, source: d.ext_source || null,
+  };
+}
+function _refreshFreshness(stock) {
+  const freshEl = document.getElementById('priceFreshness');
+  if (freshEl) { freshEl.innerHTML = _freshnessHtml(stock); freshEl.className = 'price-freshness fx'; }
+}
+// 다음 세션 전환 1회 예약 (서버가 2시간 안일 때만 줌): 남은 초 + 5초 뒤 조용히 재분석
+function _scheduleNextSession(sec, iso) {
+  if (_silentStopped) return;
+  if (_nextSessionTimer) { clearTimeout(_nextSessionTimer); _nextSessionTimer = null; }
+  let ms = null;
+  const n = Number(sec);
+  if (sec != null && isFinite(n) && n > 0) ms = (n + 5) * 1000;
+  else if (iso) {
+    const t = Date.parse(iso);
+    if (!isNaN(t)) ms = (t - Date.now() > 0) ? (t - Date.now() + 5000) : 10000;
+  }
+  if (ms == null) return;
+  _nextSessionTimer = setTimeout(() => { _nextSessionTimer = null; _silentRefreshAnalysis(); }, ms);
+}
+
+// ── 조용한 재분석 (세션 전환 · 탭 복귀 · 정규장 ↔ 장외 전환): 시세 · 종합 판단 · 내 포지션만 다시 그림 (차트 제외) ──
+let _silentStopped = false;          // 429 하루 한도 등 → 이 페이지에서는 더 부르지 않음
+let _silentPendingOnVisible = false; // 숨김 중 요청 → 탭이 보일 때 1회
+let _lastSilentSuccessAt = 0;        // 성공 시각만 (60초 쿨다운)
+let _silentFailCount = 0;
+let _silentTimer = null;             // 연기 · 재시도 타이머 1개
+let _silentInFlight = false;
+function _silentLater(ms) {
+  if (_silentStopped) return;
+  if (_silentTimer) clearTimeout(_silentTimer);
+  _silentTimer = setTimeout(() => { _silentTimer = null; _silentRefreshAnalysis(); }, Math.max(0, ms));
+}
+async function _silentRefreshAnalysis() {
+  if (_silentStopped || !PAGE_TICKER) return;
+  if (document.hidden) { _silentPendingOnVisible = true; return; }
+  const since = Date.now() - _lastSilentSuccessAt;
+  if (_lastSilentSuccessAt && since < 60000) { _silentLater(60000 - since); return; }
+  if (_silentInFlight) return;
+  _silentInFlight = true;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  const backoff = () => {
+    _silentFailCount++;
+    _silentLater(Math.min(600, 60 * Math.pow(2, _silentFailCount - 1)) * 1000);
+  };
+  try {
+    const url = `/api/analyze?ticker=${encodeURIComponent(PAGE_TICKER)}&period=max&interval=${encodeURIComponent(_analyzeInterval())}`;
+    const r = await fetch(url, { signal: ctrl.signal });
+    if (r.status === 429) {
+      const j = await r.json().catch(() => ({}));
+      const ra = Number(j && j.retry_after != null ? j.retry_after : r.headers.get('Retry-After'));
+      if ((isFinite(ra) && ra > 61) || String((j && j.error) || '').includes('한도를 모두 썼습니다')) {
+        _silentStopped = true;
+        if (_silentTimer) { clearTimeout(_silentTimer); _silentTimer = null; }
+        stopStockPricePolling();
+        return;
+      }
+      _silentLater((isFinite(ra) && ra > 0 ? ra : 60) * 1000);
+      return;
+    }
+    if (r.status === 400) return;                    // 잘못된 요청은 다시 보내지 않음
+    if (!r.ok) { backoff(); return; }                // 404 · 5xx
+    const data = await r.json();
+    if (!data || !data.stock || String(data.stock.ticker || '').toUpperCase() !== PAGE_TICKER) { backoff(); return; }
+    _copyTopSession(data);
+    _lastSilentSuccessAt = Date.now();
+    _silentFailCount = 0;
+    window._lastAnalysis = data.analysis;
+    window._lastStock = data.stock;
+    window._lastAnalyzedAt = Date.now();
+    renderStockInfo(data.stock);
+    renderVerdict(data.analysis, data.stock);
+    renderPositionCard(data.position || null, data.stock);
+  } catch (e) {
+    backoff();                                       // 네트워크 오류 · 90초 타임아웃
+  } finally {
+    clearTimeout(timer);
+    _silentInFlight = false;
+  }
+}
+if (PAGE_TICKER && !_silentStopped) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || _silentStopped) return;
+    const stale = window._lastAnalyzedAt && (Date.now() - window._lastAnalyzedAt >= 10 * 60 * 1000);
+    if (_silentPendingOnVisible || stale) {
+      _silentPendingOnVisible = false;
+      _silentRefreshAnalysis();
+    }
+  });
 }
 // 시안 C: 세션 배지 + 1줄 인라인 메타 (이모지 없음)
 const _US_SESSION_LABEL = { overnight: '야간장', premarket: '프리마켓', regular: '정규장 LIVE', afterhours: '애프터마켓', maintenance: '휴장 · 점검', closed: '휴장' };
+function _rateTxt(ms) {
+  return ms === 1000 ? '1초 갱신' : ms === 10000 ? '10초 갱신' : ms === 30000 ? '30초 갱신' : ms === 60000 ? '1분 갱신' : '갱신 대기';
+}
 function _freshnessHtml(stock) {
   const SEP = '<span class="fx-sep" aria-hidden="true">·</span>';
   const meta = [];
@@ -1732,6 +1903,7 @@ function _freshnessHtml(stock) {
     : stock.realtime_source === 'naver' ? '네이버 ~1분'
     : stock.realtime_source === 'yfinance' ? 'Yahoo 15~20분' : '';
   const rcTxt = () => {
+    if (_hasExtRow(stock)) return '';          // 상단이 이미 정규장 종가 · 장외는 아래 1줄 (중복 생략)
     if (!(stock.is_extended_hours_price && stock.regular_close)) return '';
     return stock.currency === 'KRW'
       ? Math.round(stock.regular_close).toLocaleString('ko-KR') + '원'
@@ -1750,7 +1922,7 @@ function _freshnessHtml(stock) {
     const rc = rcTxt();
     if (rc) meta.push(`<span title="${extTitle}">정규장 종가 ${rc}</span>`);
     const ms = _stockPollMs(stock);
-    meta.push(`<span class="fx-rate">${ms === 1000 ? '1초 갱신' : ms === 10000 ? '10초 갱신' : '갱신 대기'}</span>`);
+    meta.push(`<span class="fx-rate">${_rateTxt(ms)}</span>`);
   } else {
     // 한국(또는 세션 정보 없는 응답): LIVE / 장중 지연 / 장 마감 · M/D 기준 + 시간외 포함
     if (stock.is_realtime) {
@@ -1768,33 +1940,95 @@ function _freshnessHtml(stock) {
       badge += `<span class="s-badge fx-ext" title="${extTitle}">시간외 포함</span>`;
       meta.push(`<span title="${extTitle}">정규장 종가 ${rc}</span>`);
     }
+    const kms = _stockPollMs(stock);
+    if (!stock.is_market_open && kms) meta.push(`<span class="fx-rate">${_rateTxt(kms)}</span>`);
   }
   return badge + (meta.length ? `<span class="fx-meta">${meta.join(SEP)}</span>` : '');
 }
 
 function startStockPricePolling(stock) {
   stopStockPricePolling();
-  const ms = _stockPollMs(stock);
-  if (!stock || !stock.ticker || !ms) return;  // 장 마감 · 점검 · 휴장 종목은 갱신 불필요
-  const cur = stock.currency;
+  if (!stock || !stock.ticker) return;
+  let ms = _stockPollMs(stock);
+  if (!ms) {                                   // 장 마감 · 점검 · 휴장: 다음 세션이 2시간 안이면 1회 예약만
+    _scheduleNextSession(stock.next_session_in, stock.next_session_at);
+    return;
+  }
+  const cur = stock.currency, krw = cur === 'KRW';
+  const wasOpen = !!stock.is_market_open;
   // 전일 종가 baseline (등락 재계산용) = 분석 시점 현재가 − 등락
   _stockPrevClose = (stock.current_price != null && stock.price_change != null)
     ? stock.current_price - stock.price_change : null;
   const apply = async () => {
-    if (ms > 1000 && document.hidden) return;   // 시간외 저주기: 탭이 안 보이면 요청 생략 (1GB VM 부하 방지)
+    if (ms > 1000 && document.hidden) return;   // 장외 저주기: 탭이 안 보이면 요청 생략 (1GB VM 부하 방지)
     try {
-      const r = await fetch(`/api/realtime-price?ticker=${encodeURIComponent(stock.ticker)}`);
+      let url = `/api/realtime-price?ticker=${encodeURIComponent(stock.ticker)}`;
+      if (!wasOpen && !krw && stock.regular_close != null) url += `&ref=${encodeURIComponent(stock.regular_close)}`;
+      const r = await fetch(url);
+      if (r.status === 401) { stopStockPricePolling(); return; }   // 비로그인 · 세션 만료: 반복 401 방지
       const d = await r.json();
-      if (!d || !d.price) return;
+      if (!d) return;
+      // 정규장 ↔ 장외가 바뀌면 폴링을 멈추고 조용히 재분석 (상단 기준가 · 세션 표시를 서버 기준으로)
+      if ((wasOpen && d.market_open === false) || (!wasOpen && d.market_open === true)) {
+        stopStockPricePolling();
+        _silentRefreshAnalysis();
+        return;
+      }
+      if (!wasOpen) {
+        const ses = krw ? d.kr_session : d.us_session;
+        if (ses === 'closed' || ses === 'maintenance') {          // 장외 세션 끝 → 줄은 '시간외 마감'(회색 점)으로
+          stopStockPricePolling();
+          if (krw) stock.kr_session = ses; else stock.us_session = ses;
+          if (_hasExtRow(stock)) {
+            stock.ext_market = Object.assign({}, stock.ext_market, { is_live: false, label: '시간외 마감', session: ses });
+            _renderExtRow(stock);
+          }
+          _refreshFreshness(stock);
+          if (d.next_session_in != null || d.next_session_at) _scheduleNextSession(d.next_session_in, d.next_session_at);
+          return;
+        }
+        if (ses) { if (krw) stock.kr_session = ses; else stock.us_session = ses; }
+        if (d.ext_price != null) {
+          const had = _hasExtRow(stock);
+          stock.ext_market = _extFromPoll(stock, d);
+          if (d.price && window._lastStock) window._lastStock.current_price = d.price;
+          if (_hasExtRow(stock)) {
+            _renderTopPrice(stock);
+            _renderExtRow(stock);
+            _refreshFreshness(stock);
+            const nms = _stockPollMs(stock);
+            if (!had && nms && nms !== ms) {                     // 첫 체결 도착: 한국 60초 → 30초
+              ms = nms;
+              if (_stockPriceTimer) clearInterval(_stockPriceTimer);
+              _stockPriceTimer = setInterval(apply, ms);
+            }
+            return;
+          }
+        } else if (_hasExtRow(stock)) {                          // 잠깐 빈 응답: 기존 줄 유지, 세션 라벨 · 점만 갱신
+          if (ses && _EXT_SES_LABEL[ses] && stock.ext_market.session !== ses) {
+            stock.ext_market = Object.assign({}, stock.ext_market, { session: ses, label: _EXT_SES_LABEL[ses] });
+            _renderExtRow(stock);
+            _refreshFreshness(stock);
+          }
+          if (d.price && window._lastStock) window._lastStock.current_price = d.price;
+          return;
+        }
+        if (krw) {                                               // 한국 장외 · 체결 근거 없음: 상단(정규장 종가)은 그대로
+          if (d.price && window._lastStock) window._lastStock.current_price = d.price;
+          return;
+        }
+      }
+      // 정규장 · 미국 장외인데 장외 줄이 없음(토스 꺼짐 등): 기존처럼 상단 현재가 · 등락 갱신
+      if (!d.price) return;
       const priceEl = document.getElementById('currentPrice');
-      if (priceEl) priceEl.textContent = fmt(d.price, cur);
+      if (priceEl) priceEl.textContent = fmt(d.price, cur, krw);
       if (_stockPrevClose != null && _stockPrevClose > 0) {
         const change = d.price - _stockPrevClose;
         const pct = change / _stockPrevClose * 100;
         const changeEl = document.getElementById('priceChange');
         if (changeEl) {
           const sign = change >= 0 ? '+' : '';
-          changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${sign}${fmt(change, cur)} (${sign}${pct.toFixed(2)}%)`;
+          changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${_signed(change, cur)} (${sign}${pct.toFixed(2)}%)`;
           changeEl.className = 'price-change ' + (change >= 0 ? 'up' : 'down');
         }
       }

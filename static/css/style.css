@@ -9844,3 +9844,25 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (max-width: 640px) {
   .dx-points { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── sa-v235 장외 시세 1줄 (시안 D · 초슬림): 상단은 정규장 종가, 장외 체결은 아래 1줄 ── */
+.ext-price-row {
+  flex: 0 0 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
+  margin-top: 2px; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--text2);
+  min-width: 0;
+}
+.ext-price-row[hidden] { display: none; }
+.ext-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); flex: 0 0 auto; }
+.ext-dot.ses-premarket { background: #fbbf24; }
+.ext-dot.ses-afterhours { background: #60a5fa; }
+.ext-dot.ses-overnight { background: #818cf8; }
+.ext-dot.ses-off { background: var(--text3); }
+.ext-lbl { color: var(--text2); }
+.ext-val { color: var(--text); font-weight: 600; }
+.ext-chg.up { color: var(--up); }
+.ext-chg.down { color: var(--down); }
+.ext-chg.flat { color: var(--text2); }
+.ext-time { color: var(--text3); font-size: 12px; }
+@media (max-width: 480px) {
+  .ext-price-row { font-size: 12.5px; }
+}

@@ -5,6 +5,21 @@
 
 ---
 
+## sa-v235 한·미 장외시세 통합 표시 (시안 D · 초슬림 1줄)
+
+- 종목 상세 상단은 장외(프리 · 애프터 · 마감)에 **확정 정규장 종가 + 전일 대비 정규장 등락**, 장외 체결은 바로 아래 1줄 `#extPriceRow`(`● 애프터마켓 176,100원 전일 대비 +200원 (+0.11%) · 19:11`). 미국은 `정규장 대비`.
+- 동결 봇 파일 6개 · `screening/trends_scanner.py` · `market/krx_ref.py` · `app._fetch_current_price_uncached` · `market_hours.us_session` 0줄(테스트가 함수 소스 해시로 확인). 마이그레이션 · 새 패키지 · 새 스레드 · 유료 API 0.
+- `market_hours`: `kr_session`(프리 08:00~08:50 · 정규 · 애프터 마감+10분~20:00) · `kr_session_window` · `session_start_dt` · `kr_krx_after_start_dt`(마감+30분) · `next_session_info`(2시간 안 전환만) · `_us_session_bounds`(us_session_window 가 공용으로 씀, 결과 동일).
+- 네이버 폴링 응답(2026-12-14 19:00 KST 실제 확인): `marketSessionType`(regularMarket · afterMarket) · `localTradedAt` · `overMarketPriceInfo`(NXT, 없으면 null) — 장후 `closePrice` 는 KRX 시간외 단일가, 등락 기준은 **전일 종가**. `fetch_naver_realtime_price` 는 기존 4키 그대로 + 3키 추가.
+- 확정 종가 `_kr_regular_close`: 15:30(수능일 16:30) 그 1분은 None, 15:31~15:59 네이버 `CLOSE` + 당일 체결이면 채택, 그 외 Yahoo 5일 봉(NaN · 0 제거, 직전 거래일 일치만). TTL 마감 직후~+60분 10분 · 그 뒤 24시간 · 실패 60초. 네트워크는 락 밖.
+- 체결 근거 `_ext_quote`: 한국 NXT(체결 시각 ≥ 세션 시작) → KRX 시간외 단일가(16:00↑, 수능일 17:00↑) / 미국 토스 timestamp ≥ 세션 시작(없으면 `ref` 정규장 종가와 0.05%↑ 차이). 전날 체결 · 파싱 실패는 버림.
+- 분석 캐시: `_ANALYZE_VER` v17, 메모리 5칸 `(ts, body, ctx, ses, open)` · DB `_packed` 에 `ses` · `open`. 세션 · 개장 여부가 바뀌면 `/api/analyze` 읽기에서만 무시(extras 무영향). 장외인데 확정 종가 미확정 본문은 60초(정규장 중에는 기존 5분 유지 — 스펙의 '미확정 60초'를 장외에만 적용).
+- `/api/realtime-price`: `market_open` = `_is_market_open`, `ref`(유효 양수만) · `kr_session` · `ext_price` · `ext_base_price` · `ext_session` · `ext_source` · `ext_as_of` · `next_session_at/in`.
+- 화면: 폴링 정규장 1초 · 미국 장외 10초 · 한국 장외 30초(체결 줄 있음)/60초, 마감이면 다음 전환 1회 예약, 401 이면 폴링 중지(모의투자 모달 포함), 정규장 ↔ 장외 전환 · 탭 복귀 10분↑이면 조용한 재분석(429 하루 한도면 중단, 5xx 지수 백오프).
+- 한국 종목 `stock.currency` 는 Yahoo info 가 비어도 `KRW`(이 환경에서 삼성전자 info 가 비어 `175,500.00` 으로 보이던 문제).
+- 자산: `style.css?v=231` · `main.js?v=160` · `trading.js?v=75` · SW `sa-v235`. 테스트 `tests/test_ext_market.py`. 기존 `test_disclosure_explain.py` 의 SW · 스크립트 버전 고정 검사를 '이상'으로 완화.
+- 미확인: 토스 시세 `timestamp` 실제 형식(이 환경은 토스 키 없음 — ISO · epoch 모두 파싱), 네이버 프리마켓(08:00~08:50) `marketSessionType` 실제 값(애프터만 확인).
+
 ## sa-v234 공시 AI 해설 (시안 A · 인라인 아코디언)
 
 - 새 모듈 `analysis/disclosure_explain.py` + 라우트 `POST /api/disclosures/<id>/explain` + 공용 프론트 `static/js/disc_explain.js`. 동결 봇 파일 6개 · `trends_scanner.rs_score_of` 0줄, 마이그레이션 · 새 패키지 · 새 스레드 0.
