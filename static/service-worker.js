@@ -4,14 +4,15 @@
  *
  * 캐시 버전을 올리면 사용자는 다음 방문 시 새 자산을 받습니다.
  */
-const CACHE_VERSION = 'sa-v232';
+const CACHE_VERSION = 'sa-v233';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const RUNTIME_MAX   = 50;    // 런타임 캐시 최대 항목 수 (넘으면 오래된 것부터 삭제)
 
 // 개인 데이터 API: 기기에 남지 않도록 캐시에 절대 저장하지 않고 네트워크로만 보낸다
 const PRIVATE_PREFIXES = ['/api/portfolio', '/api/trading', '/api/me', '/api/watchlist',
-                          '/api/alerts', '/api/admin', '/api/push', '/api/bots/'];
+                          '/api/alerts', '/api/admin', '/api/push', '/api/bots/',
+                          '/api/notifications', '/api/signal-subscription'];
 const isPrivate = (path) => PRIVATE_PREFIXES.some((p) => path.startsWith(p));
 
 // 런타임 캐시 상한: cache.keys() 는 넣은 순서이므로 앞쪽(오래된 것)부터 지운다

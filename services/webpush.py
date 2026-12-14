@@ -77,6 +77,35 @@ def short_device(ua):
     return f"{os_} · {br}".strip(" ·")[:80]
 
 
+# 공식 웹 푸시 서버만 (정확 일치 또는 하위 도메인). 임의 HTTPS · 내부망 주소로 서버가 요청을 보내는 SSRF 차단.
+PUSH_HOST_SUFFIXES = (
+    "fcm.googleapis.com", "android.googleapis.com",                 # Chrome · Edge(Android) · Samsung
+    "updates.push.services.mozilla.com", "push.services.mozilla.com",   # Firefox
+    "web.push.apple.com", "push.apple.com",                         # Safari (macOS · iOS 16.4+)
+    "notify.windows.com",                                           # Edge(Windows) — wns2-xxx.notify.windows.com
+)
+
+
+def is_allowed_push_endpoint(endpoint):
+    """구독 endpoint 가 공식 푸시 서버 https 주소인지 (사용자 정보 · 443 외 포트 · 1000자 초과면 False)."""
+    from urllib.parse import urlparse
+    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > 1000:
+        return False
+    if any(c in endpoint for c in ("\\", " ", "\t", "\n", "\r")):
+        return False
+    try:
+        u = urlparse(endpoint)
+        port = u.port
+    except ValueError:
+        return False
+    if u.scheme != "https" or u.username is not None or u.password is not None or port not in (None, 443):
+        return False
+    host = (u.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    return any(host == s or host.endswith("." + s) for s in PUSH_HOST_SUFFIXES)
+
+
 def save_subscription(user_id, sub, user_agent=""):
     """브라우저의 PushSubscription.toJSON() 을 저장. 같은 endpoint 가 있으면 갱신(다른 계정이면 현재 계정으로 옮김).
     → (row, 오류 | None)"""
@@ -87,6 +116,8 @@ def save_subscription(user_id, sub, user_agent=""):
     p256dh, auth = str(keys.get("p256dh") or ""), str(keys.get("auth") or "")
     if not endpoint.startswith("https://") or len(endpoint) > 1000 or not (20 <= len(p256dh) <= 200) or not (8 <= len(auth) <= 100):
         return None, "구독 정보가 올바르지 않습니다"
+    if not is_allowed_push_endpoint(endpoint):          # 신규 · 갱신 등록 때만 검사 (이미 저장된 구독은 그대로)
+        return None, "지원하지 않는 푸시 서버 주소입니다"
     row = P.query.filter_by(endpoint=endpoint).first()
     if not row:
         row = P(endpoint=endpoint, user_id=user_id, p256dh=p256dh, auth=auth)

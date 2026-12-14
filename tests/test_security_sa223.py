@@ -99,20 +99,20 @@ check("debug=True" not in src and 'os.environ.get("FLASK_DEBUG") == "1"' in src,
 
 # ── 4. 비로그인 속도 제한 ─────────────────────────────────────────────────────
 A._RL_HITS.clear()
-codes = [client.get("/api/analyze?ticker=BAD!", headers={"X-Forwarded-For": "203.0.113.7, 10.0.0.1"}).status_code
+codes = [client.get("/api/analyze?ticker=BAD!", environ_base={"REMOTE_ADDR": "203.0.113.7"}).status_code
          for _ in range(21)]
 check(codes[:20] == [400] * 20 and codes[20] == 429, "비로그인 /api/analyze 1분 20회까지, 21번째 429")
-r = client.get("/api/analyze?ticker=BAD!", headers={"X-Forwarded-For": "203.0.113.7"})
+r = client.get("/api/analyze?ticker=BAD!", environ_base={"REMOTE_ADDR": "203.0.113.7"})
 j = r.get_json() or {}
 check(r.status_code == 429 and "로그인" in (j.get("error") or "") and int(r.headers.get("Retry-After", "0")) >= 1,
       "429 응답은 한국어 안내 + Retry-After")
-check(client.get("/api/analyze?ticker=BAD!", headers={"X-Forwarded-For": "198.51.100.9"}).status_code == 400,
-      "다른 IP 는 영향 없음 (X-Forwarded-For 첫 값 기준)")
-check(client.get("/api/chart?ticker=", headers={"X-Forwarded-For": "203.0.113.7"}).status_code == 400,
+check(client.get("/api/analyze?ticker=BAD!", environ_base={"REMOTE_ADDR": "198.51.100.9"}).status_code == 400,
+      "다른 IP 는 영향 없음 (sa-v233: 접속 주소 remote_addr 기준)")
+check(client.get("/api/chart?ticker=", environ_base={"REMOTE_ADDR": "203.0.113.7"}).status_code == 400,
       "경로별로 따로 셈 (/api/chart 는 별도 창)")
-codes = [client.get("/api/analyze/extra?ticker=", headers={"X-Forwarded-For": "203.0.113.8"}).status_code for _ in range(7)]
+codes = [client.get("/api/analyze/extra?ticker=", environ_base={"REMOTE_ADDR": "203.0.113.8"}).status_code for _ in range(7)]
 check(codes[:6] == [400] * 6 and codes[6] == 429, "비로그인 /api/analyze/extra 1분 6회까지, 7번째 429")
-check(client.get("/api/search?q=", headers={"X-Forwarded-For": "203.0.113.7"}).status_code != 429,
+check(client.get("/api/search?q=", environ_base={"REMOTE_ADDR": "203.0.113.7"}).status_code != 429,
       "제한 대상이 아닌 API 는 그대로")
 
 # 하루 30회: 1분 창을 넘겨 가며 기록
@@ -143,9 +143,9 @@ try:
     with lc.session_transaction() as s:
         s["_user_id"] = "987654321"
         s["_fresh"] = True
-    codes = [lc.get("/api/analyze?ticker=BAD!", headers={"X-Forwarded-For": "203.0.113.7"}).status_code for _ in range(30)]
-    check(codes == [400] * 30, "로그인 사용자는 속도 제한 없음 (30회 모두 통과)")
-    codes = [lc.get("/api/analyze/extra?ticker=", headers={"X-Forwarded-For": "203.0.113.7"}).status_code for _ in range(10)]
+    codes = [lc.get("/api/analyze?ticker=BAD!", environ_base={"REMOTE_ADDR": "203.0.113.7"}).status_code for _ in range(30)]
+    check(codes == [400] * 30, "로그인 사용자는 IP 제한 없음 (sa-v233 계정 한도 분당 30회 안 · 소유자 미설정 로컬은 면제)")
+    codes = [lc.get("/api/analyze/extra?ticker=", environ_base={"REMOTE_ADDR": "203.0.113.7"}).status_code for _ in range(10)]
     check(codes == [400] * 10, "로그인 사용자는 /api/analyze/extra 도 제한 없음")
 finally:
     A.login_manager._user_callback = _orig_loader
@@ -161,11 +161,11 @@ A._get_price_df = lambda *a, **k: (None, None)          # 외부 시세 조회 �
 try:
     for bad in ("BAD!", "<script>", "AAA%20BBB", "A" * 31, "../../etc", "삼성전자"):
         seen.clear()
-        r = client.get("/api/analyze", query_string={"ticker": bad}, headers={"X-Forwarded-For": "192.0.2.1"})
+        r = client.get("/api/analyze", query_string={"ticker": bad}, environ_base={"REMOTE_ADDR": "192.0.2.1"})
         check(r.status_code == 400 and not seen, f"비정상 티커 {bad[:12]!r} → 400 · 캐시 · 외부 조회 없음")
     for good in ("005930.KS", "035720.KQ", "0023A0.KS", "8058.T", "0700.HK", "BRK-B", "^KS11", "KRW=X", "aapl"):
         seen.clear()
-        r = client.get("/api/analyze", query_string={"ticker": good}, headers={"X-Forwarded-For": "192.0.2.2"})
+        r = client.get("/api/analyze", query_string={"ticker": good}, environ_base={"REMOTE_ADDR": "192.0.2.2"})
         check(r.status_code != 400 and seen == [good.upper()], f"정상 티커 {good} 는 검증 통과 ({r.status_code})")
 finally:
     A._analyze_cache_get, A.ai_cache.get, A._get_price_df = _orig_cache_get, _orig_aic_get, _orig_df
@@ -178,8 +178,8 @@ _cv = re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", sw)
 check(_cv and int(_cv.group(1)) >= 223, "서비스 워커 캐시 버전 sa-v223 이상")
 m = re.search(r"PRIVATE_PREFIXES\s*=\s*\[(.*?)\]", sw, re.S)
 pref = re.findall(r"'([^']+)'", m.group(1)) if m else []
-check(pref == ['/api/portfolio', '/api/trading', '/api/me', '/api/watchlist', '/api/alerts', '/api/admin', '/api/push', '/api/bots/'],
-      "개인 경로 8개 목록")
+check(pref[:8] == ['/api/portfolio', '/api/trading', '/api/me', '/api/watchlist', '/api/alerts', '/api/admin', '/api/push', '/api/bots/'],
+      "개인 경로 8개 목록 유지 (sa-v233 에서 뒤에 추가)")
 i_priv, i_api = sw.find("if (isPrivate(url.pathname))"), sw.find("url.pathname.startsWith('/api/')")
 check(0 < i_priv < i_api, "개인 경로 분기가 API 캐시 분기보다 먼저")
 check("RUNTIME_MAX   = 50" in sw and "trimCache(RUNTIME_CACHE, RUNTIME_MAX)" in sw
