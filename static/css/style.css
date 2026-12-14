@@ -9852,11 +9852,13 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   min-width: 0;
 }
 .ext-price-row[hidden] { display: none; }
-.ext-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text3); flex: 0 0 auto; }
-.ext-dot.ses-premarket { background: #fbbf24; }
-.ext-dot.ses-afterhours { background: #60a5fa; }
-.ext-dot.ses-overnight { background: #818cf8; }
-.ext-dot.ses-off { background: var(--text3); }
+/* sa-v236 시안 A: 세션명은 2줄의 소프트 필 배지(.s-badge.ses-*)로 1번만 — 컴팩트 */
+.ext-price-row .s-badge.ext-badge { height: 20px; padding: 0 7px; gap: 5px; font-size: 11.5px; white-space: nowrap; flex: 0 0 auto; }
+.ext-price-row .s-badge.ext-badge .s-dot { width: 5px; height: 5px; }
+/* 장외 줄이 보일 때 3줄은 배지 없이 시간 · 갱신 주기 메타만 한 단계 낮게 */
+.price-freshness.fx.fx-quiet { margin-top: 0; }
+.price-freshness.fx-quiet .fx-meta { font-size: 11.5px; font-weight: 500; color: var(--text3); }
+.price-freshness.fx-quiet .fx-rate, .price-freshness.fx-quiet .fx-sep { color: var(--text3); }
 .ext-lbl { color: var(--text2); }
 .ext-val { color: var(--text); font-weight: 600; }
 .ext-chg.up { color: var(--up); }
@@ -9864,5 +9866,8 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ext-chg.flat { color: var(--text2); }
 .ext-time { color: var(--text3); font-size: 12px; }
 @media (max-width: 480px) {
-  .ext-price-row { font-size: 12.5px; }
+  .ext-price-row { font-size: 12.5px; gap: 4px 5px; }
+  /* sa-v236: 390px 에서도 배지 + 가격 + 등락 + 시각이 1줄에 들어가도록 */
+  .ext-price-row .s-badge.ext-badge { padding: 0 6px; gap: 4px; font-size: 11px; }
+  .ext-time { font-size: 11.5px; white-space: nowrap; }
 }

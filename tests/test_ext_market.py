@@ -540,5 +540,52 @@ def test_shared_functions_untouched_and_assets():
     assert tj.index("if (r.status === 401) { stopPricePolling(); return; }") < tj.index("const d = await r.json();\n      // 한국은")
 
 
+def test_session_badge_not_duplicated_sa236():
+    """sa-v236 시안 A: 장외 줄이 보이면 세션명은 2줄 배지(.s-badge.ses-*)에만, 3줄은 배지 없이 메타만."""
+    import subprocess, shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node 없음")
+    js = open(os.path.join(ROOT, "static/js/main.js"), encoding="utf-8").read()
+    names = ["_hasExtRow", "_stockPollMs", "_rateTxt", "_freshnessHtml", "_extTimeKst", "_renderExtRow", "_esc", "fmt", "_formatBarTimestamp"]
+    parts = []
+    for n in names:
+        i = js.index(f"function {n}(")
+        depth, j = 0, js.index("{", i)
+        while True:
+            c = js[j]
+            depth += (c == "{") - (c == "}")
+            j += 1
+            if depth == 0:
+                break
+        parts.append(js[i:j])
+    consts = [ln for ln in js.splitlines() if ln.startswith(("const _US_EXT_SESSIONS", "const _KR_EXT_SESSIONS", "const _EXT_SES_LABEL", "const _US_SESSION_LABEL"))]
+    harness = "\n".join(consts + parts) + r"""
+const row = { hidden: true, innerHTML: '' };
+global.document = { getElementById: () => row };
+const ext = { session: 'premarket', label: '프리마켓', is_live: true, price: 101.5, change: 1.5, change_pct: 1.5,
+              base_price: 100, base_label: '정규장 대비', as_of: '2026-12-14T08:30:00-05:00' };
+const us = { currency: 'USD', is_market_open: false, us_session: 'premarket', us_session_kst: '18:00~23:30',
+             regular_close: 100, regular_close_exact: true, ext_market: ext, data_timestamp: '2026-12-11T00:00:00-05:00' };
+_renderExtRow(us);
+const out = { row: row.innerHTML, fresh: _freshnessHtml(us) };
+out.freshNoExt = _freshnessHtml(Object.assign({}, us, { ext_market: null }));
+out.krClosed = _freshnessHtml({ currency: 'KRW', is_market_open: false, kr_session: 'closed', data_timestamp: '2026-12-14T00:00:00+09:00' });
+out.krRegular = _freshnessHtml({ currency: 'KRW', is_market_open: true, is_realtime: true, realtime_source: 'naver' });
+console.log(JSON.stringify(out));
+"""
+    r = subprocess.run([node, "-e", harness], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout)
+    assert 's-badge ext-badge ses-premarket' in o["row"] and o["row"].count("프리마켓") == 1 and "정규장 대비" in o["row"]
+    assert "ext-dot" not in o["row"] and "· " in o["row"]
+    assert "s-badge" not in o["fresh"] and "프리마켓" not in o["fresh"] and "KST 18:00~23:30" in o["fresh"] and "10초 갱신" in o["fresh"]
+    assert 's-badge fx-ses ses-premarket' in o["freshNoExt"]                # 장외 줄 없음 → 기존 배지
+    assert "장 마감" in o["krClosed"] and "s-badge" in o["krClosed"]
+    assert "LIVE" in o["krRegular"]
+    css = open(os.path.join(ROOT, "static/css/style.css"), encoding="utf-8").read()
+    assert ".ext-price-row .s-badge.ext-badge" in css and ".price-freshness.fx-quiet .fx-meta" in css
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
