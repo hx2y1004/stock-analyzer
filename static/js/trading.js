@@ -653,8 +653,11 @@ function startPricePolling(kind, ticker) {
   const apply = async () => {
     try {
       const r = await fetch(`/api/realtime-price?ticker=${encodeURIComponent(ticker)}`);
+      if (r.status === 401) { stopPricePolling(); return; }   // 로그아웃 · 세션 만료: 2초마다 401 반복 방지
       const d = await r.json();
-      if (d && d.price) _setTradePrice(kind, d.price, d.market_open, d.us_session);
+      // 한국은 장외 체결 근거(ext_price)가 있을 때만 프리 · 애프터 라벨 (가격은 d.price 그대로)
+      const extSes = d && (d.us_session || (d.ext_price != null ? d.kr_session : null));
+      if (d && d.price) _setTradePrice(kind, d.price, d.market_open, extSes);
     } catch (e) { /* 무시 */ }
   };
   apply();

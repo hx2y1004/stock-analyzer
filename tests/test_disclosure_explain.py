@@ -488,8 +488,10 @@ def test_frozen_and_wiring():
     assert "from app import" not in src and "import app" not in src
     assert A._AUTH_RL_RULES["/api/disclosures/explain"] == (("min", 60, 5), ("day", 86400, 8))
     sw = open(os.path.join(root, "static", "service-worker.js"), encoding="utf-8").read()
-    assert "CACHE_VERSION = 'sa-v234'" in sw
-    for t, before in (("screener.html", "screener.js?v=46"), ("index.html", "main.js?v=159")):
+    import re as _re
+    _m = _re.search(r"CACHE_VERSION = 'sa-v(\d+)'", sw)
+    assert _m and int(_m.group(1)) >= 234                     # 이후 릴리즈가 올려도 깨지지 않게
+    for t, before in (("screener.html", "screener.js?v="), ("index.html", "main.js?v=")):
         h = open(os.path.join(root, "templates", t), encoding="utf-8").read()
         assert 0 < h.find("disc_explain.js?v=1") < h.find(before), t
 

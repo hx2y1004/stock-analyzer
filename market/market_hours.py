@@ -10,6 +10,7 @@
 
 함수: holiday_name · session_window · is_trading_day · is_market_open · market_status · next_trading_day · prev_trading_day
       · us_session · us_session_window (미국 23시간 세션 — 표시용)
+      · kr_session · kr_session_window · session_start_dt · kr_krx_after_start_dt · next_session_info (장외 표시용, sa-v235)
 """
 from __future__ import annotations
 
@@ -287,7 +288,64 @@ def us_session(now=None):
 
 
 def us_session_window(now=None, tz="Asia/Seoul"):
-    """현재 미국 세션 구간을 tz(기본 KST) 로 바꾼 'HH:MM~HH:MM'. 휴장이면 None."""
+    """현재 미국 세션 구간을 tz(기본 KST) 로 바꾼 'HH:MM~HH:MM'. 휴장이면 None. (구간 계산은 _us_session_bounds 공용)"""
+    b = _us_session_bounds(now)
+    if not b:
+        return None
+    z = ZoneInfo(tz)
+    return f"{b[1].astimezone(z):%H:%M}~{b[2].astimezone(z):%H:%M}"
+
+
+# ── 한국 장외(시간외 · 대체거래소 NXT) 세션 — sa-v235 표시용 ─────────────────────────────
+# 프리 08:00~08:50(정규 09:00 개장일만 — 수능일 · 연초는 장전 표시 안 함) · 정규 · 애프터 정규 마감 +10분 ~ 20:00(NXT 애프터, KRX 시간외 단일가 포함).
+# 정규 마감 ~ +10분은 종가 단일가 확정 구간이라 'closed'. 판정은 화면 표시 · 폴링 주기 전용 — 봇 · 지표 · 청산은 정규장 기준 그대로.
+KR_SESSIONS = ("premarket", "regular", "afterhours", "closed")
+KR_PRE_OPEN, KR_PRE_END, KR_POST_END = (8, 0), (8, 50), (20, 0)
+
+
+def _add_min(hm, mins):
+    """(시, 분) + mins 분 → (시, 분). 하루를 넘기지 않는 범위에서만 쓴다."""
+    t = hm[0] * 60 + hm[1] + int(mins)
+    return (t // 60, t % 60)
+
+
+def kr_session(now=None):
+    """→ 'premarket' | 'regular' | 'afterhours' | 'closed' (Asia/Seoul, KRX 휴장일 · 수능일 · 연초 개장 시각 반영)."""
+    now = _local("KR", now)
+    d, hm = now.date(), (now.hour, now.minute)
+    w = session_window("KR", d)
+    if w is None:
+        return "closed"
+    if w[0] == (9, 0) and KR_PRE_OPEN <= hm < KR_PRE_END:
+        return "premarket"
+    if w[0] <= hm < w[1]:
+        return "regular"
+    if _add_min(w[1], 10) <= hm < KR_POST_END:
+        return "afterhours"
+    return "closed"
+
+
+def kr_session_window(now=None, tz="Asia/Seoul"):
+    """현재 한국 세션 구간 'HH:MM~HH:MM' (기본 KST). 'closed' 면 None."""
+    now = _local("KR", now)
+    s = kr_session(now)
+    if s == "closed":
+        return None
+    w = session_window("KR", now.date())
+    a, b = {"premarket": (KR_PRE_OPEN, KR_PRE_END), "regular": (w[0], w[1]),
+            "afterhours": (_add_min(w[1], 10), KR_POST_END)}[s]
+    d = now.date()
+    z = ZoneInfo(tz)
+
+    def at(t):
+        return datetime(d.year, d.month, d.day, t[0], t[1], tzinfo=TZ["KR"]).astimezone(z)
+
+    return f"{at(a):%H:%M}~{at(b):%H:%M}"
+
+
+def _us_session_bounds(now=None):
+    """현재 미국 세션과 그 구간 (세션, 시작 datetime, 끝 datetime) — America/New_York. 'closed' 면 None.
+    자정 이후(00:00~04:00) 야간장은 전날 21:00 ET 에 시작한 것으로 본다."""
     now = _local("US", now)
     s = us_session(now)
     d, hm = now.date(), (now.hour, now.minute)
@@ -298,16 +356,84 @@ def us_session_window(now=None, tz="Asia/Seoul"):
 
     if s == "overnight":
         day0 = d if hm >= US_NIGHT_OPEN else d - timedelta(days=1)
-        a, b = at(day0, US_NIGHT_OPEN), at(day0 + timedelta(days=1), US_PRE_OPEN)
-    elif s == "premarket":
-        a, b = at(d, US_PRE_OPEN), at(d, w[0])
-    elif s == "regular":
-        a, b = at(d, w[0]), at(d, w[1])
+        return s, at(day0, US_NIGHT_OPEN), at(day0 + timedelta(days=1), US_PRE_OPEN)
+    if s == "premarket":
+        return s, at(d, US_PRE_OPEN), at(d, w[0])
+    if s == "regular":
+        return s, at(d, w[0]), at(d, w[1])
+    if s == "afterhours":
+        return s, at(d, w[1]), at(d, US_POST_END)
+    if s == "maintenance":
+        return s, at(d, US_POST_END), at(d, US_NIGHT_OPEN)
+    return None
+
+
+def session_start_dt(market, now=None):
+    """지금 진행 중인 (장외 포함) 세션의 시작 시각 (aware datetime). 미국은 us_session 구간 시작,
+    한국은 프리 08:00 · 애프터 정규 마감 +10분(보통 15:40, 수능일 16:40), 그 외 None."""
+    if _market(market) == "US":
+        b = _us_session_bounds(now)
+        return b[1] if b else None
+    now = _local("KR", now)
+    s = kr_session(now)
+    d = now.date()
+    if s == "premarket":
+        t = KR_PRE_OPEN
     elif s == "afterhours":
-        a, b = at(d, w[1]), at(d, US_POST_END)
-    elif s == "maintenance":
-        a, b = at(d, US_POST_END), at(d, US_NIGHT_OPEN)
+        t = _add_min(session_window("KR", d)[1], 10)
     else:
         return None
-    z = ZoneInfo(tz)
-    return f"{a.astimezone(z):%H:%M}~{b.astimezone(z):%H:%M}"
+    return datetime(d.year, d.month, d.day, t[0], t[1], tzinfo=TZ["KR"])
+
+
+def kr_krx_after_start_dt(now=None):
+    """KRX 시간외 단일가 시작 시각 = 정규 마감 +30분 (보통 16:00, 수능일 17:00). 휴장일이면 None."""
+    now = _local("KR", now)
+    d = now.date()
+    w = session_window("KR", d)
+    if w is None:
+        return None
+    t = _add_min(w[1], 30)
+    return datetime(d.year, d.month, d.day, t[0], t[1], tzinfo=TZ["KR"])
+
+
+NEXT_SESSION_HORIZON = 7200   # 2시간 안에 오는 전환만 알려 준다 (화면 1회 예약용)
+
+
+def next_session_info(market, now=None):
+    """→ (다음 세션 전환 시각 ISO, 남은 초) — 2시간 안에 올 때만, 아니면 (None, None).
+    한국: 프리 08:00 · 정규 개장 · 애프터 시작(+10분) · KRX 시간외 단일가(+30분).
+    미국: 점검(20:00~21:00) → 21:00 야간장, 휴장 → 다음 거래일 전날 21:00 ET."""
+    m = _market(market)
+    now = _local(m, now)
+    d, hm = now.date(), (now.hour, now.minute)
+
+    def at(day, t, tz):
+        return datetime(day.year, day.month, day.day, t[0], t[1], tzinfo=tz)
+
+    target = None
+    if m == "KR":
+        w = session_window("KR", d)
+        if w is not None:
+            a10, a30 = _add_min(w[1], 10), _add_min(w[1], 30)
+            if w[0] == (9, 0) and hm < KR_PRE_OPEN:
+                target = at(d, KR_PRE_OPEN, TZ["KR"])
+            elif hm < w[0]:
+                target = at(d, w[0], TZ["KR"])
+            elif hm < a10:
+                target = at(d, a10, TZ["KR"])
+            elif hm < a30:
+                target = at(d, a30, TZ["KR"])
+    else:
+        s = us_session(now)
+        if s == "maintenance":
+            target = at(d, US_NIGHT_OPEN, TZ["US"])
+        elif s == "closed":
+            nt = next_trading_day("US", d)
+            target = at(nt - timedelta(days=1), US_NIGHT_OPEN, TZ["US"])
+    if target is None:
+        return (None, None)
+    sec = (target - now).total_seconds()
+    if sec <= 0 or sec > NEXT_SESSION_HORIZON:
+        return (None, None)
+    return (target.isoformat(), max(1, int(sec)))
