@@ -1157,20 +1157,27 @@
       const tk = isKR(e.ticker) ? e.ticker.split('.')[0] : e.ticker;
       const logo = window.renderStockLogo ? renderStockLogo(e.ticker, e.name, 'md') : '';
       const dx = window.DiscExplain ? DiscExplain.controls(e, 'ds') : { button: '', panel: '' };   // sa-v234 AI 해설
-      // 추세 셋업 · 스크리너와 같은 3단 플랫 카드: ① 로고 · 이름 · 티커·출처 / 소프트 배지 · ★ ② 제목 + 틴트 요약 스트립 ③ 구분선 아래 날짜 · 공시 원문 링크
-      return `<article class="card ds-item ds-${tone}" data-t="${esc(e.ticker)}" data-c="${esc(e.category)}">
-        <div class="ds-top">${logo}
-          <div class="ds-id"><a href="/stock/${encodeURIComponent(e.ticker)}" class="sc-name">${esc(e.name || e.ticker)}</a>
-            <span class="ab-muted">${esc(tk)} · ${esc(e.source)}</span></div>
-          <span class="ds-acts"><span class="ds-badge ${tone}">${esc(label)}</span>
-            <button type="button" class="sc-star" data-t="${esc(e.ticker)}" data-n="${esc(e.name)}" aria-pressed="false" aria-label="${esc(e.name)} 관심종목">${STAR(false)}</button></span>
-        </div>
-        <div class="ds-title">${esc(e.title)}</div>
-        ${e.summary ? `<div class="ds-sum">${esc(e.summary)}</div>` : ''}
-        <div class="ds-foot">
-          <time datetime="${esc(t.iso || '')}" title="${esc(t.abs || '')}">${esc(t.abs || '')} · ${esc(t.rel || '')}</time>
-          <span class="ds-foot-r">${dx.button}
-          ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">공시 원문${DS_EXT}</a>` : ''}</span>
+      const badge = (cls) => `<span class="ds-badge ${tone} ${cls}">${esc(label)}</span>`;
+      // sa-v237 시안 F: 고밀도 행 리스트 + 행 아래 전체 폭 AI 해설 아코디언
+      //   PC(641px↑) 3영역 그리드 [로고 · 이름 · 티커·출처 | 배지 · 제목 1줄 · 요약 | 접수시각 · ★ · AI 해설 · 원문]
+      //   모바일(≤640px) 4줄 스택 [로고 · 이름 · 배지 · ★ / 제목 전체 / 요약 스트립 / 시각 · AI 해설 · 원문] — CSS 만으로 재배치
+      return `<article class="ds-item ds-${tone}" data-t="${esc(e.ticker)}" data-c="${esc(e.category)}">
+        <div class="ds-row">
+          <div class="ds-who">${logo}
+            <div class="ds-id"><a href="/stock/${encodeURIComponent(e.ticker)}" class="sc-name">${esc(e.name || e.ticker)}</a>
+              <span class="ab-muted">${esc(tk)} · ${esc(e.source)}</span></div>
+            ${badge('ds-badge-m')}
+          </div>
+          <div class="ds-mid">
+            <div class="ds-tl">${badge('ds-badge-pc')}<div class="ds-title" title="${esc(e.title)}">${esc(e.title)}</div></div>
+            ${e.summary ? `<div class="ds-sum" title="${esc(e.summary)}">${esc(e.summary)}</div>` : ''}
+          </div>
+          <div class="ds-side">
+            <time datetime="${esc(t.iso || '')}" title="${esc(t.abs || '')} · ${esc(t.rel || '')}">${esc(t.abs || '')}<span class="ds-rel">· ${esc(t.rel || '')}</span></time>
+            <button type="button" class="sc-star" data-t="${esc(e.ticker)}" data-n="${esc(e.name)}" aria-pressed="false" aria-label="${esc(e.name)} 관심종목">${STAR(false)}</button>
+            <span class="ds-foot-r">${dx.button}
+            ${e.source_url ? `<a class="ds-src" href="${esc(e.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(e.name)} ${esc(e.source)} 공시 원문 (새 창)">공시 원문${DS_EXT}</a>` : ''}</span>
+          </div>
         </div>
         ${dx.panel}
       </article>`;
