@@ -1,5 +1,6 @@
 import hmac
 import json
+import math
 import os
 import re
 import time
@@ -117,6 +118,31 @@ if not _secret:
         _secret = "dev-only-change-in-production"
 app.secret_key = _secret
 app.config["SQLALCHEMY_DATABASE_URI"]        = _db_url
+# 보안 하드닝 (sa-v233): 요청 본문 12MB 상한 — 스크린샷 잔고 가져오기(이미지 디코딩 4MB 상한 · base64 약 5.4MB)는 충분히 수용,
+# 그 이상은 Flask 가 413 으로 끊어 1GB 메모리 고갈을 막는다.
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
+if IS_PRODUCTION:
+    # 앞단 리버스 프록시(nginx) N단만 신뢰해 remote_addr · scheme · host 를 복원한다 (기본 1단, PROXY_FIX_HOPS 로 조정).
+    # 요청자가 직접 넣은 X-Forwarded-For 앞쪽 값은 신뢰 구간 밖이라 무시된다.
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    try:
+        _hops = max(0, min(3, int(os.environ.get("PROXY_FIX_HOPS", "1") or 1)))
+    except ValueError:
+        _hops = 1
+    if _hops:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_hops, x_proto=_hops, x_host=_hops)
+
+
+@app.after_request
+def _security_headers(resp):
+    """기본 보안 응답 헤더 (sa-v233). 이미 정한 값은 덮어쓰지 않는다."""
+    try:
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    except Exception:
+        pass
+    return resp
 
 
 @app.after_request
@@ -239,6 +265,16 @@ _RL_RULES = {
     "/api/trends/refresh": _RL_HEAVY,
     "/api/analyze/extra":  (("min", 60, 6), ("day", 86400, 30)),
 }
+# 로그인 일반 사용자 (sa-v233, 계정별 · 넉넉한 한도). 소유자(TOSS_OWNER_*)는 면제
+_AUTH_RL_RULES = {
+    "/api/portfolio/parse-import": (("min", 60, 5), ("day", 86400, 20)),
+    "/api/analyze/extra":          (("min", 60, 15), ("day", 86400, 150)),
+    "/api/analyze":                (("min", 60, 30), ("day", 86400, 300)),
+}
+_AUTH_RL_MSG = {
+    "min": "요청이 너무 잦습니다. 1분 뒤 다시 시도해 주세요.",
+    "day": "오늘 이용 한도를 모두 썼습니다. 내일 다시 이용해 주세요.",
+}
 _RL_MAX_KEYS = 5000
 _RL_HITS = {}                 # (ip, 경로, 규칙) → deque[시각]
 _RL_LOCK = threading.Lock()
@@ -248,10 +284,22 @@ _RL_MSG = {
 }
 
 
+def _finite_num(v):
+    """요청 값 → 유한한 float, 아니면 None (sa-v233: NaN · Infinity · -Infinity · 숫자 아님 · bool 거부).
+    NaN 은 `qty <= 0` 같은 비교를 그대로 통과해 잔고 · 평단을 오염시킬 수 있다."""
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _client_ip():
-    """프록시 뒤면 X-Forwarded-For 첫 값, 아니면 접속 주소."""
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    return xff[:64] or (request.remote_addr or "unknown")
+    """접속 주소 (sa-v233). 운영은 ProxyFix 가 신뢰한 프록시 단계만큼 X-Forwarded-For 를 풀어 remote_addr 에 넣어 둔다 —
+    요청자가 위조할 수 있는 X-Forwarded-For 첫 값은 직접 읽지 않는다."""
+    return (request.remote_addr or "unknown")[:64]
 
 
 def _rl_prune(now):
@@ -263,10 +311,12 @@ def _rl_prune(now):
             _RL_HITS.pop(k, None)
 
 
-def rate_limit_hit(ip, path, now=None):
-    """허용이면 None, 초과면 (규칙 이름, 재시도까지 초). 허용일 때만 기록한다(초과 요청은 창을 늘리지 않음)."""
+def rate_limit_hit(key, path, now=None, rules_map=None):
+    """허용이면 None, 초과면 (규칙 이름, 재시도까지 초). 허용일 때만 기록한다(초과 요청은 창을 늘리지 않음).
+    key = 비로그인 IP 또는 로그인 사용자 'u:{id}', rules_map 기본 _RL_RULES(비로그인) · 로그인은 _AUTH_RL_RULES."""
     from collections import deque
-    rules = _RL_RULES.get(path)
+    ip = key
+    rules = (_RL_RULES if rules_map is None else rules_map).get(path)
     if not rules:
         return None
     now = time.time() if now is None else now
@@ -290,18 +340,33 @@ def rate_limit_hit(ip, path, now=None):
 
 @app.before_request
 def _anon_rate_limit():
-    if request.path not in _RL_RULES or request.method == "OPTIONS":
+    """무거운 API 속도 제한: 비로그인 = IP 별 _RL_RULES, 로그인 일반 사용자 = 계정별 _AUTH_RL_RULES(sa-v233), 소유자 면제."""
+    if request.method == "OPTIONS" or (request.path not in _RL_RULES and request.path not in _AUTH_RL_RULES):
         return None
+    authed = False
     try:
-        if current_user.is_authenticated:
-            return None
+        authed = bool(current_user.is_authenticated)
     except Exception:
-        pass
-    hit = rate_limit_hit(_client_ip(), request.path)
+        authed = False
+    if authed:
+        if request.path not in _AUTH_RL_RULES:
+            return None
+        try:
+            if _is_toss_owner():
+                return None
+        except Exception:
+            pass
+        hit = rate_limit_hit(f"u:{current_user.id}", request.path, rules_map=_AUTH_RL_RULES)
+        msgs = _AUTH_RL_MSG
+    else:
+        if request.path not in _RL_RULES:
+            return None
+        hit = rate_limit_hit(_client_ip(), request.path)
+        msgs = _RL_MSG
     if not hit:
         return None
     name, retry = hit
-    resp = jsonify({"error": _RL_MSG[name], "rate_limited": True, "retry_after": retry})
+    resp = jsonify({"error": msgs[name], "rate_limited": True, "retry_after": retry})
     resp.status_code = 429
     resp.headers["Retry-After"] = str(retry)
     resp.headers["Cache-Control"] = "no-store"
@@ -6218,11 +6283,13 @@ def portfolio_earnings_api():
 @app.route("/api/portfolio", methods=["POST"])
 @login_required
 def add_holding():
-    data = request.get_json()
+    data = request.get_json() or {}
     ticker   = data.get("ticker", "").strip().upper()
     name     = (data.get("name") or "").strip() or ticker
-    qty      = float(data.get("quantity", 0))
-    price    = float(data.get("purchase_price", 0))
+    qty      = _finite_num(data.get("quantity", 0))
+    price    = _finite_num(data.get("purchase_price", 0))
+    if qty is None or price is None:
+        return jsonify({"error": "수량·매입가는 유한한 숫자여야 합니다"}), 400
     # 통화는 ticker 기준으로 강제 보정
     currency = _currency_for_ticker(ticker, (data.get("currency") or "USD").upper())
 
@@ -6260,9 +6327,12 @@ def add_holding():
 @login_required
 def update_holding(hid):
     holding = Holding.query.filter_by(id=hid, user_id=current_user.id).first_or_404()
-    data = request.get_json()
-    if "quantity"       in data: holding.quantity       = float(data["quantity"])
-    if "purchase_price" in data: holding.purchase_price = float(data["purchase_price"])
+    data = request.get_json() or {}
+    vals = {k: _finite_num(data[k]) for k in ("quantity", "purchase_price") if k in data}
+    if any(v is None or v <= 0 for v in vals.values()):
+        return jsonify({"error": "수량·매입가는 0보다 큰 유한한 숫자여야 합니다"}), 400
+    if "quantity"       in vals: holding.quantity       = vals["quantity"]
+    if "purchase_price" in vals: holding.purchase_price = vals["purchase_price"]
     db.session.commit()
     return jsonify({"ok": True, "holding": holding.to_dict()})
 
@@ -7595,9 +7665,11 @@ def trading_buy():
     data = request.get_json() or {}
     ticker = (data.get("ticker") or "").strip().upper()
     name   = (data.get("name") or "").strip() or ticker
-    qty    = float(data.get("quantity") or 0)
+    qty    = _finite_num(data.get("quantity") or 0)
     note   = (data.get("note") or "").strip()[:300] or None
 
+    if qty is None:
+        return jsonify({"error": "수량은 유한한 숫자여야 합니다"}), 400
     if not ticker or qty <= 0:
         return jsonify({"error": "티커/수량을 올바르게 입력해주세요"}), 400
     targets, terr = _parse_exit_targets(data)
@@ -7811,9 +7883,11 @@ def trading_sell():
     """
     data = request.get_json() or {}
     ticker = (data.get("ticker") or "").strip().upper()
-    qty    = float(data.get("quantity") or 0)
+    qty    = _finite_num(data.get("quantity") or 0)
     note   = (data.get("note") or "").strip()[:300] or None
 
+    if qty is None:
+        return jsonify({"error": "수량은 유한한 숫자여야 합니다"}), 400
     if not ticker or qty <= 0:
         return jsonify({"error": "티커/수량을 올바르게 입력해주세요"}), 400
 

@@ -5,6 +5,15 @@
 
 ---
 
+## sa-v233 보안 하드닝 (2026-12-14 보안 점검 반영)
+
+- 동결 봇 파일 6개 0줄, 마이그레이션 · 새 pip 패키지 · 새 스레드 0. 운영 `.env` 무변경으로 동작.
+- OAuth: 신규 가입 때만 공급자가 인증했다고 표시한 이메일을 저장(`auth._verified_email`). 기존 사용자 email 갱신 코드는 원래 없음 → 소유자 이메일 매칭 그대로.
+- 웹 푸시: 브라우저 공식 푸시 서버 호스트만 새 구독 허용(SSRF 차단). 기존 DB 구독은 그대로 발송.
+- 속도 제한: 운영에서 `ProxyFix` 적용 후 `remote_addr` 기준(위조 가능한 X-Forwarded-For 직접 신뢰 제거). **운영 프록시 단수는 이 세션에서 확인 불가** — 프록시가 2단 이상이면 모든 요청이 같은 IP 로 묶이므로 `PROXY_FIX_HOPS` 환경변수로 조정. 로그인 사용자도 계정당 한도(소유자 면제).
+- 요청 본문 12MB 상한, 매수 · 매도 · 보유 종목 수량/가격 NaN · Infinity 거부, 보안 헤더 3종.
+- SW `sa-v233` (개인 응답 경로 2개 추가). 테스트 `tests/test_security_hardening.py`, 기존 `tests/test_security_sa223.py` 는 IP 기준 변경에 맞춰 `REMOTE_ADDR` 로 수정.
+
 ## sa-v232 (3차 PR): 시장경보 배지(D7 · S6 · B7 섀도우) + 한국 Skip-5 RS 섀도우(D3) + 상세 종합판정 전진 기록(S1)
 
 - 새 모듈 `market/kr_warnings.py` · `analysis/verdict_forward.py`. 동결 봇 파일 6개 0줄, 마이그레이션 · 새 패키지 · 새 스레드 · LLM 호출 0, 새 AiCache 키 4종 모두 `use_mem=False`.

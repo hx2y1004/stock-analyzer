@@ -82,7 +82,7 @@ def google_callback():
                 provider="google",
                 provider_id=str(info["id"]),
                 name=info.get("name", ""),
-                email=info.get("email", ""),
+                email=_verified_email("google", info),
                 profile_image=info.get("picture", ""),
             )
             db.session.add(user)
@@ -92,6 +92,22 @@ def google_callback():
     except Exception as e:
         current_app.logger.error(f"Google OAuth error: {e}")
     return redirect("/")
+
+
+def _verified_email(provider, payload):
+    """OAuth 응답에서 '공급자가 인증한' 이메일만 → 문자열 (인증 안 됐거나 형식이 다르면 "").
+    신규 가입 때만 쓴다 — 기존 사용자 행의 email 은 바꾸지 않는다(소유자 TOSS_OWNER_EMAIL 판별 호환).
+    google: userinfo v2 의 verified_email is True / kakao: kakao_account 의 is_email_verified · is_email_valid 둘 다 True."""
+    if not isinstance(payload, dict):
+        return ""
+    if provider == "google":
+        ok = payload.get("verified_email") is True
+    elif provider == "kakao":
+        ok = payload.get("is_email_verified") is True and payload.get("is_email_valid") is True
+    else:
+        ok = False
+    email = payload.get("email") if ok else ""
+    return email.strip() if isinstance(email, str) else ""
 
 
 # ── Kakao ──────────────────────────────────────────────────────────────────────
@@ -144,7 +160,7 @@ def kakao_callback():
                 provider="kakao",
                 provider_id=kakao_id,
                 name=profile.get("nickname", ""),
-                email=account.get("email", ""),
+                email=_verified_email("kakao", account),
                 profile_image=profile.get("profile_image_url", ""),
             )
             db.session.add(user)
