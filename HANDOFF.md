@@ -5,6 +5,18 @@
 
 ---
 
+## sa-v238 멀티뷰포트 UI 결함 일괄 개선 (PC 1440 · 1024 · 태블릿 768 · Fold 8 720 · 모바일 390)
+
+- 프론트만(`style.css` · `main.js` 1줄). 백엔드 · API · DB · 새 패키지 · 동결 봇 파일 0줄. 기준(안 A): Fold 8 펼침 720px 은 '작은 태블릿' — 표 · 2열 카드 · 지수 3열 유지, 1열 리스트 · 탭 접기는 ≤640px 만.
+- ① 스크리너: 641~900px 표 콤팩트(`.sc-add` 글자 숨김 · 32×30 아이콘 · 셀 좌우 6px, aria-label 유지) + 641~767px 은 `PER (TTM)`(6번째 열) 숨김. 요청 범위는 641~767 이었으나 768px 에서도 `+ 비교 담기` 잘림이 측정되어 900px 까지 넓혔고, 641~700px 은 아이콘만으로도 표가 655px 이라 넘쳐 PER 열을 숨김. ≤640 카드 무변경.
+- ② AI 봇 카드: `.pg-aibots .ab-card::before` 왼쪽 3px 색 막대 제거 · 8px 원형 `.ab-swatch` 복원, 선택 = `border-color: accent` + `bg3` 면 + `inset 0 0 0 1px rgba(59,130,246,.35)`(선택 카드 안 지표 칸은 bg2). 1열 리스트 · 컴팩트(스와치 · 칩 · 태그 숨김) · 상세 봇 칩 5등분 · 보조 줄 규칙을 ≤767 → ≤640. 5번째(홀수 마지막) 풀폭 카드는 641~1099px 에서 이름 · 점 · 태그 · 칩 위계를 다른 4장과 같게(그라데이션 배경 · 칩 숨김 제거, 지표 4칸만 가로).
+- ③ 홈 시장 현황 `지수 | 매크로` 탭 접기 · 2열 지수 · 스와이프(`main.js` `bindMdSwipe` matchMedia)를 ≤767 → ≤640. 720px 은 지수 3열 + 매크로 + 선행지표 한 화면. 수급 차트 짧은 라벨(`.kf-x-*`)은 ≤767 유지.
+- ④ 매크로 국면 설명(`.md-mac-regime .md-mac-why`) 2줄 clamp, 섹터맵 칸(`.hm-abs` · `.hm-in` · 이름/등락/breadth) `min-width: 0` · 말줄임, 좁은 칸 10.5/11px · 5px 6px.
+- ⑤ ≤480px 네비 `.nav-link` 36×36 이상(inline-flex, 400px 5px · 350px 3px 여백), `.login-btn` 32px, 차트 `.ct-row.ct-scroll::after` 오른쪽 24px sticky 흐림(bg2, ≤640).
+- ⑥ `.modal-box` · `.notify-panel` · `.sc-basket` · `.profile-dropdown` 면 bg3 · `1px border-strong` · `0 6px 18px rgba(0,0,0,.36)`(알림 서랍은 붙은 변만 테두리, 안쪽 호버는 흰 6%). `transition: all` → 색 3속성(`.nav-link` · `.ind-chip` · `.chart-btn` · `.interval-btn` · `.logout-btn` · `.quick-btn` · `.analysis-tab` · `.market-btn`).
+- Playwright 5폭 × 5화면(홈 · 스크리너 · AI 봇 · 공시 · 종목 상세): 문서 가로 넘침 0, 641 · 680 · 720 · 767 · 768 · 820 · 900px 스크리너 표 scrollWidth = clientWidth, 720 · 768 AI 봇 2열, 720 홈 탭 숨김(지수 3열), 390 네비 36px · 로그인 32px. 로그인 모달은 이 환경에서 Google OAuth 로 바로 이동해 화면 확인 못 함(규칙만).
+- `main.js?v=162` · 전 템플릿 `style.css?v=234` · SW `sa-v238`. 테스트 `tests/test_multiviewport_sa238.py`(규칙 정적 검사). `tests/test_ai_bots_pr3_ui.py` 가 'PR 3 CSS' 이후 gradient 금지라 차트 흐림 규칙은 `.ct-row` 모바일 블록 안에 둠.
+
 ## sa-v237 발굴 > 공시·수주 레이아웃 개편 (시안 F · 리스트 행 + 전체 폭 AI 해설 아코디언)
 
 - 프론트만(`screener.js` · `style.css`). 백엔드 · DB · `disc_explain.js` · 동결 봇 파일 0줄. 종목 상세 `.disc-list` 무변경.

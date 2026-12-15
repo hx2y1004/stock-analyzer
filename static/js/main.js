@@ -267,7 +267,7 @@ function setMdTab(t, dir = 0) {
 (function bindMdSwipe() {
   const card = document.getElementById('mdCardMain');
   if (!card || !window.matchMedia) return;
-  const mq = matchMedia('(max-width: 767px)');
+  const mq = matchMedia('(max-width: 640px)');   // sa-v238: 탭 접기와 같은 기준(≤640px)
   let sx = 0, sy = 0, st = 0, mode = null;           // mode: null(판정 전) | 'h'(수평) | 'v'(세로 → 무시)
   const isMacro = () => card.classList.contains('mt-macro');
   card.addEventListener('touchstart', (e) => {
