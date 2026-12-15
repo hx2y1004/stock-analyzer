@@ -5327,6 +5327,9 @@ body.chart-fs-open { overflow: hidden; }
   /* 모바일: 각 줄을 한 줄로 유지하고 넘치면 가로 스크롤 */
   .ct-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 1px; }
   .ct-row::-webkit-scrollbar { display: none; }
+  /* sa-v238: 가로 스크롤 줄 안에서 sticky 로 오른쪽 끝에 붙는 24px 흐림(더 있음 힌트) — 끝까지 넘기면 마지막 버튼 뒤 빈칸에만 남는다 */
+  .ct-row.ct-scroll::after { content: ""; position: sticky; right: 0; flex: 0 0 24px; align-self: stretch; margin-left: -8px;
+    background: linear-gradient(to right, rgba(19, 25, 34, 0), var(--bg2) 85%); pointer-events: none; z-index: 1; }
   .chart-btn, .interval-btn { padding: 5px 10px; font-size: 12px; }
   .ct-ranges button { min-width: 0; padding: 0 9px; height: 30px; }
   .ind-chip { padding: 5px 10px; font-size: 12px; }
@@ -6932,15 +6935,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
   #marketContextCard, #eventsCard { padding: 14px 16px; }
   #marketContextCard .card-title, #eventsCard .card-title { margin-bottom: 8px; }
 
-  /* ── AI 봇: 카드 2×2 컴팩트 ── */
-  .ab-main .ab-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .ab-card { padding: 10px 11px; gap: 4px; }
-  .ab-card .ab-sbs, .ab-card .ab-chips, .ab-card .ab-tag, .ab-card .ab-swatch { display: none; }
-  .ab-card-name { font-size: 13px; }
-  .ab-card-mid { flex-direction: column; align-items: flex-start; gap: 0; }
-  .ab-card-ret { font-size: 20px; }
-  .ab-card-eq { font-size: 12.5px; color: var(--text2); font-weight: 600; }
-  .ab-card-mini { display: block; font-size: 11.5px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* AI 봇 카드 컴팩트 규칙은 sa-v238 부터 ≤640px 블록(아래 '모바일(≤640px) 통일감')으로 이동 */
 
   /* ── AI 봇 상세: 세 탭 공통 2줄 리스트 카드 ── */
   .ab-panel .ab-scroll { display: none; }
@@ -7514,7 +7509,8 @@ body.al-lock { overflow: hidden; }
 /* ── 모바일 UX (PR #117, #118): 시장 현황 내부 탭(국면 배지 · 스와이프) · 수급 차트 짧은 날짜 ───── */
 .md-mtabs { display: none; }
 .kf-x-m { display: none; }
-@media (max-width: 767px) {
+/* sa-v238: 시장 현황 2탭(지수 | 매크로) 접기는 ≤640px 만 — Fold 8 720px 은 지수 3열 + 매크로 · 선행지표를 한 화면에 */
+@media (max-width: 640px) {
   .md-mtabs { display: flex; gap: 4px; margin: 2px 0 12px; border-bottom: 1px solid var(--border); }
   /* 시장 현황 전용 탭 (내 포트폴리오 .pf-subtab 와 같은 모양, 클래스는 분리) */
   .md-mtab { flex: 1 1 0; display: inline-flex; justify-content: center; align-items: center; gap: 6px; height: 38px; padding: 0 10px;
@@ -7540,6 +7536,8 @@ body.al-lock { overflow: hidden; }
   .md-card-main.md-dragging #mdIndices, .md-card-main.md-dragging #mdMacro, .md-card-main.md-dragging #mdLead { transition: none; }
   .md-card-main.md-slide-l #mdIndices, .md-card-main.md-slide-l #mdMacro, .md-card-main.md-slide-l #mdLead { animation: mdSlideL .24s ease-out; }
   .md-card-main.md-slide-r #mdIndices, .md-card-main.md-slide-r #mdMacro, .md-card-main.md-slide-r #mdLead { animation: mdSlideR .24s ease-out; }
+}
+@media (max-width: 767px) {
   /* 수급 차트: 10개 날짜 모두 표시 (짧은 라벨), 누른 날짜만 밝은 볼드 */
   .kf-x-pc { display: none; }
   .kf-x-m { display: inline; }
@@ -7547,7 +7545,7 @@ body.al-lock { overflow: hidden; }
 }
 @keyframes mdSlideL { from { transform: translateX(48px); opacity: .25; } to { transform: translateX(0); opacity: 1; } }
 @keyframes mdSlideR { from { transform: translateX(-48px); opacity: .25; } to { transform: translateX(0); opacity: 1; } }
-@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
   .md-card-main.md-slide-l #mdIndices, .md-card-main.md-slide-l #mdMacro, .md-card-main.md-slide-l #mdLead,
   .md-card-main.md-slide-r #mdIndices, .md-card-main.md-slide-r #mdMacro, .md-card-main.md-slide-r #mdLead { animation: none; }
 }
@@ -7636,10 +7634,21 @@ body.al-lock { overflow: hidden; }
 .ab-pm-wr { color: var(--red); }
 @media (max-width: 1023px) { .ab-roi-grid { grid-template-columns: minmax(0, 1fr); } }
 
-/* ══ /ai-bots 모바일(≤767px) 통일감 (5봇) ═══════════════════════════════════════════════
+@media (max-width: 640px) {
+  /* ── AI 봇: 카드 컴팩트 (sa-v238: 767 → 640 — Fold 8 720px 은 태블릿처럼 2열 카드) ── */
+  .ab-main .ab-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ab-card { padding: 10px 11px; gap: 4px; }
+  .ab-card .ab-sbs, .ab-card .ab-chips, .ab-card .ab-tag, .ab-card .ab-swatch { display: none; }
+  .ab-card-name { font-size: 13px; }
+  .ab-card-mid { flex-direction: column; align-items: flex-start; gap: 0; }
+  .ab-card-ret { font-size: 20px; }
+  .ab-card-eq { font-size: 12.5px; color: var(--text2); font-weight: 600; }
+  .ab-card-mini { display: block; font-size: 11.5px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+/* ══ /ai-bots 모바일(≤640px, sa-v238 전 ≤767px) 통일감 (5봇) ═══════════════════════════════════════════════
    ① 요약 카드 5개 → 5줄 리스트: 왼쪽 이름 + '보유 N · MDD', 오른쪽 큰 수익률 + 자산 (선택 테두리 유지)
    ② 상세 봇 선택 탭 → 1줄 5등분 (색 점 대신 위쪽 얇은 컬러 바) */
-@media (max-width: 767px) {
+@media (max-width: 640px) {
   .ab-main .ab-cards, .ab-main .ab-cards.n5 { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .ab-main .ab-cards.n5 > .ab-card:last-child:nth-child(odd) { grid-column: auto; }
   .ab-main .ab-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "top mid" "mini mid";
@@ -7657,7 +7666,7 @@ body.al-lock { overflow: hidden; }
 }
 @media (max-width: 360px) { .ab-chipbtn { font-size: 12px; letter-spacing: -0.02em; } .ab-chipbtn i { display: block; } }
 /* 모바일 보조 줄: 승률 · 보유 · 청산 · MDD — 좁으면 줄바꿈, 줄 맨 앞 구분점은 왼쪽 밖으로 밀어 숨김 */
-@media (max-width: 767px) {
+@media (max-width: 640px) {
   .ab-main .ab-card .ab-card-mini { white-space: normal; text-overflow: clip; overflow: hidden; min-width: 0; line-height: 1.45; }
   .ab-mini-in { display: flex; flex-wrap: wrap; margin-left: -11px; font-variant-numeric: tabular-nums; }
   .ab-mini-in > span { white-space: nowrap; }
@@ -7665,19 +7674,19 @@ body.al-lock { overflow: hidden; }
   .ab-mini-in b { font-weight: 600; color: var(--text); }
   .ab-mini-in b.down { color: var(--sem-down, #f87171); }
 }
-/* 폴드 · 태블릿(768~1099px) 2열: 풀폭으로 남는 5번째 카드(기준선 정량)는 가로형 슬림 배너 */
-@media (min-width: 768px) and (max-width: 1099px) {
+/* 폴드 · 태블릿(641~1099px, sa-v238 전 768~) 2열: 풀폭으로 남는 5번째 카드(기준선 정량)는 지표만 가로 4칸,
+   이름 · 색 점 · 태그 · 칩은 다른 4장과 같은 위계(sa-v238: 그라데이션 배경 · 칩 숨김 제거) */
+@media (min-width: 641px) and (max-width: 1099px) {
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd),
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card {
-    display: grid; grid-template-columns: minmax(185px, auto) 1fr; grid-template-areas: "top stats" "mid stats";
-    align-items: center; column-gap: 18px; row-gap: 4px; padding: 13px 16px;
-    background: linear-gradient(90deg, rgba(148, 163, 184, 0.07) 0%, var(--bg2) 45%);
+    display: grid; grid-template-columns: minmax(185px, auto) 1fr; grid-template-areas: "top top" "mid stats" "chips chips";
+    align-items: center; column-gap: 18px; row-gap: 10px;
   }
   /* 킬 스위치 발동 시: 풀폭이라 경고는 한 줄(문구 + 버튼). 배너는 카드 머리에 붙는 흐름 배치(768px↑ 공통)라 카드 위 여백은 따로 두지 않는다 */
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-kill { flex-direction: row; align-items: center; justify-content: space-between; min-height: 42px; box-sizing: border-box; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-top,
-  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-top { grid-area: top; justify-content: flex-start; gap: 8px; min-width: 0; }
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-top { grid-area: top; min-width: 0; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-card-mid,
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-card-mid { grid-area: mid; justify-content: flex-start; gap: 10px; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-sbs,
@@ -7685,7 +7694,7 @@ body.al-lock { overflow: hidden; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-sb,
   .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-sb { flex-direction: column; align-items: flex-start; gap: 2px; }
   .ab-cards.n5 > .ab-card:last-child:nth-child(odd) .ab-chips,
-  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-chips { display: none; }
+  .ab-cards.n5 > .ab-card-kill:last-child:nth-child(odd) > .ab-card .ab-chips { grid-area: chips; }
 }
 
 /* ══ 발굴 > 테마 뉴스 급증 레이더 ═══════════════════════════════════════════════════════ */
@@ -7970,11 +7979,11 @@ a.pm-title:hover { text-decoration: underline; }
 .pg-aibots .ab-alert-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--bg2); border-color: var(--border); border-radius: var(--radius-ctrl); }
 .pg-aibots .ab-ghost-btn { border-radius: var(--radius-ctrl); }
 .pg-aibots .ab-statusbar { background: none; border: 0; padding: 0 2px; }
-/* 카드: 위 테두리 대신 왼쪽 3px 전략 색 막대 (스와치는 막대가 대신) */
-.pg-aibots .ab-card { position: relative; overflow: hidden; border-top: 1px solid var(--border); padding-left: 17px; }
-.pg-aibots .ab-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--bot); pointer-events: none; }
-.pg-aibots .ab-card.selected { border-color: var(--accent); }
-.pg-aibots .ab-card .ab-swatch { display: none; }
+/* 카드: sa-v238 — 왼쪽 3px 색 막대 제거, 전략 색은 이름 앞 8px 원형 스와치(.ab-swatch) 하나만.
+   선택은 단일 테두리(파랑) + 한 단계 밝은 면 + 안쪽 1px 은은한 링 */
+.pg-aibots .ab-card { position: relative; overflow: hidden; }
+.pg-aibots .ab-card.selected, .ab-card.selected { border-color: var(--accent); background: var(--bg3); box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35); }
+.pg-aibots .ab-card.selected .ab-sb { background: var(--bg2); }
 .pg-aibots .ab-card-ret, .pg-aibots .ab-card-eq, .pg-aibots .ab-sb b, .pg-aibots .ab-kv b, .pg-aibots .ab-mi-right b,
 .pg-aibots .ab-leg b, .pg-aibots .ab-kpi-v, .pg-aibots td { font-variant-numeric: tabular-nums; }
 .pg-aibots .ab-det-title .card-title { display: flex; align-items: center; gap: 8px; }
@@ -7983,7 +7992,6 @@ a.pm-title:hover { text-decoration: underline; }
 .pg-aibots .ab-ib { gap: 3px; }
 .pg-aibots .ab-kill-t { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 768px) {
-  .pg-aibots .ab-card { padding-left: 14px; }
   .pg-aibots .ab-head .ab-title { font-size: 20px; }
 }
 
@@ -9896,3 +9904,59 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .ext-price-row .s-badge.ext-badge { padding: 0 6px; gap: 4px; font-size: 11px; }
   .ext-time { font-size: 11.5px; white-space: nowrap; }
 }
+
+/* ══ sa-v238 멀티뷰포트 UI 결함 일괄 개선 (PC 1440 · 1024 · 태블릿 768 · Fold 8 720 · 모바일 390) ═══════════════
+   기준(안 A): Fold 8 펼침 720px 은 '작은 태블릿' — 표 · 2열 카드 · 지수 3열 유지, 1열 리스트 · 탭 접기는 ≤640px 만.
+   AI 봇 카드(색 막대 제거 · 단일 선택 테두리 · 5번째 카드 위계) 와 시장 현황 탭 기준 변경은 각 원래 규칙 자리에서 고쳤다. */
+
+/* ① 발굴 > 스크리너 641~900px: 표 콤팩트 — '+ 비교 담기' 글자를 아이콘으로, 셀 여백 축소 (≤640px 카드는 그대로).
+   요청 범위는 641~767px 이었으나 768px(태블릿 세로)에서도 같은 잘림이 측정되어 900px 까지 넓힘 (1024px 은 원래 표 그대로) */
+@media (min-width: 641px) and (max-width: 900px) {
+  .sc-table th, .sc-table td { padding-left: 6px; padding-right: 6px; }
+  .sc-table th:first-child, .sc-table td:first-child { padding-left: 2px; }
+  .sc-table th:last-child, .sc-table td:last-child { padding-right: 2px; }
+  .sc-table .sc-act { width: 1%; }
+  .sc-add span { display: none; }
+  .sc-add { width: 32px; height: 30px; padding: 0; justify-content: center; }
+  .sc-table .sc-name { margin-right: 0; }
+}
+/* 641~767px: 아이콘만으로는 641~700px 에서 표가 여전히 넘쳐(측정 655px) 보조 열 'PER (TTM)'(6번째) 만 숨김 — 비교 화면에는 그대로 있음 */
+@media (min-width: 641px) and (max-width: 767px) {
+  .sc-table th:nth-child(6), .sc-table td:nth-child(6) { display: none; }
+}
+
+/* ④ 1024px 대 — 매크로 국면 설명 2줄 · 섹터맵 작은 칸 글자 넘침 방지 */
+.md-mac-regime .md-mac-why { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  text-overflow: ellipsis; line-height: 1.4; word-break: keep-all; overflow-wrap: anywhere; }
+.hm-abs, .hm-in { min-width: 0; overflow: hidden; }
+.hm-in > .hm-name, .hm-in > .hm-chg, .hm-in > .hm-br { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-narrow .hm-in, .hm-sm .hm-in, .hm-sm { padding: 5px 6px; }
+.hm-narrow .hm-name, .hm-sm .hm-name { font-size: 10.5px; }
+.hm-narrow .hm-chg, .hm-sm .hm-chg { font-size: 11px; }
+
+/* ⑤ 모바일 ≤480px — 네비 터치 영역 36px · 로그인 버튼 32px · 차트 지표 줄 오른쪽 끝 흐림(더 있음 힌트) */
+@media (max-width: 480px) {
+  .nav-link { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; min-width: 36px; padding: 0 7px; box-sizing: border-box; }
+  .login-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; box-sizing: border-box; }
+}
+@media (max-width: 400px) {
+  .nav-link { padding: 0 5px; }
+}
+@media (max-width: 350px) {
+  .nav-link { padding: 0 3px; min-width: 32px; }
+}
+/* 차트 지표 줄 오른쪽 끝 흐림은 '.ct-row::-webkit-scrollbar' 규칙 옆(≤640px)에 둠 */
+
+/* ⑥ 오버레이 표면 통일 — 한 단계 밝은 면 · 진한 테두리 · 낮고 짧은 그림자 */
+.modal-box, .notify-panel, .sc-basket, .profile-dropdown {
+  background: var(--bg3); border: 1px solid var(--border-strong); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+/* transition: all → 색 속성만 (레이아웃 · 그림자 애니메이션 없음) */
+.nav-link, .ind-chip, .chart-btn, .interval-btn, .logout-btn, .quick-btn, .analysis-tab, .market-btn {
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out, color 0.15s ease-out;
+}
+/* 면이 bg3 로 올라가 기존 bg3 호버가 안 보이던 항목: 흰 6% 덧칠로 한 단계 위 */
+.profile-dropdown .pd-item:hover, .profile-dropdown .pd-item:focus-visible, .notify-panel .notify-item:hover { background: rgba(255, 255, 255, 0.06); }
+/* 알림 패널은 화면 끝에 붙는 서랍이라 붙은 변만 테두리 (PC 왼쪽 · 모바일 바텀시트 위쪽) */
+@media (min-width: 768px) { .notify-panel { border-width: 0 0 0 1px; } }
+@media (max-width: 767px) { .notify-panel { border-width: 1px 0 0 0; } }
