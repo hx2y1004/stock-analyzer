@@ -242,8 +242,8 @@ def test_assets_and_markup():
     block = css[css.index("sa-v239 홈 실시간 속보"):]
     assert "gradient" not in block
     assert "height: 46px" in block and "width: 44px; height: 44px" in block
-    assert re.search(r"\.hb-news-progress \{ position: absolute; left: 0; right: 45px; bottom: 0; height: 2px", block)
-    # 진행바는 토글(44px + 왼쪽 경계 1px) 아래로 들어가지 않는다
+    # sa-v240: 진행바는 바 전체 폭(칸나눔 없는 한 띠)
+    assert re.search(r"\.hb-news-progress \{ position: absolute; left: 0; right: 0; bottom: 0; height: 2px", block)
     assert "var(--bg2)" in block and "var(--radius)" in block
     for q in re.findall(r"@media \(([^)]*width[^)]*)\)", block):
         assert q in ("max-width: 640px", "min-width: 641px"), q
@@ -284,6 +284,59 @@ console.log(JSON.stringify(out));
     assert r.returncode == 0, r.stderr
     o = json.loads(r.stdout.strip().splitlines()[-1])
     assert o == {"neg": "방금 전", "m0": "방금 전", "m5": "5분 전", "h2": "2시간 전", "fresh": "ac"}
+
+
+def test_sa240_polish_markup_css_js():
+    """sa-v240: 드롭다운 화제 순번 없음 · 토글 세로 구분선 없음 · 긴 제목 트랙 마크업 · 버전."""
+    idx = _read("templates", "index.html")
+    assert int(re.search(r"main\.js\?v=(\d+)", idx).group(1)) >= 164
+    for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
+        assert int(re.search(r"style\.css\?v=(\d+)", _read("templates", f"{t}.html")).group(1)) >= 236
+    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 240
+    # 트랙은 제목 안쪽에 하나
+    assert re.search(r'<span class="hb-news-title" id="hbNewsTitle"><span class="hb-news-track" id="hbNewsTrack"></span></span>', idx)
+    css = _read("static", "css", "style.css")
+    block = css[css.index("sa-v239 홈 실시간 속보"):]
+    assert "gradient" not in block.lower()
+    tog = re.search(r"\.hb-news-toggle \{[^}]*\}", block).group(0)
+    assert "border-left" not in tog and "border: 0" in tog and "width: 44px; height: 44px" in tog
+    assert ".hb-news-toggle:hover" in block                       # 호버 배경 유지
+    assert ".hb-news-title.is-scroll .hb-news-track" in block and "text-overflow: ellipsis" in block
+    rm = block[block.index("@media (prefers-reduced-motion: reduce)"):]
+    assert ".hb-news-track" in rm                                  # 동작 줄이기면 이동 없음
+    js = _read("static", "js", "main.js")
+    seg = js[js.index("홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
+    assert "화제 ${it.rank}" not in seg and "it.rank" not in seg     # 드롭다운 순번 미표시
+    assert "k.textContent = hbKindLabel(it.kind);" in seg
+    for k in ("HB_SCROLL_PX = 34", "HB_HOLD_START = 1200", "HB_HOLD_END = 1100", "hbNewsTrack", "'resize'",
+              "document.hidden", "_hbReduce()", "pointerenter", "hbPause('press')", "hbUnpause('press', 1500)"):
+        assert k in seg, k
+    assert "innerHTML" not in seg
+
+
+def test_sa240_timeline_node():
+    node = shutil.which("node")
+    if not node:
+        return
+    js = _read("static", "js", "main.js")
+    seg = js[js.index("// ── 홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
+    script = """
+const window = {}; const document = { getElementById(){return null}, querySelectorAll(){return []}, querySelector(){return null},
+  addEventListener(){} };
+%s
+console.log(JSON.stringify({
+  short: hbTimeline(3, false), none: hbTimeline(-20, false), long: hbTimeline(340, false), reduce: hbTimeline(340, true),
+  hot: hbKindLabel('hot'), brk: hbKindLabel('breaking'),
+}));
+""" % seg
+    r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert o["short"] == {"ov": 0, "scrollMs": 0, "dur": 6000}          # 4px 이하 넘침은 스크롤 안 함
+    assert o["none"] == {"ov": 0, "scrollMs": 0, "dur": 6000}
+    assert o["long"] == {"ov": 340, "scrollMs": 10000, "dur": 1200 + 10000 + 1100}   # 340px ÷ 34px/s = 10초
+    assert o["reduce"] == {"ov": 0, "scrollMs": 0, "dur": 6000}
+    assert (o["hot"], o["brk"]) == ("화제", "속보")
 
 
 if __name__ == "__main__":
