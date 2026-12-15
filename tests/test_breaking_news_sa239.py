@@ -505,3 +505,20 @@ def test_sa242_mix_guard():
             "mainnews": [], "ranknews": [_row("200", "0000000200", "많이 본 뉴스 화제 기사 순위 첫째", 400)]})
     d = BN.payload()
     assert {x["kind"] for x in d["ticker_items"]} == {"breaking", "hot"} and len(d["ticker_items"]) == 6
+
+
+def test_sa244_award_promo_pushed_back():
+    now = NOW.timestamp()
+    award = _cand(1, "OO증권 금융당국 주관 최고 감사인상 수상 영예", 1)
+    assert BN.is_promo(award["title"])
+    for t in ("OO은행 임직원 공로상 시상 및 포상 행사", "OO그룹 홍보대사 위촉식 열려 눈길",
+              "OO재단 이웃돕기 기탁 소식 전해", "OO전자 사내 타운홀 미팅 개최"):
+        assert BN.is_promo(t), t
+    # '선정' 은 감점 단어가 아님 (국책과제 · 우선협상대상자 호재)
+    assert not BN.is_promo("에이비씨 국책과제 우선협상대상자 선정")
+    cands = [award,
+             _cand(2, "코스피 외국인 순매수에 강세 마감 시황", 50),
+             _cand(3, "에이비씨 대형 수주 공급계약 체결 소식", 55),
+             _cand(4, "많이 본 뉴스 개미 투자자 전략 분석 기사", 300, "hot", 4)]
+    ids = [c["id"] for c in BN.pick_ticker(cands, now)]
+    assert ids.index("1") > max(ids.index("2"), ids.index("3"), ids.index("4"))
