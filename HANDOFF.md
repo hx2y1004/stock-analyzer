@@ -5,6 +5,14 @@
 
 ---
 
+## sa-v241 홈 뉴스 바: 드롭다운 열고 닫으면 순환이 멈추는 버그
+
+- 프론트만(`main.js`). 백엔드 · CSS · 동결 봇 파일 0줄. 화제 순번 제거 · 칸나눔 제거 · 긴 제목 스크롤은 sa-v240(#269)에 이미 반영.
+- 원인: sa-v240 의 `HB.hold.focus` 가 마우스 · 터치 클릭 포커스에도 켜졌고, `▾` 로 닫으면 포커스가 `#hbNewsToggle` 에 남아 `focusout` 이 안 나서 영구 정지(운영 sa-v240 에서 재현 — 닫은 뒤 6.5초 동안 전환 0).
+- 수정: 정지 사유 = 플래그 `HB.hold`(누름) · `HB.hover`(마우스) · `HB.kbdFocus`(키보드), 판정 `hbPaused()` = `HB.open || HB.hold || HB.hover || HB.kbdFocus || document.hidden`. `focusin` 은 `e.target.matches(':focus-visible')` 일 때만 `kbdFocus`. 누름 `hbPress(on)` — 떼면 타이머 하나(`HB.resume`)로 1.5초 뒤 해제(연타해도 쌓이지 않음). `hbToggle(false, restoreFocus)` 닫기 = `clearTimeout(HB.resume)` · `hold`/`kbdFocus` false · Esc 면 토글에 포커스 복귀, 아니면 `btn.blur()` → 즉시 `hbSchedule()`.
+- Playwright 390px 마우스 · 터치: 열고 닫은 직후 재생 · 6.5초 안 다음 기사. 1024px 키보드: Tab 으로 토글(kbdFocus 정지) → Enter 열기 → Esc 닫기(토글 포커스 · 정지 유지) → Tab 으로 벗어나면 재생, 바깥 클릭 닫기 재생, 5연타 뒤 1.7초 재생.
+- 운영 sa-v240 이 이미 `main.js?v=164` · `sa-v240` 이라 캐시된 화면도 받도록 `main.js?v=165` · SW `sa-v241`(style.css 는 변경 없어 `v=236` 유지). 테스트 `tests/test_breaking_news_sa239.py`(플래그 정적 검사 + node 로 열기 · 닫기 · 연타 · Esc 재현).
+
 ## sa-v240 홈 뉴스 바 실화면 마무리 (화제 순번 · 칸나눔 · 긴 제목 슬로우 스크롤)
 
 - 프론트만(`index.html` · `style.css` · `main.js`). 백엔드(`analysis/breaking_news.py` · `app.py`) · 동결 봇 파일 0줄. 응답의 `rank` 필드는 그대로 둠(화면에서만 안 씀).

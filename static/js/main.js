@@ -4933,7 +4933,8 @@ const hbKindLabel = (k) => (k === 'hot' ? '화제' : '속보');
 // sa-v240 긴 제목 슬로우 스크롤: 시작 1.2초 정지 → 초당 34px 이동 → 끝 1.1초 정지 → 다음 기사.
 // 안 잘리는 제목은 이동 없이 6초. 진행바 · 트랙 · 다음 전환 타이머는 한 타임라인(HB.dur)으로 묶어 같이 멈추고 이어 간다.
 const HB_SCROLL_PX = 34, HB_HOLD_START = 1200, HB_HOLD_END = 1100;
-Object.assign(HB, { hold: { hover: false, press: false, focus: false }, holdT: {}, anims: [], dur: HB_ROTATE_MS,
+// 정지 사유 = 플래그(sa-v241): hold 누름 · hover 마우스 · kbdFocus 키보드 포커스. 숫자 카운터는 쓰지 않는다.
+Object.assign(HB, { hold: false, hover: false, kbdFocus: false, resume: null, anims: [], dur: HB_ROTATE_MS,
   scrollMs: 0, ov: 0, elapsed: 0, t0: 0, running: false });
 
 // 순수 계산: 넘친 폭(px)으로 표시 시간 산출 (node 테스트용)
@@ -4997,11 +4998,11 @@ function hbShow(i) {
   if (!_hbReduce()) { link.classList.remove('hb-in'); void link.offsetWidth; link.classList.add('hb-in'); }
   hbPlan();
 }
-const hbHeld = () => HB.hold.hover || HB.hold.press || HB.hold.focus;
+const hbPaused = () => HB.open || HB.hold || HB.hover || HB.kbdFocus || document.hidden;
 // 상태에 맞춰 재생/정지. 이미 재생 중이면 그대로 둔다 (중복 호출 안전)
 function hbSchedule() {
   const loop = HB.ticker.length > 1 || HB.ov > 0;      // 1건이어도 긴 제목이면 스크롤을 반복
-  if (hbHeld() || HB.open || document.hidden || !HB.ticker.length || !loop) { hbStop(); return; }
+  if (hbPaused() || !HB.ticker.length || !loop) { hbStop(); return; }
   if (HB.running) return;
   HB.running = true;
   HB.t0 = Date.now();
@@ -5012,18 +5013,11 @@ function hbSchedule() {
     hbSchedule();
   }, Math.max(0, HB.dur - HB.elapsed));
 }
-// 호버 · 누름 · 포커스는 각각 따로 표시해 서로의 해제를 지우지 않는다
-function hbPause(key) {
-  const k = key || 'focus';
-  clearTimeout(HB.holdT[k]);
-  HB.hold[k] = true;
-  hbSchedule();
-}
-function hbUnpause(key, delay) {
-  const k = key || 'focus';
-  clearTimeout(HB.holdT[k]);
-  const go = () => { HB.hold[k] = false; hbSchedule(); };
-  if (delay) HB.holdT[k] = setTimeout(go, delay); else go();
+// 누름: 누르는 동안 정지, 떼면 1.5초 뒤 재개. 대기 타이머는 하나라 여러 번 눌러도 쌓이지 않는다
+function hbPress(on) {
+  clearTimeout(HB.resume);
+  if (on) { HB.hold = true; hbSchedule(); return; }
+  HB.resume = setTimeout(() => { HB.resume = null; HB.hold = false; hbSchedule(); }, 1500);
 }
 
 function hbRenderList() {
@@ -5079,8 +5073,13 @@ function hbToggle(open, restoreFocus) {
   btn.setAttribute('aria-expanded', HB.open ? 'true' : 'false');
   btn.setAttribute('aria-label', HB.open ? '뉴스 목록 접기' : '뉴스 목록 펼치기');
   document.getElementById('hbNews')?.classList.toggle('is-open', HB.open);
-  if (HB.open) { hbRenderList(); document.querySelector('.hb-news-tab.active')?.focus(); }
-  else if (restoreFocus) btn.focus();
+  if (HB.open) { hbRenderList(); document.querySelector('.hb-news-tab.active')?.focus(); hbSchedule(); return; }
+  // 닫기: 누름 · 포커스 정지를 모두 풀고 바로 재생. 키보드(Esc)로 닫을 때만 토글에 포커스를 돌려준다
+  clearTimeout(HB.resume); HB.resume = null;
+  HB.hold = false;
+  HB.kbdFocus = false;
+  if (restoreFocus) btn.focus();
+  else btn.blur();
   hbSchedule();
 }
 
@@ -5122,14 +5121,16 @@ function initBreakingNews() {
   box.dataset.bound = '1';
   const bar = box.querySelector('.hb-news-bar');
   // 마우스를 올린 동안 정지(터치의 가짜 호버는 제외)
-  bar.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') hbPause('hover'); });
-  bar.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hbUnpause('hover', 0); });
+  bar.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { HB.hover = true; hbSchedule(); } });
+  bar.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { HB.hover = false; hbSchedule(); } });
   // 누르고 있는 동안 정지, 손을 떼면 1.5초 뒤 재개
-  bar.addEventListener('pointerdown', () => hbPause('press'));
-  ['pointerup', 'pointercancel'].forEach((ev) => bar.addEventListener(ev, () => hbUnpause('press', 1500)));
+  bar.addEventListener('pointerdown', () => hbPress(true));
+  ['pointerup', 'pointercancel'].forEach((ev) => bar.addEventListener(ev, () => hbPress(false)));
   // 키보드 포커스가 바 · 목록 안에 있는 동안 정지
-  box.addEventListener('focusin', () => hbPause('focus'));
-  box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) hbUnpause('focus', 0); });
+  // 키보드 포커스일 때만 정지 — 마우스 · 터치로 버튼에 포커스가 남아도 멈추지 않는다
+  const kbd = (el) => { try { return !!(el && el.matches(':focus-visible')); } catch (e) { return false; } };
+  box.addEventListener('focusin', (e) => { if (kbd(e.target)) { HB.kbdFocus = true; hbSchedule(); } });
+  box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) { HB.kbdFocus = false; hbSchedule(); } });
   document.getElementById('hbNewsToggle').addEventListener('click', () => hbToggle(!HB.open, false));
   const tabs = box.querySelector('.hb-news-tabs');
   tabs.addEventListener('click', (e) => { const b = e.target.closest('.hb-news-tab'); if (b) hbSetTab(b.dataset.hb, false); });
@@ -5156,4 +5157,4 @@ function initBreakingNews() {
   clearInterval(HB.poll);
   HB.poll = setInterval(() => { if (!document.hidden) hbLoad(); }, HB_POLL_MS);
 }
-window.__hb = { hbRelTime, hbFresh, hbTimeline, hbKindLabel, HB_URL_RE };
+window.__hb = { HB, hbRelTime, hbFresh, hbTimeline, hbKindLabel, hbToggle, hbPress, hbPaused, HB_URL_RE };
