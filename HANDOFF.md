@@ -5,6 +5,17 @@
 
 ---
 
+## sa-v239 홈 실시간 속보 · 화제 뉴스 바
+
+- 새 모듈 `analysis/breaking_news.py` + `GET /api/market/breaking-news`(Cache-Control no-cache). 동결 봇 파일 · DB · 새 패키지 · 새 스레드 · 유료 API 0. 출처 = 네이버 모바일 증권 뉴스 JSON `m.stock.naver.com/api/news/list?category=flashnews|mainnews|ranknews`(키 없음, 실측 기준 항목 `oid` · `aid` · `tit` · `ohnm` · `dt` YYYYMMDDHHMMSS KST). ranknews 는 `dt` 정렬이 아니라 목록 순서가 순위.
+- 갱신은 요청 시점에만(새 스레드 없음): 캐시 120초가 지났고 실패 쿨다운이 아니면 `refresh` — `_REFRESH_LOCK.acquire(blocking=False)` + try/finally, 네트워크는 데이터 락 밖 · 캐시 교체만 `_DATA_LOCK` 안. `timeout=(3, 4)` · 피드별 소요 ms · 실패 warning. 일부 피드 실패면 나머지로, 전부 실패면 60초 쿨다운 + 기존 캐시를 30분까지 `stale: true` 로 제공, 그 뒤 `available: false`.
+- 필터 순서: ① 원 제목 `html.unescape` + 공백 정리 → 12자(공백 포함) 미만 · `[포토]` `[사진]` `[인사]` `[부고]` `[영상]` 제외 ② `theme_news.norm_title` 앞 16자 또는 토큰 겹침 0.7↑ 중복 제거(flash → main → rank 우선). 화제 `rank` 는 필터 전 원래 순위 유지. 링크는 서버가 `https://n.news.naver.com/mnews/article/{oid}/{aid}`(숫자만)로 만들고, `published_at` 은 `+09:00` ISO.
+- 캐시엔 필터 통과 후보 전체를 두고, 응답마다 신선도 컷(속보 6시간 · 화제 24시간) → `ticker_items` 6 · `items` 10(속보 최신순 최소 5 + 화제 순위순) 선택.
+- 화면: `#marketDashboard` 안 `#mdCardMain` 바로 위 `#hbNews`. 46px 바(border-box, bg2 · border · radius) = 종류 필(속보 빨강 · 화제 앰버) · 제목 1줄 말줄임 · 출처/상대시각 · 44px 펼침 토글, 2px 진행바는 바 아래 끝(토글 폭 45px 제외). 6초 순환(href · 텍스트 · aria-label 함께 교체), pointerdown 정지 → pointerup/cancel 1.5초 뒤 재개, focusin/focusout 정지/재개, reduced-motion 이면 슬라이드 애니메이션 없음. 드롭다운 = `role="tab"` 3탭(전체 · 속보 · 화제, ←/→ · Home/End) + 목록, Esc 닫고 토글로 포커스, 바깥 클릭 닫힘. 3분 폴링 · 탭 복귀 시 재조회. 클라이언트가 `published_at` 으로 6/24시간 컷 · URL 정규식을 다시 적용, 0건 · `available: false` · 실패면 바 숨김. 음수 경과는 '방금 전'. 렌더는 textContent/createElement 만.
+- ≤640px: 제목 · 메타 2줄, 바깥 여백 없음(시장 현황 카드와 좌우 정렬). 641px↑ 드롭다운 최대 720px.
+- Playwright 1440 · 1024 · 720 · 390: 바 46px · 토글 44px · 진행바 오른쪽 끝 < 토글 왼쪽, 바 좌우 = `#mdCardMain`, 가로 넘침 0, 6초 뒤 순환 확인, 탭 화살표 · Esc 포커스 복귀 확인. 로컬 실측 후보 64건(약 2.8초), 속보 5 + 화제 5.
+- `main.js?v=163` · 전 템플릿 `style.css?v=235` · SW `sa-v239`. 테스트 `tests/test_breaking_news_sa239.py`.
+
 ## sa-v238 멀티뷰포트 UI 결함 일괄 개선 (PC 1440 · 1024 · 태블릿 768 · Fold 8 720 · 모바일 390)
 
 - 프론트만(`style.css` · `main.js` 1줄). 백엔드 · API · DB · 새 패키지 · 동결 봇 파일 0줄. 기준(안 A): Fold 8 펼침 720px 은 '작은 태블릿' — 표 · 2열 카드 · 지수 3열 유지, 1열 리스트 · 탭 접기는 ≤640px 만.
