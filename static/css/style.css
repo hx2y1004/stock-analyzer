@@ -9964,7 +9964,8 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* ══ sa-v239 홈 실시간 속보 · 화제 뉴스 바 (.hb-news-*) ═══════════════════════════════════════════
    #marketDashboard 맨 위, #mdCardMain 바로 위. 간격은 .market-dashboard gap 을 그대로 쓰고 바깥 margin 은 두지 않는다.
    바 높이 46px(border-box, 1px 테두리 포함) · 펼침 버튼 44px · 2px 진행바는 바 안쪽 맨 아래 전체 폭(sa-v240 칸나눔 없는 한 띠).
-   긴 제목은 .hb-news-track 이 1.2초 정지 → 초당 34px 이동 → 1.1초 정지(main.js), 동작 줄이기면 말줄임표 그대로.
+   긴 제목은 .hb-news-track 이 1.5초 정지 → 초당 30px 이동 → 1.5초 정지, 한 건 최소 6초(main.js), 동작 줄이기면 말줄임표 그대로.
+   sa-v245 패널은 바 전체 폭 · 900px 이상 2열 목록 · 641px 이상 바 메타는 오른쪽 끝.
    목록은 바 아래로 떠오르는 패널(오버레이 표면). 배경 흐림 효과는 쓰지 않고 단색만. */
 .hb-news { position: relative; z-index: 20; min-width: 0; }
 .hb-news[hidden] { display: none; }
@@ -10024,7 +10025,11 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .hb-news-rm { grid-area: m; font-size: 11px; }
 }
 @media (min-width: 641px) {
-  .hb-news-panel { max-width: 720px; }
+  .hb-news-link .hb-news-meta { margin-left: auto; padding-right: 4px; }
+}
+@media (min-width: 900px) {
+  .hb-news-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .hb-news-list > .hb-news-empty, .hb-news-list > li:has(.hb-news-empty) { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hb-news-link.hb-in { animation: none; }
