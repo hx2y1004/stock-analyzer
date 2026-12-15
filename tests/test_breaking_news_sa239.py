@@ -245,7 +245,7 @@ def test_assets_and_markup():
     assert re.search(r"\.hb-news-progress \{ position: absolute; left: 0; right: 0; bottom: 0; height: 2px", block)
     assert "var(--bg2)" in block and "var(--radius)" in block
     for q in re.findall(r"@media \(([^)]*width[^)]*)\)", block):
-        assert q in ("max-width: 640px", "min-width: 641px"), q
+        assert q in ("max-width: 640px", "min-width: 641px", "min-width: 900px"), q   # 900px: sa-v245 2열 목록
     js = _read("static", "js", "main.js")
     seg = js[js.index("홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
     assert "innerHTML" not in seg                            # 제목 · 언론사는 textContent 만
@@ -522,3 +522,19 @@ def test_sa244_award_promo_pushed_back():
              _cand(4, "많이 본 뉴스 개미 투자자 전략 분석 기사", 300, "hot", 4)]
     ids = [c["id"] for c in BN.pick_ticker(cands, now)]
     assert ids.index("1") > max(ids.index("2"), ids.index("3"), ids.index("4"))
+
+
+def test_sa245_panel_full_width_two_columns():
+    """sa-v245: 패널 바 전체 폭 · 900px↑ 2열 목록 · 641px↑ 바 메타 오른쪽 · 버전."""
+    for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
+        assert int(re.search(r"style\.css\?v=(\d+)", _read("templates", f"{t}.html")).group(1)) >= 237
+    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 245
+    css = _read("static", "css", "style.css")
+    block = css[css.index("sa-v239 홈 실시간 속보"):]
+    assert "gradient" not in block
+    assert "max-width: 720px" not in block
+    assert re.search(r"@media \(min-width: 641px\) \{\s*\.hb-news-link \.hb-news-meta \{ margin-left: auto; padding-right: 4px; \}", block)
+    m = re.search(r"@media \(min-width: 900px\) \{(.*?)\n\}", block, re.S)
+    assert m
+    assert ".hb-news-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }" in m.group(1)
+    assert ".hb-news-list > .hb-news-empty" in m.group(1) and "grid-column: 1 / -1" in m.group(1)
