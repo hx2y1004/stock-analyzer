@@ -115,10 +115,9 @@ def test_filters_dedupe_rank_and_links():
         assert re.fullmatch(r"https://n\.news\.naver\.com/mnews/article/\d+/\d+", x["url"])
         assert x["published_at"].endswith("+09:00")
         assert "ts" not in x and "feed" not in x
-    # ticker: 속보 최신순 먼저 → 화제 순위순, 최대 6
+    # ticker (sa-v242): 통합 점수 상위 최대 6, 속보 · 화제가 같이 섞임
     tk = d["ticker_items"]
-    assert len(tk) <= 6 and tk[0]["kind"] == "breaking"
-    assert [x["kind"] for x in tk] == sorted([x["kind"] for x in tk], key=lambda k: k != "breaking")
+    assert len(tk) <= 6 and {x["kind"] for x in tk} == {"breaking", "hot"}
     assert len(d["items"]) <= 10
 
 
@@ -403,3 +402,84 @@ setTimeout(() => { out.after = { hold: HB.hold, run: HB.running }; console.log(J
     assert o["burst"] == {"hold": True, "run": False}
     assert o["esc"] == {"focus": "hbNewsToggle", "open": False}
     assert o["after"] == {"hold": False, "run": True}
+
+
+
+# ── sa-v242 티커 통합 점수 ──────────────────────────────────────────────────
+def _cand(i, title, mins, kind="breaking", rank=None):
+    ts = NOW.timestamp() - mins * 60
+    return {"id": f"{i}", "title": title, "press": "p", "url": f"https://n.news.naver.com/mnews/article/1/{i}",
+            "published_at": "", "ts": ts, "kind": kind, "feed": "flashnews" if kind == "breaking" else "ranknews",
+            "rank": rank}
+
+
+def test_sa242_score_rules():
+    now = NOW.timestamp()
+    s = lambda t, m, kind="breaking", rank=None: BN.ticker_score(_cand(1, t, m, kind, rank), now)
+    # 최신성 구간
+    plain = "오늘 오후 여의도 날씨가 맑고 포근하겠습니다"
+    assert [s(plain, m) for m in (10, 45, 120, 300, 500)] == [40, 28, 16, 8, 0]
+    # 화제 순위 구간 (7시간 전 기사여도 순위 점수)
+    assert [s(plain, 420, "hot", r) for r in (1, 3, 4, 6, 7, 10, 11)] == [38, 38, 30, 30, 22, 22, 0]
+    # 촉매 가점은 키워드가 여러 개여도 1회
+    assert s("코스피 외국인 순매수에 반도체 급등 신고가", 500) == 14
+    for kw in ("MOU", "수주", "코스피", "공급계약", "S&P", "FOMC"):
+        assert s(f"테스트 기업 {kw} 관련 소식이 전해졌습니다", 500) == 14, kw
+    # 홍보 감점도 1회, 삭제하지 않음
+    assert s("착한기부대상 행복캠프 표창 시상식 개최 소식", 500) == -35
+    # MOU · 협약은 감점 단어가 아님
+    assert not BN.is_promo("에이비씨 업무협약 MOU 체결로 신사업 진출")
+    assert BN.is_promo("에이비씨 임직원 봉사활동 사회공헌 실천")
+
+
+def test_sa242_catalyst_up_promo_down():
+    now = NOW.timestamp()
+    cands = [
+        _cand(1, "OO금융 착한기부대상 수상 사회공헌 앞장", 2),
+        _cand(2, "OO그룹 행복캠프 개최 임직원 아동 봉사", 3),
+        _cand(3, "OO시 모범 기업 표창 수여식 열려 화제", 4),
+        _cand(4, "오늘 오후 여의도 날씨가 맑고 포근하겠습니다", 20),
+        _cand(5, "에이비씨 2차전지 대형 수주 공급계약 체결", 50),
+        _cand(6, "디이에프 글로벌 기업과 MOU 체결 협력 확대", 55),
+        _cand(7, "코스피 외국인 매수에 반등 마감 시황 정리", 58),
+        _cand(8, "개미들 전문가 조언 비중 줄여야 한다는 분석", 300, "hot", 2),
+        _cand(9, "증권가 연말 투자 전략 총정리 이것만 보세요", 420, "hot", 5),
+    ]
+    tk = BN.pick_ticker(cands, now)
+    ids = [c["id"] for c in tk]
+    assert len(ids) == 6
+    # 촉매(28+14=42) 가 같은 시간대 일반 기사보다 위, 홍보(40-35=5) 는 시황 · 화제 뒤로 밀려 6건 밖
+    assert ids.index("5") < ids.index("4") or ids.index("5") < 4
+    for pid in ("1", "2", "3"):
+        assert pid not in ids
+    assert {"5", "6", "7", "8", "9"} <= set(ids)
+    # 동점(촉매 42 x 3) 은 최신 우선
+    assert ids.index("5") < ids.index("6") < ids.index("7")
+    # 드롭다운 items 그룹 안에서 홍보 기사는 뒤로 (삭제 아님)
+    _, items = BN.select(cands, now)
+    brk = [x["id"] for x in items if x["kind"] == "breaking"]
+    assert brk[:4] == ["4", "5", "6", "7"] and set(brk[4:]) <= {"1", "2", "3"}
+
+
+def test_sa242_mix_guard():
+    now = NOW.timestamp()
+    brk = [_cand(i, f"코스피 외국인 매도 지속 속보 번호 {i} 입니다", i) for i in range(1, 9)]   # 40+14=54 x 8
+    hot = [_cand(20 + r, f"많이 본 뉴스 테스트 기사 순번 {r} 입니다", 600, "hot", r) for r in (1, 2)]  # 38
+    tk = BN.pick_ticker(brk + hot, now)
+    kinds = [c["kind"] for c in tk]
+    assert len(tk) == 6 and kinds.count("hot") == 1 and kinds[-1] == "hot" and tk[-1]["rank"] == 1
+    # 화제만 있으면 그대로 (교체 대상 없음)
+    tk2 = BN.pick_ticker(hot, now)
+    assert [c["kind"] for c in tk2] == ["hot", "hot"]
+    # 화제가 강하면 속보도 최소 1건
+    hot6 = [_cand(30 + r, f"많이 본 뉴스 코스피 테스트 기사 {r} 번", 5, "hot", r) for r in range(1, 8)]
+    tk3 = BN.pick_ticker(hot6 + [_cand(99, "오늘 오후 날씨 맑음 관련 단신 기사입니다", 500)], now)
+    assert [c["kind"] for c in tk3].count("breaking") == 1 and tk3[-1]["id"] == "99"
+    # payload 경로에서도 속보 · 화제가 같이 나옴
+    flash = ["코스피 외국인 매도에 하락 출발", "환율 장중 급등 외환당국 경계", "반도체 대형주 동반 약세 흐름",
+             "연준 의장 발언 앞두고 관망세", "유가 급락에 정유주 일제히 약세", "코스닥 바이오 강세 이어가는 중",
+             "관세 협상 결과 발표 임박 소식", "금리 인하 기대감 다시 커져"]
+    _setup({"flashnews": [_row("1%02d" % i, "00000001%02d" % i, t, i + 1) for i, t in enumerate(flash)],
+            "mainnews": [], "ranknews": [_row("200", "0000000200", "많이 본 뉴스 화제 기사 순위 첫째", 400)]})
+    d = BN.payload()
+    assert {x["kind"] for x in d["ticker_items"]} == {"breaking", "hot"} and len(d["ticker_items"]) == 6
