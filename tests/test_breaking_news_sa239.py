@@ -307,7 +307,7 @@ def test_sa240_polish_markup_css_js():
     seg = js[js.index("홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
     assert "화제 ${it.rank}" not in seg and "it.rank" not in seg     # 드롭다운 순번 미표시
     assert "k.textContent = hbKindLabel(it.kind);" in seg
-    for k in ("HB_SCROLL_PX = 34", "HB_HOLD_START = 1200", "HB_HOLD_END = 1100", "hbNewsTrack", "'resize'",
+    for k in ("HB_SCROLL_PX = 30", "HB_HOLD_START = 1500", "HB_HOLD_END = 1500", "hbNewsTrack", "'resize'",
               "document.hidden", "_hbReduce()", "pointerenter", "hbPress(true)", "hbPress(false)"):
         assert k in seg, k
     assert "innerHTML" not in seg
@@ -325,6 +325,8 @@ const window = {}; const document = { getElementById(){return null}, querySelect
 %s
 console.log(JSON.stringify({
   short: hbTimeline(3, false), none: hbTimeline(-20, false), long: hbTimeline(340, false), reduce: hbTimeline(340, true),
+  o30: hbTimeline(30, false), o100: hbTimeline(100, false), o180: hbTimeline(180, false),
+  mono: [5, 10, 30, 60, 100, 125, 180, 250, 340].map((x) => hbTimeline(x, false).dur),
   hot: hbKindLabel('hot'), brk: hbKindLabel('breaking'),
 }));
 """ % seg
@@ -333,7 +335,12 @@ console.log(JSON.stringify({
     o = json.loads(r.stdout.strip().splitlines()[-1])
     assert o["short"] == {"ov": 0, "scrollMs": 0, "dur": 6000}          # 4px 이하 넘침은 스크롤 안 함
     assert o["none"] == {"ov": 0, "scrollMs": 0, "dur": 6000}
-    assert o["long"] == {"ov": 340, "scrollMs": 10000, "dur": 1200 + 10000 + 1100}   # 340px ÷ 34px/s = 10초
+    assert o["long"] == {"ov": 340, "scrollMs": 11333, "dur": 1500 + 11333 + 1500}   # 340px ÷ 30px/s
+    # sa-v243: 넘침이 있어도 최소 6초, 길수록 단조 증가
+    assert o["o30"]["dur"] == 6000 and o["o30"]["ov"] == 30
+    assert o["o100"]["dur"] > 6000
+    assert o["o180"] == {"ov": 180, "scrollMs": 6000, "dur": 9000}
+    assert all(d >= 6000 for d in o["mono"]) and o["mono"] == sorted(o["mono"])
     assert o["reduce"] == {"ov": 0, "scrollMs": 0, "dur": 6000}
     assert (o["hot"], o["brk"]) == ("화제", "속보")
 
@@ -357,6 +364,21 @@ def test_sa241_flags_and_close_resume_static():
     assert ":focus-visible" in seg and "HB.kbdFocus = true" in seg
     assert "btn.blur()" in seg and "clearTimeout(HB.resume)" in seg
     assert "화제 ${" not in seg
+
+
+def test_sa243_min_duration_and_measure_order():
+    """sa-v243: 긴 제목 최소 6초 · is-scroll 을 켠 상태에서 넘침 폭 측정 후 넘침 없으면 되돌림."""
+    idx = _read("templates", "index.html")
+    assert int(re.search(r"main\.js\?v=(\d+)", idx).group(1)) >= 166
+    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 243
+    js = _read("static", "js", "main.js")
+    seg = js[js.index("홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
+    assert "Math.max(HB_ROTATE_MS, rawDur)" in seg
+    plan = seg[seg.index("function hbPlan()"):seg.index("function hbShow(")]
+    a = plan.index("title.classList.add('is-scroll')")
+    m = plan.index("track.scrollWidth - title.clientWidth")
+    r = plan.index("if (!tl.ov) title.classList.remove('is-scroll')")
+    assert a < m < r and plan.count("classList.add('is-scroll')") == 1
 
 
 def test_sa241_close_resume_node():

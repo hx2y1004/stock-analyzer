@@ -4932,16 +4932,18 @@ const hbKindLabel = (k) => (k === 'hot' ? '화제' : '속보');
 
 // sa-v240 긴 제목 슬로우 스크롤: 시작 1.2초 정지 → 초당 34px 이동 → 끝 1.1초 정지 → 다음 기사.
 // 안 잘리는 제목은 이동 없이 6초. 진행바 · 트랙 · 다음 전환 타이머는 한 타임라인(HB.dur)으로 묶어 같이 멈추고 이어 간다.
-const HB_SCROLL_PX = 34, HB_HOLD_START = 1200, HB_HOLD_END = 1100;
+const HB_SCROLL_PX = 30, HB_HOLD_START = 1500, HB_HOLD_END = 1500;   // sa-v243: 30px/s · 앞뒤 1.5초
 // 정지 사유 = 플래그(sa-v241): hold 누름 · hover 마우스 · kbdFocus 키보드 포커스. 숫자 카운터는 쓰지 않는다.
 Object.assign(HB, { hold: false, hover: false, kbdFocus: false, resume: null, anims: [], dur: HB_ROTATE_MS,
   scrollMs: 0, ov: 0, elapsed: 0, t0: 0, running: false });
 
 // 순수 계산: 넘친 폭(px)으로 표시 시간 산출 (node 테스트용)
+// sa-v243: 긴 제목도 최소 HB_ROTATE_MS(6초) — 짧은 제목보다 빨리 넘어가지 않게. 남는 시간은 끝 정지(o2 이후)에 붙는다.
 function hbTimeline(overflowPx, reduce) {
   const ov = !reduce && overflowPx > 4 ? Math.ceil(overflowPx) : 0;
   const scrollMs = ov ? Math.round(ov / HB_SCROLL_PX * 1000) : 0;
-  return { ov, scrollMs, dur: ov ? HB_HOLD_START + scrollMs + HB_HOLD_END : HB_ROTATE_MS };
+  const rawDur = HB_HOLD_START + scrollMs + HB_HOLD_END;
+  return { ov, scrollMs, dur: ov ? Math.max(HB_ROTATE_MS, rawDur) : HB_ROTATE_MS };
 }
 function hbHide() {
   const box = document.getElementById('hbNews');
@@ -4964,14 +4966,16 @@ function hbPlan() {
   const track = document.getElementById('hbNewsTrack');
   const prog = document.getElementById('hbNewsProg');
   if (!title || !track) return;
-  title.classList.remove('is-scroll');
+  // sa-v243: 말줄임(max-width 100% · overflow hidden) 상태에선 넘침 폭이 작게 잡히는 브라우저가 있어,
+  // is-scroll(max-width none · overflow visible)을 먼저 켜고 잰 뒤 넘치지 않으면 되돌린다.
+  title.classList.add('is-scroll');
   track.style.transform = '';
   const reduce = _hbReduce() || typeof track.animate !== 'function';
   const tl = hbTimeline(track.scrollWidth - title.clientWidth, reduce);
+  if (!tl.ov) title.classList.remove('is-scroll');
   Object.assign(HB, tl);
   if (prog) { prog.style.transition = 'none'; prog.style.width = '0%'; }
   if (tl.ov) {
-    title.classList.add('is-scroll');
     const o1 = HB_HOLD_START / tl.dur, o2 = (HB_HOLD_START + tl.scrollMs) / tl.dur, end = `translateX(-${tl.ov}px)`;
     const a = track.animate([{ transform: 'translateX(0)', offset: 0 }, { transform: 'translateX(0)', offset: o1 },
       { transform: end, offset: o2 }, { transform: end, offset: 1 }], { duration: tl.dur, easing: 'linear', fill: 'forwards' });
