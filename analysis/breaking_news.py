@@ -12,6 +12,11 @@
   받은 지 30분까지만 응답(stale=True), 그보다 오래되면 available False.
 캐시에는 필터 · 중복 제거를 통과한 '후보 묶음'만 저장하고, 6시간 · 24시간 신선도 컷과 `ticker_items`(6) ·
   `items`(10) 선택은 응답 시점마다 다시 한다(오래 떠 있는 캐시가 지난 기사를 내보내지 않게).
+티커 선별 (sa-v242): 신선도 컷을 통과한 속보 + 화제 전체에 규칙 점수 `ticker_score`(LLM · 외부 호출 0) →
+  상위 6건. 최신성(30분 +40 · 1시간 +28 · 3시간 +16 · 6시간 +8) + 화제 순위(1~3위 +38 · 4~6위 +30 · 7~10위 +22)
+  + 시황 · 주가 촉매 키워드 +14(1회) − 사회공헌 · 홍보 키워드 35(1회, 삭제 아님 · `MOU` `협약` 은 감점 단어 아님).
+  동점은 최신 우선. 두 종류가 모두 있는데 상위 6건이 한 종류뿐이면 6번째를 반대쪽 점수 1위로 바꾼다.
+  드롭다운 `items` 는 속보 5 + 화제 5 구성 그대로, 그룹 안에서 홍보 감점 기사만 뒤로 민다.
 필터 순서: 원 제목(html.unescape + 공백 정리) 선검사 — 공백 포함 12자 미만 · `[포토]` `[사진]` `[인사]` `[부고]`
   `[영상]` 제외 → `theme_news.norm_title` · `tokens` 로 중복 제거(앞 16자 동일 또는 핵심 토큰 70% 겹침, 우선순위
   flashnews → mainnews → ranknews). ranknews 의 `rank` 는 필터 전 원래 순번을 그대로 둔다.
@@ -40,6 +45,20 @@ TICKER_N = 6
 ITEMS_N = 10
 MIN_TITLE = 12
 BLOCK_PREFIX = ("[포토]", "[사진]", "[인사]", "[부고]", "[영상]")
+# 티커 점수 (sa-v242)
+RECENCY_PTS = ((30 * 60, 40), (60 * 60, 28), (3 * 3600, 16), (6 * 3600, 8))
+HOT_RANK_PTS = ((3, 38), (6, 30), (10, 22))
+CATALYST_PTS = 14
+PROMO_PENALTY = 35
+CATALYST_KW = (
+    "코스피", "코스닥", "나스닥", "S&P", "외국인", "기관", "금리", "환율", "물가", "관세", "연준", "FOMC", "유가",
+    "실적", "영업이익", "수주", "공급계약", "MOU", "업무협약", "인수", "합병", "M&A", "자사주", "배당", "유상증자",
+    "공시", "급등", "급락", "신고가", "상한가", "특징주", "목표가", "반도체", "AI",
+)
+PROMO_KW = (
+    "행복캠프", "기부대상", "표창", "봉사", "사회공헌", "나눔", "장학금", "아동복지", "후원", "성금", "캠페인",
+    "서포터즈", "공모전", "체험단", "경품", "시상식", "기념식",
+)
 _DIGITS = re.compile(r"^\d{1,12}$")
 _WS = re.compile(r"\s+")
 
@@ -236,12 +255,57 @@ def fresh(cands, now):
     return out
 
 
+def is_promo(title):
+    """비주가 사회공헌 · 홍보 기사 여부 (`MOU` · `협약` 은 감점 단어가 아니다)."""
+    t = title or ""
+    return any(k in t for k in PROMO_KW)
+
+
+def has_catalyst(title):
+    t = title or ""
+    return any(k in t for k in CATALYST_KW)
+
+
+def ticker_score(c, now):
+    """티커 통합 점수: 최신성 + 화제 순위 + 촉매 가점(1회) − 홍보 감점(1회). 외부 호출 없음."""
+    age = max(0.0, now - c["ts"])
+    score = 0
+    for lim, pts in RECENCY_PTS:
+        if age <= lim:
+            score += pts
+            break
+    if c.get("kind") == "hot" and c.get("rank"):
+        for lim, pts in HOT_RANK_PTS:
+            if c["rank"] <= lim:
+                score += pts
+                break
+    title = c.get("title") or ""
+    if has_catalyst(title):
+        score += CATALYST_PTS
+    if is_promo(title):
+        score -= PROMO_PENALTY
+    return score
+
+
+def pick_ticker(live, now, n=TICKER_N):
+    """점수 내림차순(동점은 최신) 상위 n. 두 종류가 다 있는데 한 종류만 뽑히면 마지막 칸을 반대쪽 1위로 교체."""
+    ranked = sorted(live, key=lambda c: (-ticker_score(c, now), -c["ts"]))
+    top = ranked[:n]
+    kinds = {c["kind"] for c in live}
+    if len(kinds) >= 2 and len(top) >= 2 and len({c["kind"] for c in top}) == 1:
+        other = next(c for c in ranked if c["kind"] != top[0]["kind"])
+        top[-1] = other
+    return top
+
+
 def select(cands, now):
-    """신선도 컷 → ticker_items(6: 속보 최신순, 모자라면 화제 순위순) · items(10: 속보 5 + 화제 5, 남는 칸은 서로 채움)."""
+    """신선도 컷 → ticker_items(6: 통합 점수 상위, 두 종류 최소 1건씩) · items(10: 속보 5 + 화제 5, 남는 칸은 서로 채움,
+    그룹 안에서는 홍보 감점 기사만 뒤로)."""
     live = fresh(cands, now)
-    brk = sorted([c for c in live if c["kind"] == "breaking"], key=lambda c: -c["ts"])
-    hot = sorted([c for c in live if c["kind"] == "hot"], key=lambda c: (c["rank"] or 999, -c["ts"]))
-    ticker = (brk + hot)[:TICKER_N]
+    brk = sorted([c for c in live if c["kind"] == "breaking"], key=lambda c: (is_promo(c["title"]), -c["ts"]))
+    hot = sorted([c for c in live if c["kind"] == "hot"],
+                 key=lambda c: (is_promo(c["title"]), c["rank"] or 999, -c["ts"]))
+    ticker = pick_ticker(live, now)
     half = ITEMS_N // 2
     b_take = brk[:max(half, ITEMS_N - len(hot))]
     h_take = hot[:ITEMS_N - len(b_take)]
