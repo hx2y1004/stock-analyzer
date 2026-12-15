@@ -309,7 +309,7 @@ def test_sa240_polish_markup_css_js():
     assert "화제 ${it.rank}" not in seg and "it.rank" not in seg     # 드롭다운 순번 미표시
     assert "k.textContent = hbKindLabel(it.kind);" in seg
     for k in ("HB_SCROLL_PX = 34", "HB_HOLD_START = 1200", "HB_HOLD_END = 1100", "hbNewsTrack", "'resize'",
-              "document.hidden", "_hbReduce()", "pointerenter", "hbPause('press')", "hbUnpause('press', 1500)"):
+              "document.hidden", "_hbReduce()", "pointerenter", "hbPress(true)", "hbPress(false)"):
         assert k in seg, k
     assert "innerHTML" not in seg
 
@@ -344,3 +344,62 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             v()
     print("ok")
+
+
+def test_sa241_flags_and_close_resume_static():
+    """sa-v241: 숫자 카운터 대신 플래그, 키보드 포커스만 정지, 닫으면 정리 후 바로 재생."""
+    idx = _read("templates", "index.html")
+    assert int(re.search(r"main\.js\?v=(\d+)", idx).group(1)) >= 165
+    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 241
+    js = _read("static", "js", "main.js")
+    seg = js[js.index("홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
+    assert "paused:" not in seg and "HB.paused" not in seg and "+= 1" not in seg      # 카운터 없음
+    assert "HB.open || HB.hold || HB.hover || HB.kbdFocus || document.hidden" in seg
+    assert ":focus-visible" in seg and "HB.kbdFocus = true" in seg
+    assert "btn.blur()" in seg and "clearTimeout(HB.resume)" in seg
+    assert "화제 ${" not in seg
+
+
+def test_sa241_close_resume_node():
+    """마우스 · 터치로 ▾ 를 눌러 열고 닫으면(포커스가 버튼에 남아도) 바로 재생, 연타해도 누름 정지가 남지 않음."""
+    node = shutil.which("node")
+    if not node:
+        return
+    js = _read("static", "js", "main.js")
+    seg = js[js.index("// ── 홈 실시간 속보 · 화제 뉴스 바 (sa-v239)"):]
+    script = """
+const mk = (id) => ({ id, hidden: false, style: {}, dataset: {}, textContent: '', title: '', className: '', scrollWidth: 100, clientWidth: 200,
+  classList: { add(){}, remove(){}, toggle(){}, contains(){ return false; } }, attrs: {}, setAttribute(k, v){ this.attrs[k] = v; },
+  focus(){ document.activeElement = this; }, blur(){ if (document.activeElement === this) document.activeElement = null; },
+  appendChild(){}, replaceChildren(){}, append(){} });
+const els = {};
+const document = { hidden: false, activeElement: null, getElementById(id){ return els[id] || (els[id] = mk(id)); },
+  querySelectorAll(){ return []; }, querySelector(){ return null; }, addEventListener(){}, createElement(){ return mk('x'); } };
+const window = { matchMedia: () => ({ matches: false }) };
+%s
+HB.ticker = [{ title: 'a', url: 'u1', kind: 'breaking' }, { title: 'b', url: 'u2', kind: 'hot' }];
+HB.items = HB.ticker;
+const out = {};
+// 열기: 누름 → 열림(정지)
+hbPress(true); hbToggle(true, false); hbPress(false);
+out.open = { run: HB.running, paused: hbPaused() };
+// 닫기: 같은 버튼을 다시 누름 (포커스는 버튼에 남은 상태)
+const btn = document.getElementById('hbNewsToggle'); btn.focus();
+hbPress(true); hbPress(false); hbToggle(false, false);
+out.close = { run: HB.running, hold: HB.hold, kbd: HB.kbdFocus, paused: hbPaused(), focus: document.activeElement && document.activeElement.id, resume: HB.resume };
+// 연타 5번 → 1.5초 뒤 hold 해제
+for (let i = 0; i < 5; i++) { hbPress(true); hbPress(false); }
+out.burst = { hold: HB.hold, run: HB.running };
+// Esc(키보드) 닫기는 토글에 포커스 복귀
+hbToggle(true, false); hbToggle(false, true);
+out.esc = { focus: document.activeElement && document.activeElement.id, open: HB.open };
+setTimeout(() => { out.after = { hold: HB.hold, run: HB.running }; console.log(JSON.stringify(out)); process.exit(0); }, 1600);
+""" % seg
+    r = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert o["open"] == {"run": False, "paused": True}
+    assert o["close"] == {"run": True, "hold": False, "kbd": False, "paused": False, "focus": None, "resume": None}
+    assert o["burst"] == {"hold": True, "run": False}
+    assert o["esc"] == {"focus": "hbNewsToggle", "open": False}
+    assert o["after"] == {"hold": False, "run": True}
