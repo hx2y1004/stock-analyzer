@@ -9302,6 +9302,23 @@ disclosure_explain.init({"app": app, "db": db, "ai_cache": ai_cache, "AiCache": 
                          "ai_json": _ai_json, "ai_last_model": _AI_LAST_MODEL, "has_any_ai_key": _has_any_ai_key,
                          "rate_limit_hit": rate_limit_hit, "auth_rl_rules": _AUTH_RL_RULES, "auth_rl_msg": _AUTH_RL_MSG,
                          "is_toss_owner": lambda: _is_toss_owner()})
+# 홈 실시간 속보 · 화제 뉴스 바 (sa-v239): 네이버 증권 공개 피드 3개, 요청 때만 120초 캐시 갱신 (새 스레드 · DB 0)
+from analysis import breaking_news
+breaking_news.init({"logger": app.logger})
+
+
+@app.route("/api/market/breaking-news")
+def market_breaking_news():
+    try:
+        data = breaking_news.payload()
+    except Exception as e:
+        app.logger.warning(f"[BREAKING] 응답 실패: {e}")
+        data = {"available": False, "ticker_items": [], "items": []}
+    resp = jsonify(data)
+    resp.headers["Cache-Control"] = "no-cache"       # 서버 120초 캐시 · 화면이 신선도 컷을 한 번 더 적용
+    return resp
+
+
 with app.app_context():
     try:
         theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)

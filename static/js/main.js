@@ -68,6 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.classList.add('home-mode');    // 검색 컴팩트 스타일
     dash?.classList.remove('hidden');
     initDashboard();
+    initBreakingNews();   // sa-v239 실시간 속보 · 화제 뉴스 바
   }
 });
 
@@ -4899,3 +4900,192 @@ function _renderLeadBadge(ls, lt) {
     window.addEventListener('resize', _placeLeadPop);
   }
 }
+
+
+// ── 홈 실시간 속보 · 화제 뉴스 바 (sa-v239) ──────────────────────────────────────────
+// 서버 /api/market/breaking-news (120초 캐시) → 왼쪽 링크 1건씩 6초마다 전환, ▾ 로 목록(전체 · 속보 · 화제).
+// 오프라인 캐시 응답 대비로 화면에서도 발행 시각 기준 속보 6시간 · 화제 24시간 컷을 한 번 더 적용, 0건이면 숨김.
+const HB = { ticker: [], items: [], idx: 0, timer: null, resume: null, paused: 0, open: false, tab: 'all', poll: null };
+const HB_ROTATE_MS = 6000, HB_POLL_MS = 180000, HB_FRESH_H = { breaking: 6, hot: 24 };
+const HB_URL_RE = /^https:\/\/n\.news\.naver\.com\/mnews\/article\/\d{1,12}\/\d{1,12}$/;
+const _hbReduce = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+function hbRelTime(iso, now) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const m = Math.floor(((now == null ? Date.now() : now) - t) / 60000);
+  if (m < 1) return '방금 전';                       // 시계 오차로 음수여도 '방금 전'
+  if (m < 60) return `${m}분 전`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}시간 전` : `${Math.floor(h / 24)}일 전`;
+}
+function hbFresh(list, now) {
+  const n = now == null ? Date.now() : now;
+  return (Array.isArray(list) ? list : []).filter((it) => {
+    if (!it || typeof it.title !== 'string' || !HB_URL_RE.test(String(it.url || ''))) return false;
+    const t = Date.parse(it.published_at);
+    if (!Number.isFinite(t)) return false;
+    return n - t <= (HB_FRESH_H[it.kind] || 6) * 3600000;
+  });
+}
+const hbKindLabel = (k) => (k === 'hot' ? '화제' : '속보');
+
+function hbHide() {
+  const box = document.getElementById('hbNews');
+  if (box) box.hidden = true;
+  hbStop();
+}
+function hbStop() { clearTimeout(HB.timer); HB.timer = null; }
+function hbProgress(run) {
+  const p = document.getElementById('hbNewsProg');
+  if (!p) return;
+  p.style.transition = 'none';
+  p.style.width = '0%';
+  if (!run || _hbReduce() || HB.ticker.length < 2) return;
+  void p.offsetWidth;                                  // 리플로 후 다시 늘림
+  p.style.transition = `width ${HB_ROTATE_MS}ms linear`;
+  p.style.width = '100%';
+}
+function hbShow(i) {
+  const it = HB.ticker[i];
+  if (!it) return;
+  HB.idx = i;
+  const link = document.getElementById('hbNewsLink');
+  document.getElementById('hbNewsKind').textContent = hbKindLabel(it.kind);
+  document.getElementById('hbNewsKind').className = `hb-news-kind is-${it.kind === 'hot' ? 'hot' : 'brk'}`;
+  link.href = it.url;                                  // href 와 텍스트를 함께 바꾼다
+  document.getElementById('hbNewsTitle').textContent = it.title;
+  document.getElementById('hbNewsMeta').textContent = [it.press, hbRelTime(it.published_at)].filter(Boolean).join(' · ');
+  link.setAttribute('aria-label', `${hbKindLabel(it.kind)}: ${it.title}${it.press ? ' (' + it.press + ')' : ''} — 새 창에서 기사 열기`);
+  if (!_hbReduce()) { link.classList.remove('hb-in'); void link.offsetWidth; link.classList.add('hb-in'); }
+}
+function hbSchedule() {
+  hbStop();
+  if (HB.paused > 0 || HB.open || document.hidden || HB.ticker.length < 2) { hbProgress(false); return; }
+  hbProgress(true);
+  HB.timer = setTimeout(() => { hbShow((HB.idx + 1) % HB.ticker.length); hbSchedule(); }, HB_ROTATE_MS);
+}
+function hbPause() { HB.paused += 1; clearTimeout(HB.resume); hbSchedule(); }
+function hbUnpause(delay) {
+  clearTimeout(HB.resume);
+  const go = () => { HB.paused = Math.max(0, HB.paused - 1); hbSchedule(); };
+  if (delay) HB.resume = setTimeout(go, delay); else go();
+}
+
+function hbRenderList() {
+  const ol = document.getElementById('hbNewsList');
+  if (!ol) return;
+  const now = Date.now();
+  const rows = HB.items.filter((it) => HB.tab === 'all' || it.kind === HB.tab);
+  ol.setAttribute('aria-labelledby', `hbTab-${HB.tab}`);
+  ol.replaceChildren();
+  if (!rows.length) {
+    const li = document.createElement('li');
+    li.className = 'hb-news-empty';
+    li.textContent = HB.tab === 'hot' ? '24시간 안 화제 뉴스가 없습니다.' : '6시간 안 속보가 없습니다.';
+    ol.appendChild(li);
+    return;
+  }
+  rows.forEach((it) => {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.className = 'hb-news-row';
+    a.href = it.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    const k = document.createElement('span');
+    k.className = `hb-news-kind is-${it.kind === 'hot' ? 'hot' : 'brk'}`;
+    k.textContent = it.kind === 'hot' && it.rank ? `화제 ${it.rank}` : hbKindLabel(it.kind);
+    const t = document.createElement('span');
+    t.className = 'hb-news-rt';
+    t.textContent = it.title;
+    const m = document.createElement('span');
+    m.className = 'hb-news-rm';
+    m.textContent = [it.press, hbRelTime(it.published_at, now)].filter(Boolean).join(' · ');
+    a.append(k, t, m);
+    li.appendChild(a);
+    ol.appendChild(li);
+  });
+}
+function hbSetTab(tab, focus) {
+  HB.tab = tab;
+  document.querySelectorAll('.hb-news-tab').forEach((b) => {
+    const on = b.dataset.hb === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  });
+  hbRenderList();
+}
+function hbToggle(open, restoreFocus) {
+  const panel = document.getElementById('hbNewsPanel');
+  const btn = document.getElementById('hbNewsToggle');
+  if (!panel || !btn) return;
+  HB.open = !!open;
+  panel.hidden = !HB.open;
+  btn.setAttribute('aria-expanded', HB.open ? 'true' : 'false');
+  btn.setAttribute('aria-label', HB.open ? '뉴스 목록 접기' : '뉴스 목록 펼치기');
+  document.getElementById('hbNews')?.classList.toggle('is-open', HB.open);
+  if (HB.open) { hbRenderList(); document.querySelector('.hb-news-tab.active')?.focus(); }
+  else if (restoreFocus) btn.focus();
+  hbSchedule();
+}
+
+function hbApply(d) {
+  const now = Date.now();
+  const ticker = d && d.available !== false ? hbFresh(d.ticker_items, now) : [];
+  const items = d && d.available !== false ? hbFresh(d.items, now) : [];
+  if (!ticker.length && !items.length) { HB.ticker = []; HB.items = []; hbHide(); return; }
+  const curUrl = HB.ticker[HB.idx] && HB.ticker[HB.idx].url;
+  HB.ticker = ticker.length ? ticker : items.slice(0, 6);
+  HB.items = items.length ? items : ticker;
+  const keep = HB.ticker.findIndex((it) => it.url === curUrl);
+  document.getElementById('hbNews').hidden = false;
+  hbShow(keep >= 0 ? keep : 0);
+  if (HB.open) hbRenderList();
+  hbSchedule();
+}
+async function hbLoad() {
+  try {
+    const r = await fetch('/api/market/breaking-news', { cache: 'no-store' });
+    if (!r.ok) throw new Error(String(r.status));
+    hbApply(await r.json());
+  } catch (e) {
+    hbApply({ available: false });                     // 실패 · 오프라인 → 숨김
+  }
+}
+
+function initBreakingNews() {
+  const box = document.getElementById('hbNews');
+  if (!box || box.dataset.bound) return;
+  box.dataset.bound = '1';
+  const bar = box.querySelector('.hb-news-bar');
+  // 누르고 있는 동안 정지, 손을 떼면 1.5초 뒤 재개
+  bar.addEventListener('pointerdown', () => hbPause());
+  ['pointerup', 'pointercancel'].forEach((ev) => bar.addEventListener(ev, () => hbUnpause(1500)));
+  // 키보드 포커스가 바 · 목록 안에 있는 동안 정지
+  box.addEventListener('focusin', () => { if (!box.dataset.focus) { box.dataset.focus = '1'; hbPause(); } });
+  box.addEventListener('focusout', (e) => {
+    if (box.contains(e.relatedTarget)) return;
+    delete box.dataset.focus; hbUnpause(0);
+  });
+  document.getElementById('hbNewsToggle').addEventListener('click', () => hbToggle(!HB.open, false));
+  const tabs = box.querySelector('.hb-news-tabs');
+  tabs.addEventListener('click', (e) => { const b = e.target.closest('.hb-news-tab'); if (b) hbSetTab(b.dataset.hb, false); });
+  tabs.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+    const order = ['all', 'breaking', 'hot'];
+    let i = order.indexOf(HB.tab);
+    if (e.key === 'ArrowLeft') i = (i + order.length - 1) % order.length;
+    else if (e.key === 'ArrowRight') i = (i + 1) % order.length;
+    else i = e.key === 'Home' ? 0 : order.length - 1;
+    e.preventDefault();
+    hbSetTab(order[i], true);
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && HB.open) { e.preventDefault(); hbToggle(false, true); } });
+  document.addEventListener('click', (e) => { if (HB.open && !box.contains(e.target)) hbToggle(false, false); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hbStop(); else { hbLoad(); } });
+  hbLoad();
+  clearInterval(HB.poll);
+  HB.poll = setInterval(() => { if (!document.hidden) hbLoad(); }, HB_POLL_MS);
+}
+window.__hb = { hbRelTime, hbFresh, HB_URL_RE };
