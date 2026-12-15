@@ -9963,7 +9963,8 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 
 /* ══ sa-v239 홈 실시간 속보 · 화제 뉴스 바 (.hb-news-*) ═══════════════════════════════════════════
    #marketDashboard 맨 위, #mdCardMain 바로 위. 간격은 .market-dashboard gap 을 그대로 쓰고 바깥 margin 은 두지 않는다.
-   바 높이 46px(border-box, 1px 테두리 포함) · 펼침 버튼 44px · 2px 진행바는 바 안쪽 맨 아래에 absolute 로 깔아 버튼과 겹치지 않게.
+   바 높이 46px(border-box, 1px 테두리 포함) · 펼침 버튼 44px · 2px 진행바는 바 안쪽 맨 아래 전체 폭(sa-v240 칸나눔 없는 한 띠).
+   긴 제목은 .hb-news-track 이 1.2초 정지 → 초당 34px 이동 → 1.1초 정지(main.js), 동작 줄이기면 말줄임표 그대로.
    목록은 바 아래로 떠오르는 패널(오버레이 표면). 배경 흐림 효과는 쓰지 않고 단색만. */
 .hb-news { position: relative; z-index: 20; min-width: 0; }
 .hb-news[hidden] { display: none; }
@@ -9974,20 +9975,23 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .hb-news-kind.is-brk { color: #f87171; background: rgba(240, 68, 82, 0.14); }
 .hb-news-kind.is-hot { color: #fbbf24; background: rgba(251, 191, 36, 0.14); }
 .hb-news-link { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 10px; color: var(--text); text-decoration: none; }
-.hb-news-link:hover .hb-news-title { text-decoration: underline; }
+.hb-news-link:hover .hb-news-track { text-decoration: underline; }
 .hb-news-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .hb-news-title { min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-news-track { display: inline-block; max-width: 100%; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-news-title.is-scroll { text-overflow: clip; }
+.hb-news-title.is-scroll .hb-news-track { max-width: none; overflow: visible; text-overflow: clip; will-change: transform; }
 .hb-news-meta { flex: none; font-size: 12px; color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hb-news-link.hb-in { animation: hbIn .28s ease-out; }
 @keyframes hbIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .hb-news-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
-  border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--text2); cursor: pointer;
+  border: 0; background: transparent; color: var(--text2); cursor: pointer;
   transition: background-color 0.15s ease-out, color 0.15s ease-out; }
 .hb-news-toggle:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
 .hb-news-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .hb-news-toggle svg { transition: transform .18s ease-out; }
 .hb-news.is-open .hb-news-toggle svg { transform: rotate(180deg); }
-.hb-news-progress { position: absolute; left: 0; right: 45px; bottom: 0; height: 2px; pointer-events: none; }
+.hb-news-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; }
 .hb-news-progress i { display: block; width: 0; height: 100%; background: rgba(59, 130, 246, 0.55); }
 .hb-news-panel { position: absolute; left: 0; right: 0; top: calc(100% + 6px); max-height: min(70vh, 520px); overflow-y: auto;
   background: var(--bg3); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
@@ -10002,6 +10006,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .hb-news-list { list-style: none; margin: 0; padding: 0; }
 .hb-news-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 8px;
   color: var(--text); text-decoration: none; }
+.hb-news-row .hb-news-kind { justify-content: center; min-width: 40px; box-sizing: border-box; }
 .hb-news-row:hover, .hb-news-row:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }
 .hb-news-row:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .hb-news-rt { min-width: 0; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -10023,5 +10028,6 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 @media (prefers-reduced-motion: reduce) {
   .hb-news-link.hb-in { animation: none; }
+  .hb-news-title.is-scroll .hb-news-track { transform: none !important; }
   .hb-news-toggle svg { transition: none; }
 }

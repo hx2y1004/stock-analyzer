@@ -4905,7 +4905,7 @@ function _renderLeadBadge(ls, lt) {
 // ── 홈 실시간 속보 · 화제 뉴스 바 (sa-v239) ──────────────────────────────────────────
 // 서버 /api/market/breaking-news (120초 캐시) → 왼쪽 링크 1건씩 6초마다 전환, ▾ 로 목록(전체 · 속보 · 화제).
 // 오프라인 캐시 응답 대비로 화면에서도 발행 시각 기준 속보 6시간 · 화제 24시간 컷을 한 번 더 적용, 0건이면 숨김.
-const HB = { ticker: [], items: [], idx: 0, timer: null, resume: null, paused: 0, open: false, tab: 'all', poll: null };
+const HB = { ticker: [], items: [], idx: 0, timer: null, open: false, tab: 'all', poll: null };
 const HB_ROTATE_MS = 6000, HB_POLL_MS = 180000, HB_FRESH_H = { breaking: 6, hot: 24 };
 const HB_URL_RE = /^https:\/\/n\.news\.naver\.com\/mnews\/article\/\d{1,12}\/\d{1,12}$/;
 const _hbReduce = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -4930,21 +4930,57 @@ function hbFresh(list, now) {
 }
 const hbKindLabel = (k) => (k === 'hot' ? '화제' : '속보');
 
+// sa-v240 긴 제목 슬로우 스크롤: 시작 1.2초 정지 → 초당 34px 이동 → 끝 1.1초 정지 → 다음 기사.
+// 안 잘리는 제목은 이동 없이 6초. 진행바 · 트랙 · 다음 전환 타이머는 한 타임라인(HB.dur)으로 묶어 같이 멈추고 이어 간다.
+const HB_SCROLL_PX = 34, HB_HOLD_START = 1200, HB_HOLD_END = 1100;
+Object.assign(HB, { hold: { hover: false, press: false, focus: false }, holdT: {}, anims: [], dur: HB_ROTATE_MS,
+  scrollMs: 0, ov: 0, elapsed: 0, t0: 0, running: false });
+
+// 순수 계산: 넘친 폭(px)으로 표시 시간 산출 (node 테스트용)
+function hbTimeline(overflowPx, reduce) {
+  const ov = !reduce && overflowPx > 4 ? Math.ceil(overflowPx) : 0;
+  const scrollMs = ov ? Math.round(ov / HB_SCROLL_PX * 1000) : 0;
+  return { ov, scrollMs, dur: ov ? HB_HOLD_START + scrollMs + HB_HOLD_END : HB_ROTATE_MS };
+}
 function hbHide() {
   const box = document.getElementById('hbNews');
   if (box) box.hidden = true;
   hbStop();
 }
-function hbStop() { clearTimeout(HB.timer); HB.timer = null; }
-function hbProgress(run) {
-  const p = document.getElementById('hbNewsProg');
-  if (!p) return;
-  p.style.transition = 'none';
-  p.style.width = '0%';
-  if (!run || _hbReduce() || HB.ticker.length < 2) return;
-  void p.offsetWidth;                                  // 리플로 후 다시 늘림
-  p.style.transition = `width ${HB_ROTATE_MS}ms linear`;
-  p.style.width = '100%';
+function hbClearAnims() { HB.anims.forEach((a) => { try { a.cancel(); } catch (e) { /* 무시 */ } }); HB.anims = []; }
+function hbStop() {                                    // 멈춤: 지난 시간을 적어 두고 트랙 · 진행바 · 타이머 정지
+  if (HB.running) HB.elapsed += Date.now() - HB.t0;
+  HB.running = false;
+  clearTimeout(HB.timer); HB.timer = null;
+  HB.anims.forEach((a) => { try { a.pause(); } catch (e) { /* 무시 */ } });
+}
+// 현재 기사 타임라인을 처음부터 다시 만든다 (기사 전환 · 창 크기 변경)
+function hbPlan() {
+  hbStop();
+  hbClearAnims();
+  HB.elapsed = 0;
+  const title = document.getElementById('hbNewsTitle');
+  const track = document.getElementById('hbNewsTrack');
+  const prog = document.getElementById('hbNewsProg');
+  if (!title || !track) return;
+  title.classList.remove('is-scroll');
+  track.style.transform = '';
+  const reduce = _hbReduce() || typeof track.animate !== 'function';
+  const tl = hbTimeline(track.scrollWidth - title.clientWidth, reduce);
+  Object.assign(HB, tl);
+  if (prog) { prog.style.transition = 'none'; prog.style.width = '0%'; }
+  if (tl.ov) {
+    title.classList.add('is-scroll');
+    const o1 = HB_HOLD_START / tl.dur, o2 = (HB_HOLD_START + tl.scrollMs) / tl.dur, end = `translateX(-${tl.ov}px)`;
+    const a = track.animate([{ transform: 'translateX(0)', offset: 0 }, { transform: 'translateX(0)', offset: o1 },
+      { transform: end, offset: o2 }, { transform: end, offset: 1 }], { duration: tl.dur, easing: 'linear', fill: 'forwards' });
+    a.pause(); HB.anims.push(a);
+  }
+  // 진행바: 다음 기사로 넘어갈 때만(2건↑), 동작 줄이기면 없음. 길이 = 이 기사의 실제 표시 시간
+  if (prog && HB.ticker.length > 1 && !_hbReduce() && typeof prog.animate === 'function') {
+    const p = prog.animate([{ width: '0%' }, { width: '100%' }], { duration: tl.dur, easing: 'linear', fill: 'forwards' });
+    p.pause(); HB.anims.push(p);
+  }
 }
 function hbShow(i) {
   const it = HB.ticker[i];
@@ -4954,22 +4990,40 @@ function hbShow(i) {
   document.getElementById('hbNewsKind').textContent = hbKindLabel(it.kind);
   document.getElementById('hbNewsKind').className = `hb-news-kind is-${it.kind === 'hot' ? 'hot' : 'brk'}`;
   link.href = it.url;                                  // href 와 텍스트를 함께 바꾼다
-  document.getElementById('hbNewsTitle').textContent = it.title;
+  document.getElementById('hbNewsTrack').textContent = it.title;
+  document.getElementById('hbNewsTitle').title = it.title;
   document.getElementById('hbNewsMeta').textContent = [it.press, hbRelTime(it.published_at)].filter(Boolean).join(' · ');
   link.setAttribute('aria-label', `${hbKindLabel(it.kind)}: ${it.title}${it.press ? ' (' + it.press + ')' : ''} — 새 창에서 기사 열기`);
   if (!_hbReduce()) { link.classList.remove('hb-in'); void link.offsetWidth; link.classList.add('hb-in'); }
+  hbPlan();
 }
+const hbHeld = () => HB.hold.hover || HB.hold.press || HB.hold.focus;
+// 상태에 맞춰 재생/정지. 이미 재생 중이면 그대로 둔다 (중복 호출 안전)
 function hbSchedule() {
-  hbStop();
-  if (HB.paused > 0 || HB.open || document.hidden || HB.ticker.length < 2) { hbProgress(false); return; }
-  hbProgress(true);
-  HB.timer = setTimeout(() => { hbShow((HB.idx + 1) % HB.ticker.length); hbSchedule(); }, HB_ROTATE_MS);
+  const loop = HB.ticker.length > 1 || HB.ov > 0;      // 1건이어도 긴 제목이면 스크롤을 반복
+  if (hbHeld() || HB.open || document.hidden || !HB.ticker.length || !loop) { hbStop(); return; }
+  if (HB.running) return;
+  HB.running = true;
+  HB.t0 = Date.now();
+  HB.anims.forEach((a) => { try { a.play(); } catch (e) { /* 무시 */ } });
+  HB.timer = setTimeout(() => {
+    HB.running = false;
+    hbShow((HB.idx + 1) % HB.ticker.length);
+    hbSchedule();
+  }, Math.max(0, HB.dur - HB.elapsed));
 }
-function hbPause() { HB.paused += 1; clearTimeout(HB.resume); hbSchedule(); }
-function hbUnpause(delay) {
-  clearTimeout(HB.resume);
-  const go = () => { HB.paused = Math.max(0, HB.paused - 1); hbSchedule(); };
-  if (delay) HB.resume = setTimeout(go, delay); else go();
+// 호버 · 누름 · 포커스는 각각 따로 표시해 서로의 해제를 지우지 않는다
+function hbPause(key) {
+  const k = key || 'focus';
+  clearTimeout(HB.holdT[k]);
+  HB.hold[k] = true;
+  hbSchedule();
+}
+function hbUnpause(key, delay) {
+  const k = key || 'focus';
+  clearTimeout(HB.holdT[k]);
+  const go = () => { HB.hold[k] = false; hbSchedule(); };
+  if (delay) HB.holdT[k] = setTimeout(go, delay); else go();
 }
 
 function hbRenderList() {
@@ -4993,7 +5047,7 @@ function hbRenderList() {
     a.href = it.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     const k = document.createElement('span');
     k.className = `hb-news-kind is-${it.kind === 'hot' ? 'hot' : 'brk'}`;
-    k.textContent = it.kind === 'hot' && it.rank ? `화제 ${it.rank}` : hbKindLabel(it.kind);
+    k.textContent = hbKindLabel(it.kind);           // 상단 바와 같은 '속보' / '화제' (순번 없음)
     const t = document.createElement('span');
     t.className = 'hb-news-rt';
     t.textContent = it.title;
@@ -5039,8 +5093,16 @@ function hbApply(d) {
   HB.ticker = ticker.length ? ticker : items.slice(0, 6);
   HB.items = items.length ? items : ticker;
   const keep = HB.ticker.findIndex((it) => it.url === curUrl);
-  document.getElementById('hbNews').hidden = false;
-  hbShow(keep >= 0 ? keep : 0);
+  const box = document.getElementById('hbNews');
+  const wasHidden = box.hidden;
+  box.hidden = false;
+  if (keep >= 0 && !wasHidden) {                       // 보던 기사가 그대로면 스크롤을 끊지 않고 상대 시각만 갱신
+    HB.idx = keep;
+    const it = HB.ticker[keep];
+    document.getElementById('hbNewsMeta').textContent = [it.press, hbRelTime(it.published_at)].filter(Boolean).join(' · ');
+  } else {
+    hbShow(keep >= 0 ? keep : 0);
+  }
   if (HB.open) hbRenderList();
   hbSchedule();
 }
@@ -5059,15 +5121,15 @@ function initBreakingNews() {
   if (!box || box.dataset.bound) return;
   box.dataset.bound = '1';
   const bar = box.querySelector('.hb-news-bar');
+  // 마우스를 올린 동안 정지(터치의 가짜 호버는 제외)
+  bar.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') hbPause('hover'); });
+  bar.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hbUnpause('hover', 0); });
   // 누르고 있는 동안 정지, 손을 떼면 1.5초 뒤 재개
-  bar.addEventListener('pointerdown', () => hbPause());
-  ['pointerup', 'pointercancel'].forEach((ev) => bar.addEventListener(ev, () => hbUnpause(1500)));
+  bar.addEventListener('pointerdown', () => hbPause('press'));
+  ['pointerup', 'pointercancel'].forEach((ev) => bar.addEventListener(ev, () => hbUnpause('press', 1500)));
   // 키보드 포커스가 바 · 목록 안에 있는 동안 정지
-  box.addEventListener('focusin', () => { if (!box.dataset.focus) { box.dataset.focus = '1'; hbPause(); } });
-  box.addEventListener('focusout', (e) => {
-    if (box.contains(e.relatedTarget)) return;
-    delete box.dataset.focus; hbUnpause(0);
-  });
+  box.addEventListener('focusin', () => hbPause('focus'));
+  box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) hbUnpause('focus', 0); });
   document.getElementById('hbNewsToggle').addEventListener('click', () => hbToggle(!HB.open, false));
   const tabs = box.querySelector('.hb-news-tabs');
   tabs.addEventListener('click', (e) => { const b = e.target.closest('.hb-news-tab'); if (b) hbSetTab(b.dataset.hb, false); });
@@ -5083,9 +5145,15 @@ function initBreakingNews() {
   });
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && HB.open) { e.preventDefault(); hbToggle(false, true); } });
   document.addEventListener('click', (e) => { if (HB.open && !box.contains(e.target)) hbToggle(false, false); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) hbStop(); else { hbLoad(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hbStop(); else { hbSchedule(); hbLoad(); } });
+  // 창 크기가 바뀌면 넘친 폭을 다시 재서 현재 기사 타임라인을 새로 만든다
+  let rz = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(rz);
+    rz = setTimeout(() => { if (!box.hidden && HB.ticker[HB.idx]) { hbPlan(); hbSchedule(); } }, 200);
+  });
   hbLoad();
   clearInterval(HB.poll);
   HB.poll = setInterval(() => { if (!document.hidden) hbLoad(); }, HB_POLL_MS);
 }
-window.__hb = { hbRelTime, hbFresh, HB_URL_RE };
+window.__hb = { hbRelTime, hbFresh, hbTimeline, hbKindLabel, HB_URL_RE };

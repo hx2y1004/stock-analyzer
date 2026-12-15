@@ -5,6 +5,15 @@
 
 ---
 
+## sa-v240 홈 뉴스 바 실화면 마무리 (화제 순번 · 칸나눔 · 긴 제목 슬로우 스크롤)
+
+- 프론트만(`index.html` · `style.css` · `main.js`). 백엔드(`analysis/breaking_news.py` · `app.py`) · 동결 봇 파일 0줄. 응답의 `rank` 필드는 그대로 둠(화면에서만 안 씀).
+- ① 드롭다운 배지는 상단 바와 같은 `hbKindLabel` (`속보` / `화제`, 순번 없음), `.hb-news-row .hb-news-kind` 가운데 정렬 · 최소 40px 로 제목 시작선 통일.
+- ② `.hb-news-toggle` 왼쪽 세로 구분선 제거(44×44 · 호버 배경 유지), `.hb-news-progress` `right: 0` → 진행바 바 전체 폭.
+- ③ `#hbNewsTitle` 안 `#hbNewsTrack`. `track.scrollWidth − title.clientWidth > 4` 일 때만 스크롤: 1.2초 정지 → 초당 34px → 끝 1.1초 정지 → 다음 기사(표시 시간 = 1200 + 넘친 px ÷ 34 × 1000 + 1100ms, 아니면 6초, `hbTimeline`). 트랙 이동과 진행바는 Web Animations 두 개 + 전환 타이머 하나를 한 타임라인으로 묶어 `hbStop`(지난 시간 기록 · 일시정지) / `hbSchedule`(남은 시간만큼 재개). 정지 사유는 `HB.hold{hover, press, focus}` 각각 따로 둬 서로의 해제를 지우지 않음(예전 카운터는 누름 1.5초 재개 대기 중 focusout 이 그 대기를 지워 멈춘 채로 남을 수 있었음). 마우스 호버(pointerType mouse) · 누름 · 포커스 · 드롭다운 열림 · `document.hidden` 에서 함께 멈춤, 동작 줄이기 · Web Animations 없음이면 스크롤 없이 말줄임표. resize 200ms 뒤 현재 기사 타임라인 다시 계산. 3분 폴링 때 보던 기사가 그대로면 스크롤을 끊지 않고 상대 시각만 갱신. 1건뿐이어도 긴 제목이면 스크롤 반복.
+- Playwright: 390px 긴 제목 ov 572px · 19.1초, 1.2초 뒤 이동 시작 · 2.7초 -53px(34px/s) · 호버 1초 동안 위치 · 진행바 고정 → 떠나면 이어서 재개. 1024px ov 417px · 14.6초, 끝 정지 구간 -417px · 14.98초 다음 기사. 1440px 은 제목이 다 들어가 6초. 동작 줄이기 390px 이동 0 · ellipsis. 토글 border-left 0 · 진행바 = 바 안쪽 폭, 가로 넘침 0, 콘솔 오류 0.
+- `main.js?v=164` · 전 템플릿 `style.css?v=236` · SW `sa-v240`. 테스트 `tests/test_breaking_news_sa239.py` 보강(마크업 · CSS · 순번 미표시 · `hbTimeline` node).
+
 ## sa-v239 홈 실시간 속보 · 화제 뉴스 바
 
 - 새 모듈 `analysis/breaking_news.py` + `GET /api/market/breaking-news`(Cache-Control no-cache). 동결 봇 파일 · DB · 새 패키지 · 새 스레드 · 유료 API 0. 출처 = 네이버 모바일 증권 뉴스 JSON `m.stock.naver.com/api/news/list?category=flashnews|mainnews|ranknews`(키 없음, 실측 기준 항목 `oid` · `aid` · `tit` · `ohnm` · `dt` YYYYMMDDHHMMSS KST). ranknews 는 `dt` 정렬이 아니라 목록 순서가 순위.
