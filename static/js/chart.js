@@ -493,6 +493,7 @@
       const on = b.dataset.range === key;
       b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    syncSettingsSummary();
   }
 
   function setRange(r) {
@@ -643,7 +644,58 @@
       cb.title = `캔들 색상: ${sc === 'kr' ? '한국식(빨강 상승·파랑 하락)' : '미국식(초록 상승·빨강 하락)'}${S.color === 'auto' ? ' · 시장에 맞춰 자동' : ' · 직접 고정'} (눌러서 전환)`;
       cb.setAttribute('aria-label', cb.title);
     }
+    syncSettingsSummary();
   }
+
+  // ── sa-v250 AB-1: 설정 서랍 · 접힌 상태 미니태그 ─────────────────────────────
+  const RANGE_LABEL = { ALL: '전체' };
+  function activeSettings() {
+    const tags = [];   // 미니태그 순서: 세부 분봉 → 기간 → 지표
+    if (S.interval === '5m') tags.push('5분');
+    else if (S.interval === '1h') tags.push('1시간');
+    if (S.range && S.range !== 'BARS') tags.push(RANGE_LABEL[S.range] || S.range);
+    const ind = [];
+    if (S.ind.ma) ind.push('MA');
+    if (S.ind.bb) ind.push('BB');
+    if (S.ind.ichimoku) ind.push('일목');
+    if (brkOn()) ind.push('20일돌파');
+    if (ovAvail() && S.ov) ind.push('VWAP·ORB');
+    if (S.subs.rsi) ind.push('RSI');
+    if (S.subs.macd) ind.push('MACD');
+    if (S.type === 'line') ind.push('라인');
+    return { tags: tags.concat(ind), count: ind.length };
+  }
+  function syncSettingsSummary() {
+    const a = activeSettings();
+    const cnt = $('chartSettingsCount');
+    if (cnt) { cnt.textContent = String(a.count); cnt.hidden = a.count === 0; }
+    const box = $('chartSummaryTags');
+    if (!box) return;
+    const key = a.tags.join('|');
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.textContent = '';
+    const shown = a.tags.slice(0, 3);
+    const more = a.tags.length - shown.length;
+    const add = (txt, cls) => { const t = document.createElement('span'); t.className = cls; t.textContent = txt; box.appendChild(t); };
+    shown.forEach((t) => add(t, 'ct-mini-tag'));
+    if (more > 0) add(`+${more}`, 'ct-mini-tag ct-mini-more');
+    box.hidden = a.tags.length === 0;
+    box.setAttribute('aria-label', `차트 설정 열기${a.tags.length ? ' · 현재 ' + a.tags.join(', ') : ''}`);
+  }
+  function setDrawer(open) {
+    const dr = $('chartSettingsDrawer');
+    if (!dr) return;
+    dr.hidden = !open;
+    const btn = $('chartSettingsBtn');
+    if (btn) { btn.setAttribute('aria-expanded', open ? 'true' : 'false'); btn.classList.toggle('open', open); }
+    const sum = $('chartSummaryTags');
+    if (sum) sum.setAttribute('aria-expanded', open ? 'true' : 'false');
+    // 서랍 높이만큼 카드가 바뀌므로 메인 차트 높이 다시 맞춤 (전체화면은 높이 재계산)
+    if (S.fs && S.data) render(S.data, true);
+    else if (typeof window._fitRow1 === 'function') window._fitRow1();
+  }
+  const drawerOpen = () => { const dr = $('chartSettingsDrawer'); return !!dr && !dr.hidden; };
 
   function setFullscreen(on) {
     const card = document.querySelector('.chart-card');
@@ -670,7 +722,9 @@
     tb.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.ctype) { S.type = b.dataset.ctype; render(S.data, true); }
+      if (b.id === 'chartSettingsBtn' || b.id === 'chartSummaryTags') setDrawer(!drawerOpen());
+      else if (b.id === 'chartSettingsCloseBtn') { setDrawer(false); const sb = $('chartSettingsBtn'); if (sb) sb.focus(); }
+      else if (b.dataset.ctype) { S.type = b.dataset.ctype; render(S.data, true); }
       else if (b.dataset.ind) { S.ind[b.dataset.ind] = !S.ind[b.dataset.ind]; store.set('chartInd', S.ind); render(S.data, true); }
       else if (b.dataset.sub) { S.subs[b.dataset.sub] = !S.subs[b.dataset.sub]; store.set('chartSubs', S.subs); render(S.data, true); }
       else if (b.dataset.range) applyRange(b.dataset.range);
@@ -684,7 +738,13 @@
       }
       else if (b.id === 'chartColorBtn') { S.color = scheme() === 'kr' ? 'us' : 'kr'; store.set('chartColor', S.color); render(S.data, true); }
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.fs) setFullscreen(false); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      // 서랍 안에 포커스가 있으면 서랍만 닫고 설정 버튼으로 포커스 복귀
+      const dr = $('chartSettingsDrawer');
+      if (drawerOpen() && dr.contains(document.activeElement)) { setDrawer(false); const sb = $('chartSettingsBtn'); if (sb) sb.focus(); return; }
+      if (S.fs) setFullscreen(false);
+    });
     let rt;
     window.addEventListener('resize', () => {
       clearTimeout(rt);
