@@ -65,8 +65,8 @@ def is_enabled():
     return bool(os.environ.get("TOSS_CLIENT_ID") and os.environ.get("TOSS_CLIENT_SECRET"))
 
 
-def _get_token():
-    """access_token 발급/캐시. 만료 60초 전 갱신."""
+def _get_token(timeout=None):
+    """access_token 발급/캐시. 만료 60초 전 갱신. timeout 은 발급 요청에만 (기본 _TIMEOUT)."""
     now = time.time()
     if _token["access_token"] and now < _token["expires_at"] - 60:
         return _token["access_token"]
@@ -88,7 +88,7 @@ def _get_token():
                     "client_secret": csec,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
-                timeout=_TIMEOUT,
+                timeout=_TIMEOUT if timeout is None else timeout,
             )
             r.raise_for_status()
             j = r.json() or {}
@@ -237,6 +237,49 @@ def get_prices(tickers):
                 }
         except Exception as e:
             log.warning(f"[toss] get_prices failed: {e}")
+    return out
+
+
+# ── 시장 지표(지수) 시세 — sa-v246 홈 주요 지수 15초 갱신 ──────────────────
+_IND_VALUE_KEYS = ("lastPrice", "price", "close", "closePrice", "currentPrice", "value", "tradePrice")
+_IND_CHG_KEYS = ("changeRate", "fluctuationRate", "fluctuationsRatio", "changePercent", "changeRatio", "changePct")
+
+
+def get_market_indicator_prices(symbols, timeout=3.0):
+    """지수 심볼("KOSPI", "KOSDAQ") 현재값. is_eligible() 를 거치지 않는다(종목 아님).
+    → {심볼: {"value": float, "change_pct": float}} — value · change_pct 둘 다 있는 것만. 실패하면 예외 없이 {}.
+    응답 스키마를 공식 문서로 확인하지 못해 _extract_list · _first_num 으로 흔한 이름을 방어적으로 본다."""
+    syms = [str(s).strip().upper() for s in (symbols or []) if s and str(s).strip()]
+    if not syms or not is_enabled():
+        return {}
+    try:
+        tok = _get_token(timeout=timeout)
+        if not tok:
+            return {}
+        r = _req(
+            "GET",
+            f"{_BASE}/api/v1/market-indicators/prices",
+            params={"symbols": ",".join(syms)},
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+            timeout=timeout,
+        )
+        r.raise_for_status()
+        rows = _extract_list(r.json())
+    except Exception as e:
+        log.warning(f"[toss] market indicator prices failed: {e}")
+        return {}
+    out = {}
+    for p in rows:
+        if not isinstance(p, dict):
+            continue
+        sym = str(p.get("symbol") or p.get("code") or p.get("indicatorCode") or "").upper()
+        if sym not in syms:
+            continue
+        val = _first_num(p, _IND_VALUE_KEYS)
+        chg = _first_num(p, _IND_CHG_KEYS)
+        if val is None or chg is None or val <= 0:
+            continue
+        out[sym] = {"value": val, "change_pct": chg}
     return out
 
 

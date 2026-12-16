@@ -92,7 +92,13 @@ async function initDashboard() {
   _syncDashToggle();
   loadSectorMap();
   loadMovers();
-  setInterval(loadMarketOverview, 60000);   // 지수 1분 자동 갱신
+  setInterval(() => { if (!document.hidden) loadMarketOverview(); }, 60000);   // 지수 · 거시 1분 갱신 (숨은 탭은 쉼)
+  setInterval(refreshLiveIndices, 15000);    // sa-v246: 열린 장의 지수만 15초 경량 갱신
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    loadMarketOverview();                    // 탭 복귀 즉시 1회
+    if (_lastOverview && (_lastOverview.kr_open || _lastOverview.us_open)) refreshLiveIndices();
+  });
 }
 
 function _syncDashToggle() {
@@ -303,6 +309,96 @@ function setMdTab(t, dir = 0) {
   card.addEventListener('touchcancel', end, { passive: true });
 })();
 
+// ── sa-v246 주요 지수: 지수 4개(.md-idx-main) + 보조 2개(.md-idx-aux: USD/KRW · VIX), 15초 경량 갱신 ──
+// 한 번 그린 뒤에는 innerHTML 을 다시 쓰지 않고 [data-idx-sym] 안 텍스트 · up/down 클래스만 고친다(제자리 패치).
+function _idxValStr(ix) {
+  const v = ix && ix.value;
+  if (v == null || !isFinite(v)) return '—';
+  return ix.kind === 'fx'
+    ? '₩' + Number(v).toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function _idxChgStr(c) {
+  return (c == null || !isFinite(c)) ? '—' : (c > 0 ? '+' : '') + Number(c).toFixed(2) + '%';
+}
+function _idxSkeleton(indices) {
+  const main = indices.filter(ix => ix.kind === 'index');
+  const aux = indices.filter(ix => ix.kind === 'fx' || ix.kind === 'vix');
+  const mainHtml = main.map(ix => `
+    <div class="md-idx-item" data-idx-sym="${_esc(ix.symbol)}">
+      <div class="md-idx-head"><span class="md-idx-mkt">${ix.market === 'KR' ? 'KR' : 'US'}</span><span class="md-idx-label">${_esc(ix.label)}</span></div>
+      <div class="md-idx-val">—</div>
+      <div class="md-idx-chg">—</div>
+    </div>`).join('');
+  const auxHtml = aux.map(ix => `
+    <div class="md-idx-pill" data-idx-sym="${_esc(ix.symbol)}">
+      <span class="md-idx-pill-name">${_esc(ix.label)}</span>
+      <span class="md-idx-pill-right"><span class="md-idx-pill-val">—</span><span class="md-idx-chg md-idx-pill-chg">—</span></span>
+    </div>`).join('');
+  return `<div class="md-idx-main">${mainHtml}</div>` + (auxHtml ? `<div class="md-idx-aux">${auxHtml}</div>` : '');
+}
+function _patchIndicesInPlace(indices, allowFlash) {
+  const el = document.getElementById('mdIndices');
+  if (!el || !indices || !indices.length) return false;           // 빈 응답이면 화면 그대로
+  const nodes = () => { const m = {}; el.querySelectorAll('[data-idx-sym]').forEach(n => { m[n.dataset.idxSym] = n; }); return m; };
+  let map = nodes();
+  if (indices.some(ix => !map[ix.symbol])) {                        // 처음 그리거나 항목 구성이 바뀐 경우만 새로 그림
+    el.innerHTML = _idxSkeleton(indices);
+    map = nodes();
+    allowFlash = false;
+  }
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  indices.forEach(ix => {
+    const node = map[ix.symbol];
+    if (!node) return;
+    const valEl = node.querySelector('.md-idx-val, .md-idx-pill-val');
+    const chgEl = node.querySelector('.md-idx-chg');
+    if (!valEl || !chgEl) return;
+    const vs = _idxValStr(ix), cs = _idxChgStr(ix.change_pct);
+    const had = node.dataset.v !== undefined;
+    const changed = had && (node.dataset.v !== vs || node.dataset.c !== cs);
+    const prevNum = parseFloat(node.dataset.n), prevChg = parseFloat(node.dataset.p);
+    if (valEl.textContent !== vs) valEl.textContent = vs;
+    if (chgEl.textContent !== cs) chgEl.textContent = cs;
+    const c = ix.change_pct;
+    chgEl.classList.toggle('up', c != null && c > 0);
+    chgEl.classList.toggle('down', c != null && c < 0);
+    node.dataset.v = vs; node.dataset.c = cs;
+    node.dataset.n = ix.value == null ? '' : String(ix.value);
+    node.dataset.p = c == null ? '' : String(c);
+    if (!allowFlash || !changed || reduce) return;
+    let dir = 0;
+    if (isFinite(prevNum) && ix.value != null && ix.value !== prevNum) dir = ix.value > prevNum ? 1 : -1;
+    else if (isFinite(prevChg) && c != null && c !== prevChg) dir = c > prevChg ? 1 : -1;
+    if (!dir) return;
+    valEl.classList.remove('md-tick-up', 'md-tick-down');
+    void valEl.offsetWidth;                                         // 연속 변화도 다시 재생 (리플로)
+    valEl.classList.add(dir > 0 ? 'md-tick-up' : 'md-tick-down');
+    valEl.addEventListener('animationend', () => valEl.classList.remove('md-tick-up', 'md-tick-down'), { once: true });
+  });
+  return true;
+}
+
+let _idxLiveBusy = false;
+async function refreshLiveIndices() {
+  if (_idxLiveBusy || document.hidden || !_lastOverview || !(_lastOverview.kr_open || _lastOverview.us_open)) return;
+  _idxLiveBusy = true;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 5000);
+  try {
+    const r = await fetch('/api/market/indices-live', { signal: ac.signal, cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (_lastOverview) { _lastOverview.kr_open = !!d.kr_open; _lastOverview.us_open = !!d.us_open; }   // 장이 닫히면 폴링도 쉼
+    if (d.indices && d.indices.length) _patchIndicesInPlace(d.indices, true);
+  } catch (e) {
+    /* 타임아웃 · 네트워크 실패: 다음 15초에 다시 */
+  } finally {
+    clearTimeout(timer);
+    _idxLiveBusy = false;
+  }
+}
+
 async function loadMarketOverview() {
   const el = document.getElementById('mdIndices');
   if (!el) return null;
@@ -311,20 +407,8 @@ async function loadMarketOverview() {
     if (!r.ok) return null;
     const d = await r.json();
     if (!d.indices || !d.indices.length) return null;
-    el.innerHTML = d.indices.map(ix => {
-      const chg = ix.change_pct;
-      const cls = chg == null ? '' : chg > 0 ? 'up' : chg < 0 ? 'down' : '';
-      const isVix = ix.kind === 'vix';
-      const val = ix.kind === 'fx'
-        ? '₩' + ix.value.toLocaleString('ko-KR', { maximumFractionDigits: 1 })
-        : ix.value.toLocaleString('en-US', { maximumFractionDigits: 2 });
-      return `
-        <div class="md-idx ${isVix ? 'md-idx-vix' : ''}">
-          <div class="md-idx-label">${ix.label}</div>
-          <div class="md-idx-val">${val}</div>
-          <div class="md-idx-chg ${cls}">${chg == null ? '—' : (chg > 0 ? '+' : '') + chg.toFixed(2) + '%'}</div>
-        </div>`;
-    }).join('');
+    _patchIndicesInPlace(d.indices, !!loadMarketOverview._painted);   // 첫 로딩은 플래시 없음
+    loadMarketOverview._painted = true;
     _renderMacroStrip(d.macro);
     _lastOverview = d;
     _renderLeadRow(d);

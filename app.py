@@ -1045,44 +1045,197 @@ _MARKET_OVERVIEW_TTL = 60          # 지수는 1분 캐시
 
 _OVERVIEW_INDICES = [
     # (symbol, label, market, kind)  kind: index|fx|vix
+    # sa-v246: 지수 4개(한국 → 미국) 먼저, 보조 2개(환율 · VIX) 뒤 — 화면 .md-idx-main / .md-idx-aux 순서와 같다
     ("^KS11",  "KOSPI",   "KR", "index"),
     ("^KQ11",  "KOSDAQ",  "KR", "index"),
-    ("KRW=X",  "USD/KRW", "KR", "fx"),
     ("^GSPC",  "S&P 500", "US", "index"),
     ("^IXIC",  "나스닥",   "US", "index"),
+    ("KRW=X",  "USD/KRW", "KR", "fx"),
     ("^VIX",   "VIX",     "US", "vix"),
 ]
 
 
 _NAVER_INDEX = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
 
+# ── sa-v246 주요 지수 경량 실시간(15초) ─────────────────────────────────────────
+# 한국 지수는 Yahoo 일봉이 장 마감 후 당일 봉 종가가 비어(NaN) 전날 값이 '오늘'로 보이는 일이 있어
+# (2026-11-20: KOSPI 실제 4,869.96 -5.21% 인데 5,137.89 +1.39% 로 표시) 실시간 소스를 먼저 본다.
+# 소스 우선순위: KOSPI · KOSDAQ 토스 → 네이버 → Yahoo / S&P 500 · 나스닥 네이버 → Yahoo / USD/KRW 네이버 환율 → Yahoo.
+# VIX 는 기존 60초 overview(Yahoo)만. Yahoo 폴백은 overview 재구성(yf.download 1회)에서만 — 15초 live 는 토스 · 네이버만.
+_INDICES_LIVE_TTL = 15
+_INDICES_LIVE_LOCK = threading.Lock()
+_INDICES_LIVE_CACHE = {"ts": 0.0, "items": {}, "tried": {}}   # items: 심볼 → {"value", "change_pct", "ts", "src"}
+_INDICES_LIVE_TIMEOUT = 3.0
+_INDICES_LIVE_REUSE = 30            # overview 재구성 때 이 초 안의 live 값은 다시 받지 않고 재사용
+_INDICES_SRC_COOLDOWN = 60          # 소스별 실패 쿨다운 (overview · live 공용)
+_INDICES_SRC_FAIL = {}              # 소스 → 쿨다운 끝 시각
+_INDICES_LIVE_KR = ("^KS11", "^KQ11", "KRW=X")
+_INDICES_LIVE_US = ("^GSPC", "^IXIC")
+_TOSS_INDEX = {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
+_NAVER_WORLD_INDEX = {"^GSPC": ".INX", "^IXIC": ".IXIC"}
+_NAVER_FX_URL = "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW"
+_NAVER_FALLING = ("FALLING", "LOWER_LIMIT")
+_NAVER_US_DELAY_LOGGED = {"done": False}
 
-def _naver_index(sym):
-    """한국 지수는 네이버 값을 쓴다. Yahoo 는 장 마감 후 당일 봉 종가가 비어(NaN) 전날 값이 '오늘'로 보이는 경우가 있었다
-    (2026-11-20: KOSPI 실제 4,869.96 -5.21% 인데 5,137.89 +1.39% 로 표시). 실패하면 None → Yahoo 폴백."""
-    code = _NAVER_INDEX.get(sym)
-    if not code:
+
+def _src_ok(src, now=None):
+    return (now if now is not None else time.time()) >= _INDICES_SRC_FAIL.get(src, 0.0)
+
+
+def _src_fail(src, now=None):
+    _INDICES_SRC_FAIL[src] = (now if now is not None else time.time()) + _INDICES_SRC_COOLDOWN
+
+
+def _naver_num(v):
+    return safe_float(str(v if v is not None else "").replace(",", "").strip())
+
+
+def _naver_signed(ratio, type_name):
+    """네이버 등락률 — 하락(FALLING · LOWER_LIMIT)인데 양수로 오면 음수로 보정."""
+    v = _naver_num(ratio)
+    if v is not None and v > 0 and str(type_name or "").upper() in _NAVER_FALLING:
+        v = -v
+    return v
+
+
+def _parse_naver_index_basic(j):
+    """m.stock.naver.com/api/index/{코드}/basic · api.stock.naver.com/index/{코드}/basic → {value, change_pct} | None."""
+    if not isinstance(j, dict):
         return None
+    val = _naver_num(j.get("closePrice"))
+    chg = _naver_signed(j.get("fluctuationsRatio"), (j.get("compareToPreviousPrice") or {}).get("name"))
+    if not val or val <= 0 or chg is None:
+        return None
+    return {"value": round(val, 2), "change_pct": round(chg, 2)}
+
+
+def _parse_naver_fx(j):
+    """네이버 환율 productDetail(FX_USDKRW) → {value, change_pct} | None. 값은 result.closePrice(콤마 제거)."""
+    r = (j or {}).get("result") if isinstance(j, dict) else None
+    if not isinstance(r, dict):
+        return None
+    val = _naver_num(r.get("closePrice"))
+    chg = _naver_signed(r.get("fluctuationsRatio"), (r.get("fluctuationsType") or {}).get("name"))
+    if not val or val <= 0 or chg is None:
+        return None
+    return {"value": round(val, 2), "change_pct": round(chg, 2)}
+
+
+def _naver_json(url, timeout):
+    """200 이 아니면(401/403/429/5xx 등) · 타임아웃 · JSON 파싱 실패 → 예외 (호출 쪽이 쿨다운)."""
+    r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    return r.json()
+
+
+def _live_fetch(syms, timeout=_INDICES_LIVE_TIMEOUT, now=None):
+    """외부 조회(토스 · 네이버). → {심볼: {"value", "change_pct", "src"}} — 받은 것만. 예외 없음.
+    소스마다 실패(HTTP 오류 · 타임아웃 · 파싱 실패 · 일부 누락)면 60초 쿨다운, 쿨다운 중인 소스는 건너뛴다.
+    토스 자격증명이 없으면(is_enabled False) 실패로 세지 않고 바로 네이버로."""
+    want = [s for s in dict.fromkeys(syms or []) if s in _NAVER_INDEX or s in _NAVER_WORLD_INDEX or s == "KRW=X"]
+    got = {}
+    # ① 토스 (KOSPI · KOSDAQ)
+    tsyms = [s for s in want if s in _TOSS_INDEX]
+    if tsyms and toss_api.is_enabled() and _src_ok("toss", now):
+        try:
+            r = toss_api.get_market_indicator_prices([_TOSS_INDEX[s] for s in tsyms], timeout=timeout) or {}
+        except Exception:
+            r = {}
+        for s in tsyms:
+            q = r.get(_TOSS_INDEX[s])
+            if q and q.get("value") and q.get("change_pct") is not None:
+                got[s] = {"value": round(float(q["value"]), 2), "change_pct": round(float(q["change_pct"]), 2), "src": "toss"}
+        if any(s not in got for s in tsyms):
+            _src_fail("toss", now)
+    # ② 네이버 한국 지수 · ③ 네이버 해외 지수 · ④ 네이버 환율 — 소스 단위로 첫 실패에서 멈추고 쿨다운
+    plans = (
+        ("naver_kr", [s for s in want if s in _NAVER_INDEX and s not in got],
+         lambda s: f"https://m.stock.naver.com/api/index/{_NAVER_INDEX[s]}/basic", _parse_naver_index_basic),
+        ("naver_us", [s for s in want if s in _NAVER_WORLD_INDEX],
+         lambda s: f"https://api.stock.naver.com/index/{_NAVER_WORLD_INDEX[s]}/basic", _parse_naver_index_basic),
+        ("naver_fx", [s for s in want if s == "KRW=X"], lambda s: _NAVER_FX_URL, _parse_naver_fx),
+    )
+    for src, ss, url_of, parse in plans:
+        if not ss or not _src_ok(src, now):
+            continue
+        for s in ss:
+            try:
+                j = _naver_json(url_of(s), timeout)
+                q = parse(j)
+                if not q:
+                    raise ValueError("parse")
+                if src == "naver_us" and not _NAVER_US_DELAY_LOGGED["done"]:
+                    _NAVER_US_DELAY_LOGGED["done"] = True
+                    dt = j.get("delayTime", (j.get("stockExchangeType") or {}).get("delayTime"))
+                    app.logger.info(f"[indices-live] 네이버 해외 지수 delayTime={dt} ({j.get('delayTimeName')})")
+                got[s] = {**q, "src": src}
+            except Exception as e:
+                app.logger.warning(f"[indices-live] {src} {s} 실패 → {_INDICES_SRC_COOLDOWN}초 쿨다운: {e}")
+                _src_fail(src, now)
+                break
+    return got
+
+
+def _live_store(got, ts=None):
+    """받은 값을 live 캐시에 넣는다 — 기존 dict 를 고치지 않고 새 dict 로 바꿔 끼움(읽는 쪽과 경합 없음)."""
+    if not got:
+        return
+    ts = ts if ts is not None else time.time()
+    items = dict(_INDICES_LIVE_CACHE.get("items") or {})
+    for s, q in got.items():
+        items[s] = {"value": q["value"], "change_pct": q["change_pct"], "ts": ts, "src": q.get("src")}
+    _INDICES_LIVE_CACHE["items"] = items
+    _INDICES_LIVE_CACHE["ts"] = ts
+
+
+def _live_recent(sym, max_age, now=None):
+    it = (_INDICES_LIVE_CACHE.get("items") or {}).get(sym)
+    now = now if now is not None else time.time()
+    return it if it and now - it.get("ts", 0) < max_age else None
+
+
+def _refresh_indices_live(syms, now=None):
+    """15초 캐시 · non-blocking 락. 이미 다른 요청이 갱신 중이면 기다리지 않고 False(기존 캐시를 그대로 씀)."""
+    now = now if now is not None else time.time()
+    tried = _INDICES_LIVE_CACHE.get("tried") or {}
+    need = [s for s in syms if now - max((_live_recent(s, 10 ** 9, now) or {}).get("ts", 0), tried.get(s, 0)) >= _INDICES_LIVE_TTL]
+    if not need:
+        return False
+    if not _INDICES_LIVE_LOCK.acquire(blocking=False):
+        return False
     try:
-        r = requests.get(f"https://m.stock.naver.com/api/index/{code}/basic",
-                         headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
-        if r.status_code != 200:
-            return None
-        j = r.json() or {}
-        val = safe_float(str(j.get("closePrice", "")).replace(",", ""))
-        chg = safe_float(str(j.get("fluctuationsRatio", "")).replace(",", ""))
-        if not val:
-            return None
-        return {"value": round(val, 2), "change_pct": round(chg, 2) if chg is not None else None}
-    except Exception:
-        return None
+        t2 = dict(_INDICES_LIVE_CACHE.get("tried") or {})
+        for s in need:
+            t2[s] = now
+        _INDICES_LIVE_CACHE["tried"] = t2
+        _live_store(_live_fetch(need, timeout=_INDICES_LIVE_TIMEOUT))
+        return True
+    finally:
+        _INDICES_LIVE_LOCK.release()
+
+
+def _overlay_live_indices(payload):
+    """응답 복사본의 indices value · change_pct 에만 더 최신(ts 큰) live 값을 덮어쓴다. trend · 공유 캐시는 그대로."""
+    items = _INDICES_LIVE_CACHE.get("items") or {}
+    if not payload or not items:
+        return payload
+    out = dict(payload)
+    rows = []
+    for it in payload.get("indices") or []:
+        lv = items.get(it.get("symbol"))
+        if lv and lv.get("ts", 0) > (it.get("ts") or 0):
+            it = {**it, "value": lv["value"], "change_pct": lv["change_pct"], "ts": lv["ts"]}
+        rows.append(it)
+    out["indices"] = rows
+    return out
 
 
 @app.route("/api/market/overview")
 def market_overview():
     """홈 대시보드용 주요 지수 + 거시 지표 스냅샷 (1분 캐시). 장 상태(장중·마감·휴장 사유)는 캐시와 별개로 매번 계산."""
     kr, us = market_hours.market_status("KR"), market_hours.market_status("US")
-    return jsonify({**_market_overview_payload(), "kr_open": kr["open"], "us_open": us["open"],
+    return jsonify({**_overlay_live_indices(_market_overview_payload()), "kr_open": kr["open"], "us_open": us["open"],
                     "kr_status": kr, "us_status": us, "kr_holiday": kr["holiday"], "us_holiday": us["holiday"]})
 
 
@@ -1159,11 +1312,20 @@ def _market_overview_payload(force_refresh=False):
             " ".join(symbols), period="2mo", interval="1d",
             group_by="ticker", progress=False, threads=True, auto_adjust=False,
         )
+        # 실시간 소스: 30초 안의 live 캐시는 재사용, 나머지만 1번 조회(쿨다운 공용) → live 캐시에도 저장
+        live_syms = _INDICES_LIVE_KR + _INDICES_LIVE_US
+        fresh = {s: q for s in live_syms if (q := _live_recent(s, _INDICES_LIVE_REUSE, now))}
+        need = [s for s in live_syms if s not in fresh]
+        got = _live_fetch(need) if need else {}
+        _live_store(got)
         for sym, label, mkt, kind in _OVERVIEW_INDICES:
-            nv = _naver_index(sym)
+            nv = fresh.get(sym) or got.get(sym)
             if nv:
-                out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind, **nv,
-                            "trend": _index_trend_from(data, sym, mkt, nv.get("value"))})
+                # AI 봇 대표 지수 추세: 실시간 값은 한국만 오늘 봉으로 넣는다. 미국은 장 시작 전에도 네이버가 값을 주므로
+                # 넣으면 '오늘' 봉이 생겨 MA20 · 5일 수익률이 바뀐다 → 미국은 무조건 Yahoo 일봉만(None).
+                out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind,
+                            "value": nv["value"], "change_pct": nv["change_pct"], "ts": nv.get("ts") or now,
+                            "trend": _index_trend_from(data, sym, mkt, nv.get("value") if mkt == "KR" else None)})
                 continue
             try:
                 df = data[sym].dropna(subset=["Close"])
@@ -1176,6 +1338,7 @@ def _market_overview_payload(force_refresh=False):
                     "symbol": sym, "label": label, "market": mkt, "kind": kind,
                     "value": round(cur, 2),
                     "change_pct": round(chg, 2) if chg is not None else None,
+                    "ts": now,
                     "trend": _index_trend_from(data, sym, mkt, None),
                 })
             except Exception:
@@ -1228,6 +1391,36 @@ def _overview_macro_ok(d):
     vix = any(it.get("symbol") == "^VIX" and it.get("value") is not None for it in (d.get("indices") or []))
     m = d.get("macro") or {}
     return vix and any(m.get(k) for k in ("tnx", "gold", "dxy"))
+
+
+@app.route("/api/market/indices-live")
+def market_indices_live():
+    """sa-v246 홈 주요 지수 15초 경량 갱신. 장 상태는 매 요청 계산 — 한국 장중이면 KOSPI · KOSDAQ · USD/KRW,
+    미국 장중이면 S&P 500 · 나스닥만 갱신(15초 캐시 · non-blocking 락). 둘 다 마감이면 외부 호출 0.
+    값은 overview 캐시 위에 더 최신 live 값을 덮은 복사본(trend 없음). overview 캐시가 없으면(콜드 스타트) live 값만."""
+    kr_open = bool(market_hours.market_status("KR")["open"])
+    us_open = bool(market_hours.market_status("US")["open"])
+    syms = (_INDICES_LIVE_KR if kr_open else ()) + (_INDICES_LIVE_US if us_open else ())
+    if syms:
+        try:
+            _refresh_indices_live(syms)
+        except Exception as e:
+            app.logger.warning(f"[indices-live] {e}")
+    base = _MARKET_OVERVIEW_CACHE.get("data")
+    items = _INDICES_LIVE_CACHE.get("items") or {}
+    rows = []
+    if base:
+        for it in (_overlay_live_indices(base).get("indices") or []):
+            rows.append({k: it.get(k) for k in ("symbol", "label", "market", "kind", "value", "change_pct")})
+    else:
+        for sym, label, mkt, kind in _OVERVIEW_INDICES:
+            lv = items.get(sym) if sym in syms else None
+            if lv:
+                rows.append({"symbol": sym, "label": label, "market": mkt, "kind": kind,
+                             "value": lv["value"], "change_pct": lv["change_pct"]})
+    resp = jsonify({"indices": rows, "kr_open": kr_open, "us_open": us_open})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _kst_hm(iso):

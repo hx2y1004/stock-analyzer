@@ -117,8 +117,10 @@ def fake_download_ok(vix=30.0, tnx=4.9):
     return dl
 
 
-real_dl, real_nv = A.yf.download, A._naver_index
-A._naver_index = lambda sym: None
+real_dl, real_lf_live = A.yf.download, A._live_fetch
+A._live_fetch = lambda *a, **k: {}                                 # sa-v246: 실시간 지수(토스 · 네이버) 조회 차단
+A._INDICES_LIVE_CACHE.update(ts=0.0, items={}, tried={})          # live 캐시 · 소스 쿨다운 초기화
+A._INDICES_SRC_FAIL.clear()
 try:
     with app_.app_context():
         A.db.create_all()
@@ -173,7 +175,9 @@ try:
         check(ctx3["refresh"] == {"forced": False, "note": "캐시 사용"} and ctx3["regime"], "force 없음: 캐시만 사용")
         M.leading_force_refresh = real_lf
 finally:
-    A.yf.download, A._naver_index = real_dl, real_nv
+    A.yf.download, A._live_fetch = real_dl, real_lf_live
+    A._INDICES_LIVE_CACHE.update(ts=0.0, items={}, tried={})
+    A._INDICES_SRC_FAIL.clear()
 
 # ── 3) bot_engine.run_market: 배치 시작 때 force_refresh=True 로 1회, 로그 기록 ─────────────
 import bots.bot_engine as BE
