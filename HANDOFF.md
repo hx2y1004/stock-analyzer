@@ -5,6 +5,12 @@
 
 ---
 
+## sa-v249 종목 상세 가격 · 등락 2줄 배치 (2026-12-16)
+
+- CSS 만. `.price-change` 에 `flex-basis: 100%` → `#priceChange` 가 `#currentPrice` 아래 줄로 내려가 sa-v248 화살표 칸(13px + 6px)이 평소 빈 칸처럼 보이지 않음. `.current-price` `align-items: center`(▲/▼ 숫자 세로 가운데) · `::after` margin-left 4 → 6px.
+- `.stock-price-block` · `#extPriceRow` · `#priceFreshness` · main.js 무변경. Playwright 1440 · 390px: 정규장 3줄 · 장외 4줄 · 마감 3줄, 겹침 · 가로 스크롤 없음.
+- `style.css?v=241`(5개 템플릿) · SW `sa-v249` · `main.js?v=168` 유지. `tests/test_price_tick_sa248.py` 버전 · `flex-basis` 검사 갱신.
+
 ## sa-v248 종목 상세 현재가 틱 모션 시안 D (2026-12-16)
 
 - 프론트만. `main.js` `_flashStockPrice` (sa-v239 표시 앞, `_renderTopPrice` 바로 위): 같은 종목에서 표시 가격이 실제로 바뀔 때만 `#currentPrice` 에 글자 색 플래시 + 오른쪽 ▲/▼. 첫 로딩 · 조용한 재분석 · 종목 전환 · 동작 줄이기는 플래시 없음.
