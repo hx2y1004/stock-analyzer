@@ -98,9 +98,12 @@ def test_css_and_versions():
                 "@keyframes spTickTextUp", ".ext-val.sp-tick-down"):
         assert 0 <= css.index(sel) < pr3, sel
     assert re.search(r"\.current-price::after \{[^}]*width: 13px;[^}]*opacity: 0;", css)
+    # sa-v249: 등락은 현재가 아래 줄(2줄 배치)
+    assert re.search(r"\n\.price-change \{[^}]*flex-basis: 100%;", css[:pr3])
+    assert re.search(r"\.current-price \{ position: relative; display: inline-flex; align-items: center; \}", css[:pr3])
     rm = css.index(".sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }")
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=240" in _read(f"templates/{t}.html"), t
+        assert "style.css?v=241" in _read(f"templates/{t}.html"), t
     assert "main.js?v=168" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v248'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v249'" in _read("static/service-worker.js")

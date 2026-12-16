@@ -4408,9 +4408,10 @@ button, input, select, textarea { font-family: inherit; }
 .stock-ticker-badge { background: transparent; border: none; padding: 0; color: var(--text2); font-size: 14px; }
 .stock-price-block { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .current-price { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; text-align: left; }
-/* sa-v248 시안 D: 현재가 틱 모션 — 글자 색 플래시 + 오른쪽 ▲/▼. 화살표 칸(13px + 4px)은 늘 잡아 둬서 좌우 밀림 없음 */
-.current-price { position: relative; display: inline-flex; align-items: baseline; }
-.current-price::after { content: ''; display: inline-block; width: 13px; margin-left: 4px; font-size: 13px; font-weight: 800;
+/* sa-v248 시안 D: 현재가 틱 모션 — 글자 색 플래시 + 오른쪽 ▲/▼. 화살표 칸(13px + 6px)은 늘 잡아 둬서 좌우 밀림 없음.
+   sa-v249: 등락(.price-change)은 현재가 아래 줄로 내려 화살표 칸이 빈 칸처럼 보이지 않게, 화살표는 숫자 세로 가운데 */
+.current-price { position: relative; display: inline-flex; align-items: center; }
+.current-price::after { content: ''; display: inline-block; width: 13px; margin-left: 6px; font-size: 13px; font-weight: 800;
   line-height: 1; text-align: center; vertical-align: middle; opacity: 0; pointer-events: none; }
 .current-price.sp-tick-up { animation: spTickTextUp 0.65s ease-out; }
 .current-price.sp-tick-down { animation: spTickTextDown 0.65s ease-out; }
@@ -4425,7 +4426,7 @@ button, input, select, textarea { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }
 }
-.price-change { font-size: 15px; font-weight: 600; text-align: left; margin-top: 0; }
+.price-change { font-size: 15px; font-weight: 600; text-align: left; margin-top: 0; flex-basis: 100%; }
 .price-freshness { flex-basis: 100%; text-align: left; justify-content: flex-start; margin-top: 2px; }
 
 /* 탭: 회색 상자 대신 밑줄 */
