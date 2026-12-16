@@ -8,6 +8,7 @@
 - 조회(`get_briefing` · `get_sns_feed`) 때 외부 호출 0, 저장된 판정 + DB 만으로 단계(s1 SNS 선행 → s2 뉴스 확산 → s3 공식 확인)를 다시 매기고
   종목 칩에 스냅샷 시세 · 거래량 배수 · 수급 태그를 붙인다.
 """
+import math
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -35,6 +36,12 @@ THEME_MIN_RATIO = 1.5                    # 테마 뉴스 평소 1.5배↑면 SNS
 VOL_FLOW, VOL_COLD, DROP_WARN = 1.5, 1.2, -3.0
 STALE_HOURS = 48                         # 브리핑 수신 시각 기준 이보다 오래 전 발행이면 '이전 기사'
 SNAP_KEYS = ("symbol", "label", "market", "kind", "value", "change_pct")
+# sa-v251 장외 선물 자동 전환 (수신 때만 · 조회 때 외부 호출 0). 현물 항목은 SNAP_KEYS 6키 그대로,
+# 치환된 항목만 spot_value · spot_change_pct · is_futures · futures_symbol · (delay_min · futures_closed) 추가
+US_FUTURES_SLOTS = frozenset({"kr_pre", "kr_noon", "kr_close", "kr_eve", "us_pre"})   # us_close 는 현물 종가 유지
+KR_FUTURES_SLOTS = frozenset({"kr_pre", "kr_eve", "us_pre", "us_close"})
+KR_FUTURES_CLOSED_SLOTS = frozenset({"kr_pre", "us_close"})                          # 야간 선물 종가
+KR_FUTURES_MAP = {"^KS11": ("kospi200", "코스피200", "KRX_K200F"), "^KQ11": ("kosdaq150", "코스닥150", "KRX_KQ150F")}
 
 SPAM_WORDS = ("카톡", "오픈채팅", "텔레그램", "무료추천", "리딩방", "체험반", "선착순", "수익인증", "원금회복", "단타방",
               "VIP방", "프로필 링크", "비밀번호", "입장문의", "무조건 상한가", "세력 매집")
@@ -246,7 +253,8 @@ def ingest(payload, now=None):
         body.update(first_received_at=prev.get("first_received_at") or prev.get("received_at") or rec, revision=rev, corrected_at=rec)
     else:
         body.update(first_received_at=rec, revision=1, corrected_at=None)
-    body["market_snapshot"] = _capture_market_snapshot(now)        # 수신 시점 시세 박제 (실패해도 저장은 계속)
+    kr_fut = _parse_kr_futures(payload.get("kr_futures") if isinstance(payload, dict) else None)   # 선택 필드 · 형식 틀리면 무시
+    body["market_snapshot"] = _capture_market_snapshot(now, body["slot"], kr_fut)   # 수신 시점 시세 박제 (실패해도 저장은 계속)
     _apply_official_sources(body["items"])                # Layer 1 공식 출처 (LLM 전 · 실패와 무관하게 유지)
     _verify_official(body["items"], now)                  # Layer 2 공시 대조 + Layer 3 공식 행위 LLM 배치 1회 (실패해도 저장은 계속)
     _cache_put(_key(body["date"], body["slot"]), body, TTL_SLOT)
@@ -258,8 +266,100 @@ def ingest(payload, now=None):
             "dropped_spam": spam, "received_at": rec, "revision": body["revision"]}, None
 
 
-def _capture_market_snapshot(now):
-    """수신 시점 6대 지표(홈 시황 캐시) → {as_of, items} | None. 조회 때는 다시 부르지 않는다."""
+def _finite(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _parse_kr_futures(raw):
+    """payload 선택 필드 kr_futures {kospi200|kosdaq150: {value, change_pct}} → 검증된 dict | None.
+    value 는 유한 양수, change_pct 는 None 또는 유한 수. 틀린 항목만 버리고 400 으로 막지 않는다."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for key in ("kospi200", "kosdaq150"):
+        x = raw.get(key)
+        if not isinstance(x, dict):
+            continue
+        v = _finite(x.get("value"))
+        if v is None or v <= 0:
+            continue
+        c = x.get("change_pct")
+        if c is not None:
+            c = _finite(c)
+            if c is None:
+                continue
+        out[key] = {"value": round(v, 2), "change_pct": round(c, 2) if c is not None else None}
+    return out or None
+
+
+def _swap_futures(it, value, change_pct, label, symbol, **extra):
+    """현물 항목 → 선물 항목 (직전 현물 값은 spot_* 로 보존)."""
+    it["spot_value"], it["spot_change_pct"] = it.get("value"), it.get("change_pct")
+    it.update(value=value, change_pct=change_pct, label=label, is_futures=True, futures_symbol=symbol)
+    for k, v in extra.items():
+        if v is not None:
+            it[k] = v
+
+
+def _us_market_closed(now):
+    """is_market_open('US', now) 가 False 일 때만 True. 미주입 · 예외면 False(치환 안 함)."""
+    fn = D.get("is_market_open")
+    if not callable(fn):
+        return False
+    try:
+        return fn("US", now) is False
+    except Exception as e:
+        _log(f"is_market_open fail: {e}")
+        return False
+
+
+def _apply_us_futures(items, slot, now):
+    if slot not in US_FUTURES_SLOTS:
+        return
+    targets = {it["symbol"]: it for it in items if it.get("symbol") in ("^GSPC", "^IXIC")}
+    if not targets or not _us_market_closed(now):
+        return
+    fn = D.get("us_futures_snapshot")
+    if not callable(fn):
+        return
+    try:
+        fut = fn() or {}
+    except Exception as e:
+        _log(f"us futures fail: {e}")
+        return
+    for sym, it in targets.items():
+        q = fut.get(sym) if isinstance(fut, dict) else None
+        if not isinstance(q, dict):
+            continue
+        v, c = _finite(q.get("value")), q.get("change_pct")
+        c = _finite(c) if c is not None else None
+        if v is None or v <= 0:
+            continue
+        label = str(q.get("label") or it.get("label") or "")[:20]
+        _swap_futures(it, v, c, label, str(q.get("futures_symbol") or "CME")[:20], delay_min=_finite(q.get("delay_min")))
+
+
+def _apply_kr_futures(items, slot, kr_futures):
+    if slot not in KR_FUTURES_SLOTS or not kr_futures:
+        return
+    for it in items:
+        m = KR_FUTURES_MAP.get(it.get("symbol"))
+        q = kr_futures.get(m[0]) if m else None
+        if not q:
+            continue
+        _swap_futures(it, q["value"], q["change_pct"], m[1], m[2],
+                      futures_closed=True if slot in KR_FUTURES_CLOSED_SLOTS else None)
+
+
+def _capture_market_snapshot(now, slot=None, kr_futures=None):
+    """수신 시점 6대 지표(홈 시황 캐시) → {as_of, items} | None. 조회 때는 다시 부르지 않는다.
+    sa-v251: 미국 정규장 밖 수신이면 S&P 500 · 나스닥 칸을 CME 선물로, 한국은 payload kr_futures 로 치환."""
     fn = D.get("market_snapshot")
     if not callable(fn):
         return None
@@ -277,7 +377,17 @@ def _capture_market_snapshot(now):
             except (TypeError, ValueError):
                 continue
             items.append(it)
-        return {"as_of": _iso(now), "items": items} if items else None
+        if not items:
+            return None
+        try:
+            _apply_us_futures(items, slot, now)
+        except Exception as e:
+            _log(f"us futures swap fail: {e}")
+        try:
+            _apply_kr_futures(items, slot, kr_futures)
+        except Exception as e:
+            _log(f"kr futures swap fail: {e}")
+        return {"as_of": _iso(now), "items": items}
     except Exception as e:
         _log(f"market snapshot fail: {e}")
         return None

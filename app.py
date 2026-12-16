@@ -1177,6 +1177,69 @@ def _live_fetch(syms, timeout=_INDICES_LIVE_TIMEOUT, now=None):
     return got
 
 
+# ── sa-v251 시황 브리핑 장외 선물 (수신 때만 호출) ───────────────────────────────────
+# 네이버 CME 연결 선물 → (오류 · 타임아웃 칸만) Yahoo ES=F · NQ=F 폴백. 네이버 marketStatus CLOSE(주말 · 점검)는
+# 정상 휴장이라 쿨다운 · 폴백 없이 건너뛴다(브리핑은 현물 종가 유지). 전체 3초 예산.
+_US_FUTURES = (("^GSPC", "EScv1", "ES=F", "S&P 500"), ("^IXIC", "NQcv1", "NQ=F", "나스닥100"))
+_US_FUTURES_BUDGET = 3.0
+_US_FUTURES_MIN_LEFT = 0.4
+_NAVER_FUT_DELAY_LOGGED = {"done": False}
+
+
+def _fetch_us_futures_snapshot():
+    """→ {"^GSPC"|"^IXIC": {value, change_pct, label, futures_symbol, src, (delay_min)}} — 받은 것만. 예외 없음."""
+    deadline = time.monotonic() + _US_FUTURES_BUDGET
+    left = lambda: deadline - time.monotonic()
+    tmo = lambda: min(1.8, max(0.4, left()))
+    got, retry = {}, []
+    naver_on, yahoo_on = _src_ok("naver_fut"), _src_ok("yahoo_fut")   # 쿨다운은 호출 시작 때 1번만 본다(칸끼리 막지 않음)
+    for i, (sym, nsym, ysym, label) in enumerate(_US_FUTURES):
+        if not naver_on:
+            retry.append((sym, ysym, label))
+            continue
+        if i > 0 and left() < _US_FUTURES_MIN_LEFT:          # 두 번째 네이버 요청 앞 예산 가드
+            retry.append((sym, ysym, label))
+            continue
+        try:
+            j = _naver_json(f"https://api.stock.naver.com/futures/{nsym}/basic", tmo())
+            if isinstance(j, dict) and str(j.get("marketStatus") or "").upper() == "CLOSE":
+                continue                                    # 정상 휴장 — 쿨다운 · 폴백 없음
+            q = _parse_naver_index_basic(j)
+            if not q:
+                raise ValueError("parse")
+            dt = j.get("delayTime", (j.get("stockExchangeType") or {}).get("delayTime"))
+            if not _NAVER_FUT_DELAY_LOGGED["done"]:
+                _NAVER_FUT_DELAY_LOGGED["done"] = True
+                app.logger.info(f"[us-futures] 네이버 CME 선물 delayTime={dt} ({j.get('delayTimeName')})")
+            row = {**q, "label": label, "futures_symbol": nsym, "src": "naver_fut"}
+            dm = _naver_num(dt)
+            if dm and dm > 0:
+                row["delay_min"] = int(dm) if float(dm).is_integer() else dm
+            got[sym] = row
+        except Exception as e:
+            app.logger.warning(f"[us-futures] naver_fut {nsym} 실패 → {_INDICES_SRC_COOLDOWN}초 쿨다운: {e}")
+            _src_fail("naver_fut")
+            retry.append((sym, ysym, label))
+    for sym, ysym, label in retry:                           # 실패한 칸만 Yahoo (delay_min 없음)
+        if left() < _US_FUTURES_MIN_LEFT or not yahoo_on:
+            break
+        try:
+            r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}?interval=1d&range=1d",
+                             headers={"User-Agent": _IMP_BROWSER_UA}, timeout=tmo())
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            meta = ((r.json().get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+            px, prev = safe_float(meta.get("regularMarketPrice")), safe_float(meta.get("chartPreviousClose"))
+            if not px or px <= 0:
+                raise ValueError("price")
+            chg = round((px / prev - 1) * 100, 2) if prev and prev > 0 else None
+            got[sym] = {"value": round(px, 2), "change_pct": chg, "label": label, "futures_symbol": ysym, "src": "yahoo_fut"}
+        except Exception as e:
+            app.logger.warning(f"[us-futures] yahoo_fut {ysym} 실패 → {_INDICES_SRC_COOLDOWN}초 쿨다운: {e}")
+            _src_fail("yahoo_fut")
+    return got
+
+
 def _live_store(got, ts=None):
     """받은 값을 live 캐시에 넣는다 — 기존 dict 를 고치지 않고 새 dict 로 바꿔 끼움(읽는 쪽과 경합 없음)."""
     if not got:
@@ -9485,7 +9548,9 @@ def _premarket_recipients():
 from analysis import muse_briefing
 muse_briefing.init({"app": app, "db": db, "ai_cache": ai_cache, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent,
                     "theme_news": theme_news, "ai_json": _ai_json,   # ai_json: 수신 때만 공식 확인 LLM 판정 1회
-                    "market_snapshot": lambda: _market_overview_payload(force_refresh=False)})   # 수신 때만 6대 지표 박제
+                    "market_snapshot": lambda: _market_overview_payload(force_refresh=False),   # 수신 때만 6대 지표 박제
+                    "us_futures_snapshot": _fetch_us_futures_snapshot,   # sa-v251: 미국 정규장 밖 수신이면 CME 선물로 치환
+                    "is_market_open": market_hours.is_market_open})
 premarket_news.init({"app": app, "db": db, "ai_cache": ai_cache, "ai_json": _ai_json, "Disclosure": DisclosureEvent,
                      "notify_user": notifier.notify_user, "recipients": _premarket_recipients,
                      "last_model": lambda: getattr(_AI_LAST_MODEL, "v", None)})
