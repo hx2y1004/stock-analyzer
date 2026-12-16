@@ -5,6 +5,12 @@
 
 ---
 
+## sa-v247 홈 주요 지수 보조 칸 슬림 바 박스 (2026-12-16)
+
+- CSS 만(`static/css/style.css` 기존 sa-v246 블록 안). `.md-idx-aux .md-idx-pill` 을 bg3 배경 · 1px border · 둥근 모서리 박스로 바꾸고, 예전 첫 칸 `padding-left: 0` · 칸 사이 구분선 덮어쓰기를 제거.
+- 481~1023px: gap 8px · padding-top 12px · radius 10 · 9px 13px. ≥1024px: 오른쪽 세로 스택 gap 6px · radius 8 · 7px 11px · 이름 11.5px · 값 13.5px · 등락 11.5px. ≤480px: 1열 gap 7px · radius 10 · 9px 12px.
+- `style.css?v=239`(5개 템플릿) · SW `sa-v247`. Playwright 1280 · 720 · 390px 에서 박스 2개 배치 · 가로 스크롤 없음 확인.
+
 ## sa-v246 홈 주요 지수 개편 · 열린 장 15초 경량 갱신 (2026-12-16)
 
 - 순서: KOSPI · KOSDAQ · S&P 500 · 나스닥(지수 4) + USD/KRW · VIX(보조 알약). PC 4열 + 오른쪽 250px 세로 2줄 / 태블릿 · 폴드8 2×2 + 아래 2열 / 모바일 2×2 + 아래 1열 2줄.
