@@ -4102,15 +4102,53 @@ body {
 }
 .md-dot.on { background: var(--green); box-shadow: 0 0 6px rgba(63,185,80,.6); }
 
-/* 지수 카드 */
-.md-indices {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
+/* 지수 카드 — sa-v246: 지수 4개 .md-idx-main + 보조 2개 .md-idx-aux(USD/KRW · VIX).
+   기본(481~1023px 태블릿 · 폴드8 펼침) = 지수 2×2 위, 보조 2열 아래(위 구분선). PC · 모바일은 아래 미디어 쿼리.
+   .md-idx-label/-val/-chg 는 거시 줄(.md-mac)과 같이 쓰므로 새 규칙은 .md-idx-main / .md-idx-aux 아래로만 한정. */
+.md-indices, .md-card-main #mdIndices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: stretch; }
+.md-idx-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; min-width: 0; }
+.md-idx-main .md-idx-item { min-width: 0; padding: 2px 14px; border-left: 1px solid var(--border-soft); }
+.md-idx-main .md-idx-item:nth-child(2n+1) { border-left: none; padding-left: 0; }
+.md-idx-main .md-idx-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 3px; }
+.md-idx-main .md-idx-mkt { flex: none; padding: 1px 5px; border-radius: 4px; background: rgba(148, 163, 184, 0.14);
+  color: var(--text2); font-size: 10px; font-weight: 700; line-height: 1.4; letter-spacing: 0.02em; }
+.md-idx-main .md-idx-label { min-width: 0; margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-idx-main .md-idx-val { font-size: 21px; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.md-idx-main .md-idx-chg { margin-top: 2px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.md-idx-aux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+.md-idx-aux .md-idx-pill { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 4px 14px; }
+.md-idx-aux .md-idx-pill:first-child { padding-left: 0; }
+.md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 1px solid var(--border-soft); }
+.md-idx-aux .md-idx-pill-name { min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-idx-aux .md-idx-pill-right { flex: none; display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.md-idx-aux .md-idx-pill-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.md-idx-aux .md-idx-pill-chg { margin: 0; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (min-width: 1024px) {
+  .md-indices, .md-card-main #mdIndices { grid-template-columns: minmax(0, 1fr) 250px; gap: 18px; }
+  .md-idx-main { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .md-idx-main .md-idx-item:nth-child(2n+1) { border-left: 1px solid var(--border-soft); padding-left: 14px; }
+  .md-idx-main .md-idx-item:first-child { border-left: none; padding-left: 0; }
+  .md-idx-aux { grid-template-columns: minmax(0, 1fr); align-content: center; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--border-soft); }
+  .md-idx-aux .md-idx-pill { padding: 6px 0; }
+  .md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 0; border-top: 1px solid var(--border-soft); }
 }
-.md-idx {
-  text-align: center; padding: 14px 8px; border-radius: 10px;
-  background: var(--bg3); border: 1px solid var(--border);
+@media (max-width: 480px) {
+  .md-idx-main .md-idx-item { padding: 2px 10px; }
+  .md-idx-main .md-idx-val { font-size: 18px; }
+  .md-idx-main .md-idx-chg { font-size: 12px; }
+  .md-idx-aux { grid-template-columns: minmax(0, 1fr); padding-top: 4px; }
+  .md-idx-aux .md-idx-pill { padding: 6px 0; }
+  .md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 0; border-top: 1px solid var(--border-soft); }
 }
-.md-idx-vix { border-style: dashed; }
+/* 값이 바뀐 항목만 0.7초 색 플래시 (상승 · 하락 색에서 원래 색으로) */
+@keyframes mdTickUp { from { color: var(--up, #f04452); } }
+@keyframes mdTickDown { from { color: var(--down, #3182f6); } }
+.md-idx-main .md-tick-up, .md-idx-aux .md-tick-up { animation: mdTickUp 0.7s ease-out; }
+.md-idx-main .md-tick-down, .md-idx-aux .md-tick-down { animation: mdTickDown 0.7s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .md-idx-main .md-tick-up, .md-idx-aux .md-tick-up, .md-idx-main .md-tick-down, .md-idx-aux .md-tick-down { animation: none; }
+}
 .md-idx-label { font-size: 12px; color: var(--text2); font-weight: 600; margin-bottom: 5px; }
 .md-idx-val { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .md-idx-chg { font-size: 13px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -4163,8 +4201,6 @@ body {
 
 @media (max-width: 640px) {
   .market-dashboard { padding: 0 12px 6px; gap: 12px; }
-  .md-indices { grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .md-idx { padding: 10px 4px; }
   .md-idx-val { font-size: 15px; }
   .md-idx-chg { font-size: 11px; }
   .md-idx-label { font-size: 10px; }
@@ -4358,14 +4394,7 @@ button, input, select, textarea { font-family: inherit; }
 .quick-btn { border-radius: 999px; border-color: transparent; background: var(--bg3); font-weight: 600; }
 .quick-btn:hover { border-color: transparent; background: rgba(88, 166, 255, 0.15); color: var(--accent); }
 
-/* 시장 지수: 박스 대신 숫자만 또렷하게 */
-.md-indices { gap: 0; }
-.md-idx {
-  text-align: left; background: transparent; border: none; border-radius: 0;
-  padding: 4px 20px; border-left: 1px solid var(--border-soft);
-}
-.md-idx:first-child { border-left: none; padding-left: 0; }
-.md-idx-vix { border-style: none; border-left: 1px solid var(--border-soft); }
+/* 시장 지수: 박스 대신 숫자만 또렷하게 (sa-v246 지수 칸 배치는 위 .md-idx-main / .md-idx-aux) */
 .md-idx-label { font-weight: 500; margin-bottom: 2px; }
 .md-idx-val { font-size: 22px; font-weight: 700; }
 .md-idx-chg { font-weight: 600; }
@@ -4395,9 +4424,6 @@ button, input, select, textarea { font-family: inherit; }
 @media (max-width: 768px) {
   .card { padding: 18px; }
   .current-price { font-size: 28px; }
-  .md-indices { grid-template-columns: repeat(3, 1fr); row-gap: 14px; }
-  .md-idx { padding: 2px 12px; }
-  .md-idx:nth-child(3n+1) { border-left: none; padding-left: 0; }
   .md-idx-val { font-size: 18px; }
 }
 @media (max-width: 480px) {
@@ -4407,9 +4433,6 @@ button, input, select, textarea { font-family: inherit; }
   .stock-name { font-size: 17px; }
   .analysis-tabs { gap: 14px; }
   .analysis-tab { font-size: 14px; padding: 9px 2px; }
-  .md-indices { grid-template-columns: repeat(2, 1fr); }
-  .md-idx:nth-child(3n+1) { border-left: 1px solid var(--border-soft); padding-left: 12px; }
-  .md-idx:nth-child(2n+1) { border-left: none; padding-left: 0; }
 }
 .price-change-label { color: var(--text2); font-weight: 500; margin-right: 2px; }
 
@@ -5379,8 +5402,6 @@ body.chart-fs-open { overflow: hidden; }
 .md-duo > .md-card .md-hint { margin-top: auto; padding-top: 10px; }
 .md-duo > .md-card .mv-list { margin-bottom: 4px; }
 
-/* 시장 현황: 데스크톱 6열 균등 (태블릿 3열 · 모바일 2열은 기존 규칙) */
-@media (min-width: 769px) { .md-indices { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
 /* 섹터맵 트리맵: 좌표는 정수 픽셀로 맞닿게(JS), 모든 칸에 같은 2px 테두리(카드 배경색) → 칸 사이 틈이 어디서나 4px.
    바깥 테두리 2px 만큼 좌우로 넓혀 색 영역이 카드 안쪽 끝선과 맞게 */
@@ -7527,9 +7548,6 @@ body.al-lock { overflow: hidden; }
   .md-card-main.mt-idx #mdMacro, .md-card-main.mt-idx #mdLead { display: none !important; }
   .md-card-main.mt-macro #mdIndices { display: none !important; }
   .md-card-main.mt-macro #mdMacro { margin-top: 0; padding-top: 0; border-top: 0; }
-  .md-card-main #mdIndices { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }   /* 핵심 6개 2×3 */
-  .md-card-main #mdIndices .md-idx { padding: 4px 12px; min-width: 0; }
-  .md-card-main #mdIndices .md-idx:nth-child(2n+1) { border-left: none; padding-left: 0; }
   /* 스와이프: 본문은 세로 스크롤만 브라우저에 맡기고(pan-y), 수평 드래그는 손을 따라 이동 후 탭 전환 */
   .md-card-main { overflow: hidden; }
   .md-card-main #mdIndices, .md-card-main #mdMacro, .md-card-main #mdLead { touch-action: pan-y; transform: translateX(var(--md-dx, 0px)); transition: transform .22s ease; }
