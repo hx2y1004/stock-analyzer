@@ -5,6 +5,14 @@
 
 ---
 
+## sa-v248 종목 상세 현재가 틱 모션 시안 D (2026-12-16)
+
+- 프론트만. `main.js` `_flashStockPrice` (sa-v239 표시 앞, `_renderTopPrice` 바로 위): 같은 종목에서 표시 가격이 실제로 바뀔 때만 `#currentPrice` 에 글자 색 플래시 + 오른쪽 ▲/▼. 첫 로딩 · 조용한 재분석 · 종목 전환 · 동작 줄이기는 플래시 없음.
+- 적용 지점: 1초 폴링 현재가, 장외 폴링 `_renderTopPrice`, 장외 줄 `.ext-val`(색만, 상태는 `#extPriceRow` dataset — innerHTML 로 다시 그려도 유지).
+- CSS (`.current-price` 규칙 바로 아래): 화살표 칸 13px + 4px 를 늘 잡아 둬서 가격이 바뀌어도 옆 등락 칸이 움직이지 않음(Playwright 1280 · 390px 확인).
+- `style.css?v=240`(5개 템플릿) · `main.js?v=168` · SW `sa-v248`. 테스트 `tests/test_price_tick_sa248.py`(node 하네스).
+- 기존 `tests/test_ext_market.py` 하네스의 DOM 스텁에 `querySelector` 가 없어 `_renderExtRow` 는 `querySelector` 존재를 확인한 뒤 씀.
+
 ## sa-v247 홈 주요 지수 보조 칸 슬림 바 박스 (2026-12-16)
 
 - CSS 만(`static/css/style.css` 기존 sa-v246 블록 안). `.md-idx-aux .md-idx-pill` 을 bg3 배경 · 1px border · 둥근 모서리 박스로 바꾸고, 예전 첫 칸 `padding-left: 0` · 칸 사이 구분선 덮어쓰기를 제거.

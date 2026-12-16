@@ -4408,6 +4408,23 @@ button, input, select, textarea { font-family: inherit; }
 .stock-ticker-badge { background: transparent; border: none; padding: 0; color: var(--text2); font-size: 14px; }
 .stock-price-block { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .current-price { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; text-align: left; }
+/* sa-v248 시안 D: 현재가 틱 모션 — 글자 색 플래시 + 오른쪽 ▲/▼. 화살표 칸(13px + 4px)은 늘 잡아 둬서 좌우 밀림 없음 */
+.current-price { position: relative; display: inline-flex; align-items: baseline; }
+.current-price::after { content: ''; display: inline-block; width: 13px; margin-left: 4px; font-size: 13px; font-weight: 800;
+  line-height: 1; text-align: center; vertical-align: middle; opacity: 0; pointer-events: none; }
+.current-price.sp-tick-up { animation: spTickTextUp 0.65s ease-out; }
+.current-price.sp-tick-down { animation: spTickTextDown 0.65s ease-out; }
+.current-price.sp-tick-up::after { content: '▲'; color: var(--up, #f04452); animation: spTickArrowUp 0.8s ease-out; }
+.current-price.sp-tick-down::after { content: '▼'; color: var(--down, #3182f6); animation: spTickArrowDown 0.8s ease-out; }
+.ext-val.sp-tick-up { animation: spTickTextUp 0.65s ease-out; }
+.ext-val.sp-tick-down { animation: spTickTextDown 0.65s ease-out; }
+@keyframes spTickTextUp { from { color: var(--up, #f04452); } }
+@keyframes spTickTextDown { from { color: var(--down, #3182f6); } }
+@keyframes spTickArrowUp { 0% { opacity: 0; transform: translateY(4px); } 20% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-3px); } }
+@keyframes spTickArrowDown { 0% { opacity: 0; transform: translateY(-4px); } 20% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }
+}
 .price-change { font-size: 15px; font-weight: 600; text-align: left; margin-top: 0; }
 .price-freshness { flex-basis: 100%; text-align: left; justify-content: flex-start; margin-top: 2px; }
 

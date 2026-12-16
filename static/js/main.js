@@ -1772,8 +1772,9 @@ function renderStockInfo(stock) {
   }
 
   // 상단 가격: 장외 1줄이 있으면 확정 정규장 종가 + 정규장 등락, 없으면 기존 현재가 (원화 1원 단위 · 달러 $ 없이)
-  _renderTopPrice(stock);
-  _renderExtRow(stock);
+  // 첫 렌더(종목 로딩 · 조용한 재분석)는 틱 상태만 초기화하고 플래시 없음 (sa-v248)
+  _renderTopPrice(stock, { init: true });
+  _renderExtRow(stock, { init: true });
 
   // ── 가격 신선도 (시안 C 초압축 인라인): 소프트 배지 1개 + '·' 구분 1줄 메타 ──
   const freshEl = document.getElementById('priceFreshness');
@@ -1821,12 +1822,50 @@ function _signed(v, cur) {
   const krw = cur === 'KRW';
   return (v > 0 ? '+' : '') + fmt(v, cur, krw);
 }
-function _renderTopPrice(stock) {
+// ── sa-v248 시안 D: 종목 상세 현재가 틱 모션 (텍스트 색 플래시 + 오른쪽 ▲/▼) ──
+// el.dataset(tickTicker · tickPrice · tickText)으로 직전 종목 · 가격 · 표시 문자열을 기억한다.
+// 종목이 바뀜(첫 로딩 포함) · 이전 가격 없음 · 표시 문자열 같음 · 동작 줄이기 · opts.init 이면 상태만 갱신하고 플래시 생략.
+// opts.target: 클래스를 붙일 요소(기본 el — 장외 줄은 innerHTML 로 다시 그려지므로 상태는 줄, 플래시는 .ext-val 에)
+function _flashStockPrice(el, ticker, newPrice, newText, opts) {
+  if (!el) return;
+  opts = opts || {};
+  const target = opts.target || el;
+  if (target.textContent !== newText) target.textContent = newText;
+  const ds = el.dataset;
+  const prevTicker = ds.tickTicker, prevText = ds.tickText;
+  const prevPrice = ds.tickPrice != null && ds.tickPrice !== '' ? Number(ds.tickPrice) : NaN;
+  const p = Number(newPrice);
+  ds.tickTicker = ticker || '';
+  ds.tickPrice = isFinite(p) ? String(p) : '';
+  ds.tickText = newText;
+  if (opts.init || !ticker || prevTicker !== ticker || !isFinite(prevPrice) || !isFinite(p)) return;
+  if (prevText === newText || p === prevPrice) return;
+  let reduce = false;
+  try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* 무시 */ }
+  if (reduce) return;
+  const cls = p > prevPrice ? 'sp-tick-up' : 'sp-tick-down';
+  const hasArrow = target.classList.contains('current-price');
+  target.classList.remove('sp-tick-up', 'sp-tick-down');
+  void target.offsetWidth;                       // 리플로 → 연속 체결에서도 애니메이션 다시 재생
+  target.classList.add(cls);
+  if (target._spTickTimer) clearTimeout(target._spTickTimer);
+  const done = () => {
+    target.classList.remove('sp-tick-up', 'sp-tick-down');
+    if (target._spTickTimer) { clearTimeout(target._spTickTimer); target._spTickTimer = null; }
+    target.removeEventListener('animationend', onEnd);
+  };
+  // 글자 색(0.65초)이 화살표(0.8초)보다 먼저 끝나므로 화살표가 있으면 화살표 끝에서 정리
+  const onEnd = (e) => { if (!hasArrow || /^spTickArrow/.test(e.animationName || '')) done(); };
+  target.addEventListener('animationend', onEnd);
+  target._spTickTimer = setTimeout(done, 850);   // 안전 타이머: animationend 누락 시 클래스 잔류 방지
+}
+function _renderTopPrice(stock, opts) {
   const cur = stock.currency, krw = cur === 'KRW';
   const priceEl = document.getElementById('currentPrice');
   const changeEl = document.getElementById('priceChange');
+  const init = !!(opts && opts.init);
   if (_hasExtRow(stock)) {
-    if (priceEl) priceEl.textContent = fmt(stock.regular_close, cur, krw);
+    if (priceEl) _flashStockPrice(priceEl, stock.ticker, stock.regular_close, fmt(stock.regular_close, cur, krw), { init });
     if (changeEl) {
       if (stock.regular_change != null && stock.regular_change_pct != null) {
         const c = stock.regular_change;
@@ -1839,7 +1878,7 @@ function _renderTopPrice(stock) {
     }
     return;
   }
-  if (priceEl) priceEl.textContent = fmt(stock.current_price, cur, krw);
+  if (priceEl) _flashStockPrice(priceEl, stock.ticker, stock.current_price, fmt(stock.current_price, cur, krw), { init });
   if (changeEl && stock.price_change != null) {
     changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${_signed(stock.price_change, cur)} (${fmtPct(stock.price_change_pct)})`;
     changeEl.className = 'price-change ' + (stock.price_change >= 0 ? 'up' : 'down');
@@ -1854,10 +1893,14 @@ function _extTimeKst(iso) {
   } catch (e) { return ''; }
 }
 // 시안 D: '● 애프터마켓 175,900원 전일 대비 +100원 (+0.06%) · 19:00' 한 줄 (aria-live 없음, 점은 장식)
-function _renderExtRow(stock) {
+function _renderExtRow(stock, opts) {
   const el = document.getElementById('extPriceRow');
   if (!el) return;
-  if (!_hasExtRow(stock)) { el.hidden = true; el.innerHTML = ''; return; }
+  if (!_hasExtRow(stock)) {
+    el.hidden = true; el.innerHTML = '';
+    delete el.dataset.tickTicker; delete el.dataset.tickPrice; delete el.dataset.tickText;
+    return;
+  }
   const ext = stock.ext_market, cur = stock.currency, krw = cur === 'KRW';
   const live = ext.is_live && _EXT_SES_LABEL[ext.session];
   const dot = live ? `ses-${ext.session}` : 'ses-off';
@@ -1874,6 +1917,10 @@ function _renderExtRow(stock) {
     + `<span class="ext-val">${fmt(ext.price, cur, krw)}</span>${base}${chg}`
     + (tm ? `<span class="ext-time">· ${tm}</span>` : '');
   el.hidden = false;
+  // 같은 종목 장외 체결가가 실제로 바뀌면 .ext-val 에 색 플래시 (상태는 줄 요소에 보관)
+  const valEl = typeof el.querySelector === 'function' ? el.querySelector('.ext-val') : null;
+  if (valEl) _flashStockPrice(el, stock.ticker, ext.price, fmt(ext.price, cur, krw),
+                              { target: valEl, init: !!(opts && opts.init) });
 }
 // 폴링 응답(ext_*) → 서버 build_ext_market 과 같은 모양
 function _extFromPoll(stock, d) {
@@ -2115,7 +2162,7 @@ function startStockPricePolling(stock) {
       // 정규장 · 미국 장외인데 장외 줄이 없음(토스 꺼짐 등): 기존처럼 상단 현재가 · 등락 갱신
       if (!d.price) return;
       const priceEl = document.getElementById('currentPrice');
-      if (priceEl) priceEl.textContent = fmt(d.price, cur, krw);
+      if (priceEl) _flashStockPrice(priceEl, stock.ticker, d.price, fmt(d.price, cur, krw));
       if (_stockPrevClose != null && _stockPrevClose > 0) {
         const change = d.price - _stockPrevClose;
         const pct = change / _stockPrevClose * 100;
