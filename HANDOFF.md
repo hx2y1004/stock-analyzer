@@ -5,6 +5,14 @@
 
 ---
 
+## sa-v250 — 종목 상세 `전일 대비` 통일 · 차트 툴바 AB-1 경량화 (프론트만)
+
+- `main.js`: 등락 라벨 `어제보다` 2곳 → `전일 대비`(장외 줄과 통일), `#intervalBadge` 참조 2곳 null 가드.
+- `index.html` 차트 카드: `.chart-card-header` 제거, `#chartToolbar` 안에 헤더(`차트` · 설정 · 확대) / 4봉 + 상태 미니태그 / 접이식 설정 서랍(세부 분봉 · 기간 · 종류 · 색상 · 지표 · 리셋 · 접기). 기존 버튼 id · data 속성 그대로라 `chart.js` 클릭 위임 유지.
+- `chart.js`: `activeSettings` · `syncSettingsSummary`(textContent 만) · `setDrawer` · Esc 처리. 5분 · 1시간 선택 시 미니태그 첫 칸에 표시.
+- CSS: `.ct-head` · `.ct-tf-row` · `.ct-summary` · `.ct-mini-tag` · `.ct-drawer` · `.ct-dsec` · `.ct-dfoot` (기존 `.chart-toolbar` 블록 옆, PR 3 앞, 새 width 미디어쿼리 없음).
+- 버전: `style.css?v=242`(5개 템플릿) · `main.js?v=169` · `chart.js?v=11` · SW `sa-v250`. 테스트 `tests/test_price_tick_sa248.py` 2건 추가.
+
 ## sa-v249 종목 상세 가격 · 등락 2줄 배치 (2026-12-16)
 
 - CSS 만. `.price-change` 에 `flex-basis: 100%` → `#priceChange` 가 `#currentPrice` 아래 줄로 내려가 sa-v248 화살표 칸(13px + 6px)이 평소 빈 칸처럼 보이지 않음. `.current-price` `align-items: center`(▲/▼ 숫자 세로 가운데) · `::after` margin-left 4 → 6px.

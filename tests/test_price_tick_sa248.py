@@ -104,6 +104,46 @@ def test_css_and_versions():
     rm = css.index(".sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }")
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=241" in _read(f"templates/{t}.html"), t
-    assert "main.js?v=168" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v249'" in _read("static/service-worker.js")
+        assert "style.css?v=242" in _read(f"templates/{t}.html"), t
+    assert "main.js?v=169" in _read("templates/index.html")
+    assert "CACHE_VERSION = 'sa-v250'" in _read("static/service-worker.js")
+
+
+def test_change_label_unified_sa250():
+    js = _read("static/js/main.js")
+    assert "어제보다" not in js
+    assert js.count('<span class="price-change-label">전일 대비</span>') >= 3
+    # #intervalBadge 는 제거됨 — 남은 참조는 null 가드만
+    assert "document.getElementById('intervalBadge').textContent" not in js
+    assert js.count("const ib = document.getElementById('intervalBadge'); if (ib)") == 2
+
+
+def test_chart_toolbar_ab1_sa250():
+    html = _read("templates/index.html")
+    assert 'id="intervalBadge"' not in html and "기술적 분석 차트" not in html
+    tb = html[html.index('id="chartToolbar"'):html.index('id="chartLegend"')]
+    for needle in ('id="chartSettingsBtn"', 'aria-controls="chartSettingsDrawer"', 'id="chartSettingsCount"',
+                   'id="chartSummaryTags"', 'id="chartSettingsDrawer" hidden', 'id="chartSettingsCloseBtn"',
+                   'id="chartFsBtn"', 'id="chartResetBtn"', 'id="chartColorBtn"', 'id="chartRanges"',
+                   'id="chartScalpBtn"', 'id="chartBreakoutBtn"', 'data-sub="rsi"', 'data-sub="macd"',
+                   'data-ctype="line"', 'id="chartDelay"', '>차트 <span'):
+        assert needle in tb, needle
+    head = tb[:tb.index('id="chartSettingsDrawer"')]
+    drawer = tb[tb.index('id="chartSettingsDrawer"'):]
+    # 기본 노출 4봉 + 서랍 안 세부 분봉
+    assert re.findall(r'data-interval="(\w+)"', head) == ["10m", "1d", "1wk", "1mo"]
+    assert re.findall(r'data-interval="(\w+)"', drawer) == ["5m", "1h"]
+    for k in ("data-range", "data-ind=", "data-sub=", "data-ctype=", "chartResetBtn", "chartColorBtn"):
+        assert k in drawer and k not in head.replace('id="chartFsBtn"', ""), k
+    js = _read("static/js/chart.js")
+    for k in ("function syncSettingsSummary()", "function setDrawer(open)", "b.id === 'chartSettingsBtn' || b.id === 'chartSummaryTags'",
+              "b.id === 'chartSettingsCloseBtn'", "ct-mini-tag", "+${more}"):
+        assert k in js, k
+    sync = _fn(js, "syncSettingsSummary")
+    assert "innerHTML" not in sync and "textContent" in sync
+    css = _read("static/css/style.css")
+    pr3 = css.index("PR 3 (/ai-bots v2.3 동결")
+    for sel in (".ct-head {", ".ct-tf-row {", ".ct-drawer {", ".ct-mini-tag {", ".ct-head .ct-set-btn.open {"):
+        assert 0 <= css.index(sel) < pr3, sel
+    assert re.search(r"\.ct-drawer \{[^}]*background: var\(--bg3\);[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 12px;", css)
+    assert "chart.js?v=11" in html

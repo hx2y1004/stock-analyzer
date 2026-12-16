@@ -1472,7 +1472,7 @@ async function setChartInterval(interval) {
     if (!res.ok) { showError(data.error || '차트 로딩 실패'); return; }
 
     chartData = data.chart;
-    document.getElementById('intervalBadge').textContent = data.interval_label;
+    { const ib = document.getElementById('intervalBadge'); if (ib) ib.textContent = data.interval_label; }
     renderCharts(data.chart);
   } catch (e) {
     showError('차트 로딩 오류: ' + e.message);
@@ -1571,7 +1571,7 @@ async function analyze() {
     }
 
     // 봉 뱃지 업데이트
-    document.getElementById('intervalBadge').textContent = data.interval_label || '일봉';
+    { const ib = document.getElementById('intervalBadge'); if (ib) ib.textContent = data.interval_label || '일봉'; }
 
     // result를 먼저 보여준 뒤 레이아웃 계산 후 차트 렌더링
     document.getElementById('result').classList.remove('hidden');
@@ -1880,7 +1880,7 @@ function _renderTopPrice(stock, opts) {
   }
   if (priceEl) _flashStockPrice(priceEl, stock.ticker, stock.current_price, fmt(stock.current_price, cur, krw), { init });
   if (changeEl && stock.price_change != null) {
-    changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${_signed(stock.price_change, cur)} (${fmtPct(stock.price_change_pct)})`;
+    changeEl.innerHTML = `<span class="price-change-label">전일 대비</span> ${_signed(stock.price_change, cur)} (${fmtPct(stock.price_change_pct)})`;
     changeEl.className = 'price-change ' + (stock.price_change >= 0 ? 'up' : 'down');
   }
 }
@@ -2169,7 +2169,7 @@ function startStockPricePolling(stock) {
         const changeEl = document.getElementById('priceChange');
         if (changeEl) {
           const sign = change >= 0 ? '+' : '';
-          changeEl.innerHTML = `<span class="price-change-label">어제보다</span> ${_signed(change, cur)} (${sign}${pct.toFixed(2)}%)`;
+          changeEl.innerHTML = `<span class="price-change-label">전일 대비</span> ${_signed(change, cur)} (${sign}${pct.toFixed(2)}%)`;
           changeEl.className = 'price-change ' + (change >= 0 ? 'up' : 'down');
         }
       }

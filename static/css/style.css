@@ -5340,6 +5340,49 @@ main { overflow-x: clip; }
 .ct-fs { margin-left: auto; }
 .ct-color span { font-size: 11.5px; }
 
+/* ── sa-v250 AB-1: 차트 툴바 경량화 — 1줄 헤더(차트 · 설정 · 확대) / 2줄 4봉 + 상태 미니태그 / 접이식 설정 서랍 ── */
+.chart-toolbar { gap: 10px; }
+.ct-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ct-head .card-title { margin: 0; font-size: 15.5px; font-weight: 800; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.ct-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.ct-head .ct-icon-btn { height: 30px; background: var(--bg3); border: 1px solid var(--border); color: var(--text2); }
+.ct-head .ct-fs { margin-left: 0; width: 30px; padding: 0; justify-content: center; }
+.chart-card:not(.is-fullscreen) .ct-head .ct-fs span { display: none; }
+.chart-card.is-fullscreen .ct-head .ct-fs { width: auto; padding: 0 10px; }
+.ct-set-btn { gap: 5px; padding: 0 10px; }
+.ct-set-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: rgba(49,130,246,0.18); color: #6ea4f7;
+  font-size: 10.5px; font-weight: 800; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.ct-set-count[hidden] { display: none; }
+.ct-set-caret { font-size: 10px; transition: transform 0.15s ease-out; }
+.ct-head .ct-set-btn.open { border-color: #3182f6; color: #6ea4f7; background: rgba(49,130,246,0.10); }
+.ct-set-btn.open .ct-set-caret { transform: rotate(180deg); }
+.ct-tf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ct-tf { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.chart-toolbar .ct-tf .interval-btn { height: 30px; padding: 0 11px; border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--text2); font-size: 13px; font-weight: 700; }
+.chart-toolbar .ct-tf .interval-btn:hover { color: var(--text); border-color: transparent; }
+.chart-toolbar .ct-tf .interval-btn.active { background: rgba(49,130,246,0.14); border-color: rgba(49,130,246,0.55); color: #6ea4f7; }
+.ct-summary { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; overflow: hidden; padding: 2px 0;
+  border: 0; background: transparent; cursor: pointer; font-family: inherit; }
+.ct-summary[hidden] { display: none; }
+.ct-mini-tag { flex: 0 0 auto; padding: 2px 7px; border-radius: 6px; background: var(--bg3); border: 1px solid var(--border);
+  color: var(--text2); font-size: 11px; font-weight: 700; line-height: 16px; white-space: nowrap; }
+.ct-mini-more { color: var(--text3); }
+@media (hover: hover) { .ct-summary:hover .ct-mini-tag { color: var(--text); border-color: var(--border-strong); } }
+.ct-drawer { display: flex; flex-direction: column; gap: 12px; padding: 12px; background: var(--bg3); border: 1px solid var(--border); border-radius: 12px; }
+.ct-drawer[hidden] { display: none; }
+.ct-dsec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ct-dlbl { font-size: 11px; font-weight: 600; color: var(--text3); }
+.ct-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ct-drawer .interval-btn, .ct-drawer .chart-btn, .ct-drawer .ind-chip, .ct-drawer .ct-ranges button {
+  height: 30px; min-width: 0; padding: 0 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2);
+  color: var(--text2); font-size: 12.5px; font-weight: 700; }
+.ct-drawer .interval-btn.active, .ct-drawer .chart-btn[aria-pressed="true"], .ct-drawer .ind-chip[aria-pressed="true"],
+.ct-drawer .ct-ranges button.active { background: rgba(49,130,246,0.14); border-color: rgba(49,130,246,0.55); color: #6ea4f7; }
+.ct-drawer .ind-chip[hidden] { display: none; }
+.ct-dfoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ct-dfoot .ct-icon-btn { background: var(--bg2); }
+
 /* 상단 고정 OHLC 범례: 차트 밖 한 줄 → 손가락에 가리지 않음, 높이 고정으로 흔들림 없음 */
 .chart-ohlc { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-height: 22px; padding: 4px 2px 6px;
   font-size: 12.5px; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.45; }
