@@ -9807,6 +9807,10 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .mb-mkt-c { font-size: 11.5px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mb-mkt-c.is-up { color: #f04452; }
 .mb-mkt-c.is-dn { color: #3182f6; }
+/* sa-v251 시안 A: 라벨 줄 .mb-mkt-head (현물 · 선물 공통) + 정규장 외 선물 앰버 미니 배지 */
+.mb-mkt-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+.mb-mkt-head .mb-mkt-l { min-width: 0; flex: 1 1 auto; }
+.mb-mkt-fut { flex: none; font-size: 9.5px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; color: #fbbf24; background: rgba(245, 158, 11, 0.14); }
 .mb-rev { font-size: 11px; color: var(--text2); background: var(--bg3); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
 .mb-b.mb-stale { color: var(--text3); background: var(--bg2); border: 1px dashed var(--border); }
 @media (max-width: 640px) {

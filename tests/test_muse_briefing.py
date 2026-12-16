@@ -139,7 +139,8 @@ class FakeTN:
 cache = FakeCache()
 MB.D.update({"ai_cache": cache, "Snapshot": model(SNAP, "ticker"), "Disclosure": model(DISC, "ticker", "disclosed_at"),
              "theme_news": FakeTN, "ai_json": AI,
-             "market_snapshot": None})                     # 실제 앱의 시세 콜백(네트워크) 차단 — v229 테스트가 가짜로 넣음
+             "market_snapshot": None,                     # 실제 앱의 시세 콜백(네트워크) 차단 — v229 테스트가 가짜로 넣음
+             "us_futures_snapshot": None})               # sa-v251 선물 조회(네트워크) 차단 — v251 테스트가 가짜로 넣음
 MB._MEMO["themes"] = (0.0, None)
 
 TODAY = str(MB.kst_today())
@@ -642,10 +643,246 @@ def test_quality_v229():
     assert not bad, bad
 
 
+# ── sa-v251 장외 선물 자동 전환 ─────────────────────────────────────────────────
+IDX6 = [{"symbol": "^KS11", "label": "KOSPI", "market": "KR", "kind": "index", "value": 2650.12, "change_pct": -0.41},
+        {"symbol": "^KQ11", "label": "KOSDAQ", "market": "KR", "kind": "index", "value": 850.5, "change_pct": 0.3},
+        {"symbol": "^GSPC", "label": "S&P 500", "market": "US", "kind": "index", "value": 6800.1, "change_pct": 0.5},
+        {"symbol": "^IXIC", "label": "나스닥", "market": "US", "kind": "index", "value": 23000.2, "change_pct": 0.9},
+        {"symbol": "KRW=X", "label": "USD/KRW", "market": "KR", "kind": "fx", "value": 1387.5, "change_pct": 0.12},
+        {"symbol": "^VIX", "label": "VIX", "market": "US", "kind": "vix", "value": 15.3, "change_pct": 3.2}]
+FUT = {"^GSPC": {"value": 6810.25, "change_pct": 0.15, "label": "S&P 500", "futures_symbol": "EScv1", "delay_min": 10, "src": "naver_fut"},
+       "^IXIC": {"value": 25100.5, "change_pct": -0.2, "label": "나스닥100", "futures_symbol": "NQ=F", "src": "yahoo_fut"}}
+US_CLOSED = datetime(2026, 12, 15, 13, 50, tzinfo=timezone.utc)   # 화 08:50 ET (장전)
+US_OPEN = datetime(2026, 12, 15, 14, 40, tzinfo=timezone.utc)     # 화 09:40 ET (정규장)
+
+
+def test_futures_v251():
+    bad = []
+
+    def ok(c, m):
+        check(c, m)
+        if not c:
+            bad.append(m)
+
+    keys = ("market_snapshot", "us_futures_snapshot", "is_market_open", "ai_json")
+    prev = {k: MB.D.get(k) for k in keys}
+    calls = [0]
+
+    def fut_ok():
+        calls[0] += 1
+        return {k: dict(v) for k, v in FUT.items()}
+
+    def send(slot, now, extra=None):
+        p = {"date": "2026-12-15", "slot": slot, "market": "ALL", "summary_lines": ["x"], "items": []}
+        p.update(extra or {})
+        cache.store.pop(f"muse_briefing:2026-12-15:{slot}", None)
+        res, err = MB.ingest(p, now=now)
+        assert err is None, err
+        return MB.get_briefing("2026-12-15", slot)["market_snapshot"]
+
+    try:
+        MB.D.update(market_snapshot=lambda: {"indices": [dict(x) for x in IDX6]}, us_futures_snapshot=fut_ok,
+                    is_market_open=A.market_hours.is_market_open, ai_json=None)
+        ok(A.market_hours.is_market_open("US", US_CLOSED) is False and A.market_hours.is_market_open("US", US_OPEN) is True,
+           "[0] 기준 시각: 13:50Z 장전 · 14:40Z 정규장")
+        # 1) 미국 휴장 us_pre · kr_close → 치환
+        for slot in ("us_pre", "kr_close"):
+            calls[0] = 0
+            ms = send(slot, US_CLOSED)
+            g = {x["symbol"]: x for x in ms["items"]}
+            ok(calls[0] == 1, f"[1] {slot}: 선물 조회 1회")
+            ok(g["^IXIC"]["label"] == "나스닥100" and g["^IXIC"]["value"] == 25100.5 and g["^IXIC"]["is_futures"] is True
+               and g["^IXIC"]["spot_value"] == 23000.2 and g["^IXIC"]["spot_change_pct"] == 0.9
+               and g["^IXIC"]["futures_symbol"] == "NQ=F" and "delay_min" not in g["^IXIC"], f"[1] {slot}: 나스닥 → 나스닥100 선물 · 현물 백업")
+            ok(g["^GSPC"]["label"] == "S&P 500" and g["^GSPC"]["delay_min"] == 10 and g["^GSPC"]["futures_symbol"] == "EScv1",
+               f"[1] {slot}: S&P 500 선물 · delay_min")
+            others = [x for x in ms["items"] if x["symbol"] not in ("^GSPC", "^IXIC")]
+            ok(len(others) == 4 and all(set(x) == set(MB.SNAP_KEYS) for x in others), f"[1] {slot}: 나머지 4칸은 6키 현물")
+        # 2) 평일 미국 정규장 중 us_pre 재전송 → 선물 미호출
+        calls[0] = 0
+        ms = send("us_pre", US_OPEN)
+        ok(calls[0] == 0 and all(set(x) == set(MB.SNAP_KEYS) for x in ms["items"]), "[2] 정규장 수신 → 선물 미호출 · 현물 유지")
+        # 3) us_close → 미호출
+        calls[0] = 0
+        ms = send("us_close", US_CLOSED)
+        ok(calls[0] == 0 and {x["symbol"]: x for x in ms["items"]}["^IXIC"]["label"] == "나스닥", "[3] us_close → 현물 종가 유지")
+        # 5) is_market_open 미주입 · 예외 / 선물 조회 예외 → 현물 유지
+        MB.D.pop("is_market_open", None)
+        calls[0] = 0
+        ms = send("kr_pre", US_CLOSED)
+        ok(calls[0] == 0 and all(not x.get("is_futures") for x in ms["items"]), "[5] is_market_open 미주입 → 치환 생략")
+
+        def boom(*a, **k):
+            raise RuntimeError("x")
+        MB.D["is_market_open"] = boom
+        ms = send("kr_pre", US_CLOSED)
+        ok(calls[0] == 0 and ms and len(ms["items"]) == 6, "[5] is_market_open 예외 → 치환 생략 · 스냅샷 유지")
+        MB.D.update(is_market_open=A.market_hours.is_market_open, us_futures_snapshot=boom)
+        ms = send("kr_pre", US_CLOSED)
+        ok(ms and all(set(x) == set(MB.SNAP_KEYS) for x in ms["items"]), "[5] 선물 조회 예외 → 현물 유지")
+        MB.D["us_futures_snapshot"] = lambda: {"^GSPC": FUT["^GSPC"]}
+        g = {x["symbol"]: x for x in send("kr_pre", US_CLOSED)["items"]}
+        ok(g["^GSPC"].get("is_futures") is True and set(g["^IXIC"]) == set(MB.SNAP_KEYS), "[5] 한쪽만 받으면 받은 칸만 선물")
+        # 6) kr_futures
+        MB.D["us_futures_snapshot"] = None
+        kf = {"kospi200": {"value": 355.2, "change_pct": 0.45}, "kosdaq150": {"value": 1400.1, "change_pct": None}}
+        g = {x["symbol"]: x for x in send("kr_pre", US_CLOSED, {"kr_futures": kf})["items"]}
+        ok(g["^KS11"]["label"] == "코스피200" and g["^KS11"]["value"] == 355.2 and g["^KS11"]["futures_symbol"] == "KRX_K200F"
+           and g["^KS11"]["futures_closed"] is True and g["^KS11"]["spot_value"] == 2650.12, "[6] kr_pre: 코스피200 야간 종가")
+        ok(g["^KQ11"]["label"] == "코스닥150" and g["^KQ11"]["change_pct"] is None and g["^KQ11"]["futures_symbol"] == "KRX_KQ150F",
+           "[6] 코스닥150 · change_pct None 허용")
+        g = {x["symbol"]: x for x in send("kr_eve", US_CLOSED, {"kr_futures": kf})["items"]}
+        ok(g["^KS11"].get("is_futures") is True and "futures_closed" not in g["^KS11"], "[6] kr_eve: 야간 진행 중 → futures_closed 없음")
+        g = {x["symbol"]: x for x in send("kr_noon", US_CLOSED, {"kr_futures": kf})["items"]}
+        ok(not g["^KS11"].get("is_futures"), "[6] kr_noon → 한국 선물 미적용")
+        badkf = {"kospi200": {"value": -1}, "kosdaq150": {"value": "nan", "change_pct": 1}}
+        ok(MB._parse_kr_futures(badkf) is None and MB._parse_kr_futures("x") is None and MB._parse_kr_futures([1]) is None,
+           "[6] 음수 · NaN · 잘못된 타입 무시")
+        ok(MB._parse_kr_futures({"kospi200": {"value": True}, "kosdaq150": {"value": 10, "change_pct": "inf"}}) is None,
+           "[6] bool 값 · 무한대 등락률 무시")
+        ok(MB._parse_kr_futures({"kospi200": {"value": "355.5", "change_pct": "-0.3"}, "kosdaq150": 3})
+           == {"kospi200": {"value": 355.5, "change_pct": -0.3}}, "[6] 숫자 문자열 허용 · 틀린 항목만 버림")
+        g = {x["symbol"]: x for x in send("us_close", US_CLOSED, {"kr_futures": {"kospi200": {"value": "abc"}}})["items"]}
+        ok(set(g["^KS11"]) == set(MB.SNAP_KEYS), "[6] 불량 kr_futures 도 ingest 성공 · 현물 유지")
+        # 7) 조회는 선물 함수 0회
+        MB.D["us_futures_snapshot"] = fut_ok
+        send("us_pre", US_CLOSED)
+        calls[0] = 0
+        for _ in range(3):
+            MB.get_briefing("2026-12-15", "us_pre")
+        ok(calls[0] == 0, "[7] get_briefing 은 선물 함수를 부르지 않음")
+    finally:
+        for k, v in prev.items():
+            if v is None:
+                MB.D.pop(k, None)
+            else:
+                MB.D[k] = v
+        MB.D["us_futures_snapshot"] = None
+    print(f"\n[v251 선물] {'0 failed' if not bad else bad}")
+    assert not bad, bad
+
+
+class _Resp:
+    def __init__(self, code=200, body=None, exc=None):
+        self.status_code, self._body, self._exc = code, body, exc
+
+    def json(self):
+        return self._body
+
+
+def _naver_fut(price, ratio, typ="RISING", status="OPEN", delay=10):
+    return {"closePrice": price, "fluctuationsRatio": ratio, "compareToPreviousPrice": {"name": typ},
+            "marketStatus": status, "stockExchangeType": {"delayTime": delay}}
+
+
+def _yahoo(px, prev):
+    return {"chart": {"result": [{"meta": {"regularMarketPrice": px, "chartPreviousClose": prev}}]}}
+
+
+def _run_fetch(routes):
+    """routes: URL 조각 → _Resp | Exception. → (결과, 호출 [(url, headers)])"""
+    calls = []
+
+    def fake_get(url, headers=None, timeout=None, **kw):
+        calls.append((url, headers or {}, timeout))
+        for frag, r in routes.items():
+            if frag in url:
+                if isinstance(r, Exception):
+                    raise r
+                return r
+        raise AssertionError(f"unexpected {url}")
+    orig = A.requests.get
+    A.requests.get = fake_get
+    for k in ("naver_fut", "yahoo_fut"):
+        A._INDICES_SRC_FAIL.pop(k, None)
+    try:
+        return A._fetch_us_futures_snapshot(), calls
+    finally:
+        A.requests.get = orig
+
+
+def test_fetch_us_futures_v251():
+    bad = []
+
+    def ok(c, m):
+        check(c, m)
+        if not c:
+            bad.append(m)
+
+    # 네이버 둘 다 성공 → Yahoo 미호출 · delay_min
+    got, calls = _run_fetch({"futures/EScv1": _Resp(body=_naver_fut("6,810.25", "0.15")),
+                             "futures/NQcv1": _Resp(body=_naver_fut("25,100.50", "0.20", "FALLING", delay="10"))})
+    ok(got["^GSPC"] == {"value": 6810.25, "change_pct": 0.15, "label": "S&P 500", "futures_symbol": "EScv1", "src": "naver_fut", "delay_min": 10},
+       "[4] 네이버 ES 성공")
+    ok(got["^IXIC"]["label"] == "나스닥100" and got["^IXIC"]["change_pct"] == -0.2 and got["^IXIC"]["delay_min"] == 10,
+       "[4] 네이버 NQ → 나스닥100 · 하락 부호 보정")
+    ok(all("api.stock.naver.com/futures/" in c[0] for c in calls) and len(calls) == 2, "[4] Yahoo 미호출")
+    # CLOSE → 쿨다운 · 폴백 없음
+    got, calls = _run_fetch({"futures/EScv1": _Resp(body=_naver_fut("6800", "0.1", status="CLOSE")),
+                             "futures/NQcv1": _Resp(body=_naver_fut("25000", "0.1"))})
+    ok("^GSPC" not in got and "^IXIC" in got and not any("yahoo" in c[0] for c in calls), "[4] CLOSE → 건너뜀 · Yahoo 없음")
+    ok(A._src_ok("naver_fut"), "[4] CLOSE 는 쿨다운 없음")
+    # 부분 성공: ES 네이버 · NQ 실패 → NQ 만 Yahoo (range=1d · 브라우저 UA)
+    got, calls = _run_fetch({"futures/EScv1": _Resp(body=_naver_fut("6810", "0.15")),
+                             "futures/NQcv1": _Resp(code=503),
+                             "chart/NQ=F": _Resp(body=_yahoo(25000.0, 24900.0))})
+    ok(got["^GSPC"]["src"] == "naver_fut" and got["^GSPC"]["delay_min"] == 10, "[4] 부분 성공: ES 네이버 값 유지")
+    ok(got["^IXIC"] == {"value": 25000.0, "change_pct": 0.4, "label": "나스닥100", "futures_symbol": "NQ=F", "src": "yahoo_fut"},
+       "[5] NQ Yahoo 폴백 · label 나스닥100 · delay_min 없음")
+    yc = [c for c in calls if "yahoo" in c[0]]
+    ok(len(yc) == 1 and yc[0][0] == "https://query1.finance.yahoo.com/v8/finance/chart/NQ=F?interval=1d&range=1d"
+       and yc[0][1].get("User-Agent") == A._IMP_BROWSER_UA, "[5] Yahoo URL range=1d · _IMP_BROWSER_UA")
+    ok(not A._src_ok("naver_fut"), "[4] 오류는 naver_fut 쿨다운")
+    # 네이버 예외 → 둘 다 Yahoo, ES Yahoo 실패면 그 칸만 비움
+    got, calls = _run_fetch({"futures/EScv1": TimeoutError("t"), "futures/NQcv1": _Resp(code=500), "chart/ES=F": _Resp(code=429),
+                             "chart/NQ=F": _Resp(body=_yahoo(25000.0, 0))})
+    ok("^GSPC" not in got and got["^IXIC"]["change_pct"] is None and got["^IXIC"]["value"] == 25000.0,
+       "[4] 끝까지 실패한 칸만 비움 · 전일 종가 0 이면 등락률 None")
+    ok(sum("futures/" in c[0] for c in calls) == 2 and sum("yahoo" in c[0] for c in calls) == 2,
+       "[4] ES 실패해도 NQ 네이버 시도 · ES Yahoo 실패해도 NQ Yahoo 시도")
+    # ES 네이버 실패 · NQ 네이버 성공 → ES 만 Yahoo
+    got, calls = _run_fetch({"futures/EScv1": _Resp(code=401), "futures/NQcv1": _Resp(body=_naver_fut("25000", "0.1")),
+                             "chart/ES=F": _Resp(body=_yahoo(6800.0, 6780.0))})
+    ok(got["^GSPC"]["src"] == "yahoo_fut" and "delay_min" not in got["^GSPC"] and got["^IXIC"]["src"] == "naver_fut"
+       and not any("NQ=F" in c[0] for c in calls), "[4] 부분 성공(반대): ES 만 Yahoo")
+    # 예산: 첫 요청이 2.7초 걸리면 NQ 네이버 · Yahoo 모두 생략
+    clock = [100.0]
+    orig_mono = A.time.monotonic
+
+    def slow(url, **kw):
+        clock[0] += 2.7
+        return _Resp(body=_naver_fut("6810", "0.15"))
+    A.time.monotonic = lambda: clock[0]
+    try:
+        orig_get = A.requests.get
+        seen = []
+
+        def g(url, headers=None, timeout=None, **kw):
+            seen.append((url, timeout))
+            return slow(url)
+        A.requests.get = g
+        for k in ("naver_fut", "yahoo_fut"):
+            A._INDICES_SRC_FAIL.pop(k, None)
+        try:
+            got = A._fetch_us_futures_snapshot()
+        finally:
+            A.requests.get = orig_get
+        ok(len(seen) == 1 and "^GSPC" in got and "^IXIC" not in got and seen[0][1] == 1.8,
+           "[예산] 남은 0.3초 → NQ 네이버 · Yahoo 생략 · 첫 timeout 1.8")
+    finally:
+        A.time.monotonic = orig_mono
+        for k in ("naver_fut", "yahoo_fut"):
+            A._INDICES_SRC_FAIL.pop(k, None)
+    print(f"\n[v251 선물 조회] {'0 failed' if not bad else bad}")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     try:
         test_all_checks_passed()
         test_official_verify_layers()
         test_quality_v229()
+        test_futures_v251()
+        test_fetch_us_futures_v251()
     except AssertionError:
         sys.exit(1)

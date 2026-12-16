@@ -5,6 +5,13 @@
 
 ---
 
+## sa-v251 — 시황 브리핑 장외 선물 자동 전환 (시안 A)
+
+- `app._fetch_us_futures_snapshot`: 네이버 CME 선물(EScv1 · NQcv1, delay_min) → 실패 칸만 Yahoo ES=F · NQ=F(range=1d · 브라우저 UA). CLOSE 는 쿨다운 · 폴백 없음. 3초 예산. `muse_briefing.init` 에 `us_futures_snapshot` · `is_market_open` 주입.
+- `muse_briefing`: 수신 때 미국 정규장 밖 + us_close 외 슬롯이면 ^GSPC · ^IXIC 칸을 선물로(현물은 spot_* 보존), payload `kr_futures` 로 코스피200 · 코스닥150 치환. 조회는 외부 호출 0.
+- 화면: `.mb-mkt-head` 통일 + 앰버 `선물` 배지, 툴팁. `screener.js?v=48` · `style.css?v=243` · SW `sa-v251`.
+- 실측(2026-12-16): 네이버 EScv1 6,934.50 vs Yahoo ES=F 6,995.50 — 등락률은 둘 다 +0.51%, 값 수준은 근월물 롤오버 차이로 보임(확정 아님).
+
 ## sa-v250 — 종목 상세 `전일 대비` 통일 · 차트 툴바 AB-1 경량화 (프론트만)
 
 - `main.js`: 등락 라벨 `어제보다` 2곳 → `전일 대비`(장외 줄과 통일), `#intervalBadge` 참조 2곳 null 가드.

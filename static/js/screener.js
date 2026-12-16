@@ -1438,9 +1438,23 @@
       const c = it.change_pct == null || !isFinite(Number(it.change_pct)) ? null : Number(it.change_pct);
       const cls = c == null || it.kind === 'vix' ? '' : c > 0 ? ' is-up' : c < 0 ? ' is-dn' : '';
       const ch = c == null ? '' : `<span class="mb-mkt-c${cls}">${c > 0 ? '+' : ''}${c.toFixed(2)}%</span>`;
-      return `<div class="mb-mkt-item"><span class="mb-mkt-l">${esc(it.label || it.symbol || '')}</span><span class="mb-mkt-v">${mbSnapNum(it)}</span>${ch}</div>`;
+      const lbl = it.label || it.symbol || '';
+      // sa-v251 시안 A: 현물 · 선물 모두 .mb-mkt-head 한 줄(배지 유무와 관계없이 칸 높이 같음)
+      const fut = it.is_futures === true;
+      const head = `<div class="mb-mkt-head"><span class="mb-mkt-l">${esc(lbl)}</span>${fut ? '<span class="mb-mkt-fut">선물</span>' : ''}</div>`;
+      let tip = '';
+      if (fut) {
+        const dm = Number(it.delay_min);
+        tip = `${lbl} 선물 (${it.futures_symbol || 'CME'})${dm > 0 ? ` · 약 ${dm}분 지연` : ''}${it.futures_closed ? ' · 야간 종가' : ''}`;
+        if (it.spot_value != null && isFinite(Number(it.spot_value))) {
+          const sc = it.spot_change_pct == null || !isFinite(Number(it.spot_change_pct)) ? null : Number(it.spot_change_pct);
+          tip += ` / 직전 현물 ${mbSnapNum({ value: it.spot_value, kind: it.kind })}${sc == null ? '' : ` (${sc > 0 ? '+' : ''}${sc.toFixed(2)}%)`}`;
+        }
+      }
+      return `<div class="mb-mkt-item${fut ? ' is-fut' : ''}"${fut ? ` title="${esc(tip)}"` : ''}>${head}<span class="mb-mkt-v">${mbSnapNum(it)}</span>${ch}</div>`;
     }).join('');
-    return `<div class="mb-mkt-strip" title="${esc(kstAt(ms.as_of, true))} 브리핑 수신 시점 시세">${cells}</div>`;
+    const anyFut = rows.slice(0, 6).some((it) => it.is_futures === true);
+    return `<div class="mb-mkt-strip" title="${esc(kstAt(ms.as_of, true))} 브리핑 수신 시점 시세${anyFut ? ' (정규장 외 선물 반영)' : ''}">${cells}</div>`;
   }
   function renderBrief() {
     const j = S.mb, body = $('#mbBody');
