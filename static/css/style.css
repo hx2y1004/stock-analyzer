@@ -4116,10 +4116,10 @@ body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-idx-main .md-idx-val { font-size: 21px; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .md-idx-main .md-idx-chg { margin-top: 2px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.md-idx-aux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; padding-top: 8px; border-top: 1px solid var(--border-soft); }
-.md-idx-aux .md-idx-pill { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 4px 14px; }
-.md-idx-aux .md-idx-pill:first-child { padding-left: 0; }
-.md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 1px solid var(--border-soft); }
+/* sa-v247: 보조 2개는 둥근 슬림 바 박스(박스 자체로 구분 — 세로 구분선 없음) */
+.md-idx-aux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.md-idx-aux .md-idx-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0;
+  padding: 9px 13px; background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; }
 .md-idx-aux .md-idx-pill-name { min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-idx-aux .md-idx-pill-right { flex: none; display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .md-idx-aux .md-idx-pill-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -4129,17 +4129,19 @@ body {
   .md-idx-main { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .md-idx-main .md-idx-item:nth-child(2n+1) { border-left: 1px solid var(--border-soft); padding-left: 14px; }
   .md-idx-main .md-idx-item:first-child { border-left: none; padding-left: 0; }
-  .md-idx-aux { grid-template-columns: minmax(0, 1fr); align-content: center; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--border-soft); }
-  .md-idx-aux .md-idx-pill { padding: 6px 0; }
-  .md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 0; border-top: 1px solid var(--border-soft); }
+  .md-idx-aux { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 6px; padding: 0 0 0 18px; border-top: 0; border-left: 1px solid var(--border-soft); }
+  .md-idx-aux .md-idx-pill { border-radius: 8px; padding: 7px 11px; }
+  .md-idx-aux .md-idx-pill + .md-idx-pill { border-top: 1px solid var(--border); }
+  .md-idx-aux .md-idx-pill-name { font-size: 11.5px; }
+  .md-idx-aux .md-idx-pill-val { font-size: 13.5px; }
+  .md-idx-aux .md-idx-pill-chg { font-size: 11.5px; }
 }
 @media (max-width: 480px) {
   .md-idx-main .md-idx-item { padding: 2px 10px; }
   .md-idx-main .md-idx-val { font-size: 18px; }
   .md-idx-main .md-idx-chg { font-size: 12px; }
-  .md-idx-aux { grid-template-columns: minmax(0, 1fr); padding-top: 4px; }
-  .md-idx-aux .md-idx-pill { padding: 6px 0; }
-  .md-idx-aux .md-idx-pill + .md-idx-pill { border-left: 0; border-top: 1px solid var(--border-soft); }
+  .md-idx-aux { grid-template-columns: minmax(0, 1fr); gap: 7px; padding-top: 12px; }
+  .md-idx-aux .md-idx-pill { border-radius: 10px; padding: 9px 12px; }
 }
 /* 값이 바뀐 항목만 0.7초 색 플래시 (상승 · 하락 색에서 원래 색으로) */
 @keyframes mdTickUp { from { color: var(--up, #f04452); } }
