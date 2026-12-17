@@ -540,6 +540,21 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] ret5/ret20 컬럼: {e}")
 
+    # AI 아레나 M1: 환전 멱등성 컬럼 3개 + (agent_id, idempotency_key) 유니크 인덱스 (NULL 은 여러 개 허용 — PG · SQLite 공통)
+    try:
+        from sqlalchemy import inspect as _sa_inspect_fx, text as _text_fx
+        _cols_fx = {c["name"] for c in _sa_inspect_fx(db.engine).get_columns("arena_fx_logs")}
+        for _cn, _ct in (("idempotency_key", "VARCHAR(80)"), ("request_hash", "VARCHAR(64)"),
+                         ("first_response_json", "TEXT")):
+            if _cn not in _cols_fx:
+                with db.engine.begin() as _ce:
+                    _ce.execute(_text_fx(f"ALTER TABLE arena_fx_logs ADD COLUMN {_cn} {_ct}"))
+                print(f"[migration] arena_fx_logs.{_cn} 추가")
+        with db.engine.begin() as _ce:
+            _ce.execute(_text_fx("CREATE UNIQUE INDEX IF NOT EXISTS uq_arena_fx_idem ON arena_fx_logs (agent_id, idempotency_key)"))
+    except Exception as e:
+        print(f"[migration] arena_fx_logs 멱등성: {e}")
+
     # 추세 셋업 방어선 · 컷오프 값 (2026-12, 추세 셋업 고도화). 없을 때만 추가 — 다음 장 마감 확정 때 채워진다
     try:
         from sqlalchemy import inspect as _sa_inspect6, text as _text_t
@@ -9538,7 +9553,8 @@ from flask_login import current_user as _arena_cu
 
 _ARENA_MODELS = {n: getattr(_arena_models, n) for n in (
     "ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog", "ArenaJournal", "ArenaEquitySnapshot",
-    "ArenaLiquidityCache", "ArenaMirrorPosition", "ArenaConfig")}
+    "ArenaLiquidityCache", "ArenaMirrorPosition", "ArenaConfig",
+    "ArenaOAuthClient", "ArenaOAuthCode", "ArenaOAuthToken")}
 
 
 def _arena_fx_agreed_load():
@@ -9598,6 +9614,17 @@ splits.D.update({k: _ARENA_MODELS[k] for k in ("ArenaPosition", "ArenaOrder", "A
 splits.D["arena_lock"] = arena_exchange.split_lock
 app.register_blueprint(arena_api.bp)
 arena_exchange.start_scheduler(app)
+
+# ── AI 아레나 M1 — OAuth 2.1 (CIMD + DCR) 인가 서버 · Remote MCP (/mcp/arena). 기준 주소는 BASE_URL 만 ─────────
+import services.arena_oauth as arena_oauth
+import services.arena_mcp as arena_mcp
+
+arena_oauth.init({"db": db, "models": _ARENA_MODELS, "current_user": lambda: _arena_cu,
+                  "is_production": IS_PRODUCTION})
+arena_mcp.init({"db": db, "models": _ARENA_MODELS, "exchange": arena_exchange, "quotes": arena_quotes,
+                "api": arena_api, "oauth": arena_oauth, "is_production": IS_PRODUCTION})
+app.register_blueprint(arena_oauth.bp)
+app.register_blueprint(arena_mcp.bp)
 
 import market.sector_map as sector_map
 import screening.screener as screener

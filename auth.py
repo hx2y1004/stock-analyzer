@@ -17,6 +17,24 @@ def _cb(provider):
     return f"{_base()}/auth/{provider}/callback"
 
 
+# ── AI 아레나 MCP OAuth 동의 화면 복귀 (M1) ─────────────────────────────────────
+OAUTH_NEXT_PREFIX = "/oauth/authorize?"
+
+
+def safe_oauth_next(v):
+    """같은 출처 /oauth/authorize?... 상대 경로만 허용 (오픈 리다이렉트 차단). 아니면 None."""
+    if not isinstance(v, str) or len(v) > 4096 or not v.startswith(OAUTH_NEXT_PREFIX):
+        return None
+    if "//" in v or "\\" in v or ":" in v or any(ord(c) < 0x20 for c in v):
+        return None
+    return v
+
+
+def _after_login():
+    """로그인 성공 직후: session 의 oauth_next 를 꺼내 안전하면 그곳으로, 아니면 '/'."""
+    return safe_oauth_next(session.pop("oauth_next", None)) or "/"
+
+
 # ── OAuth state (CSRF 방어) ──────────────────────────────────────────────────────
 # 로그인 시작 때 임의 값을 세션에 두고 공급자에게 state 로 보낸다. 콜백에서 세션 값을 꺼내(1회용)
 # 돌아온 state 와 상수 시간 비교 — 없거나 다르면 남이 만든 콜백 링크로 보고 토큰 교환 전에 거절한다.
@@ -89,6 +107,7 @@ def google_callback():
             db.session.commit()
 
         login_user(user, remember=True)
+        return redirect(_after_login())
     except Exception as e:
         current_app.logger.error(f"Google OAuth error: {e}")
     return redirect("/")
@@ -167,6 +186,7 @@ def kakao_callback():
             db.session.commit()
 
         login_user(user, remember=True)
+        return redirect(_after_login())
     except Exception as e:
         current_app.logger.error(f"Kakao OAuth error: {e}")
     return redirect("/")

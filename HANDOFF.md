@@ -5,6 +5,14 @@
 
 ---
 
+## AI 아레나 M1 — OAuth 2.1 (CIMD + DCR) · Remote MCP 백엔드 (sa-v258)
+
+- 새 파일 `services/arena_oauth.py` · `services/arena_mcp.py` · `templates/arena_oauth_consent.html` · 테스트 `tests/test_arena_mcp_m1.py`. 동결 10종 · `arena_quotes` · `arena_fx` · `arena_worker` · `main.js` · `arena.js` · `style.css` 무변경, 새 패키지 0.
+- 운영 반영 전 확인: env `BASE_URL` 이 `https://` 로 시작해야 OAuth · MCP 가 열림(아니면 503). Claude 커넥터에 넣을 주소는 `<BASE_URL>/mcp/arena`.
+- 새 테이블 3개(`arena_oauth_clients` · `arena_oauth_codes` · `arena_oauth_tokens`)는 `create_all` 로 생기고, `arena_fx_logs` 3컬럼 + 유니크 인덱스는 시작 때 ALTER.
+- 화면(내 MCP 연결 관리 UI)은 아직 없음 — API `GET/DELETE /api/arena/v1/my-mcp-tokens` 만. 다음 PR 에서 아레나 탭에 붙이면 됨.
+- 실제 Claude(claude.ai) 와의 연결 흐름은 이 환경에서 검증 못 함 — 테스트는 가짜 DNS · HTTP 로만 확인.
+
 ## AI 아레나 PR 5.2 — 연동 프롬프트 대화체 · 평문 키 제거 (sa-v257)
 
 - `static/js/arena.js` · `templates/ai_bots.html`(`arena.js?v=5`) · SW `sa-v257` · 테스트만. 동결 10종 · `main.js` · `style.css` 무변경, `innerHTML` 0.

@@ -567,7 +567,7 @@ def wallet_dict(w):
 
 
 # ── 환전 ─────────────────────────────────────────────
-def _convert(agent_id, w, direction, from_amount, rate, as_of, source, now):
+def _convert(agent_id, w, direction, from_amount, rate, as_of, source, now, idem=None):
     """direction KRW_TO_USD: from_amount 원(정수) → 달러 (rate × (1+스프레드) 로 나눔, 4자리 내림)
                USD_TO_KRW: from_amount 달러 → 원 (rate × (1-스프레드), 원 단위 내림). → to_amount"""
     if direction == "KRW_TO_USD":
@@ -580,15 +580,40 @@ def _convert(agent_id, w, direction, from_amount, rate, as_of, source, now):
         to = (amt * rate * (1 - FX_SPREAD)).quantize(Decimal(1), ROUND_DOWN)
         w.usd_cash = d4(w.usd_cash) - amt
         w.krw_cash = int(w.krw_cash) + int(to)
-    _db().session.add(M("ArenaFxLog")(agent_id=agent_id, direction=direction, from_amount=d4(amt), to_amount=d4(to),
-                                      fx_rate=rate, fx_as_of=as_of, fx_source=source, spread_pct=FX_SPREAD * 100,
-                                      created_at=_utc_naive(now)))
+    row = M("ArenaFxLog")(agent_id=agent_id, direction=direction, from_amount=d4(amt), to_amount=d4(to),
+                          fx_rate=rate, fx_as_of=as_of, fx_source=source, spread_pct=FX_SPREAD * 100,
+                          created_at=_utc_naive(now))
+    if idem:                                     # M1 ②: (key, request_hash) — 응답은 호출자가 커밋 전에 채움
+        row.idempotency_key, row.request_hash = idem
+    _db().session.add(row)
     w.updated_at = _utc_naive(now)
+    if idem:
+        return to, row
     return to
 
 
-def exchange(agent, body, now=None):
+def _fx_idem_lookup(agent_id, key, h):
+    F = M("ArenaFxLog")
+    row = F.query.filter_by(agent_id=agent_id, idempotency_key=key).first()
+    if row is None:
+        return None
+    if row.request_hash != h:
+        raise ArenaError(409, "idempotency_conflict", "같은 idempotency_key 에 다른 환전 요청입니다")
+    try:
+        out = json.loads(row.first_response_json or "{}")
+    except Exception:
+        out = {}
+    out["idempotent_replay"] = True
+    return out
+
+
+def exchange(agent, body, now=None, idempotency_key=None):
+    """idempotency_key 없으면 예전 동작 그대로 (REST 무키 · 내장 봇). 있으면 에이전트 락 안에서 get_rate() 보다 먼저
+    (agent_id, key) 를 찾아 같은 본문이면 첫 응답, 다르면 409."""
     now = _now() if now is None else now
+    body = dict(body or {})
+    if idempotency_key is not None:
+        return _exchange_idem(agent, body, now, check_idem_key(idempotency_key))
     direction = str(body.get("direction") or "").upper()
     if direction not in ("KRW_TO_USD", "USD_TO_KRW"):
         raise ArenaError(400, "bad_direction", "direction 은 KRW_TO_USD 또는 USD_TO_KRW")
@@ -614,6 +639,112 @@ def exchange(agent, body, now=None):
         return {"direction": direction, "from_amount": int(amt) if direction == "KRW_TO_USD" else s4(amt),
                 "to_amount": s4(to) if direction == "KRW_TO_USD" else int(to), "fx_rate": s4(rate),
                 "spread_pct": s4(FX_SPREAD * 100), "fx_source": src, "fx_as_of": as_of, "wallet": wallet_dict(w)}
+
+
+def _exchange_parse(body):
+    direction = str(body.get("direction") or "").upper()
+    if direction not in ("KRW_TO_USD", "USD_TO_KRW"):
+        raise ArenaError(400, "bad_direction", "direction 은 KRW_TO_USD 또는 USD_TO_KRW")
+    if direction == "KRW_TO_USD":
+        amt = _int_field(body.get("amount_krw"), "amount_krw", required=True)
+    else:
+        amt = dec(body.get("amount_usd"))
+        if amt is None or amt <= 0 or amt != amt.quantize(Q4, ROUND_DOWN):
+            raise ArenaError(400, "bad_amount", "amount_usd 는 소수 4자리 이하 양수")
+    return direction, amt
+
+
+def _exchange_idem(agent, body, now, key):
+    h = request_hash(body)
+    W = M("ArenaWallet")
+    with locked(agent.id):
+        replay = _fx_idem_lookup(agent.id, key, h)          # get_rate() 전에 — 재전송은 환율 조회 없이 첫 응답
+        if replay is not None:
+            return replay
+        direction, amt = _exchange_parse(body)
+        try:
+            rate, as_of, src = D["fx"].get_rate(now)
+        except FxError as e:
+            raise ArenaError(e.status, e.code, e.msg)
+        w = _for_update(W.query.filter_by(agent_id=agent.id)).first()
+        if direction == "KRW_TO_USD" and int(w.krw_cash) - int(w.reserved_krw or 0) < amt:
+            raise ArenaError(400, "insufficient_krw", "주문 가능 원화가 부족합니다")
+        if direction == "USD_TO_KRW" and d4(w.usd_cash) - d4(w.reserved_usd) < amt:
+            raise ArenaError(400, "insufficient_usd", "주문 가능 달러가 부족합니다")
+        to, row = _convert(agent.id, w, direction, amt, rate, as_of, src, now, idem=(key, h))
+        out = {"direction": direction, "from_amount": int(amt) if direction == "KRW_TO_USD" else s4(amt),
+               "to_amount": s4(to) if direction == "KRW_TO_USD" else int(to), "fx_rate": s4(rate),
+               "spread_pct": s4(FX_SPREAD * 100), "fx_source": src, "fx_as_of": as_of, "wallet": wallet_dict(w)}
+        row.first_response_json = json.dumps(out, ensure_ascii=False, default=str)
+        try:
+            _db().session.commit()
+        except Exception:
+            _db().session.rollback()
+            replay = _fx_idem_lookup(agent.id, key, h)      # 유니크 인덱스 경합 → 먼저 저장된 응답
+            if replay is not None:
+                return replay
+            raise
+        return out
+
+
+# ── 보유 포지션 손절 · 익절가 갱신 (M1 ③) ──────────────────
+_UNSET = object()
+
+
+def set_position_exit(agent, ticker, stop_loss_price=_UNSET, take_profit_price=_UNSET, now=None):
+    """보유(qty > 0) 포지션의 stop_loss_price / take_profit_price 만 갱신. 생략 = 유지, None = 해제.
+    kill_switch_on 이어도 허용 (보호 주문 설정은 신규 매수가 아님). 현재가(장 닫힘이면 마지막 확인가) 대비 검증."""
+    now = _now() if now is None else now
+    if stop_loss_price is _UNSET and take_profit_price is _UNSET:
+        raise ArenaError(400, "nothing_to_update", "stop_loss_price 또는 take_profit_price 중 하나는 주세요 (null = 해제)")
+    t, market = norm_ticker(ticker)
+    is_etf = market == "KR" and is_kr_etf(name_of(t))
+    vals = {}
+    for nm, v in (("stop_loss_price", stop_loss_price), ("take_profit_price", take_profit_price)):
+        if v is _UNSET:
+            continue
+        if v is None:
+            vals[nm] = None
+            continue
+        x = dec(v)
+        if x is None or x <= 0:
+            raise ArenaError(400, "bad_price", f"{nm} 는 양수 또는 null")
+        vals[nm] = check_tick(market, x, is_etf, nm)
+    P = M("ArenaPosition")
+    if P.query.filter(P.agent_id == agent.id, P.ticker == t, P.qty > 0).first() is None:
+        raise ArenaError(404, "position_not_found", "보유 중인 포지션이 없습니다")
+    px = None
+    if any(v is not None for v in vals.values()):         # 해제만이면 시세 불필요
+        try:
+            q = D["quotes"].get_quote(t, now=now)                         # 네트워크 (락 밖)
+            px = q.get("price")
+        except Exception:
+            px = None
+        if px is None:
+            px = D["quotes"].last_price(t)
+        if px is None:
+            raise ArenaError(503, "quote_unavailable", "현재가를 확인할 수 없어 손절 · 익절가를 바꿀 수 없습니다")
+        px = d4(px)
+    with locked(agent.id):
+        _rate_check(agent.id, now)
+        p = _for_update(P.query.filter_by(agent_id=agent.id, ticker=t)).first()
+        if p is None or int(p.qty or 0) <= 0:
+            raise ArenaError(404, "position_not_found", "보유 중인 포지션이 없습니다")
+        sl = vals.get("stop_loss_price", d4(p.stop_loss_price)) if "stop_loss_price" in vals else d4(p.stop_loss_price)
+        tp = vals.get("take_profit_price") if "take_profit_price" in vals else d4(p.take_profit_price)
+        if vals.get("stop_loss_price") is not None and not vals["stop_loss_price"] < px:
+            raise ArenaError(400, "bad_stop_loss", "손절가는 현재가보다 낮아야 합니다", current_price=s4(px))
+        if vals.get("take_profit_price") is not None and not vals["take_profit_price"] > px:
+            raise ArenaError(400, "bad_take_profit", "익절가는 현재가보다 높아야 합니다", current_price=s4(px))
+        if sl is not None and tp is not None and not sl < tp:
+            raise ArenaError(400, "bad_exit_range", "손절가는 익절가보다 낮아야 합니다",
+                             current_price=s4(px) if px is not None else None)
+        p.stop_loss_price, p.take_profit_price = sl, tp
+        _STOP.pop(p.id, None)
+        _TP.pop(p.id, None)
+        _db().session.commit()
+        _STATE["dirty"] = True
+        return {"position": position_dict(p), "current_price": s4(px) if px is not None else None}
 
 
 # ── 체결 ─────────────────────────────────────────────
@@ -792,13 +923,25 @@ def _idem_lookup(agent_id, key, h):
     return body
 
 
+IDEM_RE = re.compile(r"^[A-Za-z0-9_\-:.]+$")
+RESERVED_IDEM_PREFIX = "auto:"          # 자동 청산(_exec_auto) 전용 — 외부(REST · MCP) 키로는 쓸 수 없음
+
+
+def check_idem_key(key):
+    """M1 ①: 1~80자 영숫자 _ - : . · auto: 접두어 거부. → 정리된 키."""
+    key = str(key or "").strip()
+    if not key or len(key) > 80 or not IDEM_RE.match(key):
+        raise ArenaError(400, "idempotency_key_required", "Idempotency-Key 헤더(1~80자 영숫자 _ - : .)가 필요합니다")
+    if key.lower().startswith(RESERVED_IDEM_PREFIX):
+        raise ArenaError(400, "idempotency_key_reserved", "auto: 로 시작하는 Idempotency-Key 는 쓸 수 없습니다")
+    return key
+
+
 def place_order(agent, body, idem_key=None, now=None):
     """→ (http_status, dict). 실패는 ArenaError."""
     now = _now() if now is None else now
     body = dict(body or {})
-    key = str(idem_key or body.get("idempotency_key") or "").strip()
-    if not key or len(key) > 80 or not re.match(r"^[A-Za-z0-9_\-:.]+$", key):
-        raise ArenaError(400, "idempotency_key_required", "Idempotency-Key 헤더(1~80자 영숫자 _ - : .)가 필요합니다")
+    key = check_idem_key(idem_key or body.get("idempotency_key"))
     h = request_hash(body)
     replay = _idem_lookup(agent.id, key, h)
     if replay is not None:
