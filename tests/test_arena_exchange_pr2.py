@@ -942,3 +942,162 @@ def test_pr51_quote_passes_top_level_acml_vol():
     assert arena_quotes.get_quote("005930.KS", allow_s1=False)["acml_vol"] is None
     spec = app.test_client().get("/api/arena/v1/spec").get_json()
     assert "1호가 잔량" in spec["rules"]["limit_fill"]
+
+
+# ── M5: 미국 A등급 장외(프리 · 애프터) 지정가 — 연속 3회 · 30초 엄격 관통 ─────────────────────
+US_PRE = datetime(2026, 12, 15, 7, 0, tzinfo=ET).timestamp()           # 화 07:00 ET 프리마켓
+
+
+def _s2q(px, vol=None):
+    """2티어(토스 S1) 시세 — worker_t1 · 호가 없음 → S2 경로."""
+    return {"ticker": "AAPL", "price": Decimal(str(px)), "source": "toss_s1", "tier": 0, "status": None,
+            "trade_ts": CLOCK["t"] - 1, "recv_ts": CLOCK["t"] - 0.5, "s3_required": False, "s3_reasons": [],
+            "orderbook": None, "acml_vol": vol}
+
+
+def _us_ext_order(a, key="m5", side="BUY", limit="100.00", grade=None, at=US_PRE):
+    """at 시각에 AAPL 지정가 접수(1티어 101/99 로 즉시 체결 안 되게) → 등급을 원하면 바꿔 둔다. → order id."""
+    CLOCK["t"] = at
+    BARS["AAPL"] = (100, 2_000_000)                                                 # $2억 → A 등급
+    if side == "SELL":
+        models.db.session.add(models.ArenaPosition(agent_id=a.id, ticker="AAPL", market="US", currency="USD", qty=5,
+                                                   reserved_qty=0, avg_price=Decimal("90"), cost_basis_krw=585000))
+        models.db.session.commit()
+    t1("AAPL", "101.00" if side == "BUY" else "99.00")
+    st, b = place(a, key, ticker="AAPL", side=side, qty=1, limit_price=limit)
+    assert st == 202 and b["order"]["status"] == "PENDING", b
+    assert b["order"]["session"] == EX.session_of("US", at)
+    if grade:
+        row = models.ArenaLiquidityCache.query.get("AAPL")
+        row.grade = grade
+        models.db.session.commit()
+    return b["order"]["id"]
+
+
+def _run(pxs, step=15, start=None, vol=None):
+    """step 초 간격으로 S2 판정. 처음 시각 = start(기본 현재 시각)."""
+    if start is not None:
+        CLOCK["t"] = start
+    for i, px in enumerate(pxs):
+        if i:
+            CLOCK["t"] += step
+        EX.process_ticker("AAPL", now=CLOCK["t"], q=_s2q(px, vol))
+
+
+def _status(oid):
+    models.db.session.expire_all()
+    return models.ArenaOrder.query.get(oid)
+
+
+def test_m5_constants_and_session():
+    assert EX.S2_US_EXT_A_HITS == 3 and EX.S2_US_EXT_A_MIN_SEC == 30
+    assert EX.S2_HITS == 2 and EX.S2_VOL_MULT == 5                                 # 기존 S2 상수 불변
+    assert EX.session_of("US", US_PRE) == "extended" and EX.session_of("US", US_OPEN) == "regular"
+
+
+def test_m5_us_ext_a_buy_fills_after_3_strict_hits_30s():
+    a = mk_agent()
+    oid = _us_ext_order(a)
+    assert models.ArenaLiquidityCache.query.get("AAPL").grade == "A"
+    _run(["99.90", "99.95"])                                                        # 2회 · 15초 → 아직
+    assert _status(oid).status == "PENDING"
+    assert EX._S2[oid]["strict_hits"] == 2 and EX._S2[oid]["first_strict_ts"] == CLOCK["t"] - 15
+    _run(["99.80"], start=CLOCK["t"] + 15)                                          # 3회 · 30초
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00") and o.quote_source == "toss_s1"
+    assert oid not in EX._S2
+
+
+def test_m5_us_ext_a_sell_fills_strict_above():
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m5s", side="SELL", limit="100.00")
+    _run(["100.10", "100.20", "100.05"])
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")
+
+
+def test_m5_count_or_time_short_stays_pending():
+    a = mk_agent()
+    oid = _us_ext_order(a)
+    _run(["99.90", "99.90"], step=20)                                               # 2회 · 20초
+    assert _status(oid).status == "PENDING"
+    EX._S2.clear()
+    _run(["99.90", "99.90", "99.90", "99.90"], step=5, start=CLOCK["t"] + 60)       # 4회지만 15초
+    assert _status(oid).status == "PENDING"
+    _run(["99.90"], step=1, start=CLOCK["t"])                                       # 같은 시각 재호출은 회차 아님
+    assert _status(oid).status == "PENDING" and EX._S2[oid]["strict_hits"] == 4
+    _run(["99.90"], start=CLOCK["t"] + 15)                                          # 5회 · 30초 → 체결
+    assert _status(oid).status == "FILLED"
+
+
+def test_m5_equal_price_never_strict_and_break_resets():
+    a = mk_agent()
+    oid = _us_ext_order(a)
+    _run(["100.00"] * 6)                                                            # 같은 가격 6회 · 75초
+    assert _status(oid).status == "PENDING" and EX._S2[oid]["strict_hits"] == 0
+    assert EX._S2[oid]["hits"] == 6                                                 # 기존 S2 관통 카운트는 그대로
+    _run(["99.90", "99.90"], start=CLOCK["t"] + 15)
+    assert EX._S2[oid]["strict_hits"] == 2
+    _run(["100.00"], start=CLOCK["t"] + 15)                                         # 같은 가격 → 초기화
+    assert EX._S2[oid]["strict_hits"] == 0 and EX._S2[oid]["first_strict_ts"] is None
+    _run(["99.90", "99.90"], start=CLOCK["t"] + 15)                                 # 다시 2회 · 15초
+    assert _status(oid).status == "PENDING"
+    _run(["100.50"], start=CLOCK["t"] + 15)                                         # 미관통 → 상태 삭제
+    assert oid not in EX._S2
+    _run(["99.90", "99.90", "99.90"])                                               # 처음부터 3회 · 30초
+    assert _status(oid).status == "FILLED"
+
+
+def test_m5_cancel_clears_state():
+    a = mk_agent()
+    oid = _us_ext_order(a)
+    _run(["99.90", "99.90"])
+    assert oid in EX._S2
+    EX.cancel_order(a, oid)
+    assert oid not in EX._S2 and _status(oid).status == "CANCELLED"
+
+
+@pytest.mark.parametrize("grade", ["B", "C"])
+def test_m5_grade_b_c_never_fill_without_volume(grade):
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m5" + grade, grade=grade)
+    _run(["99.90"] * 6)                                                             # 6회 · 75초 엄격 관통
+    assert _status(oid).status == "PENDING"
+    assert "strict_hits" not in EX._S2[oid]
+
+
+def test_m5_us_regular_never_fills_without_volume():
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m5r", at=US_OPEN)
+    assert _status(oid).session == "regular"
+    _run(["99.90"] * 6)
+    assert _status(oid).status == "PENDING" and "strict_hits" not in EX._S2[oid]
+
+
+def test_m5_kr_never_fills_without_volume():
+    a = mk_agent()
+    QUOTES["005930.KS"] = {"tier": 2, "status": "ok", "confirmed_price": None, "s3_fallback_required": False}
+    BARS["005930.KS"] = (70000, 2_000_000)                                          # 1,400억 → A
+    _toss("005930.KS", 70500)
+    st, b = place(a, "m5kr")
+    oid = b["order"]["id"]
+    assert b["order"]["status"] == "PENDING"
+    assert models.ArenaLiquidityCache.query.get("005930.KS").grade == "A"
+    for i in range(6):
+        CLOCK["t"] += 15
+        q = _s2q("69900")
+        q["ticker"] = "005930.KS"
+        EX.process_ticker("005930.KS", now=CLOCK["t"], q=q)
+    assert _status(oid).status == "PENDING" and "strict_hits" not in EX._S2[oid]
+
+
+def test_m5_existing_s2_volume_path_still_fills_us_ext():
+    """기존 2회 관통 + 5배 거래량 경로는 미국 장외에서도 그대로 (3회 · 30초 전에 체결)."""
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m5v", grade="B")
+    _run(["99.90"], vol=1000)
+    _run(["99.90"], start=CLOCK["t"] + 5, vol=1000)                                 # 2회지만 증가 0
+    assert _status(oid).status == "PENDING"
+    _run(["99.90"], start=CLOCK["t"] + 5, vol=1005)                                 # 증가 5 ≥ 1주 × 5
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")
