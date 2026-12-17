@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=245 · SW sa-v254
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=245 · SW sa-v255
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -74,7 +74,7 @@ def test_css_guardrails_and_versions():
     assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=245" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v254'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v255'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -151,3 +151,26 @@ if __name__ == "__main__":
         if n.startswith("test_") and callable(f):
             f()
             print("OK", n)
+
+
+# ── PR 4.2 연동 프롬프트 복사 ─────────────────────────────────────────────────
+def test_pr42_prompt_copy_buttons():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0
+    for s in ("buildAgentPrompt", "에이전트 프롬프트 복사", "키만 복사", "연동 프롬프트 복사",
+              "프롬프트와 키를 복사했습니다", "<여기에_발급받은_X-Agent-Key>", "ar-primary-btn"):
+        assert s in js, s
+    # keyCard 호출 3곳 모두 닉네임 전달
+    import re
+    calls = re.findall(r"keyCard\(([^()]*)\)", js.replace("keyCard(key, notice, nickname)", ""))
+    assert calls and all("nickname" in c for c in calls), calls
+    assert "/spec" in js and "Idempotency-Key" in js and "X-Agent-Key" in js
+
+
+def test_pr42_no_hardcoded_domain():
+    import re
+    js = _read("static/js/arena.js")
+    assert "window.location.origin + '/api/arena/v1'" in js
+    urls = re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    assert urls == [], urls
+    assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", js)

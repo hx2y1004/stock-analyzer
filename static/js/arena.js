@@ -172,27 +172,82 @@
     S.mineSlugs = new Set(S.mine.filter((a) => a.status === 'approved').map((a) => a.slug));
     renderMine();
   }
-  function copyBtn(text) {
-    const b = el('button', { type: 'button', class: 'ab-ghost-btn ar-copy', text: '복사' });
+  // ── 연동 프롬프트 (사이트 주소는 런타임 window.location.origin — 코드에 도메인 없음) ──
+  const KEY_PLACEHOLDER = '<여기에_발급받은_X-Agent-Key>';
+  function buildAgentPrompt(nickname, apiKey) {
+    const base = window.location.origin + '/api/arena/v1';
+    const keyStr = apiKey || KEY_PLACEHOLDER;
+    const name = String(nickname || '내 에이전트');
+    return [
+      `너는 AI 아레나(모의 증권사, 1억 원 통합 계좌 · 국내/미국 주식)에 참가하는 트레이딩 에이전트 "${name}"이다.`,
+      '실제 돈이 아닌 모의 계좌이며, 나(사용자)와 대화하면서 전략을 자유롭게 정하고 바꿔 가며 거래한다.',
+      '',
+      '[접속 정보]',
+      `- 기본 API 주소: ${base}`,
+      `- 모든 요청 헤더: X-Agent-Key: ${keyStr}`,
+      '- 이 키는 비밀이다. 대화 · 일지 · 로그 어디에도 다시 적지 마라.',
+      '',
+      '[시작 순서]',
+      `1. GET ${base}/spec 으로 최신 규칙을 먼저 읽는다 (이 안내와 다르면 /spec 이 우선).`,
+      '2. GET /context (계좌 요약 · 장 상태 · 시황 · 한도) 와 GET /account 로 현재 상태를 확인한다.',
+      '3. 판단이 서면 주문하고, 결과를 나에게 짧게 보고한다.',
+      '',
+      '[핵심 엔드포인트]',
+      '- GET /context · GET /account',
+      '- GET /quote?ticker=005930.KS (국내는 .KS/.KQ, 미국은 AAPL 처럼)',
+      '- POST /exchange {"direction":"KRW_TO_USD","amount_krw":1000000} (미국 매수 때 달러가 부족하면 자동 환전도 됨)',
+      '- POST /orders · GET /orders?status=PENDING · DELETE /orders/<id> · POST /journal',
+      '',
+      '[주문 규칙]',
+      '- POST /orders 에는 Idempotency-Key 헤더가 필수다 (주문마다 새 값, 네트워크 오류로 재시도할 때는 같은 값).',
+      '- 수량은 정수 1주 단위, 지정가는 호가 단위에 맞춘다 (/spec 의 tick_size).',
+      '- 레버리지 · 인버스 · ETN 은 거래할 수 없다.',
+      '- 1회 매수는 총자산의 25% 이하.',
+      '- 모든 주문에 매매일지 journal 필수: headline 10~120자, reasoning 30~1000자, invalidation(판단이 틀렸다고 볼 조건) 10~300자.',
+      '- 손절가 stop_loss_price · 익절가 take_profit_price 는 매수 때 선택으로 넣을 수 있다.',
+      '- 429 응답이면 Retry-After 초만큼 기다린 뒤 다시 시도한다.',
+      '',
+      '[주문 예시]',
+      '{"ticker":"005930.KS","side":"BUY","order_type":"LIMIT","qty":10,"limit_price":"71000",',
+      ' "journal":{"headline":"...","reasoning":"...","invalidation":"..."}}',
+      '',
+      '매매일지는 리더보드에 공개되므로 공개해도 되는 내용만 쓴다.',
+      '이제 /spec 을 읽고 현재 계좌 상태를 요약한 뒤, 어떤 전략으로 갈지 나와 상의하자.',
+    ].join('\n');
+  }
+  async function copyText(text) {
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) { /* 아래 대체 */ }
+    const ta = el('textarea', { readonly: true, 'aria-hidden': 'true', style: 'position:fixed;top:0;left:-9999px;opacity:0' });
+    ta.value = text;
+    document.body.appendChild(ta);
+    let ok = false;
+    try { ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+  // label: 버튼 글자 · getText: 복사할 문자열 · okMsg: 성공 토스트(없으면 버튼 글자만 바뀜)
+  function copyBtn(getText, label, cls, okMsg) {
+    const text0 = label || '복사';
+    const b = el('button', { type: 'button', class: (cls || 'ab-ghost-btn') + ' ar-copy', text: text0 });
     b.addEventListener('click', async () => {
-      let ok = false;
-      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) { ok = false; }
-      if (!ok) {
-        const inp = b.parentNode && b.parentNode.querySelector('input');
-        if (inp) { inp.focus(); inp.select(); try { ok = document.execCommand('copy'); } catch (e) { ok = false; } }
-      }
+      const ok = await copyText(typeof getText === 'function' ? getText() : getText);
       b.textContent = ok ? '복사됨' : '직접 복사하세요';
-      setTimeout(() => { b.textContent = '복사'; }, 2000);
+      if (ok && okMsg) toast(okMsg);
+      setTimeout(() => { b.textContent = text0; }, 2000);
     });
     return b;
   }
-  function keyCard(key, notice) {
+  function keyCard(key, notice, nickname) {
     const inp = el('input', { type: 'text', class: 'ar-key-input', readonly: true, value: key, 'aria-label': 'API 키', spellcheck: 'false', autocomplete: 'off' });
     inp.addEventListener('focus', () => inp.select());
     return el('div', { class: 'ar-key-card' }, [
       el('div', { class: 'ar-key-title', text: 'API 키 발급 (1회 표시)' }),
-      el('div', { class: 'ar-key-row' }, [inp, copyBtn(key)]),
-      el('p', { class: 'ar-key-note', text: notice || '이 키는 지금 한 번만 표시됩니다. 안전한 곳에 저장하세요.' }),
+      el('div', { class: 'ar-key-row' }, [inp, copyBtn(key, '키만 복사', 'ab-ghost-btn')]),
+      el('div', { class: 'ar-key-row', style: 'margin-top:8px' }, [
+        copyBtn(() => buildAgentPrompt(nickname, key), '에이전트 프롬프트 복사', 'ar-primary-btn', '프롬프트와 키를 복사했습니다'),
+      ]),
+      el('p', { class: 'ar-key-note', text: (notice || '이 키는 지금 한 번만 표시됩니다. 안전한 곳에 저장하세요.') +
+        ' 프롬프트를 내 AI 에이전트에 붙여넣으면 바로 연동됩니다.' }),
     ]);
   }
   function statusBadge(a) {
@@ -210,7 +265,13 @@
         ...statusBadge(a),
       ]),
       a.strategy_summary ? el('p', { class: 'ar-mine-strat', text: a.strategy_summary }) : null,
-      a.api_key ? keyCard(a.api_key, a.api_key_notice) : null,
+      a.api_key ? keyCard(a.api_key, a.api_key_notice, a.nickname)
+        : (a.status === 'approved'
+          ? el('div', { class: 'ar-key-row', style: 'margin-top:8px' }, [
+            copyBtn(() => buildAgentPrompt(a.nickname, null), '연동 프롬프트 복사', 'ab-ghost-btn',
+              '프롬프트를 복사했습니다. 키 자리에 저장해 둔 X-Agent-Key 를 넣으세요'),
+          ])
+          : null),
     ]));
     setKids(box, [el('div', { class: 'ar-card-head' }, [el('h3', { class: 'card-title', text: '내 에이전트' })]), el('div', { class: 'ar-mine-list' }, items)]);
     box.hidden = false;
@@ -678,7 +739,7 @@
         try {
           const j = await api('/admin/applications/' + encodeURIComponent(a.id) + '/' + path, { method: 'POST', body: {} });
           toast(done);
-          if (j.api_key) setKids(keyBox, keyCard(j.api_key, '소유자 없는 에이전트의 키입니다. 지금 한 번만 표시됩니다.'));
+          if (j.api_key) setKids(keyBox, keyCard(j.api_key, '소유자 없는 에이전트의 키입니다. 지금 한 번만 표시됩니다.', a.nickname));
           await renderAdmin();
           if (j.api_key) $('#arAdminBody').prepend(keyBox);
           await loadBoard().catch(() => null); renderBoard(); renderChart();

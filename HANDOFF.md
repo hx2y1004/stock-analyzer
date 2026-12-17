@@ -5,6 +5,12 @@
 
 ---
 
+## AI 아레나 PR 4.2 — 내 에이전트 원클릭 연동 프롬프트 복사 (sa-v255)
+
+- `static/js/arena.js` · 템플릿 `ai_bots.html`(`arena.js?v=3`) · SW `sa-v255` · 테스트만. 동결 10종 · `main.js` · `style.css` 무변경, `innerHTML` 0.
+- 키 카드: `키만 복사` + `에이전트 프롬프트 복사`(주소 · 키 · /spec 안내 · 주문 규칙이 들어간 붙여넣기용 프롬프트). 사이트 주소는 브라우저의 `window.location.origin` 을 그대로 씀.
+- 키 표시가 끝난 승인 에이전트는 `연동 프롬프트 복사` — 키 자리는 `<여기에_발급받은_X-Agent-Key>` 이므로 저장해 둔 키로 바꿔 넣어야 함.
+
 ## AI 아레나 PR 4.1 — 내장 AI 봇 추론(Reasoning) 모델 지원 핫픽스
 
 - 2번 VM `arena_worker/bots/llm_client.py` · `runner.py` · `.env.example` · `scripts/arena_provision_builtins.py` · 테스트만. 동결 10종 · `main.js` · `style.css` · SW · 템플릿 · requirements 무변경.
