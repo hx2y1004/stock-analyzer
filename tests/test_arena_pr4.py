@@ -117,7 +117,7 @@ def test_validate_decision_schema_and_journal_gate():
 def _llm(http, cap=36, clock=lambda: T0, counter=None, sleeps=None):
     return L.LLMClient("https://llm.example.invalid/v1", "sk-SECRET-LLM-KEY-123456", "m", budget_key="bot-a",
                        max_daily_calls=cap, counter=counter or L.DailyCallCounter(clock=clock), http=http,
-                       sleep=(sleeps.append if sleeps is not None else (lambda s: None)), clock=clock)
+                       sleep=(sleeps.append if sleeps is not None else (lambda s: None)), clock=clock, env={})
 
 
 def test_llm_chat_parses_and_sends_bearer():
@@ -126,7 +126,8 @@ def test_llm_chat_parses_and_sends_bearer():
     assert d["actions"] == [{"type": "HOLD", "reason": ""}]
     m, url, kw = http.calls[0]
     assert m == "POST" and url == "https://llm.example.invalid/v1/chat/completions"
-    assert kw["headers"]["Authorization"] == "Bearer sk-SECRET-LLM-KEY-123456" and kw["timeout"] == 45
+    assert kw["headers"]["Authorization"] == "Bearer sk-SECRET-LLM-KEY-123456" and kw["timeout"] == 90
+    assert kw["json"]["max_tokens"] == 4096
 
 
 def test_llm_429_retry_backoff_then_success():
@@ -518,6 +519,78 @@ def _mk_file_app(dbfile):
     a.config.update(SQLALCHEMY_DATABASE_URI=f"sqlite:///{dbfile}", SQLALCHEMY_TRACK_MODIFICATIONS=False)
     models.db.init_app(a)
     return a, models
+
+
+# ═══ PR 4.1 추론 모델 대응 ═══════════════════════════
+def test_extract_json_strips_think_block():
+    txt = '<think>내부 추론... {"actions": [{"type": "ORDER"}]} 같은 초안도 섞여 있음</think>\n{"summary":"관망","actions":[{"type":"HOLD"}]}'
+    assert L.extract_json(txt) == {"summary": "관망", "actions": [{"type": "HOLD"}]}
+    # 중간에 끼어 있어도 · 닫는 태그만 남은 경우도
+    assert L.extract_json('앞말 <think>a</think> {"actions": []}') == {"actions": []}
+    assert L.extract_json('생각만 길게...</think>```json\n{"actions": []}\n```') == {"actions": []}
+    d = _llm(FakeHttp(lambda m, u, kw: chat_resp(txt))).decide([{"role": "user", "content": "x"}])
+    assert d["summary"] == "관망" and d["actions"] == [{"type": "HOLD", "reason": ""}]
+    with pytest.raises(L.LLMError, match="reasoning_truncated"):
+        L.extract_json("<think>끝까지 생각만 하다 토큰이 끊김")
+
+
+def test_llm_reasoning_only_is_reasoning_truncated(caplog):
+    for field in ("reasoning_content", "reasoning"):
+        http = FakeHttp(lambda m, u, kw, f=field: Resp(200, {"choices": [{"finish_reason": "length",
+                                                                         "message": {"content": "", f: "...길게 생각..." * 50}}]}))
+        with caplog.at_level("WARNING", logger="arena_worker.bots.llm"):
+            with pytest.raises(L.LLMError) as ei:
+                _llm(http).chat([{"role": "user", "content": "x"}])
+        assert str(ei.value) == "reasoning_truncated" and len(http.calls) == 1     # 재시도 안 함 (한도 낭비 없음)
+        assert "reasoning_truncated" in caplog.text and "sk-SECRET" not in caplog.text
+        caplog.clear()
+    with pytest.raises(L.LLMError, match="empty_response"):
+        _llm(FakeHttp(lambda m, u, kw: chat_resp(""))).chat([{"role": "user", "content": "x"}])
+    # content 가 None 이어도 reasoning 이 있으면 같은 구분
+    with pytest.raises(L.LLMError, match="reasoning_truncated"):
+        _llm(FakeHttp(lambda m, u, kw: Resp(200, {"choices": [{"message": {"content": None, "reasoning_content": "x"}}]}))).chat([])
+
+
+def test_llm_env_tokens_timeout_and_sync_labels(db, tmp_path):
+    assert L.llm_timeout({}) == 90 and L.llm_max_tokens({}) == 4096
+    assert L.llm_timeout({"ARENA_BOT_LLM_TIMEOUT": "120"}) == 120 and L.llm_max_tokens({"ARENA_BOT_MAX_TOKENS": "8192"}) == 8192
+    assert L.llm_timeout({"ARENA_BOT_LLM_TIMEOUT": "5"}) == 15 and L.llm_timeout({"ARENA_BOT_LLM_TIMEOUT": "999"}) == 240
+    assert L.llm_max_tokens({"ARENA_BOT_MAX_TOKENS": "100"}) == 512 and L.llm_max_tokens({"ARENA_BOT_MAX_TOKENS": "99999"}) == 16384
+    assert L.llm_max_tokens({"ARENA_BOT_MAX_TOKENS": "abc"}) == 4096 and L.llm_timeout({"ARENA_BOT_LLM_TIMEOUT": "<x>"}) == 90
+    # 러너 빌드 경로가 env 를 실제 요청에 반영
+    http = FakeHttp(lambda m, u, kw: chat_resp('{"actions": []}'))
+    env = {"ARENA_BOT_LLM_TIMEOUT": "150", "ARENA_BOT_MAX_TOKENS": "6000", "ARENA_MAIN_API_URL": "https://main.example.invalid",
+           "ARENA_BOT_STATE_PATH": str(tmp_path / "calls.json"),
+           "ARENA_BOT_1_ENABLED": "true", "ARENA_BOT_1_SLUG": "bot-a", "ARENA_BOT_1_BASE_URL": "https://llm.example.invalid/v1",
+           "ARENA_BOT_1_API_KEY": "sk-x", "ARENA_BOT_1_MODEL": "m", "ARENA_BOT_1_AGENT_KEY": "ak_1_" + "x" * 30}
+    run = R.build_runner(env, http=http)
+    llm = run.llm["bot-a"]
+    assert llm.timeout == 150 and llm.max_tokens == 6000
+    llm.chat([{"role": "user", "content": "x"}])
+    assert http.calls[-1][2]["timeout"] == 150 and http.calls[-1][2]["json"]["max_tokens"] == 6000
+    # --sync-labels: 닉네임 · 표시명만 바뀌고 키 · 지갑 · 거래는 그대로, 두 번째는 unchanged
+    out = PROV.provision(db, models, PROV.builtin_specs({}))
+    A, W = models.ArenaAgent, models.ArenaWallet
+    a = A.query.filter_by(slug="bot-github").one()
+    h0, w0 = a.api_key_hash, W.query.get(a.id).krw_cash
+    db.session.add(models.ArenaJournal(agent_id=a.id, journal_type="NOTE", headline="테스트 메모 일지입니다", reasoning="r" * 40,
+                                       created_at=datetime(2026, 12, 17)))
+    db.session.commit()
+    env2 = {"ARENA_BOT_1_NICKNAME": "큐웬AI", "ARENA_BOT_1_MODEL_LABEL": "Qwen 4 (Reasoning)",
+            "ARENA_BOT_2_MODEL_LABEL": "<YOUR_LABEL>", "ARENA_BOT_3_NICKNAME": "오픈라우터AI"}
+    r1 = {r["slug"]: r for r in PROV.sync_labels(db, models, env2)}
+    assert r1["bot-github"]["action"] == "updated" and r1["bot-github"]["fields"] == ["nickname", "model_label"]
+    assert r1["bot-openrouter"]["action"] == "unchanged"          # 자리표시자는 무시
+    assert r1["bot-mistral"]["action"] == "nickname_taken"         # 다른 봇 닉네임과 충돌
+    a = A.query.filter_by(slug="bot-github").one()
+    assert a.nickname == "큐웬AI" and a.display_name == "큐웬AI" and a.model_label == "Qwen 4 (Reasoning)"
+    assert a.api_key_hash == h0 and W.query.get(a.id).krw_cash == w0 and a.is_builtin and a.status == "approved"
+    assert models.ArenaJournal.query.filter_by(agent_id=a.id).count() == 1
+    assert A.query.filter_by(slug="bot-mistral").one().nickname == "미스트랄AI"
+    r2 = {r["slug"]: r["action"] for r in PROV.sync_labels(db, models, env2)}
+    assert r2["bot-github"] == "unchanged" and A.query.count() == 4
+    c = app.test_client()
+    assert c.get("/api/arena/v1/account", headers={"X-Agent-Key": out[0]["key"]}).status_code == 200
 
 
 # ═══ 4. kis_order · mirror ═══════════════════════════

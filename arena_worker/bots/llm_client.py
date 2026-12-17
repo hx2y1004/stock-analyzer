@@ -1,6 +1,9 @@
 """범용 OpenAI 호환 LLM 클라이언트 (requests 만 — openai SDK 없음).
 
-· POST {base_url}/chat/completions  Authorization: Bearer <api_key>  timeout 45초
+· POST {base_url}/chat/completions  Authorization: Bearer <api_key>  timeout 90초 · max_tokens 4096
+  (추론 모델 여유 — env ARENA_BOT_LLM_TIMEOUT 15~240 · ARENA_BOT_MAX_TOKENS 512~16384)
+· 추론 모델의 <think>…</think> 블록은 JSON 추출 전에 지운다. content 가 비고 reasoning(_content) 만 있으면
+  추론 도중 토큰이 끊긴 것 → LLMError('reasoning_truncated') 로 empty_response 와 구분해 로그를 남긴다.
 · 429 · 5xx · 네트워크 오류는 지수 백오프로 최대 2회 재시도 (Retry-After 는 최대 30초까지 따름)
 · 봇별 일일 호출 상한(기본 36회/일, KST 00:00 리셋)을 **HTTP 요청 1건마다** 센다 — 재시도도 무료 한도를 쓰므로 같이 센다.
   카운터는 파일(0600)에 남겨 재시작해도 이어진다.
@@ -20,7 +23,10 @@ from arena_worker.config import redact
 log = logging.getLogger("arena_worker.bots.llm")
 
 KST = timezone(timedelta(hours=9))
-HTTP_TIMEOUT = 45
+HTTP_TIMEOUT = 90                 # 추론 모델은 답이 늦다
+DEFAULT_MAX_TOKENS = 4096         # 추론 토큰 + 최종 JSON 이 함께 들어갈 여유
+TIMEOUT_RANGE = (15, 240)
+MAX_TOKENS_RANGE = (512, 16384)
 MAX_RETRIES = 2
 BACKOFF_BASE = 2.0
 RETRY_AFTER_CAP = 30.0
@@ -134,11 +140,52 @@ def _first_object(s):
     return None
 
 
+def _env_int(env, name, default, lo, hi):
+    """정수 env → [lo, hi] 로 자름. 비었거나 숫자가 아니면 기본값."""
+    e = os.environ if env is None else env
+    try:
+        v = int(float(str(e.get(name) or "").strip()))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
+
+
+def llm_timeout(env=None):
+    return _env_int(env, "ARENA_BOT_LLM_TIMEOUT", HTTP_TIMEOUT, *TIMEOUT_RANGE)
+
+
+def llm_max_tokens(env=None):
+    return _env_int(env, "ARENA_BOT_MAX_TOKENS", DEFAULT_MAX_TOKENS, *MAX_TOKENS_RANGE)
+
+
+_THINK = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.S | re.I)
+_THINK_OPEN = re.compile(r"<(?:think|thinking|reasoning)>", re.I)
+_THINK_CLOSE = re.compile(r"</(?:think|thinking|reasoning)>", re.I)
+
+
+def strip_think(text):
+    """<think>…</think> 블록 제거. 닫는 태그만 있으면(여는 태그가 템플릿에 있던 경우) 그 앞까지 버림,
+    여는 태그만 있으면(끝까지 생각만 함) 그 뒤를 버림."""
+    s = _THINK.sub(" ", str(text or ""))
+    m = None
+    for m in _THINK_CLOSE.finditer(s):
+        pass
+    if m is not None:
+        s = s[m.end():]
+    o = _THINK_OPEN.search(s)
+    if o is not None:
+        s = s[:o.start()]
+    return s.strip()
+
+
 def extract_json(text):
-    """LLM 응답에서 JSON 객체 하나 → dict. 없으면 LLMError."""
+    """LLM 응답에서 JSON 객체 하나 → dict. 없으면 LLMError. 추론 블록(<think>)은 먼저 지운다."""
     if isinstance(text, dict):
         return text
-    s = str(text or "").strip()
+    raw = str(text or "").strip()
+    s = strip_think(raw)
+    if raw and not s:
+        raise LLMError("reasoning_truncated")      # 생각만 하다 끝남 — 최종 답 없음
     if not s:
         raise LLMError("empty_response")
     try:
@@ -283,7 +330,7 @@ def validate_decision(obj):
 # ── HTTP ─────────────────────────────────────────────
 class LLMClient:
     def __init__(self, base_url, api_key, model, budget_key, max_daily_calls=DEFAULT_MAX_DAILY_CALLS,
-                 counter=None, http=None, sleep=time.sleep, clock=time.time, timeout=HTTP_TIMEOUT):
+                 counter=None, http=None, sleep=time.sleep, clock=time.time, timeout=None, max_tokens=None, env=None):
         if http is None:
             import requests as http      # 지연 import — 테스트는 가짜 http
         self.base_url = str(base_url or "").rstrip("/")
@@ -295,7 +342,8 @@ class LLMClient:
         self.http = http
         self.sleep = sleep
         self.clock = clock
-        self.timeout = timeout
+        self.timeout = int(timeout) if timeout else llm_timeout(env)
+        self.max_tokens = int(max_tokens) if max_tokens else llm_max_tokens(env)
 
     def __repr__(self):
         return f"LLMClient(base_url={self.base_url!r}, model={self.model!r})"
@@ -316,8 +364,10 @@ class LLMClient:
             pass
         return w
 
-    def chat(self, messages, temperature=0.2, max_tokens=1500):
-        """→ assistant 본문 문자열. 상한 초과면 BudgetExceeded (HTTP 호출 0건)."""
+    def chat(self, messages, temperature=0.2, max_tokens=None):
+        """→ assistant 본문 문자열. 상한 초과면 BudgetExceeded (HTTP 호출 0건).
+        content 가 비고 reasoning_content / reasoning 만 있으면 LLMError('reasoning_truncated')."""
+        max_tokens = int(max_tokens or self.max_tokens)
         url = self.base_url + "/chat/completions"
         body = {"model": self.model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
         headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
@@ -334,9 +384,22 @@ class LLMClient:
             if 200 <= code < 300:
                 try:
                     j = r.json()
-                    return str(j["choices"][0]["message"]["content"] or "")
+                    choice = j["choices"][0]
+                    msg = choice["message"]
                 except Exception:
                     raise LLMError("bad_response_shape")
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if isinstance(content, list):      # 일부 공급자: [{type: text, text: ...}]
+                    content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+                content = str(content or "")
+                if not content.strip():
+                    rsn = (msg.get("reasoning_content") or msg.get("reasoning")) if isinstance(msg, dict) else None
+                    if rsn:
+                        log.warning("llm reasoning_truncated model=%s finish=%s reasoning_chars=%d max_tokens=%d",
+                                    self.model, choice.get("finish_reason"), len(str(rsn)), max_tokens)
+                        raise LLMError("reasoning_truncated")
+                    raise LLMError("empty_response")
+                return content
             if code:
                 last = f"http_{code}"
             if code and code != 429 and code < 500:

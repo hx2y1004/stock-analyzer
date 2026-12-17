@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 from arena_worker.config import redact
 from arena_worker.bots.llm_client import (DEFAULT_MAX_DAILY_CALLS, BudgetExceeded, DailyCallCounter, LLMClient,
-                                          LLMError)
+                                          LLMError, llm_max_tokens, llm_timeout)
 
 log = logging.getLogger("arena_worker.bots.runner")
 
@@ -565,7 +565,8 @@ def build_runner(env=None, dry_run=False, http=None):
         probe = LocalVolumeProbe(worker_url, secret, http=http)
     return Runner(slots, api_factory=lambda s: ArenaApi(base, s.agent_key, http=http),
                   llm_factory=lambda s: LLMClient(s.base_url, s.api_key, s.model, budget_key=s.slug,
-                                                  max_daily_calls=s.max_daily_calls, counter=counter, http=http),
+                                                  max_daily_calls=s.max_daily_calls, counter=counter, http=http,
+                                                  timeout=llm_timeout(e), max_tokens=llm_max_tokens(e)),
                   interval_min=_int(e.get("ARENA_BOT_INTERVAL_MIN"), DEFAULT_INTERVAL_MIN, 5, 600),
                   probe=probe, dry_run=dry_run)
 

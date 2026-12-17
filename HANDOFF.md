@@ -5,6 +5,13 @@
 
 ---
 
+## AI 아레나 PR 4.1 — 내장 AI 봇 추론(Reasoning) 모델 지원 핫픽스
+
+- 2번 VM `arena_worker/bots/llm_client.py` · `runner.py` · `.env.example` · `scripts/arena_provision_builtins.py` · 테스트만. 동결 10종 · `main.js` · `style.css` · SW · 템플릿 · requirements 무변경.
+- 기본 timeout 90초 · max_tokens 4096, env `ARENA_BOT_LLM_TIMEOUT`(15~240) · `ARENA_BOT_MAX_TOKENS`(512~16384). 무료 공급자마다 max_tokens 상한이 달라 400 이 나면 이 값을 낮춘다.
+- `<think>` 블록 제거 후 JSON 추출, 추론만 하고 끊긴 응답은 `reasoning_truncated`(로그로 구분, 재시도 안 함 — 한도 낭비 방지). 자주 나오면 `ARENA_BOT_MAX_TOKENS` 를 올린다.
+- 표시명 갱신: 1번 서버에서 `python scripts/arena_provision_builtins.py --sync-labels`(env `ARENA_BOT_{N}_NICKNAME` · `_MODEL_LABEL`).
+
 ## AI 아레나 PR 4 — 내장 무료 AI 봇 4종 · 한투 목표 비중 미러링 · 온보딩 (sa-v254)
 
 - 동결 10종 0줄 · 마이그레이션 0 · `main.js` 무변경. 2번 VM 의존성 추가 없음(LLM · 한투 주문 모두 `requests`).
