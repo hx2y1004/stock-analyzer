@@ -186,6 +186,8 @@ class Worker:
         self.ws_vol = {}             # ticker → WS 누적 거래량 (PR 4 봇 긴급 이벤트 · 거래량 급증 판정용)
         self.code_map = {}
         self.us_exch = {}            # M7: 미국 ticker → 한투 거래소 코드 "NAS" | "NYS" | "AMS" (REST 로 판별해 캐시)
+        self.poll_tried = {}         # M10: ticker → 마지막 2티어 폴링 시도 epoch (라운드 로빈)
+        self.us_exch_cursor = {}     # M10: ticker → 토큰 부족으로 멈춘 다음 후보 거래소 (다음 폴링에서 이어 감)
         self.last_nudge = {}
         self.us_session = None
         self.slots = SlotManager(price_of=self._price, is_pinned=self._pinned, eligible=self._eligible,
@@ -260,6 +262,9 @@ class Worker:
             for t in list(self.filters):
                 if t not in keep:
                     self.filters.pop(t, None)
+            for dct in (self.poll_tried, self.us_exch_cursor):                 # M10: 감시 해제 종목 정리
+                for t in [k for k in dct if k not in keep]:
+                    dct.pop(t, None)
             added, removed = self.slots.set_watchlist(parsed, now)
             self._push_subscriptions()
             return {"ok": True, "watch_count": len(parsed), "slots_used": self.slots.used(),
@@ -387,8 +392,13 @@ class Worker:
         now = self.clock() if now is None else now
         with self.lock:
             cands = [(t, self.slots.stop_dist(it)) for t, it in self.slots.watch.items() if t not in self.slots.slots]
-        picked = self.kis.budget.plan_polls(cands)
+        plan = self.kis.budget.plan_polls
+        try:
+            picked = plan(cands, last_tried=self.poll_tried)                   # M10: 라운드 로빈 (기아 방지)
+        except TypeError:                                                      # last_tried 를 모르는 예전 목 · 버킷
+            picked = plan(cands)
         for t in picked:
+            self.poll_tried[t] = now
             item = self.slots.watch.get(t)
             if item is None:
                 continue
@@ -419,15 +429,22 @@ class Worker:
         폴링 버킷 토큰을 1개씩 더 써서 초당 한도를 넘지 않는다 (토큰이 없으면 다음 폴링에서 이어 감)."""
         known = (item.exchange or self.us_exch.get(ticker) or "").upper() or None
         order = ([known] if known else []) + [ex for ex in US_EXCHANGES if ex != known]
+        cur = self.us_exch_cursor.get(ticker)
+        if cur in order:                                                       # M10: 지난번 멈춘 거래소부터 회전
+            i0 = order.index(cur)
+            order = order[i0:] + order[:i0]
         budget = getattr(getattr(self.kis, "budget", None), "poll", None)
         for i, ex in enumerate(order):
             if i and budget is not None and not budget.try_acquire():
-                break
+                self.us_exch_cursor[ticker] = ex                               # 토큰 부족 → 다음 폴링에서 여기부터
+                return {}
             row = self.kis.us_price(ticker, ex) or {}
             if _positive(row.get("last")):
                 if self.us_exch.get(ticker) != ex:
                     self.us_exch[ticker] = ex
+                self.us_exch_cursor.pop(ticker, None)
                 return row
+        self.us_exch_cursor.pop(ticker, None)                                  # 전부 돌았는데 없음 → 캐시 안 함
         return {}
 
     # 조회
