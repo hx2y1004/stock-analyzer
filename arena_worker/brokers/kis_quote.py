@@ -114,9 +114,16 @@ class RestBudget:
         self.orderbook = TokenBucket(orderbook_rate, clock=clock)
         self.poll = TokenBucket(poll_rate, clock=clock)
 
-    def plan_polls(self, items):
-        """items: [(ticker, stop_dist Decimal|None)] → 이번에 폴링할 티커 (손절 거리 가까운 순, 버킷 토큰만큼)."""
-        order = sorted(items, key=lambda x: (x[1] is None, x[1] if x[1] is not None else Decimal(0), x[0]))
+    def plan_polls(self, items, last_tried=None):
+        """items: [(ticker, stop_dist Decimal|None)] → 이번에 폴링할 티커 (버킷 토큰만큼).
+        last_tried 없음: 손절 거리 가까운 순(예전 동작). last_tried {ticker: 마지막 폴링 시도 epoch} 있음 (M10):
+        한 번도 안 한 종목 → 가장 오래전에 한 종목 순으로 돌아가며(기아 방지), 같은 시각이면 손절 거리 → 티커 순."""
+        if last_tried is None:
+            key = lambda x: (x[1] is None, x[1] if x[1] is not None else Decimal(0), x[0])  # noqa: E731
+        else:
+            key = lambda x: (last_tried.get(x[0], -1e18), x[1] is None,  # noqa: E731
+                             x[1] if x[1] is not None else Decimal(0), x[0])
+        order = sorted(items, key=key)
         out = []
         for t, _sd in order:
             if not self.poll.try_acquire():

@@ -612,7 +612,7 @@ class _ExchKis:
         poll = _GrantAll(extra_tokens)
 
         class B:
-            def plan_polls(self_b, items):
+            def plan_polls(self_b, items, last_tried=None):
                 return [t for t, _ in items]
         self.budget = B()
         self.budget.poll = poll
@@ -672,8 +672,102 @@ def test_m7_not_found_anywhere_and_budget_limits_probes():
     w.poll_tier2(now=KR0 + 1)
     assert kis.calls == [("XYZ", "NAS"), ("XYZ", "NYS")]                        # AMS 는 토큰 없어 다음 폴링으로
     assert "XYZ" not in w.polled and "XYZ" not in w.us_exch
+    assert w.us_exch_cursor["XYZ"] == "AMS"                                     # M10: 멈춘 거래소 기억
     kis.budget.poll.n = None
     kis.calls.clear()
     w.poll_tier2(now=KR0 + 2)
-    assert kis.calls == [("XYZ", "NAS"), ("XYZ", "NYS"), ("XYZ", "AMS")]
+    assert kis.calls == [("XYZ", "AMS"), ("XYZ", "NAS"), ("XYZ", "NYS")]        # M10: AMS 부터 이어서 한 바퀴
     assert "XYZ" not in w.polled and "XYZ" not in w.us_exch                     # 셋 다 없으면 캐시 안 함
+    assert "XYZ" not in w.us_exch_cursor                                        # 다 돌았으면 커서 정리
+
+
+# ── M10: 2티어 폴링 기아 방지(라운드 로빈) · 거래소 판별 커서 ─────────────────────────────
+class _RealBudgetKis:
+    """실제 RestBudget(poll_rate=2) + 거래소별 가짜 시세."""
+
+    def __init__(self, rows, clock):
+        self.rows = rows
+        self.calls = []
+        self.budget = kq.RestBudget(clock=lambda: clock["t"], poll_rate=2)
+
+    def us_price(self, symbol, exchange="NAS", bucket=None):
+        self.calls.append((symbol, exchange))
+        return dict(self.rows.get((symbol, exchange)) or {})
+
+    def inquire_price(self, code, bucket=None):
+        return {}
+
+
+def test_m10_plan_polls_round_robin_and_legacy_order():
+    clock = {"t": 0.0}
+    b = kq.RestBudget(clock=lambda: clock["t"], poll_rate=2)
+    items = [("A", Decimal("0.01")), ("B", Decimal("0.02")), ("C", None), ("D", None)]
+    assert b.plan_polls(items) == ["A", "B"]                                   # last_tried 없음 = 예전 순서
+    clock["t"] += 1
+    tried = {"A": 10.0, "B": 10.0}
+    assert b.plan_polls(items, last_tried=tried) == ["C", "D"]                  # 한 번도 안 한 종목 먼저
+    clock["t"] += 1
+    tried = {"A": 12.0, "B": 11.0, "C": 11.0, "D": 13.0}
+    assert b.plan_polls(items, last_tried=tried) == ["B", "C"]                  # 같은 시각 → 손절 거리 → None 뒤
+
+
+def test_m10_no_starvation_six_us_tickers_three_polls():
+    clock = {"t": 0.0}
+    tick = ["AAPL", "MSFT", "ACN", "MRK", "JPM", "LLY"]
+    kis = _RealBudgetKis({(t, "NAS"): {"last": "100", "tvol": "10"} for t in tick}, clock)
+    w = Worker(cfgmod.Config(shared_secret=SECRET), clock=lambda: float(KR0), kis=kis)
+    w.set_watchlist([{"ticker": "AAPL", "market": "US", "stop_price": "99"},
+                     {"ticker": "MSFT", "market": "US", "stop_price": "98"}] +
+                    [{"ticker": t, "market": "US"} for t in tick[2:]])           # ACN · MRK 등 손절가 없음
+    w.slots.slots.clear()
+    seen = set()
+    for i in range(3):                                                          # 1초 간격 3회
+        seen |= set(w.poll_tier2(now=KR0 + i))
+        clock["t"] += 1
+    assert seen == set(tick)
+    assert all(t in w.polled for t in tick) and len(w.poll_tried) == 6
+    w.set_watchlist([{"ticker": "AAPL", "market": "US", "stop_price": "99"}])  # 감시 해제 → 기록 정리
+    assert set(w.poll_tried) <= {"AAPL"} and not w.us_exch_cursor
+
+
+def test_m10_real_budget_exchange_cursor_unblocks_nyse():
+    clock = {"t": 0.0}
+    kis = _RealBudgetKis({("ACN", "NYS"): {"last": "350.10", "tvol": "5555"},
+                          ("MRK", "NYS"): {"last": "101.20", "tvol": "7777"}}, clock)
+    w = Worker(cfgmod.Config(shared_secret=SECRET), clock=lambda: float(KR0), kis=kis)
+    w.set_watchlist([{"ticker": "ACN", "market": "US"}, {"ticker": "MRK", "market": "US"}])
+    w.slots.slots.clear()
+    assert sorted(w.poll_tier2(now=KR0)) == ["ACN", "MRK"]                      # 토큰 2개 = 2종목
+    assert sorted(kis.calls) == [("ACN", "NAS"), ("MRK", "NAS")]                # NYS 추가 조회는 토큰 없어 중단
+    assert w.us_exch_cursor == {"ACN": "NYS", "MRK": "NYS"} and not w.polled
+    kis.calls.clear()
+    clock["t"] += 1
+    w.poll_tier2(now=KR0 + 1)
+    assert sorted(kis.calls) == [("ACN", "NYS"), ("MRK", "NYS")]                # 2회차: NYS 부터 바로
+    assert w.us_exch == {"ACN": "NYS", "MRK": "NYS"} and not w.us_exch_cursor
+    assert w.polled["ACN"]["acml_vol"] == "5555" and w.polled["MRK"]["acml_vol"] == "7777"
+    kis.calls.clear()
+    clock["t"] += 1
+    w.poll_tier2(now=KR0 + 2)
+    assert sorted(kis.calls) == [("ACN", "NYS"), ("MRK", "NYS")]                # 이후 캐시 거래소 1회씩
+
+
+def test_m10_legacy_plan_polls_signature_still_works():
+    class OldBudget:
+        poll = None
+
+        def plan_polls(self, items):                                           # last_tried 모름
+            return [t for t, _ in items]
+
+    class K:
+        budget = OldBudget()
+        calls = []
+
+        def us_price(self, symbol, exchange="NAS", bucket=None):
+            self.calls.append((symbol, exchange))
+            return {"last": "10", "tvol": "1"}
+    k = K()
+    w = Worker(cfgmod.Config(shared_secret=SECRET), clock=lambda: float(KR0), kis=k)
+    w.set_watchlist([{"ticker": "AAPL", "market": "US"}])
+    w.slots.slots.clear()
+    assert w.poll_tier2(now=KR0) == ["AAPL"] and w.polled["AAPL"]["price"] == "10"
