@@ -1,0 +1,16 @@
+{"ev": "meta", "ticker": "XYZ", "market": "US", "grade": "A", "today": "2026-12-15", "limits": null}
+{"ev": "tick", "ts": 1797348600, "price": "100.00", "qty": "10", "cum_vol": 10}
+{"ev": "tick", "ts": 1797348601, "price": "100.00", "qty": "10", "cum_vol": 20}
+{"ev": "tick", "ts": 1797348602, "price": "100.00", "qty": "10", "cum_vol": 30}
+{"ev": "tick", "ts": 1797348603, "price": "100.00", "qty": "10", "cum_vol": 40}
+{"ev": "tick", "ts": 1797348604, "price": "100.00", "qty": "10", "cum_vol": 50}
+{"ev": "tick", "ts": 1797348605, "price": "100.00", "qty": "10", "cum_vol": 60}
+{"ev": "tick", "ts": 1797348606, "price": "100.00", "qty": "10", "cum_vol": 70}
+{"ev": "tick", "ts": 1797348607, "price": "100.00", "qty": "10", "cum_vol": 80}
+{"ev": "tick", "ts": 1797348608, "price": "100.00", "qty": "10", "cum_vol": 90}
+{"ev": "tick", "ts": 1797348609, "price": "100.00", "qty": "10", "cum_vol": 100}
+{"ev": "tick", "ts": 1797348620, "price": "55.00", "qty": "10", "cum_vol": 110}
+{"ev": "tick", "ts": 1797348623, "price": "55.10", "qty": "10", "cum_vol": 120}
+{"ev": "tick", "ts": 1797348626, "price": "55.05", "qty": "10", "cum_vol": 130}
+{"ev": "tick", "ts": 1797348629, "price": "54.95", "qty": "10", "cum_vol": 140}
+{"ev": "tick", "ts": 1797348632, "price": "55.00", "qty": "10", "cum_vol": 150}

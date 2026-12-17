@@ -1,0 +1,16 @@
+{"ev": "meta", "ticker": "122630.KS", "market": "KR", "grade": "A", "today": "2026-12-15", "name": "KODEX 레버리지", "etf_info": {"etf_dvsn_cd": "1", "etf_chas_erng_rt_dbnb": "2"}, "limits": {"upper": "16000", "lower": "4000", "date": "2026-12-15"}}
+{"ev": "tick", "ts": 1797296400, "price": "10000", "qty": "10", "cum_vol": 10}
+{"ev": "tick", "ts": 1797296401, "price": "10000", "qty": "10", "cum_vol": 20}
+{"ev": "tick", "ts": 1797296402, "price": "10000", "qty": "10", "cum_vol": 30}
+{"ev": "tick", "ts": 1797296403, "price": "10000", "qty": "10", "cum_vol": 40}
+{"ev": "tick", "ts": 1797296404, "price": "10000", "qty": "10", "cum_vol": 50}
+{"ev": "tick", "ts": 1797296405, "price": "10000", "qty": "10", "cum_vol": 60}
+{"ev": "tick", "ts": 1797296406, "price": "10000", "qty": "10", "cum_vol": 70}
+{"ev": "tick", "ts": 1797296407, "price": "10000", "qty": "10", "cum_vol": 80}
+{"ev": "tick", "ts": 1797296408, "price": "10000", "qty": "10", "cum_vol": 90}
+{"ev": "tick", "ts": 1797296409, "price": "10000", "qty": "10", "cum_vol": 100}
+{"ev": "tick", "ts": 1797296430, "price": "4500", "qty": "10", "cum_vol": 110}
+{"ev": "tick", "ts": 1797296433, "price": "4510", "qty": "10", "cum_vol": 120}
+{"ev": "tick", "ts": 1797296436, "price": "4495", "qty": "10", "cum_vol": 130}
+{"ev": "tick", "ts": 1797296439, "price": "4505", "qty": "10", "cum_vol": 140}
+{"ev": "tick", "ts": 1797296442, "price": "4500", "qty": "10", "cum_vol": 150}

@@ -1,0 +1,16 @@
+{"ev": "meta", "ticker": "005930.KS", "market": "KR", "grade": "A", "today": "2026-12-15", "limits": {"upper": "91000", "lower": "49000", "date": "2026-12-15"}}
+{"ev": "tick", "ts": 1797296400, "price": "70000", "qty": "10", "cum_vol": 10}
+{"ev": "tick", "ts": 1797296401, "price": "70000", "qty": "10", "cum_vol": 20}
+{"ev": "tick", "ts": 1797296402, "price": "70000", "qty": "10", "cum_vol": 30}
+{"ev": "tick", "ts": 1797296403, "price": "70000", "qty": "10", "cum_vol": 40}
+{"ev": "tick", "ts": 1797296404, "price": "70000", "qty": "10", "cum_vol": 50}
+{"ev": "tick", "ts": 1797296405, "price": "70000", "qty": "10", "cum_vol": 60}
+{"ev": "tick", "ts": 1797296406, "price": "70000", "qty": "10", "cum_vol": 70}
+{"ev": "tick", "ts": 1797296407, "price": "70000", "qty": "10", "cum_vol": 80}
+{"ev": "tick", "ts": 1797296408, "price": "70000", "qty": "10", "cum_vol": 90}
+{"ev": "tick", "ts": 1797296409, "price": "70000", "qty": "10", "cum_vol": 100}
+{"ev": "tick", "ts": 1797296410, "price": "75000", "qty": "10", "cum_vol": 110}
+{"ev": "tick", "ts": 1797296411, "price": "70000", "qty": "10", "cum_vol": 120}
+{"ev": "tick", "ts": 1797296412, "price": "70100", "qty": "10", "cum_vol": 130}
+{"ev": "tick", "ts": 1797296413, "price": "70000", "qty": "10", "cum_vol": 140}
+{"ev": "tick", "ts": 1797296414, "price": "69900", "qty": "10", "cum_vol": 150}
