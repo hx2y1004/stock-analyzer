@@ -10312,3 +10312,26 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-mkt { display: inline-block; padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--text2); font-size: 10px; font-weight: 700; line-height: 14px; }
 .ar-stock-inline { display: inline-flex; flex: 0 1 auto; }
 .ar-reject { display: block; margin-top: 2px; }
+
+/* ══ 아레나 PR M4 — 5초 실시간 표시 · 시안 A 텍스트 틱 모션 (배경 없이 글자 색만, 단색 · 새 화면 폭 미디어쿼리 없음) ══ */
+.ar-head-l { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ar-live-pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--text2); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ar-live-pill[hidden] { display: none; }
+.ar-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; flex-shrink: 0; }
+.ar-live-dot.ar-live-pulse { animation: arLivePulse 0.9s ease-out; }
+@keyframes arLivePulse { 0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); } 100% { box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); } }
+.ar-table .ar-num, .ar-price-tick { font-variant-numeric: tabular-nums; }
+.ar-tick-up { animation: arTickTextUp 0.65s ease-out; }
+.ar-tick-down { animation: arTickTextDown 0.65s ease-out; }
+@keyframes arTickTextUp { from { color: #F04452; } }
+@keyframes arTickTextDown { from { color: #3182F6; } }
+.ar-price-tick { position: relative; display: inline-block; }
+.ar-price-tick::after { content: ''; position: absolute; left: 100%; top: 50%; margin-left: 2px; font-size: 10px; line-height: 1; opacity: 0; pointer-events: none; transform: translateY(-50%); }
+.ar-price-tick.ar-tick-up::after { content: '▲'; color: #F04452; animation: arTickArrowUp 0.8s ease-out; }
+.ar-price-tick.ar-tick-down::after { content: '▼'; color: #3182F6; animation: arTickArrowDown 0.8s ease-out; }
+@keyframes arTickArrowUp { 0% { opacity: 0; transform: translateY(-20%); } 20% { opacity: 1; transform: translateY(-50%); } 100% { opacity: 0; transform: translateY(-80%); } }
+@keyframes arTickArrowDown { 0% { opacity: 0; transform: translateY(-80%); } 20% { opacity: 1; transform: translateY(-50%); } 100% { opacity: 0; transform: translateY(-20%); } }
+@media (prefers-reduced-motion: reduce) {
+  .ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }
+  .ar-price-tick.ar-tick-up::after, .ar-price-tick.ar-tick-down::after { animation: none; opacity: 0; }
+}
