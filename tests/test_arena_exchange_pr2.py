@@ -143,6 +143,7 @@ def fresh():
                 arena_quotes._S1, arena_quotes._LAST, arena_fx._MEMO, arena_fx._GOOD, splits._CACHE):
         dct.clear()
     arena_api._LB.update({"ts": None, "body": None})
+    EX._STATE.update({"dirty": True, "watchlist_sync_ts": 0.0})
     arena_fx._AGREED.update({"rate": None, "ts": None})
     FX.update({"toss": 1300.0, "naver": 1300.0})
     ALERTS.clear(); GUARD_CALLS.clear()
@@ -1293,3 +1294,77 @@ def test_m8_price_map_and_cache_skip_network_and_mock_without_ensure():
         assert EX.position_price(_m8_pos(t="000660.KS", avg="120000")) == Decimal("120000")
     finally:
         EX.D["quotes"] = old
+
+
+# ── M9: 2번 VM 워치리스트 60초 주기 재동기화 ─────────────────────────────
+def _m9_count(result=lambda items: {"ok": True}):
+    calls = []
+    real = WORKER.watchlist
+
+    def wl(items):
+        calls.append(list(items))
+        r = result(items)
+        if isinstance(r, Exception):
+            raise r
+        if r is not None:
+            real(items)
+        return r
+    WORKER.watchlist = wl
+    return calls
+
+
+def test_m9_periodic_resync_without_dirty():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "m9", stop_loss_price="66000")
+    calls = _m9_count()
+    try:
+        T = CLOCK["t"]
+        assert EX.sync_watchlist(now=T) == {"ok": True} and len(calls) == 1       # 주문으로 dirty → 전송
+        assert EX._STATE["dirty"] is False and EX._STATE["watchlist_sync_ts"] == T
+        for dt in (1, 30, 59.9):                                                   # 60초 안 · dirty 아님 → 중복 전송 없음
+            assert EX.sync_watchlist(now=T + dt) is None
+        assert len(calls) == 1
+        WORKER.watch = None                                                        # 2번 VM 재시작으로 watch 비움
+        assert EX.sync_watchlist(now=T + 60) == {"ok": True} and len(calls) == 2  # 60초 경과 → 자동 재전송
+        assert WORKER.watch[0]["ticker"] == "005930.KS" and EX._STATE["watchlist_sync_ts"] == T + 60
+        assert EX.sync_watchlist(now=T + 61) is None and len(calls) == 2
+        EX._STATE["dirty"] = True                                                  # 변경은 주기와 무관하게 즉시
+        assert EX.sync_watchlist(now=T + 62) is not None and len(calls) == 3
+        assert EX.sync_watchlist(force=True, now=T + 63) is not None and len(calls) == 4
+    finally:
+        WORKER.__dict__.pop("watchlist", None)
+
+
+def test_m9_failure_keeps_dirty_and_retries_next_tick():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "m9f", stop_loss_price="66000")
+    state = {"fail": True}
+    calls = _m9_count(lambda items: None if state["fail"] else {"ok": True})
+    try:
+        T = CLOCK["t"]
+        assert EX.sync_watchlist(now=T) is None and len(calls) == 1
+        assert EX._STATE["dirty"] is True and EX._STATE["watchlist_sync_ts"] == 0.0  # 실패 → dirty 유지 · 시각 미갱신
+        assert EX.sync_watchlist(now=T + 10) is None and len(calls) == 2           # 다음 틱 재시도
+        state["fail"] = False
+        assert EX.sync_watchlist(now=T + 20) == {"ok": True} and len(calls) == 3
+        assert EX._STATE["dirty"] is False and EX._STATE["watchlist_sync_ts"] == T + 20
+        WORKER.__dict__.pop("watchlist", None)
+        calls2 = _m9_count(lambda items: RuntimeError("boom"))                     # 예외도 실패로 처리
+        EX._STATE["dirty"] = True
+        assert EX.sync_watchlist(now=T + 30) is None and len(calls2) == 1 and EX._STATE["dirty"] is True
+    finally:
+        WORKER.__dict__.pop("watchlist", None)
+
+
+def test_m9_scheduler_tick_passes_now():
+    seen = []
+    real = EX.sync_watchlist
+    EX.sync_watchlist = lambda force=False, now=None: seen.append(now)
+    try:
+        T = datetime(2026, 12, 15, 7, 0, tzinfo=KST).timestamp()                   # 07:00 KST (일일 작업 전)
+        EX.scheduler_tick(now=T)
+        assert seen == [T]
+    finally:
+        EX.sync_watchlist = real
