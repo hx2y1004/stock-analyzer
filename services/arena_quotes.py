@@ -200,9 +200,18 @@ def _ob(raw):
     return {"ask1": ask, "bid1": bid, "ask1_qty": dec(raw.get("ask1_qty")), "bid1_qty": dec(raw.get("bid1_qty"))}
 
 
+def _vol_int(v):
+    """누적 거래량 → int (없거나 음수 · 비정상이면 None)."""
+    x = dec(v)
+    if x is None or not x.is_finite() or x < 0:
+        return None
+    return int(x)
+
+
 def get_quote(ticker, need_orderbook=False, now=None, allow_s1=True):
     """→ dict(price Decimal|None, source, tier, status, trade_ts, recv_ts, stale_duration_sec, s3_required, s3_reasons,
-    orderbook{ask1,bid1,...}|None, acml_vol Decimal|None, polled_ts, filter_version, worker_error)."""
+    orderbook{ask1,bid1,...}|None, acml_vol int|None, polled_ts, filter_version, worker_error).
+    acml_vol: 1티어는 2번 VM /internal/quote 최상위 acml_vol(웹소켓 누적 거래량), 그 외는 신선한 REST 폴링 값."""
     now = _now() if now is None else now
     q = {"ticker": ticker, "price": None, "source": None, "tier": 0, "status": None, "trade_ts": None, "recv_ts": None,
          "stale_duration_sec": 0.0, "s3_required": False, "s3_reasons": [], "orderbook": None, "acml_vol": None,
@@ -228,9 +237,13 @@ def get_quote(ticker, need_orderbook=False, now=None, allow_s1=True):
         pol = j.get("polled") or {}
         pts = pol.get("ts")
         if pol and pts is not None and now - float(pts) <= POLL_MAX_AGE_SEC:
-            q["acml_vol"] = dec(pol.get("acml_vol"))
+            q["acml_vol"] = _vol_int(pol.get("acml_vol"))
             q["polled_ts"] = float(pts)
             q["polled_price"] = dec(pol.get("price"))
+        if q["tier"] == 1 and j.get("acml_vol") is not None:              # PR 5.1 — 지정가 거래량 검증
+            v = _vol_int(j.get("acml_vol"))
+            if v is not None:
+                q["acml_vol"] = v
         if need_orderbook:
             q["orderbook"] = _ob(j.get("orderbook"))
     if q["price"] is None and allow_s1:

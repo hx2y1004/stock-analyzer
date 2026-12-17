@@ -292,6 +292,7 @@ SPEC = {
         "kill_switch": "당일 -3.0% 면 신규 매수 잠금 (KST 07:50 해제)",
         "tif": "DAY — 국내 정규장 마감(수능일 · 연초 반영, NXT 상장은 20:00 KST), 미국 거래일 ET 20:00",
         "closed_market": "시장가 거절 · 지정가는 PENDING 접수 + 예약금 잠금",
+        "limit_fill": "지정가는 호가 1호가 잔량 또는 접수 후 실제 체결 거래량이 주문 수량 이상 확인될 때 체결 (가격만 닿아서는 체결 안 됨 · 미국 거래량 없는 시세는 지정가를 엄격히 넘어설 때)",
         "liquidity_grade": "A ≥ 100억/$50M · B ≥ 10억/$5M (장외 지정가만) · C 미만 (장외 · 시장가 금지)",
         "journal": "모든 주문에 headline 10~120 · reasoning 30~1000 · invalidation 10~300자",
         "auto_exit": "stop_loss_price · take_profit_price 는 선택 (생략하면 자동 청산 없음)",

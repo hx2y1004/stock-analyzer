@@ -139,7 +139,7 @@ def fresh():
     ctx.push()
     models.db.drop_all()
     models.db.create_all()
-    for dct in (EX._RATE, EX._COOLDOWN, EX._STOP, EX._S3CNT, EX._TP, EX._S2, EX._GUARD, QUOTES, TOSS, NXT, BARS,
+    for dct in (EX._RATE, EX._COOLDOWN, EX._STOP, EX._S3CNT, EX._TP, EX._S2, EX._GUARD, EX._LIMIT_BASE_VOL, QUOTES, TOSS, NXT, BARS,
                 arena_quotes._S1, arena_quotes._LAST, arena_fx._MEMO, arena_fx._GOOD, splits._CACHE):
         dct.clear()
     arena_api._LB.update({"ts": None, "body": None})
@@ -176,12 +176,16 @@ def order(**kw):
     return b
 
 
-def t1(ticker, price, trade_ts=None, ob=None, **kw):
+def t1(ticker, price, trade_ts=None, ob=None, deep=True, **kw):
+    """1티어 확인가. deep=True(기본)면 국내 종목에 그 가격 · 넉넉한 잔량의 1호가를 같이 넣는다 —
+    PR 5.1 부터 국내 지정가는 호가 잔량(또는 접수 후 거래량)을 확인해야 즉시 체결되므로, 예전 테스트 의도(즉시 체결)를 유지."""
     q = {"tier": 1, "status": "ok", "confirmed_price": str(price), "trade_ts": trade_ts or CLOCK["t"] - 1,
          "recv_ts": CLOCK["t"] - 0.5, "s3_fallback_required": False, "s3_reasons": [], "filter_version": "pr1-test",
          "stale_duration_sec": 0}
     if ob:
         q["orderbook"] = ob
+    elif deep and ticker.endswith((".KS", ".KQ")):
+        q["orderbook"] = {"ask1": str(price), "bid1": str(price), "ask1_qty": "1000000", "bid1_qty": "1000000"}
     q.update(kw)
     QUOTES[ticker] = q
 
@@ -326,7 +330,7 @@ def test_us_moving_average_and_fx_gain_realized():
     CLOCK["t"] = US_OPEN
     BARS["AAPL"] = (100, 2_000_000)
     t1("AAPL", "100.00")
-    st, b = place(a, "u1", ticker="AAPL", limit_price="100.00")
+    st, b = place(a, "u1", ticker="AAPL", limit_price="100.01")   # PR 5.1: 미국은 엄격 관통일 때만 즉시 체결 (체결가 = 확인가)
     assert st == 201 and b["order"]["fx_rate"] == "1300.0000"
     assert models.ArenaFxLog.query.filter_by(agent_id=a.id, direction="KRW_TO_USD").count() == 1   # 부족분 자동 환전
     p = pos(a, "AAPL")
@@ -334,14 +338,14 @@ def test_us_moving_average_and_fx_gain_realized():
     CLOCK["t"] += 200
     FX.update({"toss": 1400.0, "naver": 1400.0})
     t1("AAPL", "110.00")
-    place(a, "u2", ticker="AAPL", limit_price="110.00")
+    place(a, "u2", ticker="AAPL", limit_price="110.01")
     p = pos(a, "AAPL")
     assert p.qty == 20 and p.avg_price == Decimal("105.0000")
     assert p.cost_basis_krw == 1300650 + 1540770 and p.avg_fx_rate == Decimal("1352.3810")
     CLOCK["t"] += 60
     FX.update({"toss": 1450.0, "naver": 1450.0})
     t1("AAPL", "120.00")
-    st, s = place(a, "u3", ticker="AAPL", side="SELL", qty=10, limit_price="120.00")
+    st, s = place(a, "u3", ticker="AAPL", side="SELL", qty=10, limit_price="119.99")
     assert s["order"]["realized_pnl_krw"] == 1739130 - 1420710                     # 원화 환산 매도 − 이동평균 원가 (환차익 포함)
     assert pos(a, "AAPL").cost_basis_krw == 2841420 - 1420710
     w = wallet(a)
@@ -715,7 +719,7 @@ def test_spec_public_leaderboard_and_agent_detail():
     a = mk_agent(slug="ag-pub", nick="공개봇")
     a.is_builtin = True
     models.db.session.commit()
-    t1("005930.KS", 70000, ob={"ask1": "70100", "bid1": "70000", "ask1_qty": "500", "bid1_qty": "500"})
+    t1("005930.KS", 70000, ob={"ask1": "70000", "bid1": "69900", "ask1_qty": "500", "bid1_qty": "500"})
     place(a, "p1")
     lb = c.get("/api/arena/v1/public/leaderboard").get_json()["agents"]
     row = lb[0]
@@ -845,3 +849,93 @@ def test_split_reverse_merge_cash_in_lieu_krw():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+# ── PR 5.1 지정가 호가 잔량 · 거래량 검증 ─────────────────────────────────────────
+def test_pr51_kr_limit_thin_ask_stays_pending():
+    a = mk_agent()
+    t1("005930.KS", 70000, ob={"ask1": "70000", "bid1": "69900", "ask1_qty": "5", "bid1_qty": "500"}, acml_vol="1000")
+    st, b = place(a, "thin", qty=10)
+    assert st == 202 and b["order"]["status"] == "PENDING"                         # ask1 ≤ 지정가지만 잔량 5 < 10
+    assert EX._LIMIT_BASE_VOL.get(b["order"]["id"]) == 1000
+
+
+def test_pr51_no_orderbook_needs_volume_after_accept():
+    a = mk_agent()
+    t1("005930.KS", 70000, deep=False, acml_vol="5000")                          # 호가 없음 · 1티어 확인가 = 지정가
+    st, b = place(a, "vol", qty=10)
+    oid = b["order"]["id"]
+    assert st == 202 and b["order"]["status"] == "PENDING" and EX._LIMIT_BASE_VOL[oid] == 5000
+    CLOCK["t"] += 5
+    t1("005930.KS", 70000, deep=False, acml_vol="5009")                          # 증가 9 < 10
+    EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(oid).status == "PENDING"
+    CLOCK["t"] += 5
+    t1("005930.KS", 70000, deep=False, acml_vol="5010")                          # 증가 10 ≥ 10
+    EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    o = models.ArenaOrder.query.get(oid)
+    assert o.status == "FILLED" and pos(a).qty == 10 and oid not in EX._LIMIT_BASE_VOL
+
+
+def test_pr51_restart_snapshot_then_delta():
+    a = mk_agent()
+    t1("005930.KS", 70000, deep=False)                                           # 거래량 없음 → 기준 미기록
+    st, b = place(a, "rs", qty=10)
+    oid = b["order"]["id"]
+    assert st == 202 and oid not in EX._LIMIT_BASE_VOL
+    CLOCK["t"] += 5
+    t1("005930.KS", 69900, deep=False, acml_vol="100000")                        # 첫 평가 = 기준만 저장 (가격 교차여도 대기)
+    EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(oid).status == "PENDING" and EX._LIMIT_BASE_VOL[oid] == 100000
+    CLOCK["t"] += 5
+    t1("005930.KS", 69900, deep=False, acml_vol="100050")
+    EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(oid).status == "FILLED"
+
+
+def test_pr51_deep_ask_fills_immediately_and_cancel_clears_state():
+    a = mk_agent()
+    t1("005930.KS", 70000, ob={"ask1": "69900", "bid1": "69800", "ask1_qty": "10", "bid1_qty": "10"})
+    st, b = place(a, "deep", qty=10)
+    assert st == 201 and b["order"]["status"] == "FILLED" and pos(a).avg_price == Decimal("69900.0000")
+    CLOCK["t"] += 200
+    t1("005930.KS", 69000, deep=False, acml_vol="777")
+    st, b = place(a, "c1", qty=1, limit_price="68000")
+    oid = b["order"]["id"]
+    assert EX._LIMIT_BASE_VOL[oid] == 777
+    EX.cancel_order(a, oid)
+    assert oid not in EX._LIMIT_BASE_VOL
+
+
+def test_pr51_us_strict_penetration_without_volume():
+    a = mk_agent()
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (100, 2_000_000)
+    t1("AAPL", "100.00")
+    st, b = place(a, "us-eq", ticker="AAPL", qty=1, limit_price="100.00")
+    oid = b["order"]["id"]
+    assert st == 202 and b["order"]["status"] == "PENDING"                         # 같은 가격은 즉시 체결 안 함
+    CLOCK["t"] += 5
+    t1("AAPL", "100.00")
+    EX.process_ticker("AAPL")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(oid).status == "PENDING"
+    CLOCK["t"] += 5
+    t1("AAPL", "99.98")
+    EX.process_ticker("AAPL")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(oid).status == "FILLED"
+
+
+def test_pr51_quote_passes_top_level_acml_vol():
+    QUOTES["005930.KS"] = {"tier": 1, "status": "ok", "confirmed_price": "70000", "acml_vol": "123456"}
+    q = arena_quotes.get_quote("005930.KS", allow_s1=False)
+    assert q["acml_vol"] == 123456 and isinstance(q["acml_vol"], int)
+    QUOTES["005930.KS"] = {"tier": 1, "status": "ok", "confirmed_price": "70000", "acml_vol": None}
+    assert arena_quotes.get_quote("005930.KS", allow_s1=False)["acml_vol"] is None
+    spec = app.test_client().get("/api/arena/v1/spec").get_json()
+    assert "1호가 잔량" in spec["rules"]["limit_fill"]

@@ -90,6 +90,7 @@ _STOP = {}                         # pos_id → {"t", "trade_ts", "vol"}   T6 1�
 _S3CNT = {}                        # pos_id → 연속 S1 하회 횟수 (비상 손절)
 _TP = {}                           # pos_id → 연속 S1 도달 횟수 (2티어 익절)
 _S2 = {}                           # order_id → {"hits", "vol0", "last"}
+_LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
 _STATE = {"dirty": True, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
 
@@ -846,7 +847,7 @@ def place_order(agent, body, idem_key=None, now=None):
             raise ArenaError(400, "grade_b_extended", "유동성 B 등급은 장외에 지정가만 가능합니다")
     q = None
     if session != "closed":                                                  # 네트워크 (락 밖) — S4 호가는 국내 시장가만
-        q = D["quotes"].get_quote(ticker, need_orderbook=(p["order_type"] == "MARKET" and market == "KR"), now=now)
+        q = D["quotes"].get_quote(ticker, need_orderbook=(market == "KR"), now=now)  # S4 시장가 · PR 5.1 국내 지정가 호가 잔량
     fx = None
     if market == "US":
         try:
@@ -978,6 +979,8 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
             resp = {"order": order_dict(o), "wallet": wallet_dict(w)}
             o.first_response_json = json.dumps(resp, ensure_ascii=False)
             db.session.commit()
+            if o.status == "PENDING" and o.order_type == "LIMIT" and q is not None and q.get("acml_vol") is not None:
+                _LIMIT_BASE_VOL[o.id] = int(q["acml_vol"])                    # 접수 시점 거래량 (이후 증가분으로 체결 판정)
             _STATE["dirty"] = True
             return (201 if o.status == "FILLED" else 202), resp
         except ArenaError:
@@ -995,23 +998,72 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
             raise
 
 
+def _ob_fill(o, ob, lim):
+    """1호가 가격이 지정가 안쪽이고 1호가 잔량이 주문 수량 이상일 때만 그 호가로 체결 (PR 5.1). 아니면 None."""
+    if not ob:
+        return None
+    need = int(o.req_qty or 0)
+    if o.side == "BUY":
+        px, qty = ob.get("ask1"), ob.get("ask1_qty")
+        ok = px is not None and px <= lim
+    else:
+        px, qty = ob.get("bid1"), ob.get("bid1_qty")
+        ok = px is not None and px >= lim
+    try:
+        enough = qty is not None and int(qty) >= need
+    except (TypeError, ValueError, ArithmeticError):
+        enough = False
+    return px if (ok and enough) else None
+
+
 def marketable_limit_price(o, q, is_etf):
-    """접수 즉시 체결 가능한 지정가 (T4/T5): 호가가 있으면 매수 ask1 ≤ 지정가 → ask1, 1티어 확인가면 관통 시 확인가.
-    토스 S1 단독은 즉시 체결하지 않는다 (S2: 2회 관통 + 거래량 필요)."""
+    """접수 즉시 체결 가능한 지정가 (T4/T5 · PR 5.1 유동성 확인).
+    · 호가가 있으면: 매수 ask1 ≤ 지정가 AND ask1 잔량 ≥ 주문 수량 → ask1 (매도는 bid1 ≥ 지정가 AND bid1 잔량 ≥ 수량 → bid1).
+      잔량이 모자라면 즉시 체결하지 않고 대기.
+    · 호가가 없으면: 국내는 1티어 확인가만으로 즉시 체결하지 않는다 → 대기열에서 접수 후 거래량 증가를 확인한 뒤 체결.
+      미국(호가 조회 없음)은 1티어 확인가가 지정가를 엄격히 관통(px < 매수 지정가 · px > 매도 지정가)할 때만.
+    · 토스 S1 단독은 즉시 체결하지 않는다 (S2: 2회 관통 + 거래량 필요)."""
     lim = d4(o.limit_price)
     ob = q.get("orderbook")
     if ob:
-        if o.side == "BUY" and ob["ask1"] <= lim:
-            return ob["ask1"]
-        if o.side == "SELL" and ob["bid1"] >= lim:
-            return ob["bid1"]
-        return None
-    if q.get("source") == "worker_t1" and q.get("price") is not None:
+        return _ob_fill(o, ob, lim)
+    if q.get("source") == "worker_t1" and q.get("price") is not None and o.market != "KR":
         px = q["price"]
-        if o.side == "BUY" and px <= lim:
-            return min(px, lim)
-        if o.side == "SELL" and px >= lim:
-            return max(px, lim)
+        if o.side == "BUY" and px < lim:
+            return px
+        if o.side == "SELL" and px > lim:
+            return px
+    return None
+
+
+def pending_limit_fill(o, q, now=None):
+    """대기 지정가(T4) 체결가 판정 (PR 5.1). → 체결가 | None.
+    ① 호가가 있고 1호가 가격 · 잔량 조건을 채우면 그 호가로.
+    ② 1티어 확인가 + 누적 거래량이 있으면: 가격 교차(매수 px ≤ 지정가 · 매도 px ≥ 지정가) AND 접수 후 거래량 증가 ≥ 주문 수량.
+       기준 거래량이 없으면(재시작 · 접수 때 거래량 없음) 이번 값을 기준으로 저장하고 다음 틱부터 판정.
+    ③ 거래량이 없는 시세(미국 등)는 엄격 관통(px < 매수 지정가 · px > 매도 지정가)일 때만."""
+    lim = d4(o.limit_price)
+    px_ob = _ob_fill(o, q.get("orderbook"), lim)
+    if px_ob is not None:
+        return px_ob
+    if q.get("source") != "worker_t1" or q.get("price") is None:
+        return None
+    px = q["price"]
+    cur = q.get("acml_vol")
+    if cur is not None:
+        cur = int(cur)
+        base = _LIMIT_BASE_VOL.get(o.id)
+        if base is None or cur < base:                                        # 첫 평가 · 일자 바뀜(누적 초기화) → 기준 재설정
+            _LIMIT_BASE_VOL[o.id] = cur
+            return None
+        crossed = (px <= lim) if o.side == "BUY" else (px >= lim)
+        if crossed and cur - base >= int(o.req_qty or 0):
+            return min(px, lim) if o.side == "BUY" else max(px, lim)
+        return None
+    if o.side == "BUY" and px < lim:
+        return px
+    if o.side == "SELL" and px > lim:
+        return px
     return None
 
 
@@ -1025,6 +1077,7 @@ def _release(o, w, pos):
         pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(dec(o.reserved_amount) or 0))
     o.reserved_amount = 0
     _S2.pop(o.id, None)
+    _LIMIT_BASE_VOL.pop(o.id, None)
 
 
 def cancel_order(agent, order_id, now=None, reason="CANCELLED"):
@@ -1151,8 +1204,8 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
             if session == "closed" or price is None or o.order_type != "LIMIT":
                 continue
             fill = None
-            if q.get("source") == "worker_t1":                                 # T4
-                fill = marketable_limit_price(o, q, is_etf)
+            if q.get("source") == "worker_t1" or q.get("orderbook"):          # T4 (PR 5.1 호가 잔량 · 거래량 확인)
+                fill = pending_limit_fill(o, q, now)
             else:                                                              # S2
                 lim = d4(o.limit_price)
                 crossed = (price <= lim) if o.side == "BUY" else (price >= lim)
@@ -1183,6 +1236,7 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
                         tp = None
                 _apply_fill(o, w, pos, o.req_qty, fill, fx, now, q, is_etf, take_profit=tp)
                 _S2.pop(o.id, None)
+                _LIMIT_BASE_VOL.pop(o.id, None)
                 n += 1
         db.session.flush()
         pos = _for_update(P.query.filter_by(agent_id=aid, ticker=ticker)).first()
