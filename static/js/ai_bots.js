@@ -1071,7 +1071,8 @@
     const el = $('#abDetail');
     CUR = key;
     markSelected(key);
-    if (history.replaceState) history.replaceState(null, '', '#' + key);
+    const arPane = document.getElementById('arenaPane');               // M12: 아레나 탭이 보일 땐 정량 봇 해시를 쓰지 않음
+    if (history.replaceState && !(arPane && !arPane.hidden)) history.replaceState(null, '', '#' + key);
     if (!el.querySelector('.ab-det-head')) el.innerHTML = '<div class="ab-muted">불러오는 중...</div>';
     else el.classList.add('is-loading');
     const r = await fetch('/api/ai-bots/' + encodeURIComponent(key));

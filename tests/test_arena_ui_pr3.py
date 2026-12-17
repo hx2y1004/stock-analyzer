@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=249 · SW sa-v261
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=250 · SW sa-v262
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,8 +73,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
+        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -215,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=8" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
+        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=9" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
 
 
 
@@ -281,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=8" in html
+    assert "arena.js?v=9" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -354,8 +354,8 @@ def test_m2_css_guardrails():
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
+        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -413,7 +413,7 @@ def test_m3_arena_js_logo_and_zero_start():
     js = _read("static/js/arena.js")
     assert js.count("innerHTML") == 0 and "paper_only" not in js
     assert not re.findall(r"https?://[A-Za-z0-9.-]+", js)
-    sc = js[js.index("function stockLogo("):js.index("function table(")]
+    sc = js[js.index("function stockLogo("):js.index("function stackTable(")]
     for s in ("window.SALogo", "L.url(t)", "L.hue(t)", "L.initials(t, name)", "'sa-logo sa-logo--sm'", "'sa-logo-init'",
               "addEventListener('load', () => L._ok(img))", "addEventListener('error', () => L._fail(img))",
               "referrerpolicy: 'no-referrer'", "'data-t': t", "loading: 'lazy'", "'lg-id ar-stock'", "ar-mkt"):
@@ -504,7 +504,7 @@ def test_m4_live_polling_static():
     sa = js[js.index("function selectAgent("):js.index("// ── 수익률 비교 차트")]
     assert "clearDetailTicks()" in sa
     html = _read("templates/ai_bots.html")
-    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=8" in html
+    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=9" in html
 
 
 def test_m4_tick_logic_node():
@@ -560,5 +560,118 @@ def test_m4_css_tick_and_guardrails():
     assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
     assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
+        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+
+
+# ── 아레나 PR M12 — B-1 슬림 계좌 패널 · 스택 표 · @container · 해시 · 툴팁 ──
+def test_m12_template_and_css():
+    html = _read("templates/ai_bots.html")
+    assert 'class="ar-b1-panel" id="arB1"' in html and 'id="arB1Kv"' in html and 'class="ar-b1-right"' in html
+    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=9" in html
+    css = _read("static/css/style.css")
+    m12 = css[css.index("아레나 PR M12"):]
+    for s in (".ar-inspector { container-type: inline-size; container-name: ar-ins;",
+              "@container ar-ins (max-width: 560px)", "@container ar-ins (max-width: 780px)", "@container ar-ins (max-width: 460px)",
+              ".ar-b1-panel { display: grid;", "background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;",
+              "border-left: 1px solid var(--border)", "border-top: 1px solid var(--border)", ".ar-b1-panel .ar-mix-bar { height: 6px;",
+              ".ar-stack { table-layout: fixed; width: 100%; }", ".ar-stack thead tr { background: #181E2B; }",
+              ".ar-pos-table .c-stock { width: 32%; }", ".ar-pos-table .c-stop { width: 14%; }", ".ar-pos-table .c-stock { width: 38%; }",
+              ".ar-pos-table .c-stock { width: 54%; }", ".ar-pos-table .c-pnl { width: 46%; }", "#F04452", "#5BA4FF",
+              ".ar-stack .cell-main.ar-up", ".ar-stack .cell-sub.ar-down", ".ar-val-tick"):
+        assert s in m12, s
+    assert "gradient" not in m12
+    assert "@media" not in m12.replace("@media (prefers-reduced-motion: reduce)", "")
+    rm = m12[m12.index("@media (prefers-reduced-motion: reduce)"):]
+    assert ".ar-val-tick.ar-tick-up, .ar-val-tick.ar-tick-down { animation: none; }" in rm
+    # 리더보드 가로 스크롤바 제거 · 종목명 유동 폭
+    assert ".ar-board-table th:last-child, .ar-board-table td:last-child { padding-right: 10px; }" in css
+    assert "padding-right: 14px; }" not in css[css.index("아레나 PR 5 (시안 A)"):css.index("아레나 PR M2")]
+    assert ".ar-stock-name { display: block; max-width: 100%;" in css
+
+
+def test_m12_js_static():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0 and "paper_only" not in js
+    assert not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    assert "function kpi(" not in js and "function table(" not in js and "ar-kpi" not in js
+    for s in ("'d:eq'", "'d:mv'", "'p:' + p.ticker + ':mv'", "'ar-val-tick'", "kvRow('들고 있는 돈'", "kvRow('주식 평가금액'",
+              "kvRow('누적 실현손익'", "$('#arB1Kv')", "class: 'ar-b1-total'", "stackTable('ar-pos-table'", "stackTable('ar-ord-table'",
+              "'거래일 5일 이상 쌓이면 계산됩니다'", "'청산 완료 거래가 1건 이상이면 표시됩니다'", "sharpeCell(r.sharpe)", "winCell(r.win_rate_pct)",
+              "strategyText(a.strategy_summary)", "'체결금액 '"):
+        assert s in js, s
+    # 해시 · 탭 불일치: 아레나로 바꿀 때 정량 해시 정리, 정량 섹션 해시면 정량 탭으로
+    sm = js[js.index("function setMode("):js.index("function quantHashTarget(")]
+    assert "if (arena && u.hash && u.hash !== '#arena') u.hash = '';" in sm
+    qh = js[js.index("function quantHashTarget("):js.index("function bindModebar(")]
+    assert "$('#abQuantPane')" in qh and "qp.contains(node)" in qh and "setMode('quant', true)" in qh and "scrollIntoView" in qh
+    assert ".ab-card[data-key=\"' + id + '\"]" in qh and "function clearStaleHash()" in qh
+    assert "if (!followQuantHash()) {\n      setMode(wantsArena() ? 'arena' : 'quant', false);\n      if (wantsArena()) clearStaleHash();" in js
+    assert "else followQuantHash();" in js
+    # 정량 봇 상세는 아레나 탭이 보이는 동안 주소 해시를 쓰지 않음
+    ab = _read("static/js/ai_bots.js")
+    assert "if (history.replaceState && !(arPane && !arPane.hidden)) history.replaceState(null, '', '#' + key);" in ab
+    assert "ai_bots.js?v=70" in _read("templates/ai_bots.html")
+
+
+def test_m12_views_node():
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function mk(tag) {
+  const n = { tag, kids: [], attrs: {}, dataset: {}, className: '', textContent: '', ev: {},
+    setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(k, f) { this.ev[k] = f; },
+    appendChild(c) { this.kids.push(c); return c; }, append(...xs) { xs.forEach((x) => this.kids.push(typeof x === 'string' ? { tag: '#text', textContent: x } : x)); },
+    querySelector(sel) { const c = sel.slice(1); const f = (x) => { if (x.className && x.className.split(' ').includes(c)) return x; for (const k of x.kids || []) { const r = f(k); if (r) return r; } return null; }; for (const k of this.kids) { const r = f(k); if (r) return r; } return null; } };
+  return n;
+}
+global.window = { location: { origin: 'https://example.test' } };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [],
+  createElement: mk, createTextNode: (t) => ({ tag: '#text', textContent: t }) };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+eval(src);
+const A = window.__arena;
+const txt = (n) => n.tag === '#text' ? n.textContent : (n.textContent || '') + (n.kids || []).map(txt).join('');
+const find = (n, cls, out = []) => { if (n.className && n.className.split(' ').includes(cls)) out.push(n); (n.kids || []).forEach((k) => find(k, cls, out)); return out; };
+const d = { stats: { equity_krw: 10000000 }, positions: [
+  { ticker: '005930.KS', name: '삼성전자', market: 'KR', qty: 10, reserved_qty: 0, avg_price: 70000, price: 72000, currency: 'KRW',
+    cost_basis_krw: 700000, market_value_krw: 720000, stop_loss_price: 66000 },
+  { ticker: 'NVDA', name: 'Nvidia (엔비디아)', market: 'US', qty: 2, avg_price: 100, price: 90, currency: 'USD',
+    cost_basis_krw: 276000, market_value_krw: 248400, stop_loss_price: null } ],
+  orders: [{ ticker: 'NVDA', name: 'Nvidia', market: 'US', side: 'BUY', status: 'FILLED', fill_price: 100, fill_qty: 2, fx_rate: 1380,
+    currency: 'USD', fee_krw: 138, tax_krw: 0, realized_pnl_krw: null, created_at: 1700000000 }] };
+const pv = A.positionsView(d), ov = A.ordersView(d);
+const tbl = pv.kids[0], ths = tbl.kids[0].kids[0].kids.map((th) => th.className);
+const rows = tbl.kids[1].kids;
+console.log(JSON.stringify({
+  wrap: pv.className, tbl: tbl.className, ths, n: rows.length, cells: rows[0].kids.length,
+  r0: txt(rows[0]), r1: txt(rows[1]),
+  pnl0: find(rows[0], 'c-pnl')[0].kids.map((k) => k.className), pnl1: find(rows[1], 'c-pnl')[0].kids.map((k) => k.className),
+  vt: find(rows[0], 'ar-val-tick').length, ot: ov.kids[0].className, o0: txt(ov.kids[0].kids[1].kids[0]),
+  s: [A.strategyText(''), A.strategyText(null), A.strategyText('GPT의 자율'), A.strategyText('모델의 자율.'), A.strategyText('반도체 눌림목 매수')],
+}));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_m12_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-800:]
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert "ar-stack-wrap" in o["wrap"] and o["tbl"] == "ar-table ar-stack ar-pos-table"
+    assert o["ths"] == ["c-stock", "c-px ar-num", "c-val ar-num", "c-pnl ar-num", "c-stop ar-num"]
+    assert o["n"] == 2 and o["cells"] == 5
+    r0 = o["r0"]
+    assert "삼성전자" in r0 and "· 10주" in r0 and "평단 " in r0 and "비중 7.2%" in r0 and "+20,000원" in r0 and "여유 8.3%" in r0
+    assert "직접 관리" in o["r1"] and "-27,600원" in o["r1"] and "· 2주" in o["r1"]
+    assert o["pnl0"] == ["cell-main ar-only-narrow ar-pos-mv", "cell-main ar-up", "cell-sub ar-up"]
+    assert o["pnl1"] == ["cell-main ar-only-narrow ar-pos-mv", "cell-main ar-down", "cell-sub ar-down"]
+    assert o["vt"] == 2                                     # 평가금액 열 + 좁은 화면 평가금액
+    assert o["ot"] == "ar-table ar-stack ar-ord-table"
+    assert "체결금액 276,000원" in o["o0"] and "매수" in o["o0"]
+    assert o["s"] == ["자율 매매", "자율 매매", "자율 매매", "자율 매매", "반도체 눌림목 매수"]
