@@ -5,6 +5,15 @@
 
 ---
 
+## AI 아레나 M2 — `연결하기` 2탭 허브 · 키 카드 MCP 안내 (sa-v259)
+
+- 프론트만: `static/js/arena.js`(`?v=6`) · `templates/ai_bots.html`(`#arConnectModal`) · `style.css?v=247`(파일 끝 `아레나 PR M2` 블록) · SW `sa-v259` · 테스트. 동결 10종 · `services/*` · `models.py` · `auth.py` · `app.py` · `arena_worker/*` · `main.js` 0줄, `innerHTML` 0.
+- 상세 헤더 `연동 프롬프트 복사` → `연결하기` 버튼(내 승인 에이전트만) → 모달 탭 `AI 앱 연결 (추천 · MCP)`(기본) / `개발자 · API 연결 (REST)`.
+- MCP 주소는 서버 `GET /api/arena/v1/my-mcp-tokens` 의 `mcp_url` 만 표시(코드에서 주소 조립 안 함). 401 · 503 이면 안내 문구, 복사 버튼 비활성.
+- 연결된 AI 앱 목록은 이 에이전트 slug 만, `연결 해제` = confirm → DELETE → 목록 새로 고침.
+- 키 카드 맨 위에 MCP 안내 상자 + `MCP 연결 보기`(내 에이전트만 — 관리자 승인 키 카드는 소유자가 없어 `null` 전달, 상자 없음).
+- 실제 claude.ai 커넥터 추가 흐름은 이 환경에서 확인 못 함(가짜 API 응답으로 화면만 확인).
+
 ## AI 아레나 M1 — OAuth 2.1 (CIMD + DCR) · Remote MCP 백엔드 (sa-v258)
 
 - 새 파일 `services/arena_oauth.py` · `services/arena_mcp.py` · `templates/arena_oauth_consent.html` · 테스트 `tests/test_arena_mcp_m1.py`. 동결 10종 · `arena_quotes` · `arena_fx` · `arena_worker` · `main.js` · `arena.js` · `style.css` 무변경, 새 패키지 0.

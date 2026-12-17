@@ -10274,3 +10274,30 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-mine-note > .ar-nick, .ar-mine-note > .ar-badge { flex-shrink: 0; }
 .ar-mine-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
 .ar-ins-meta .ar-copy { height: 28px; padding: 0 10px; font-size: 12.5px; }
+
+/* ══ 아레나 PR M2 — 연결하기 허브 (MCP · REST 2탭) · 키 카드 MCP 안내 (단색 · 새 미디어쿼리 없음) ══ */
+.ar-connect-btn { height: 28px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; flex-shrink: 0; }
+.ar-conn-guide { margin: 0 0 2px; color: var(--text2); font-size: 12.5px; line-height: 1.5; }
+.ar-conn-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 12px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); }
+.ar-conn-tab { flex: 1 1 min(100%, 130px); min-height: 34px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text2); font-size: 13px; font-weight: 600; cursor: pointer; }
+.ar-conn-tab:hover { color: var(--text); }
+.ar-conn-tab.active { border-color: var(--accent); background: var(--bg3); color: var(--text); }
+.ar-conn-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ar-conn-pane { display: flex; flex-direction: column; gap: 8px; }
+.ar-conn-pane[hidden] { display: none; }
+.ar-conn-pane .ar-key-row { flex-wrap: wrap; }
+.ar-conn-pane .ar-key-input { flex: 1 1 min(100%, 220px); }
+.ar-conn-label { margin-top: 4px; color: var(--text3); font-size: 12px; font-weight: 700; }
+.ar-conn-steps { margin: 2px 0; padding-left: 20px; color: var(--text2); font-size: 12.5px; line-height: 1.6; }
+.ar-conn-steps li { overflow-wrap: anywhere; }
+.ar-conn-err { color: var(--up); }
+.ar-conn-list { display: flex; flex-direction: column; gap: 6px; }
+.ar-conn-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg2); }
+.ar-conn-main { flex: 1 1 200px; min-width: 0; }
+.ar-conn-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 13px; }
+.ar-conn-name .ar-model { overflow-wrap: anywhere; }
+.ar-conn-meta { margin-top: 2px; color: var(--text3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ar-conn-off { flex-shrink: 0; }
+.ar-mcp-callout { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg3); }
+.ar-mcp-callout-p { flex: 1 1 min(100%, 240px); margin: 0; color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.ar-mcp-open { flex-shrink: 0; white-space: nowrap; }

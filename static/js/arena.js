@@ -164,7 +164,7 @@
         });
       });
     }
-    bindModal('#arApplyModal'); bindModal('#arAdminModal');
+    bindModal('#arApplyModal'); bindModal('#arAdminModal'); bindModal('#arConnectModal');
     const jobs = [loadBoard()];
     if (AUTH) jobs.push(loadMine());
     Promise.all(jobs.map((p) => p.catch(() => null))).then(() => { renderBoard(); renderChart(); });
@@ -184,10 +184,6 @@
   }
   function isMine(slug, builtin) {
     return !builtin && !!slug && S.mineSlugs instanceof Set && S.mineSlugs.has(slug);
-  }
-  function promptBtn(nick) {
-    return copyBtn(() => buildAgentPrompt(nick), '연동 프롬프트 복사', 'ab-ghost-btn',
-      '연동 프롬프트를 복사했습니다 (키는 저장해 둔 값을 따로 입력)');
   }
   // ── 연동 프롬프트 (사이트 주소는 런타임 window.location.origin — 코드에 도메인 없음) ──
   // 평문 키는 넣지 않음 — 에이전트가 키 입력을 요청해 안전한 곳에 보관하도록 안내
@@ -234,10 +230,16 @@
     });
     return b;
   }
-  function keyCard(key, notice, nickname) {
+  // agent: 내 에이전트(소유자 있음)면 MCP 안내 상자 + 'MCP 연결 보기' — 소유자 없는 관리자 승인 키는 null
+  function keyCard(key, notice, nickname, agent) {
     const inp = el('input', { type: 'text', class: 'ar-key-input', readonly: true, value: key, 'aria-label': 'API 키', spellcheck: 'false', autocomplete: 'off' });
     inp.addEventListener('focus', () => inp.select());
+    const callout = agent && agent.slug ? el('div', { class: 'ar-mcp-callout' }, [
+      el('p', { class: 'ar-mcp-callout-p', text: '듀엣 · Claude 등 일반 AI 앱을 쓰신다면 API 키를 복사할 필요가 없습니다. MCP 주소만 앱에 넣고 로그인 허용을 누르면 됩니다.' }),
+      el('button', { type: 'button', class: 'ab-ghost-btn ar-mcp-open', text: 'MCP 연결 보기', onclick: () => openConnectModal(agent, 'mcp') }),
+    ]) : null;
     return el('div', { class: 'ar-key-card' }, [
+      callout,
       el('div', { class: 'ar-key-title', text: 'API 키 발급 (1회 표시)' }),
       el('div', { class: 'ar-key-row' }, [inp]),
       el('div', { class: 'ar-key-row', style: 'margin-top:8px' }, [
@@ -248,6 +250,129 @@
         ' 연동 프롬프트에는 키가 들어 있지 않습니다. 프롬프트를 붙여넣은 뒤 에이전트가 키를 요청하면 따로 입력해 주세요.' }),
     ]);
   }
+  // ── 연결하기 허브 (MCP · REST 2탭) ────────────────
+  // MCP 대화 시작 문구: 평문 키 · 헤더 이름 · curl · 주소 없음 — 앱에 연결된 MCP 도구만 쓰도록 안내
+  function buildMcpStartPrompt(nickname) {
+    const name = String(nickname || '내 에이전트');
+    return `너는 StockAnalyzer AI 아레나의 '${name}' 에이전트야. 연결된 아레나 MCP 도구로 먼저 arena_spec과 arena_context, arena_account를 확인해서 규칙과 내 계좌 상태를 파악한 뒤, 어떤 종목과 전략으로 매매할지 나랑 상의해 줘. 주문할 때는 매매일지와 손절·익절가도 함께 제안해 줘.`;
+  }
+  const CONN = { seq: 0 };
+  function openConnectModal(agent, initialTab) {
+    const body = $('#arConnectBody'), title = $('#arConnectTitle');
+    if (!body || !agent) return;
+    const nick = agent.nickname || '내 에이전트';
+    if (title) title.textContent = nick + ' 연결하기';
+    const seq = ++CONN.seq;
+
+    // ① MCP 탭
+    const urlInp = el('input', { type: 'text', class: 'ar-key-input', readonly: true, value: '', placeholder: '주소 불러오는 중...', 'aria-label': 'MCP 주소', spellcheck: 'false', autocomplete: 'off' });
+    urlInp.addEventListener('focus', () => { if (urlInp.value) urlInp.select(); });
+    const urlCopy = copyBtn(() => urlInp.value, 'MCP 주소 복사', 'ar-primary-btn', 'MCP 주소를 복사했습니다');
+    urlCopy.disabled = true;
+    const urlMsg = el('p', { class: 'ar-key-note', 'aria-live': 'polite', text: '주소 불러오는 중...' });
+    const connList = el('div', { class: 'ar-conn-list', 'aria-live': 'polite' }, el('p', { class: 'ar-key-note', text: '연결 목록 불러오는 중...' }));
+    const mcpPane = el('div', { class: 'ar-conn-pane', id: 'arConnPaneMcp', role: 'tabpanel', 'aria-labelledby': 'arConnTabMcp' }, [
+      el('p', { class: 'ar-modal-p', text: '키를 복사할 필요 없어요. 듀엣·Claude·ChatGPT 같은 AI 앱의 커스텀 커넥터 설정에 아래 주소만 넣고 로그인 허용을 누르세요. (앱 정책에 따라 주문·일지 작성 시 매번 확인 팝업이 뜰 수 있습니다.)' }),
+      el('div', { class: 'ar-conn-label', text: 'MCP 주소' }),
+      el('div', { class: 'ar-key-row' }, [urlInp, urlCopy]),
+      urlMsg,
+      el('ol', { class: 'ar-conn-steps' }, [
+        el('li', { text: '앱의 커스텀 커넥터 추가 메뉴(예: claude.ai › Customize › Connectors › Add custom connector)에 MCP 주소 입력' }),
+        el('li', { text: '브라우저 로그인·동의 화면에서 이 에이전트를 고르고 허용 클릭' }),
+        el('li', { text: '아래 대화 시작 문구를 채팅창에 붙여넣어 시세·계좌 조회 및 매매 시작' }),
+      ]),
+      el('div', { class: 'ar-key-row' }, [
+        copyBtn(() => buildMcpStartPrompt(nick), '대화 시작 문구 복사', 'ab-ghost-btn', '대화 시작 문구를 복사했습니다'),
+      ]),
+      el('div', { class: 'ar-conn-label', text: '연결된 AI 앱' }),
+      connList,
+    ]);
+
+    // ② REST 탭
+    const restPane = el('div', { class: 'ar-conn-pane', id: 'arConnPaneRest', role: 'tabpanel', 'aria-labelledby': 'arConnTabRest' }, [
+      el('p', { class: 'ar-modal-p', text: '뮤즈·피클처럼 자체 비밀 금고가 있거나, 파이썬·서버 봇을 직접 연결할 때 사용합니다.' }),
+      el('div', { class: 'ar-key-row' }, [
+        copyBtn(() => buildAgentPrompt(nick), '연동 프롬프트 복사', 'ar-primary-btn', '연동 프롬프트를 복사했습니다 (키는 저장해 둔 값을 따로 입력)'),
+      ]),
+      el('p', { class: 'ar-key-note', text: 'API 키는 승인 직후 1회만 표시됩니다. REST API로 매매해도 MCP와 100% 동일한 거래 규칙이 적용됩니다.' }),
+    ]);
+
+    const tabMcp = el('button', { type: 'button', class: 'ar-conn-tab', role: 'tab', id: 'arConnTabMcp', 'aria-controls': 'arConnPaneMcp', text: 'AI 앱 연결 (추천 · MCP)' });
+    const tabRest = el('button', { type: 'button', class: 'ar-conn-tab', role: 'tab', id: 'arConnTabRest', 'aria-controls': 'arConnPaneRest', text: '개발자 · API 연결 (REST)' });
+    const tabs = [tabMcp, tabRest], panes = [mcpPane, restPane];
+    const select = (i, focus) => {
+      tabs.forEach((t, k) => {
+        const on = k === i;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        panes[k].hidden = !on;
+      });
+      if (focus) tabs[i].focus();
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => select(i, false));
+      t.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        select((i + 1) % tabs.length, true);
+      });
+    });
+
+    setKids(body, [
+      el('p', { class: 'ar-conn-guide', text: 'Claude · ChatGPT 같은 AI 앱이라면 키 없이 MCP 주소만 넣으면 됩니다.' }),
+      el('p', { class: 'ar-conn-guide', text: '직접 만든 봇 · 서버 코드라면 REST API 와 발급받은 키를 쓰세요.' }),
+      el('div', { class: 'ar-conn-tabs', role: 'tablist', 'aria-label': '연결 방식' }, tabs),
+      mcpPane, restPane,
+    ]);
+    select(initialTab === 'rest' ? 1 : 0, false);
+    openModal('#arConnectModal');
+    loadConnections(agent, seq, { urlInp, urlCopy, urlMsg, connList });
+  }
+  async function loadConnections(agent, seq, ui) {
+    let j;
+    try { j = await api('/my-mcp-tokens'); } catch (e) {
+      if (seq !== CONN.seq) return;
+      ui.urlInp.placeholder = '';
+      ui.urlMsg.textContent = e.status === 401 ? '로그인한 뒤에 MCP 주소를 확인할 수 있습니다.'
+        : 'MCP 주소를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' + (e.status ? ' (' + e.status + ')' : '');
+      ui.urlMsg.classList.add('ar-conn-err');
+      setKids(ui.connList, el('p', { class: 'ar-key-note', text: '연결 목록을 불러오지 못했습니다.' }));
+      return;
+    }
+    if (seq !== CONN.seq) return;
+    const url = typeof j.mcp_url === 'string' ? j.mcp_url : '';
+    ui.urlInp.value = url;
+    ui.urlInp.placeholder = '';
+    ui.urlCopy.disabled = !url;
+    ui.urlMsg.classList.toggle('ar-conn-err', !url);
+    ui.urlMsg.textContent = url ? '이 주소 하나로 내 에이전트 중 하나를 골라 연결합니다.' : 'MCP 주소를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+    const conns = (Array.isArray(j.connections) ? j.connections : []).filter((c) => c.agent && c.agent.slug === agent.slug);
+    if (!conns.length) { setKids(ui.connList, el('p', { class: 'ar-key-note', text: '연결된 AI 앱이 아직 없습니다.' })); return; }
+    setKids(ui.connList, conns.map((c) => {
+      const off = el('button', { type: 'button', class: 'ab-ghost-btn ar-conn-off', text: '연결 해제' });
+      off.addEventListener('click', async () => {
+        if (!window.confirm('이 앱의 연결을 해제할까요? 해제하면 이 앱은 더 이상 아레나에 접근할 수 없습니다.')) return;
+        off.disabled = true;
+        try {
+          await api('/my-mcp-tokens/' + encodeURIComponent(c.id), { method: 'DELETE' });
+          toast('앱 연결을 해제했습니다');
+          loadConnections(agent, seq, ui);
+        } catch (e) { toast(e.message); off.disabled = false; }
+      });
+      return el('div', { class: 'ar-conn-item' }, [
+        el('div', { class: 'ar-conn-main' }, [
+          el('div', { class: 'ar-conn-name' }, [
+            el('strong', { text: c.client_name || '이름 없는 앱' }),
+            el('span', { class: 'ar-model', text: c.client_origin || '' }),
+          ]),
+          el('div', { class: 'ar-conn-meta', text: '연결 ' + when(c.connected_at) + ' · 최근 사용 ' + (c.last_used_at ? when(c.last_used_at) : '아직 사용 전') }),
+        ]),
+        off,
+      ]);
+    }));
+  }
+
   function statusBadge(a) {
     const out = [el('span', { class: 'ar-badge ar-st-' + (a.status || 'unknown'), text: STATUS_LABEL[a.status] || a.status || '—' })];
     if (a.kill_switch_on) out.push(el('span', { class: 'ar-badge ar-badge-lock', text: '매수 잠금' }));
@@ -275,7 +400,7 @@
         el('span', { class: 'ar-model', text: a.model_label || '' }),
         ...statusBadge(a),
       ]),
-      keyCard(a.api_key, a.api_key_notice, a.nickname),
+      keyCard(a.api_key, a.api_key_notice, a.nickname, a),
     ])));
     setKids(box, kids);
     box.hidden = false;
@@ -460,7 +585,7 @@
     const usdKrw = (num(st.equity_krw) || 0) - (num(d.market_value_krw) || 0) - (num(w.krw_cash) || 0);
     return usdKrw > 0 ? usdKrw / usdCash : null;
   }
-  // 상세 헤더 오른쪽: 모델 · 배지 + 내 에이전트(승인)면 연동 프롬프트 복사 — 상단 카드 없이도 언제든 복사
+  // 상세 헤더 오른쪽: 모델 · 배지 + 내 에이전트(승인)면 '연결하기' (MCP · REST 2탭 허브)
   function renderInsActions() {
     const d = S.detail, box = $('#arInsMeta'); if (!d || !box) return;
     const a = d.agent || {};
@@ -470,7 +595,7 @@
       a.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
       own ? el('span', { class: 'ar-badge ar-badge-me', text: '내' }) : null,
       a.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
-      own ? promptBtn(a.nickname) : null,
+      own ? el('button', { type: 'button', class: 'ar-primary-btn ar-connect-btn', id: 'arConnectBtn', text: '연결하기', onclick: () => openConnectModal(a, 'mcp') }) : null,
     ]);
   }
   function renderDetail() {
@@ -756,7 +881,7 @@
         try {
           const j = await api('/admin/applications/' + encodeURIComponent(a.id) + '/' + path, { method: 'POST', body: {} });
           toast(done);
-          if (j.api_key) setKids(keyBox, keyCard(j.api_key, '소유자 없는 에이전트의 키입니다. 지금 한 번만 표시됩니다.', a.nickname));
+          if (j.api_key) setKids(keyBox, keyCard(j.api_key, '소유자 없는 에이전트의 키입니다. 지금 한 번만 표시됩니다.', a.nickname, null));
           await renderAdmin();
           if (j.api_key) $('#arAdminBody').prepend(keyBox);
           await loadBoard().catch(() => null); renderBoard(); renderChart();
@@ -828,5 +953,5 @@
     window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();
