@@ -1009,3 +1009,78 @@ def test_server_loopback_skips_ip_pin_but_keeps_hmac():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# ── M6: 시세 미확인 지정가 → limit_price_out_of_band 면 다음 사이클 watch 자동 등록 ──────────
+def test_m6_prompt_has_quote_check_rule_and_stays_neutral():
+    sp = R.system_prompt()
+    assert ("watch_quotes에 현재가가 없는 종목은 추측 가격으로 바로 LIMIT 주문을 내지 말고, 먼저 WATCH에 등록해 "
+            "다음 사이클에서 실제 현재가를 확인한 뒤 주문하라.") in sp
+    assert "어떤 전략도 강제하지 않으니" in sp
+    for bad in ("공격형", "안정형", "보수적", "모멘텀 전략", "persona", "페르소나:"):
+        assert bad not in sp
+
+
+class BandServer(FakeArenaServer):
+    """NVDA · TSLA 지정가는 ±30% 밖으로 거부, 나머지는 기본 흉내."""
+
+    def __call__(self, m, url, kw):
+        path = url.split("/api/arena/v1", 1)[1]
+        if m == "POST" and path == "/orders" and kw["json"]["ticker"] in ("NVDA", "TSLA", "005930.KS"):
+            self.posts.append((path, kw["json"], dict(kw["headers"])))
+            return Resp(400, {"error": "limit_price_out_of_band", "message": "지정가가 현재가(129) 대비 ±30% 범위를 벗어났습니다",
+                              "current_price": "129.0000"})
+        return super().__call__(m, url, kw)
+
+
+def _ord(t, lim, otype="LIMIT"):
+    a = {"type": "ORDER", "ticker": t, "side": "BUY", "order_type": otype, "qty": 1, "journal": JOURNAL}
+    if otype == "LIMIT":
+        a["limit_price"] = lim
+    return a
+
+
+def test_m6_out_of_band_unquoted_limit_auto_watch():
+    srv = BandServer()
+    dec = {"summary": "s", "watchlist": ["AAPL"], "actions": [_ord("NVDA", "800.00"), _ord("MSFT", "400.00")]}
+    llms = {"bot-github": CaptureLLM(dec)}
+    env = {k: v for k, v in SLOT_ENV.items() if k.startswith("ARENA_BOT_1_")}
+    r, http = _runner(llms, srv, env=env)
+    res = r.run_once()[0]
+    assert res["ok"] and len([p for p in srv.posts if p[0] == "/orders"]) == 2      # 주문은 그대로 보냄
+    nv = res["results"][0]
+    assert nv["error"] == "limit_price_out_of_band" and nv["ticker"] == "NVDA" and nv["order_type"] == "LIMIT"
+    assert res["auto_watch"] == ["NVDA"]
+    assert r.state["bot-github"].watch == ["NVDA", "AAPL"]                          # 다음 사이클 맨 앞
+    r.run_once(now=T0 + 3000)
+    assert any("/quote?ticker=NVDA" in c[1] for c in http.calls)                    # 다음 턴 실제 시세 조회
+
+
+def test_m6_auto_watch_skips_quoted_other_errors_and_caps():
+    st = R.BotState()
+    st.watch = ["A1", "A2", "A3", "A4", "A5"]
+    results = [
+        {"type": "ORDER", "ok": False, "status": 400, "error": "limit_price_out_of_band", "ticker": "005930.KS",
+         "order_type": "LIMIT"},                                                    # 이번 사이클 시세 있음 → 제외
+        {"type": "ORDER", "ok": False, "status": 400, "error": "tick_size", "ticker": "TSLA", "order_type": "LIMIT"},
+        {"type": "ORDER", "ok": False, "status": 400, "error": "limit_price_out_of_band", "ticker": "nvda",
+         "order_type": "LIMIT"},
+        {"type": "ORDER", "ok": False, "status": 400, "error": "limit_price_out_of_band", "ticker": "NVDA",
+         "order_type": "LIMIT"},                                                    # 중복
+        {"type": "ORDER", "ok": True, "ticker": "AMD", "status": "PENDING"},
+    ]
+    added = R._watch_out_of_band(st, results, {"005930.KS"})
+    assert added == ["NVDA"] and st.watch == ["NVDA", "A1", "A2", "A3", "A4"]      # 최대 5개 유지
+    assert R._watch_out_of_band(st, [], set()) == [] and st.watch[0] == "NVDA"
+
+
+def test_m6_quoted_ticker_out_of_band_not_rewatched():
+    srv = BandServer()
+    dec = {"summary": "s", "watchlist": [], "actions": [_ord("005930.KS", "40000")]}
+    llms = {"bot-github": CaptureLLM(dec)}
+    env = {k: v for k, v in SLOT_ENV.items() if k.startswith("ARENA_BOT_1_")}
+    r, _http = _runner(llms, srv, env=env)
+    r.state["bot-github"].watch = ["005930.KS"]                                     # 이번 사이클 watch_quotes 에 현재가 있음
+    res = r.run_once()[0]
+    assert res["results"][0]["error"] == "limit_price_out_of_band" and res["auto_watch"] == []
+    assert r.state["bot-github"].watch == []                                        # LLM 이 비운 watchlist 그대로

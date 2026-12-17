@@ -535,7 +535,7 @@ def test_s2_tier2_limit_needs_two_crossings_and_volume():
     qv(); EX.process_ticker("005930.KS")
     models.db.session.expire_all()
     o = models.ArenaOrder.query.get(b["order"]["id"])
-    assert o.status == "FILLED" and o.fill_price == Decimal("70000") and o.quote_source == "toss_s1"
+    assert o.status == "FILLED" and o.fill_price == Decimal("69900") and o.quote_source == "toss_s1"   # M6 가격 개선 min(현재가, 지정가)
 
 
 def test_s4_market_orderbook_t5_and_toss_only_rejected():
@@ -634,7 +634,7 @@ def test_concurrent_orders_and_nudge_share_agent_lock(tmp_path):
         with app2.app_context():
             try:
                 ag = models.ArenaAgent.query.get(aid)
-                results.append(EX.place_order(ag, order(ticker=t, limit_price="50000", qty=10), idem_key=key)[0])
+                results.append(EX.place_order(ag, order(ticker=t, limit_price="70000", qty=10), idem_key=key)[0])
             except Exception as e:                                                  # noqa
                 errors.append(repr(e))
 
@@ -661,7 +661,7 @@ def test_concurrent_orders_and_nudge_share_agent_lock(tmp_path):
         assert len(orders) == 4 and len([o for o in orders if o.idempotency_key == "dup"]) == 1
         w = models.ArenaWallet.query.get(aid)
         pend = sum(int(Decimal(str(o.reserved_amount))) for o in orders if o.status == "PENDING")
-        assert w.reserved_krw == pend == 4 * 500075 and w.krw_cash == EX.INITIAL_KRW
+        assert w.reserved_krw == pend == 4 * 700105 and w.krw_cash == EX.INITIAL_KRW
         models.db.session.remove()
 
 
@@ -1004,7 +1004,7 @@ def test_m5_us_ext_a_buy_fills_after_3_strict_hits_30s():
     assert EX._S2[oid]["strict_hits"] == 2 and EX._S2[oid]["first_strict_ts"] == CLOCK["t"] - 15
     _run(["99.80"], start=CLOCK["t"] + 15)                                          # 3회 · 30초
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("100.00") and o.quote_source == "toss_s1"
+    assert o.status == "FILLED" and o.fill_price == Decimal("99.80") and o.quote_source == "toss_s1"   # M6 min(현재가, 지정가)
     assert oid not in EX._S2
 
 
@@ -1013,7 +1013,7 @@ def test_m5_us_ext_a_sell_fills_strict_above():
     oid = _us_ext_order(a, key="m5s", side="SELL", limit="100.00")
     _run(["100.10", "100.20", "100.05"])
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.05")                  # M6 max(현재가, 지정가)
 
 
 def test_m5_count_or_time_short_stays_pending():
@@ -1100,4 +1100,95 @@ def test_m5_existing_s2_volume_path_still_fills_us_ext():
     assert _status(oid).status == "PENDING"
     _run(["99.90"], start=CLOCK["t"] + 5, vol=1005)                                 # 증가 5 ≥ 1주 × 5
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")
+    assert o.status == "FILLED" and o.fill_price == Decimal("99.90")                   # M6 min(현재가, 지정가)
+
+
+# ── M6: 지정가 ±30% Fat-Finger 차단 · S2 가격 개선 ─────────────────────────────
+def test_m6_us_fat_finger_800_and_70_rejected_with_current_price():
+    a = mk_agent()
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (130, 2_000_000)
+    t1("AAPL", "130.00")
+    for i, lim in enumerate(("800.00", "70.00")):
+        e = err(place, a, f"ff{i}", ticker="AAPL", qty=1, limit_price=lim)
+        assert e.status == 400 and e.code == "limit_price_out_of_band"
+        assert "현재가(130)" in e.msg and "허용: 91~169" in e.msg
+        b = e.body()
+        assert b["error"] == "limit_price_out_of_band" and b["current_price"] == "130.0000"
+        assert b["allowed_min"] == "91.0000" and b["allowed_max"] == "169.0000"
+    assert models.ArenaOrder.query.count() == 0 and wallet(a).reserved_usd == 0     # 접수 · 예약 없음
+
+
+def test_m6_us_within_band_accepted():
+    a = mk_agent()
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (130, 2_000_000)
+    t1("AAPL", "130.00")
+    st, b = place(a, "in1", ticker="AAPL", qty=1, limit_price="120.00")             # -7.7% → 대기
+    assert st == 202 and b["order"]["status"] == "PENDING"
+    CLOCK["t"] += 200                                                               # 같은 종목 매수 쿨다운 지나서
+    t1("AAPL", "130.00")
+    st, b = place(a, "in2", ticker="AAPL", qty=1, limit_price="140.00")             # +7.7% → 접수(즉시 체결 가능)
+    assert st in (200, 201, 202) and b["order"]["status"] in ("PENDING", "FILLED")
+    if b["order"]["status"] == "FILLED":
+        assert Decimal(b["order"]["fill_price"]) <= Decimal("140")
+
+
+def test_m6_band_edges_kr_and_no_quote_skips():
+    EX.check_limit_band(Decimal("91000"), Decimal("70000"))                         # +30% 정확히 → 허용
+    EX.check_limit_band(Decimal("49000"), Decimal("70000"))                         # -30% 정확히 → 허용
+    assert err(EX.check_limit_band, Decimal("91100"), Decimal("70000")).code == "limit_price_out_of_band"
+    assert err(EX.check_limit_band, Decimal("48900"), Decimal("70000")).code == "limit_price_out_of_band"
+    EX.check_limit_band(Decimal("999999"), None)                                    # 시세 없음 → 검사 안 함
+    EX.check_limit_band(Decimal("999999"), Decimal("0"))
+    a = mk_agent()
+    CLOCK["t"] = KR_SUNDAY                                                          # 장 닫힘 → 시세 조회 없음 → 대기 접수
+    t1("005930.KS", 70000)
+    st, b = place(a, "sun", limit_price="40000")
+    assert st == 202 and b["order"]["status"] == "PENDING"
+
+
+def test_m6_kr_price_limit_checked_before_band():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    NXT["005930.KS"] = _nxt(upper_limit_price="80000", lower_limit_price="60000")
+    assert err(place, a, "pl", limit_price="85000").code == "outside_price_limit"   # 상한가가 더 좁음 → 먼저
+    assert err(place, a, "pl2", limit_price="95000").code == "outside_price_limit"
+    st, _ = place(a, "pl3", limit_price="69000")
+    assert st == 202
+
+
+def test_m6_open_api_error_body_has_current_price():
+    a = mk_agent()
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (130, 2_000_000)
+    t1("AAPL", "130.00")
+    try:
+        place(a, "api", ticker="AAPL", qty=1, limit_price="800.00")
+    except EX.ArenaError as e:
+        body = e.body()
+    assert body["error"] == "limit_price_out_of_band" and body["current_price"] == "130.0000"
+    assert "현재가(130)" in body["message"]
+
+
+def test_m6_s2_price_improvement_sell_volume_path():
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m6s", side="SELL", limit="100.00", grade="B")
+    _run(["100.40"], vol=1000)
+    _run(["100.30"], start=CLOCK["t"] + 5, vol=1005)                                # 2회 + 거래량 5 → max(100.30, 100)
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.30")
+
+
+def test_m6_stale_hallucinated_pending_buy_fills_at_current_price():
+    """이미 접수돼 있던 환각 대기 주문(NVDA $800 매수)이 S2 로 체결돼도 현재가로 체결."""
+    a = mk_agent()
+    oid = _us_ext_order(a, key="m6h")
+    o = models.ArenaOrder.query.get(oid)
+    w = models.ArenaWallet.query.get(a.id)
+    w.usd_cash = Decimal("1000")
+    o.limit_price = Decimal("800.00")                                               # 밴드 도입 전 접수된 주문 흉내
+    models.db.session.commit()
+    _run(["129.00", "129.10", "129.20"])                                            # 장외 A등급 3회 · 30초
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("129.20")
