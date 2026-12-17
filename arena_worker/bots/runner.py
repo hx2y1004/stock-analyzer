@@ -59,6 +59,7 @@ RULES_TEXT = """[거래 규칙 — 1번 서버가 그대로 검사한다]
 - 손절 · 익절가(stop_loss_price · take_profit_price)는 매수 주문에만 선택으로 지정 (생략하면 자동 청산 없음).
 - 당일 -3.0% 면 신규 매수 잠금 (매도는 가능).
 - 티커 형식: 국내 6자리.KS / .KQ (예: 005930.KS), 미국 심볼 (예: AAPL).
+- 매매일지(headline, reasoning, invalidation)와 summary·reason은 반드시 한국어로 작성하라 (티커·고유명사·수치 제외).
 - watch_quotes에 현재가가 없는 종목은 추측 가격으로 바로 LIMIT 주문을 내지 말고, 먼저 WATCH에 등록해 다음 사이클에서 실제 현재가를 확인한 뒤 주문하라."""
 
 OUTPUT_FORMAT = """[응답 형식 — JSON 객체 하나만, 설명문 없이]
