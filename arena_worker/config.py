@@ -19,6 +19,18 @@ def _s(v):
     return "" if v.startswith(_PLACEHOLDER_PREFIX) else v     # .env.example 자리표시자를 그대로 복사한 경우 = 미설정
 
 
+REST_ORDERBOOK_RATE = 3.0     # 주문 직전 호가 (초당) — PR 1 실측 ~5.5/s 에서 EGW00201
+REST_POLL_RATE = 2.0          # 2티어 폴링 (초당) — 합계 5.0/s
+
+
+def _rate(v, default, hi):
+    try:
+        r = float(str(v).strip())
+        return r if 0 < r <= hi else default
+    except (TypeError, ValueError):
+        return default
+
+
 def _port(v, default):
     try:
         p = int(str(v).strip())
@@ -40,6 +52,8 @@ class Config:
     token_cache_path: str = "~/.arena_worker/kis_token.json"
     rest_base: str = KIS_REST_BASE
     ws_url: str = KIS_WS_URL
+    rest_orderbook_rate: float = REST_ORDERBOOK_RATE
+    rest_poll_rate: float = REST_POLL_RATE
 
     @property
     def kis_enabled(self):
@@ -62,6 +76,8 @@ def load(env=None):
         us_realtime_verified=_b(e.get("KIS_US_REALTIME_VERIFIED"), False),
         allowed_main_vm_ip=_s(e.get("ALLOWED_MAIN_VM_IP")),
         token_cache_path=_s(e.get("KIS_TOKEN_CACHE_PATH")) or "~/.arena_worker/kis_token.json",
+        rest_orderbook_rate=_rate(e.get("KIS_REST_ORDERBOOK_RATE"), REST_ORDERBOOK_RATE, 5.0),
+        rest_poll_rate=_rate(e.get("KIS_REST_POLL_RATE"), REST_POLL_RATE, 5.0),
     )
 
 

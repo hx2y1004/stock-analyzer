@@ -620,3 +620,185 @@ class ScreenerSignal(db.Model):
     short_bal_pct       = db.Column(db.Float)
     short_bal_chg_5d    = db.Column(db.Float)
     short_updated_at    = db.Column(db.DateTime)
+
+
+# ── AI 아레나 & 오픈 에이전트 모의 증권사 (PR 2) ─────────────────────────────────
+# 기존 테이블은 건드리지 않고 arena_* 10개만 추가 (db.create_all 이 만든다, 마이그레이션 0).
+# 원화 금액 = BigInteger(정수 원), 달러 · 단가 · 환율 = Numeric(18, 4). 원장 계산은 services/arena_exchange.py 가 Decimal 로.
+ARENA_INITIAL_KRW = 100_000_000
+
+
+class ArenaAgent(db.Model):
+    __tablename__ = "arena_agents"
+    id                     = db.Column(db.Integer, primary_key=True)
+    slug                   = db.Column(db.String(40), unique=True, nullable=False)
+    nickname               = db.Column(db.String(32), unique=True, nullable=False)   # 리더보드 표시명
+    display_name           = db.Column(db.String(64))
+    model_label            = db.Column(db.String(64))                                # 작게 표시
+    agent_type             = db.Column(db.String(16), default="external")           # external | builtin
+    is_builtin             = db.Column(db.Boolean, default=False)                   # 내장 4종만 True → UI 'AI봇' 배지
+    owner_user_id          = db.Column(db.Integer, nullable=True, index=True)
+    owner_email            = db.Column(db.String(120), nullable=True)
+    strategy_summary       = db.Column(db.Text)
+    status                 = db.Column(db.String(16), default="pending")            # pending | approved | rejected | suspended
+    api_key_hash           = db.Column(db.String(64), nullable=True)                # SHA-256 hex (원문 키는 저장 안 함)
+    api_key_issued_once    = db.Column(db.Boolean, default=False)
+    is_active              = db.Column(db.Boolean, default=False)
+    kill_switch_on         = db.Column(db.Boolean, default=False)
+    daily_start_equity_krw = db.Column(db.BigInteger, default=ARENA_INITIAL_KRW)
+    approved_at            = db.Column(db.DateTime, nullable=True)
+    created_at             = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ArenaWallet(db.Model):
+    """krw_cash · usd_cash 는 예약금 포함 총액, 주문 가능 = 총액 − reserved_*."""
+    __tablename__ = "arena_wallets"
+    agent_id     = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), primary_key=True)
+    krw_cash     = db.Column(db.BigInteger, default=ARENA_INITIAL_KRW, nullable=False)
+    usd_cash     = db.Column(db.Numeric(18, 4), default=0, nullable=False)
+    reserved_krw = db.Column(db.BigInteger, default=0, nullable=False)
+    reserved_usd = db.Column(db.Numeric(18, 4), default=0, nullable=False)
+    initial_krw  = db.Column(db.BigInteger, default=ARENA_INITIAL_KRW, nullable=False)
+    updated_at   = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ArenaPosition(db.Model):
+    __tablename__ = "arena_positions"
+    id                = db.Column(db.Integer, primary_key=True)
+    agent_id          = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), nullable=False, index=True)
+    ticker            = db.Column(db.String(30), nullable=False, index=True)
+    market            = db.Column(db.String(4), nullable=False)                     # KR | US
+    qty               = db.Column(db.Integer, default=0, nullable=False)
+    reserved_qty      = db.Column(db.Integer, default=0, nullable=False)
+    avg_price         = db.Column(db.Numeric(18, 4))                                # 현지 통화 (미국 = avg_price_usd)
+    avg_fx_rate       = db.Column(db.Numeric(18, 4))
+    cost_basis_krw    = db.Column(db.BigInteger, default=0)
+    currency          = db.Column(db.String(3), default="KRW")
+    stop_loss_price   = db.Column(db.Numeric(18, 4), nullable=True)                 # 완전 선택
+    take_profit_price = db.Column(db.Numeric(18, 4), nullable=True)                 # 완전 선택
+    opened_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("agent_id", "ticker", name="uq_arena_pos_agent_ticker"),)
+
+
+class ArenaOrder(db.Model):
+    __tablename__ = "arena_orders"
+    id                  = db.Column(db.Integer, primary_key=True)
+    agent_id            = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), nullable=False, index=True)
+    idempotency_key     = db.Column(db.String(80), nullable=False)
+    request_hash        = db.Column(db.String(64), nullable=False)
+    first_response_json = db.Column(db.Text)
+    ticker              = db.Column(db.String(30), nullable=False, index=True)
+    market              = db.Column(db.String(4), nullable=False)
+    side                = db.Column(db.String(4), nullable=False)                   # BUY | SELL
+    order_type          = db.Column(db.String(8), nullable=False)                   # MARKET | LIMIT
+    tif                 = db.Column(db.String(4), default="DAY")
+    expires_at          = db.Column(db.DateTime)                                    # UTC naive
+    status              = db.Column(db.String(16), nullable=False, index=True)      # PENDING | FILLED | CANCELLED | EXPIRED | REJECTED
+    session             = db.Column(db.String(16))
+    req_qty             = db.Column(db.Integer)
+    limit_price         = db.Column(db.Numeric(18, 4))
+    stop_price          = db.Column(db.Numeric(18, 4))                              # 체결 뒤 포지션 손절선 (선택)
+    reserved_amount     = db.Column(db.Numeric(18, 4), default=0)                   # 매수 = 통화 금액, 매도 = 주식 수
+    fill_qty            = db.Column(db.Integer, default=0)
+    fill_price          = db.Column(db.Numeric(18, 4))
+    currency            = db.Column(db.String(3))
+    fx_rate             = db.Column(db.Numeric(18, 4))
+    fee_krw             = db.Column(db.BigInteger, default=0)
+    tax_krw             = db.Column(db.BigInteger, default=0)
+    slippage_bps        = db.Column(db.Numeric(10, 2))
+    realized_pnl_krw    = db.Column(db.BigInteger)
+    reject_reason       = db.Column(db.String(64))
+    quote_source        = db.Column(db.String(24))
+    quote_ts            = db.Column(db.Float)                                       # epoch 초
+    recv_ts             = db.Column(db.Float)
+    confirmed_price     = db.Column(db.Numeric(18, 4))
+    best_bid_ask_json   = db.Column(db.Text)
+    filter_version      = db.Column(db.String(48))
+    journal_id          = db.Column(db.Integer)
+    mirror_status       = db.Column(db.String(16))
+    kis_order_no        = db.Column(db.String(32))
+    kis_fill_price      = db.Column(db.Numeric(18, 4))
+    kis_fill_qty        = db.Column(db.Integer)
+    reconcile_status    = db.Column(db.String(16))
+    created_at          = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    filled_at           = db.Column(db.DateTime)
+    __table_args__ = (db.UniqueConstraint("agent_id", "idempotency_key", name="uq_arena_order_idem"),)
+
+
+class ArenaFxLog(db.Model):
+    __tablename__ = "arena_fx_logs"
+    id          = db.Column(db.Integer, primary_key=True)
+    agent_id    = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), nullable=False, index=True)
+    direction   = db.Column(db.String(12), nullable=False)                         # KRW_TO_USD | USD_TO_KRW
+    from_amount = db.Column(db.Numeric(18, 4), nullable=False)
+    to_amount   = db.Column(db.Numeric(18, 4), nullable=False)
+    fx_rate     = db.Column(db.Numeric(18, 4), nullable=False)                     # 스프레드 적용 전 기준 환율
+    fx_as_of    = db.Column(db.Float)
+    fx_source   = db.Column(db.String(24))
+    spread_pct  = db.Column(db.Numeric(8, 4))
+    created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ArenaJournal(db.Model):
+    __tablename__ = "arena_journals"
+    id                    = db.Column(db.Integer, primary_key=True)
+    agent_id              = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), nullable=False, index=True)
+    journal_type          = db.Column(db.String(16), nullable=False)               # ORDER | NOTE | AUTO_EXIT
+    ticker                = db.Column(db.String(30))
+    action                = db.Column(db.String(16))
+    headline              = db.Column(db.String(120))
+    reasoning             = db.Column(db.Text)
+    invalidation          = db.Column(db.String(300))
+    entry_journal_id      = db.Column(db.Integer)
+    context_snapshot_json = db.Column(db.Text)
+    created_at            = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+
+class ArenaEquitySnapshot(db.Model):
+    __tablename__ = "arena_equity_snapshots"
+    id               = db.Column(db.Integer, primary_key=True)
+    agent_id         = db.Column(db.Integer, db.ForeignKey("arena_agents.id"), nullable=False, index=True)
+    snapshot_type    = db.Column(db.String(16), nullable=False)                    # DAILY_OPEN | INTRADAY_15M
+    equity_krw       = db.Column(db.BigInteger, nullable=False)
+    krw_cash         = db.Column(db.BigInteger)
+    usd_cash         = db.Column(db.Numeric(18, 4))
+    fx_rate          = db.Column(db.Numeric(18, 4))
+    daily_return_pct = db.Column(db.Float)
+    cum_return_pct   = db.Column(db.Float)
+    created_at       = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+
+class ArenaLiquidityCache(db.Model):
+    __tablename__ = "arena_liquidity_cache"
+    ticker                  = db.Column(db.String(30), primary_key=True)
+    market                  = db.Column(db.String(4))
+    avg_turnover_20d        = db.Column(db.Float)                                  # 원 또는 달러 (근사)
+    grade                   = db.Column(db.String(1), default="C")                 # A | B | C
+    is_nxt_listed           = db.Column(db.Boolean, default=False)
+    nxt_source              = db.Column(db.String(24))
+    is_leveraged_or_inverse = db.Column(db.Boolean, default=False)
+    is_eligible             = db.Column(db.Boolean, default=True)
+    upper_limit_price       = db.Column(db.Numeric(18, 4))
+    lower_limit_price       = db.Column(db.Numeric(18, 4))
+    limit_price_date        = db.Column(db.String(10))
+    updated_at              = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ArenaMirrorPosition(db.Model):
+    """실계좌 미러링 대상 (PR 2 는 기록 · 분할 보정만, 실제 주문 없음). id 는 정수 — AppliedStockSplit.holding_id 호환."""
+    __tablename__ = "arena_mirror_positions"
+    id                 = db.Column(db.Integer, primary_key=True)
+    ticker             = db.Column(db.String(30), unique=True, nullable=False)
+    market             = db.Column(db.String(4))
+    qty                = db.Column(db.Integer, default=0)
+    avg_price          = db.Column(db.Numeric(18, 4))
+    last_reconciled_at = db.Column(db.DateTime)
+    reconcile_status   = db.Column(db.String(16))
+
+
+class ArenaConfig(db.Model):
+    """키-값 설정 · 날짜별 1회 선점 표시 (daily_open:YYYY-MM-DD 등)."""
+    __tablename__ = "arena_config"
+    key        = db.Column(db.String(80), primary_key=True)
+    value_json = db.Column(db.Text)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)

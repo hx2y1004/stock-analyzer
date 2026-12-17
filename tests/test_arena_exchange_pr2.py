@@ -1,0 +1,839 @@
+"""AI 아레나 PR 2 — 모의 증권사 원장 · 환율 · 시세 S1~S4 · 오픈 API · 승인 대기열 · 액면분할.
+네트워크 없음: SQLite 인메모리 + 가짜 2번 VM · 가짜 토스/네이버. python tests/test_arena_exchange_pr2.py 또는 pytest."""
+import os
+import sys
+import threading
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("ARENA_SCHEDULER", "0")
+
+import pytest
+from flask import Flask
+from sqlalchemy.pool import StaticPool
+
+import models
+from arena_worker.hmac_auth import Signer
+from services import arena_api, arena_exchange as EX, arena_fx, arena_quotes
+import market.splits as splits
+
+KST, ET = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
+KR_OPEN = datetime(2026, 12, 15, 10, 0, tzinfo=KST).timestamp()        # 화 10:00 KST 정규장
+US_OPEN = datetime(2026, 12, 15, 10, 30, tzinfo=ET).timestamp()        # 화 10:30 ET 정규장
+KR_SUNDAY = datetime(2026, 12, 13, 11, 0, tzinfo=KST).timestamp()      # 일요일 (한 · 미 모두 휴장)
+SECRET = "s" * 40
+
+CLOCK = {"t": KR_OPEN}
+QUOTES = {}           # ticker → 2번 VM /internal/quote 응답
+TOSS = {}             # ticker → {"price", "timestamp"}
+NXT = {}              # ticker → nxt_check 응답 (기본값은 아래 _nxt)
+NAMES = {"005930.KS": "삼성전자", "069500.KS": "KODEX 200", "122630.KS": "KODEX 레버리지", "AAPL": "Apple Inc.",
+         "TQQQ": "ProShares UltraPro QQQ", "580001.KS": "신한 WTI원유 선물 ETN(H)", "000660.KS": "SK하이닉스",
+         "035420.KS": "NAVER", "051910.KS": "LG화학", "006400.KS": "삼성SDI", "035720.KS": "카카오"}
+BARS = {}             # ticker → (close, volume) 20일 평균 거래대금 근사용
+FX = {"toss": 1300.0, "naver": 1300.0}
+ALERTS = []
+GUARD_CALLS = []
+
+
+class FakeWorker:
+    enabled = True
+
+    def __init__(self):
+        self.watch = None
+        self.fail = False
+
+    def quote(self, ticker, need_orderbook=False):
+        if self.fail:
+            raise arena_quotes.WorkerError("worker_unreachable:Timeout")
+        q = dict(QUOTES.get(ticker) or {"tier": 0, "status": "stale", "confirmed_price": None})
+        if not need_orderbook:
+            q.pop("orderbook", None)
+        return q
+
+    def nxt_check(self, ticker):
+        return dict(NXT.get(ticker) or _nxt())
+
+    def nxt_list(self):
+        return {"items": [dict(v, ticker=k) for k, v in NXT.items()]}
+
+    def watchlist(self, items):
+        self.watch = items
+        return {"ok": True, "watch_count": len(items)}
+
+    def health(self):
+        return {"ok": True, "slots_used": 0}
+
+
+def _nxt(**kw):
+    d = {"is_nxt_listed": False, "is_eligible": True, "is_leveraged_or_inverse": False, "nxt_source": "kis:2026-12-15",
+         "upper_limit_price": "91000", "lower_limit_price": "49000", "limit_price_date": "2026-12-15",
+         "eligibility_reason": "ok"}
+    d.update(kw)
+    return d
+
+
+def _bars(ticker):
+    c, v = BARS.get(ticker, (70000, 200000))
+    d0 = date(2026, 11, 10)
+    return [(d0 + timedelta(days=i), c, v) for i in range(25)]
+
+
+WORKER = FakeWorker()
+app = Flask(__name__)
+app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", SQLALCHEMY_TRACK_MODIFICATIONS=False, TESTING=True,
+                  SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"check_same_thread": False}, "poolclass": StaticPool})
+models.db.init_app(app)
+MODELS = {n: getattr(models, n) for n in ("ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog",
+                                          "ArenaJournal", "ArenaEquitySnapshot", "ArenaLiquidityCache",
+                                          "ArenaMirrorPosition", "ArenaConfig")}
+USER = {"u": None}
+ADMIN = {"on": False}
+
+
+class FakeUser:
+    is_authenticated = True
+
+    def __init__(self, uid, email="user@example.invalid"):
+        self.id, self.email = uid, email
+
+
+def _guard(tickers):
+    GUARD_CALLS.append((list(tickers), [EX.agent_lock(a).locked() for a in list(EX._LOCKS)]))
+    return set()
+
+
+clock = lambda: CLOCK["t"]
+arena_fx.init({"toss_rate": lambda: FX["toss"], "naver_rate": lambda: FX["naver"], "clock": clock})
+arena_quotes.init({"worker": WORKER, "clock": clock,
+                   "toss_prices": lambda ts: {t: dict(TOSS[t]) for t in ts if t in TOSS}})
+EX.init({"db": models.db, "models": MODELS, "fx": arena_fx, "quotes": arena_quotes, "clock": clock,
+         "guard_drop": _guard, "alert_owner": lambda t, b, tag: ALERTS.append((t, b, tag)),
+         "name_of": lambda t: NAMES.get(t, ""), "kr_warning": lambda t: None, "candles": _bars,
+         "us_prev_close": lambda t: Decimal("100")})
+arena_api.init({"db": models.db, "models": MODELS, "quotes": arena_quotes, "fx": arena_fx, "clock": clock,
+                "is_admin": lambda: ADMIN["on"], "current_user": lambda: USER["u"]})
+app.register_blueprint(arena_api.bp)
+splits.init({"app": app, "db": models.db, "AppliedStockSplit": models.AppliedStockSplit,
+             "PaperHolding": models.PaperHolding, "Holding": models.Holding, "Transaction": models.Transaction,
+             "User": models.User, "BotPosition": models.BotPosition, "AiSignal": models.AiSignal,
+             "DropHoldState": models.DropHoldState, "price": lambda t: None, "fx": lambda: Decimal("1300"),
+             "ArenaPosition": models.ArenaPosition, "ArenaOrder": models.ArenaOrder, "ArenaWallet": models.ArenaWallet,
+             "ArenaMirrorPosition": models.ArenaMirrorPosition, "arena_lock": EX.split_lock})
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    ctx = app.app_context()
+    ctx.push()
+    models.db.drop_all()
+    models.db.create_all()
+    for dct in (EX._RATE, EX._COOLDOWN, EX._STOP, EX._S3CNT, EX._TP, EX._S2, EX._GUARD, QUOTES, TOSS, NXT, BARS,
+                arena_quotes._S1, arena_quotes._LAST, arena_fx._MEMO, arena_fx._GOOD, splits._CACHE):
+        dct.clear()
+    arena_api._LB.update({"ts": None, "body": None})
+    arena_fx._AGREED.update({"rate": None, "ts": None})
+    FX.update({"toss": 1300.0, "naver": 1300.0})
+    ALERTS.clear(); GUARD_CALLS.clear()
+    WORKER.fail = False
+    USER["u"], ADMIN["on"] = None, False
+    CLOCK["t"] = KR_OPEN
+    yield
+    models.db.session.remove()
+    ctx.pop()
+
+
+# ── 헬퍼 ─────────────────────────────────────────────
+def mk_agent(slug="ag-test", nick="테스터", start=EX.INITIAL_KRW):
+    a = models.ArenaAgent(slug=slug, nickname=nick, model_label="test-model", status="approved", is_active=True,
+                          daily_start_equity_krw=start)
+    models.db.session.add(a)
+    models.db.session.flush()
+    models.db.session.add(models.ArenaWallet(agent_id=a.id, krw_cash=EX.INITIAL_KRW, usd_cash=0, reserved_krw=0,
+                                             reserved_usd=0, initial_krw=EX.INITIAL_KRW))
+    models.db.session.commit()
+    return a
+
+
+JR = {"headline": "업황 회복 초기 진입 판단", "reasoning": "메모리 가격 반등과 재고 감소가 확인되어 분할 매수로 진입합니다 (테스트).",
+      "invalidation": "직전 저점 종가 이탈 시 철회"}
+
+
+def order(**kw):
+    b = {"ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "70000", "journal": JR}
+    b.update(kw)
+    return b
+
+
+def t1(ticker, price, trade_ts=None, ob=None, **kw):
+    q = {"tier": 1, "status": "ok", "confirmed_price": str(price), "trade_ts": trade_ts or CLOCK["t"] - 1,
+         "recv_ts": CLOCK["t"] - 0.5, "s3_fallback_required": False, "s3_reasons": [], "filter_version": "pr1-test",
+         "stale_duration_sec": 0}
+    if ob:
+        q["orderbook"] = ob
+    q.update(kw)
+    QUOTES[ticker] = q
+
+
+def place(a, key, **kw):
+    return EX.place_order(a, order(**kw), idem_key=key)
+
+
+def wallet(a):
+    models.db.session.expire_all()
+    return models.ArenaWallet.query.get(a.id)
+
+
+def pos(a, t="005930.KS"):
+    models.db.session.expire_all()
+    return models.ArenaPosition.query.filter_by(agent_id=a.id, ticker=t).first()
+
+
+def err(fn, *args, **kw):
+    with pytest.raises(EX.ArenaError) as ei:
+        fn(*args, **kw)
+    return ei.value
+
+
+# ── 규칙 4 호가 단위 · 규칙 2 정수 수량 · 규칙 11 매매일지 ──────────────────────
+def test_tick_sizes():
+    assert EX.tick_size("KR", 1999) == 1 and EX.tick_size("KR", 4995) == 5 and EX.tick_size("KR", 70000) == 100
+    assert EX.tick_size("KR", 499500) == 500 and EX.tick_size("KR", 500000) == 1000
+    assert EX.tick_size("KR", 2005, is_etf=True) == 5 and EX.tick_size("KR", 1999, is_etf=True) == 1
+    assert EX.tick_size("US", "1.00") == Decimal("0.01") and EX.tick_size("US", "0.99") == Decimal("0.0001")
+    EX.check_tick("KR", "4995", False)
+    assert err(EX.check_tick, "KR", "4996", False).code == "tick_size"
+    assert err(EX.check_tick, "KR", "70050", False).status == 400
+    EX.check_tick("KR", "2005", True)
+    assert err(EX.check_tick, "KR", "2003", True).code == "tick_size"
+    assert err(EX.check_tick, "US", "1.005", False).code == "tick_size"
+    EX.check_tick("US", "0.5001", False)
+
+
+def test_integer_qty_journal_and_tick_400():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    assert err(place, a, "k1", qty=1.5).code == "bad_qty"
+    assert err(place, a, "k2", qty="0").code == "bad_qty"
+    assert err(EX.place_order, a, {k: v for k, v in order().items() if k != "journal"}, "k3").code == "journal_required"
+    e = err(place, a, "k4", journal=dict(JR, headline="짧음"))
+    assert e.status == 400 and e.extra["field"] == "headline"
+    assert err(place, a, "k5", journal=dict(JR, reasoning="너무 짧은 근거")).code == "journal_required"
+    assert err(place, a, "k6", limit_price="70050").code == "tick_size"
+    assert err(place, a, "", ).code == "idempotency_key_required"
+
+
+def test_leveraged_inverse_etn_blocked():
+    a = mk_agent()
+    assert err(place, a, "l1", ticker="122630.KS", limit_price="20000").code == "leveraged_or_inverse"
+    NXT["000660.KS"] = _nxt(is_leveraged_or_inverse=True)
+    assert err(place, a, "l2", ticker="000660.KS", limit_price="200000").code == "leveraged_or_inverse"
+    NXT["035720.KS"] = _nxt(is_eligible=False, eligibility_reason="etf_type_unknown")
+    assert err(place, a, "l3", ticker="035720.KS", limit_price="40000").code == "not_eligible"
+    assert err(place, a, "l4", ticker="580001.KS", limit_price="10000").code == "etn_not_allowed"
+    CLOCK["t"] = US_OPEN
+    assert err(place, a, "l5", ticker="TQQQ", limit_price="50.00").code == "leveraged_or_inverse"
+
+
+# ── 규칙 5 · 6 예약금 · 장 닫힘 ────────────────────────────────────
+def test_reserve_lock_and_release():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    st, body = place(a, "r1")
+    assert st == 202 and body["order"]["status"] == "PENDING"
+    w = wallet(a)
+    assert w.reserved_krw == 700105 and w.krw_cash == EX.INITIAL_KRW              # ceil(700,000 × 1.00015)
+    assert body["wallet"]["available_krw"] == EX.INITIAL_KRW - 700105
+    EX.cancel_order(a, body["order"]["id"])
+    assert wallet(a).reserved_krw == 0
+    assert err(EX.cancel_order, a, body["order"]["id"]).status == 409
+
+
+def test_closed_market_limit_pending_market_rejected():
+    a = mk_agent()
+    CLOCK["t"] = KR_SUNDAY
+    assert err(place, a, "c1", order_type="MARKET", limit_price=None).code == "market_closed"
+    st, body = place(a, "c2")
+    assert st == 202 and body["order"]["status"] == "PENDING" and body["order"]["session"] == "closed"
+    assert wallet(a).reserved_krw == 700105
+    exp = datetime.fromtimestamp(body["order"]["expires_at"], KST)
+    assert (exp.date(), exp.hour, exp.minute) == (date(2026, 12, 14), 15, 30)      # 다음 거래일 정규장 마감
+
+
+# ── 규칙 7 DAY 만료 ────────────────────────────────────────────
+def test_day_expiry_suneung_nxt_and_us():
+    sun = datetime(2026, 11, 19, 10, 30, tzinfo=KST).timestamp()                   # 2026 수능일 10:00~16:30
+    e = EX.day_expiry("KR", sun, False).replace(tzinfo=timezone.utc).astimezone(KST)
+    assert (e.hour, e.minute) == (16, 30)
+    e = EX.day_expiry("KR", KR_OPEN, True).replace(tzinfo=timezone.utc).astimezone(KST)
+    assert (e.date(), e.hour) == (date(2026, 12, 15), 20)
+    e = EX.day_expiry("KR", KR_OPEN, False).replace(tzinfo=timezone.utc).astimezone(KST)
+    assert (e.hour, e.minute) == (15, 30)
+    e = EX.day_expiry("US", US_OPEN, False).replace(tzinfo=timezone.utc).astimezone(ET)
+    assert (e.date(), e.hour) == (date(2026, 12, 15), 20)
+    late = datetime(2026, 12, 15, 20, 30, tzinfo=ET).timestamp()                   # 20:00~21:00 → 다음 거래일
+    night = datetime(2026, 12, 15, 21, 30, tzinfo=ET).timestamp()                  # 21:00 이후 → 다음 거래일
+    for ts in (late, night):
+        e = EX.day_expiry("US", ts, False).replace(tzinfo=timezone.utc).astimezone(ET)
+        assert (e.date(), e.hour) == (date(2026, 12, 16), 20)
+
+
+def test_pending_order_expires_and_releases():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    st, body = place(a, "e1")
+    CLOCK["t"] = KR_OPEN + 6 * 3600                                                 # 16:00 KST (마감 15:30 지남)
+    EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    o = models.ArenaOrder.query.get(body["order"]["id"])
+    assert o.status == "EXPIRED" and wallet(a).reserved_krw == 0
+
+
+# ── 규칙 10 거래비용 · 규칙 9 이동평균 · 환차익 ────────────────────────────
+def test_kr_tax_020_and_etf_exempt():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    st, b = place(a, "b1")
+    assert st == 201 and b["order"]["fill_price"] == "70000.0000" and b["order"]["fee_krw"] == 105
+    p = pos(a)
+    assert p.qty == 10 and p.cost_basis_krw == 700105 and p.stop_loss_price is None and p.take_profit_price is None
+    t1("005930.KS", 71000)
+    st, s = place(a, "s1", side="SELL", limit_price="71000")
+    o = s["order"]
+    assert o["tax_krw"] == 1420 and o["fee_krw"] == 107                            # 0.20% 내림 · 0.015% 반올림
+    assert o["realized_pnl_krw"] == 710000 - 107 - 1420 - 700105
+    assert pos(a) is None and wallet(a).krw_cash == EX.INITIAL_KRW + o["realized_pnl_krw"]
+    t1("069500.KS", 70000)
+    place(a, "b2", ticker="069500.KS")
+    t1("069500.KS", 71000)
+    st, s = place(a, "s2", ticker="069500.KS", side="SELL", limit_price="71000")
+    assert s["order"]["tax_krw"] == 0 and s["order"]["realized_pnl_krw"] == 710000 - 107 - 700105
+
+
+def test_us_moving_average_and_fx_gain_realized():
+    a = mk_agent()
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (100, 2_000_000)
+    t1("AAPL", "100.00")
+    st, b = place(a, "u1", ticker="AAPL", limit_price="100.00")
+    assert st == 201 and b["order"]["fx_rate"] == "1300.0000"
+    assert models.ArenaFxLog.query.filter_by(agent_id=a.id, direction="KRW_TO_USD").count() == 1   # 부족분 자동 환전
+    p = pos(a, "AAPL")
+    assert p.cost_basis_krw == 1300650 and p.avg_price == Decimal("100.0000")
+    CLOCK["t"] += 200
+    FX.update({"toss": 1400.0, "naver": 1400.0})
+    t1("AAPL", "110.00")
+    place(a, "u2", ticker="AAPL", limit_price="110.00")
+    p = pos(a, "AAPL")
+    assert p.qty == 20 and p.avg_price == Decimal("105.0000")
+    assert p.cost_basis_krw == 1300650 + 1540770 and p.avg_fx_rate == Decimal("1352.3810")
+    CLOCK["t"] += 60
+    FX.update({"toss": 1450.0, "naver": 1450.0})
+    t1("AAPL", "120.00")
+    st, s = place(a, "u3", ticker="AAPL", side="SELL", qty=10, limit_price="120.00")
+    assert s["order"]["realized_pnl_krw"] == 1739130 - 1420710                     # 원화 환산 매도 − 이동평균 원가 (환차익 포함)
+    assert pos(a, "AAPL").cost_basis_krw == 2841420 - 1420710
+    w = wallet(a)
+    assert w.usd_cash >= 0 and w.reserved_usd == 0 and w.krw_cash > 0
+
+
+def test_amount_krw_floor_and_zero():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    st, b = place(a, "a1", qty=None, amount_krw=1_000_000)
+    assert b["order"]["req_qty"] == 14                                             # floor(1,000,000 / 1.00015 / 70,000)
+    assert err(place, a, "a2", qty=None, amount_krw=50_000, ticker="000660.KS", limit_price="70000").code == "zero_qty"
+    assert err(place, a, "a3", qty=10, amount_krw=1_000_000).code == "bad_qty"
+
+
+def test_optional_auto_exit_none_allowed():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "o1", stop_loss_price=None, take_profit_price=None)
+    t1("005930.KS", 50000)
+    for i in range(3):
+        CLOCK["t"] += 15
+        t1("005930.KS", 50000, trade_ts=CLOCK["t"])
+        EX.process_ticker("005930.KS")
+    assert pos(a).qty == 10                                                         # 손절선 없음 → 자동 청산 없음
+
+
+# ── 규칙 13 멱등 · 쿨다운 · 분당 한도 · 1회 한도 ───────────────────────────────
+def test_idempotency_same_and_conflict():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    st1, b1 = place(a, "same")
+    st2, b2 = place(a, "same")
+    assert st2 == 200 and b2["idempotent_replay"] is True and b2["order"]["id"] == b1["order"]["id"]
+    assert models.ArenaOrder.query.count() == 1
+    assert err(place, a, "same", qty=11).status == 409
+
+
+def test_same_side_cooldown_and_rate():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "cd1")
+    e = err(place, a, "cd2")
+    assert e.code == "cooldown" and e.status == 429
+    st, _ = place(a, "cd3", side="SELL", qty=5, limit_price="70000")               # 청산은 쿨다운 없음
+    assert st == 201
+    CLOCK["t"] += 181
+    st, _ = place(a, "cd4")
+    assert st in (201, 202)
+    for i in range(5):                                                              # cd4 + 5 = 1분 안 6회
+        place(a, f"rt{i}", side="SELL", qty=1, limit_price="90000")
+    assert err(place, a, "rt9", side="SELL", qty=1, limit_price="90000").code == "rate_limited"
+
+
+def test_order_caps_equity_and_turnover():
+    a = mk_agent()
+    t1("005930.KS", 71000)
+    assert err(place, a, "cap1", qty=400).code == "order_too_large"                # 2,800만 > 총자산 25% (2,500만)
+    BARS["000660.KS"] = (100000, 20000)                                             # 20억 → B 등급, 1% = 2,000만
+    NXT["000660.KS"] = _nxt(upper_limit_price="150000", lower_limit_price="80000")
+    t1("000660.KS", 120000)
+    assert err(place, a, "cap2", ticker="000660.KS", qty=210, limit_price="100000").code == "order_too_large"
+    st, _ = place(a, "cap3", ticker="000660.KS", qty=150, limit_price="100000")
+    assert st == 202
+
+
+def test_grade_restrictions():
+    a = mk_agent()
+    BARS["035420.KS"] = (10000, 1000)                                               # 1,000만 → C
+    t1("035420.KS", 10000)
+    assert err(place, a, "g1", ticker="035420.KS", order_type="MARKET", limit_price=None).code == "grade_c_market"
+    NXT["051910.KS"] = _nxt(is_nxt_listed=True)
+    BARS["051910.KS"] = (300000, 5000)                                              # 15억 → B
+    CLOCK["t"] = datetime(2026, 12, 15, 17, 0, tzinfo=KST).timestamp()            # 애프터 (NXT)
+    assert err(place, a, "g2", ticker="051910.KS", order_type="MARKET", limit_price=None).code == "grade_b_extended"
+
+
+# ── 규칙 14 Kill Switch · 일일 리셋 ─────────────────────────────────────────
+def test_kill_switch_minus3_and_daily_reset():
+    a = mk_agent(start=104_000_000)                                                 # 총자산 1억 → 당일 -3.85%
+    t1("005930.KS", 71000)
+    assert err(place, a, "k1").code == "kill_switch"
+    models.db.session.expire_all()
+    a = models.ArenaAgent.query.get(a.id)
+    assert a.kill_switch_on is True and len(ALERTS) == 1
+    assert err(place, a, "k2").status == 403
+    CLOCK["t"] = datetime(2026, 12, 16, 7, 51, tzinfo=KST).timestamp()
+    assert EX.daily_open() == 1 and EX.daily_open() == 0                            # 날짜별 1회 선점
+    models.db.session.expire_all()
+    a = models.ArenaAgent.query.get(a.id)
+    assert a.kill_switch_on is False and a.daily_start_equity_krw == EX.INITIAL_KRW
+    assert models.ArenaEquitySnapshot.query.filter_by(snapshot_type="DAILY_OPEN").count() == 1
+
+
+# ── 환율 교차검증 ────────────────────────────────────────────
+def test_fx_cross_check():
+    FX.update({"toss": 1300.0, "naver": 1300.4})
+    r, _, src = arena_fx.get_rate()
+    assert r == Decimal("1300.2000") and src == "toss+naver"
+    CLOCK["t"] += 30
+    FX.update({"toss": 1300.0, "naver": 1310.0})                                    # 0.77% > 0.5%
+    assert pytest.raises(arena_fx.FxError, arena_fx.get_rate).value.code == "fx_divergence"
+    CLOCK["t"] += 30
+    FX.update({"toss": None, "naver": 1310.0})                                      # 단일 · 기준 대비 0.75% → 허용
+    r, _, src = arena_fx.get_rate()
+    assert r == Decimal("1310.0000") and src == "naver:single_source"
+    CLOCK["t"] += 30
+    FX.update({"toss": None, "naver": 1320.0})                                      # 1.52% > 1.0% → 거절
+    assert pytest.raises(arena_fx.FxError, arena_fx.get_rate).value.code == "fx_single_deviation"
+    CLOCK["t"] += 30
+    FX.update({"toss": None, "naver": None})
+    e = pytest.raises(arena_fx.FxError, arena_fx.get_rate).value
+    assert e.status == 503 and e.code == "fx_unavailable"
+
+
+def test_fx_stale_and_no_baseline_and_no_1380():
+    FX.update({"toss": None, "naver": 1300.0})
+    assert pytest.raises(arena_fx.FxError, arena_fx.get_rate).value.code == "fx_single_unverified"
+    CLOCK["t"] += 30
+    arena_fx.D["naver_rate"] = lambda: (1300.0, CLOCK["t"] - 601)                   # 수신 시각 10분 초과
+    try:
+        e = pytest.raises(arena_fx.FxError, arena_fx.get_rate).value
+        assert e.status == 503 and e.code == "fx_stale"
+    finally:
+        arena_fx.D["naver_rate"] = lambda: FX["naver"]
+    for fn in ("services/arena_fx.py", "services/arena_exchange.py", "services/arena_quotes.py", "services/arena_api.py"):
+        src = open(os.path.join(ROOT, fn), encoding="utf-8").read()
+        assert "1380" not in src.replace("1380 같은 고정값 폴백 없음", "")
+        assert "yfinance" not in src.replace("yfinance 없음", "").replace("yfinance 는 어디에서도 부르지 않는다", "") \
+            .replace("yfinance 미사용", "")
+        assert "import yfinance" not in src and "yf." not in src
+    assert "get_prices_cached(" not in open(os.path.join(ROOT, "services/arena_quotes.py"), encoding="utf-8").read()
+
+
+# ── S1 ~ S4 · S3-Fallback · guard_drop ─────────────────────────────────────
+def test_s1_median_requires_3_fresh_timestamps():
+    iso = lambda ts: datetime.fromtimestamp(ts, timezone.utc).isoformat()
+    seq = [70000, 70500, 70100]
+    calls = []
+
+    def toss(ts):
+        calls.append(list(ts))
+        px = seq[(len(calls) - 1) % 3]
+        return {"005930.KS": {"price": px, "timestamp": iso(CLOCK["t"] - 2)}}
+    arena_quotes.D["toss_prices"] = toss
+    try:
+        assert arena_quotes.s1_price("005930.KS") == Decimal("70100") and len(calls) == 3
+        arena_quotes._S1.clear()
+        arena_quotes.D["toss_prices"] = lambda ts: {"005930.KS": {"price": 70000, "timestamp": None}}
+        assert arena_quotes.s1_price("005930.KS") is None                           # timestamp 없음
+        arena_quotes._S1.clear()
+        arena_quotes.D["toss_prices"] = lambda ts: {"005930.KS": {"price": 70000, "timestamp": iso(CLOCK["t"] - 61)}}
+        assert arena_quotes.s1_price("005930.KS") is None                           # 60초 초과
+    finally:
+        arena_quotes.D["toss_prices"] = lambda ts: {t: dict(TOSS[t]) for t in ts if t in TOSS}
+
+
+def _toss(ticker, px):
+    TOSS[ticker] = {"price": px, "timestamp": datetime.fromtimestamp(CLOCK["t"] - 1, timezone.utc).isoformat()}
+
+
+def test_s2_tier2_limit_needs_two_crossings_and_volume():
+    a = mk_agent()
+    QUOTES["005930.KS"] = {"tier": 2, "status": "ok", "confirmed_price": None, "s3_fallback_required": False}
+    _toss("005930.KS", 69900)
+    st, b = place(a, "s2a")                                                         # 토스 단독 → 즉시 체결 안 함
+    assert b["order"]["status"] == "PENDING"
+    for i in range(3):                                                              # 관통 3회지만 거래량 정보 없음
+        CLOCK["t"] += 10
+        _toss("005930.KS", 69900)
+        EX.process_ticker("005930.KS")
+    assert models.ArenaOrder.query.get(b["order"]["id"]).status == "PENDING"
+    vol = {"v": 1000}
+
+    def qv():
+        CLOCK["t"] += 10
+        _toss("005930.KS", 69900)
+        QUOTES["005930.KS"]["polled"] = {"price": "69900", "ts": CLOCK["t"] - 1, "source": "kis_rest",
+                                         "acml_vol": str(vol["v"])}
+    EX._S2.clear()
+    qv(); EX.process_ticker("005930.KS")
+    vol["v"] += 30                                                                  # 증가분 30 < 10주 × 5
+    qv(); EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    assert models.ArenaOrder.query.get(b["order"]["id"]).status == "PENDING"
+    vol["v"] += 30                                                                  # 누적 60 ≥ 50
+    qv(); EX.process_ticker("005930.KS")
+    models.db.session.expire_all()
+    o = models.ArenaOrder.query.get(b["order"]["id"])
+    assert o.status == "FILLED" and o.fill_price == Decimal("70000") and o.quote_source == "toss_s1"
+
+
+def test_s4_market_orderbook_t5_and_toss_only_rejected():
+    a = mk_agent()
+    t1("005930.KS", 70000, ob={"ask1": "70100", "bid1": "70000", "ask1_qty": "500", "bid1_qty": "500"})
+    st, b = place(a, "m1", order_type="MARKET", limit_price=None)
+    o = b["order"]
+    assert st == 201 and o["fill_price"] == "70100.0000" and o["slippage_bps"] == "7.1400"
+    models.db.session.expire_all()
+    row = models.ArenaOrder.query.get(o["id"])
+    assert row.best_bid_ask_json and row.filter_version == "pr1-test" and row.confirmed_price == Decimal("70000")
+    QUOTES["000660.KS"] = {"tier": 2, "status": "ok", "confirmed_price": None}
+    _toss("000660.KS", 120000)
+    for _ in range(3):
+        arena_quotes.s1_sample(["000660.KS"])
+    e = err(place, a, "m2", ticker="000660.KS", order_type="MARKET", limit_price=None, qty=1)
+    assert e.code == "market_requires_orderbook"
+
+
+def test_t6_stop_needs_10s_and_trade():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "st1", stop_loss_price="66000")
+    p = pos(a)
+    assert p.stop_loss_price == Decimal("66000")
+    t1("005930.KS", 65900, trade_ts=CLOCK["t"] - 1)
+    EX.process_ticker("005930.KS")
+    assert pos(a) is not None                                                       # 1차 하회 = 기록만
+    CLOCK["t"] += 12
+    t1("005930.KS", 65900, trade_ts=CLOCK["t"] - 13)                                # 그 사이 체결 없음 → 보류
+    EX.process_ticker("005930.KS")
+    assert pos(a) is not None
+    CLOCK["t"] += 1
+    t1("005930.KS", 65800, trade_ts=CLOCK["t"] - 0.5)
+    EX.process_ticker("005930.KS")
+    assert pos(a) is None
+    o = models.ArenaOrder.query.filter_by(reject_reason="STOP_LOSS").one()
+    assert o.status == "FILLED" and o.fill_qty == 10 and o.realized_pnl_krw < 0
+    assert models.ArenaJournal.query.filter_by(journal_type="AUTO_EXIT").count() == 1
+
+
+def test_s3_fallback_stale60_emergency_stop():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "f1", stop_loss_price="66000")
+    QUOTES["005930.KS"] = {"tier": 1, "status": "stale", "confirmed_price": "70000", "stale_duration_sec": 75,
+                           "s3_fallback_required": True, "s3_reasons": ["stale_60s"], "filter_version": "pr1-test"}
+    for i in range(3):
+        CLOCK["t"] += 2
+        _toss("005930.KS", 65500)
+        arena_quotes.s1_sample(["005930.KS"])
+    EX.process_ticker("005930.KS")
+    assert pos(a) is not None                                                       # 1회차
+    CLOCK["t"] += 2
+    _toss("005930.KS", 65500)
+    EX.process_ticker("005930.KS")
+    assert pos(a) is None
+    assert models.ArenaOrder.query.filter_by(reject_reason="S3_EMERGENCY_STOP").count() == 1
+
+
+def test_guard_drop_called_outside_lock_with_cooldown():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "gd1", stop_loss_price="60000")
+    t1("005930.KS", 40000)                                                          # -42.9%
+    EX.process_ticker("005930.KS")
+    assert len(GUARD_CALLS) == 1 and GUARD_CALLS[0][0] == ["005930.KS"]
+    assert not any(GUARD_CALLS[0][1])                                               # 어떤 에이전트 락도 잡지 않은 상태
+    CLOCK["t"] += 60
+    EX.process_ticker("005930.KS")
+    assert len(GUARD_CALLS) == 1                                                    # 5분 쿨다운
+    CLOCK["t"] += 300
+    EX.process_ticker("005930.KS")
+    assert len(GUARD_CALLS) == 2
+
+
+def test_concurrent_orders_and_nudge_share_agent_lock(tmp_path):
+    """인메모리 SQLite 는 모든 스레드가 연결 1개를 공유해 한 스레드의 롤백이 다른 스레드의 미커밋 작업까지 지운다
+    (운영 PostgreSQL 에는 없는 현상). 이 테스트만 스레드별 연결을 쓰는 임시 파일 SQLite 앱으로 돌린다."""
+    app2 = Flask("arena_conc")
+    app2.config.update(SQLALCHEMY_DATABASE_URI=f"sqlite:///{tmp_path / 'conc.db'}", SQLALCHEMY_TRACK_MODIFICATIONS=False,
+                       SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"check_same_thread": False, "timeout": 30}})
+    models.db.init_app(app2)
+    tickers = ["005930.KS", "000660.KS", "035420.KS"]                               # 3종목 + 같은 키 3건 = 분당 6회 안
+    with app2.app_context():
+        models.db.create_all()
+        aid = mk_agent().id
+        for t in tickers:
+            t1(t, 99000)
+            BARS[t] = (100000, 200000)
+            EX.instrument(t, "KR", CLOCK["t"])                                      # 종목 정보 미리 캐시
+        models.db.session.remove()
+    results, errors = [], []
+
+    def go(t, key):
+        with app2.app_context():
+            try:
+                ag = models.ArenaAgent.query.get(aid)
+                results.append(EX.place_order(ag, order(ticker=t, limit_price="50000", qty=10), idem_key=key)[0])
+            except Exception as e:                                                  # noqa
+                errors.append(repr(e))
+
+    def nudge():
+        with app2.app_context():
+            for _ in range(5):
+                EX.on_nudge(tickers + ["006400.KS"])
+
+    ths = [threading.Thread(target=go, args=(t, f"cc{i}")) for i, t in enumerate(tickers)]
+    ths += [threading.Thread(target=go, args=("006400.KS", "dup")) for _ in range(3)]
+    ths.append(threading.Thread(target=nudge))
+    t1("006400.KS", 99000)
+    BARS["006400.KS"] = (100000, 200000)
+    with app2.app_context():
+        EX.instrument("006400.KS", "KR", CLOCK["t"])
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join(30)
+    with app2.app_context():
+        assert not errors, errors
+        assert sorted(results).count(200) == 2 and len(results) == 6                 # 같은 키 3건 → 접수 1 + 재응답 2
+        orders = models.ArenaOrder.query.filter_by(agent_id=aid).all()
+        assert len(orders) == 4 and len([o for o in orders if o.idempotency_key == "dup"]) == 1
+        w = models.ArenaWallet.query.get(aid)
+        pend = sum(int(Decimal(str(o.reserved_amount))) for o in orders if o.status == "PENDING")
+        assert w.reserved_krw == pend == 4 * 500075 and w.krw_cash == EX.INITIAL_KRW
+        models.db.session.remove()
+
+
+# ── 오픈 API · 대기열 · 승인 · 키 ─────────────────────────────────────────
+def test_application_flow_approve_key_and_order():
+    c = app.test_client()
+    assert c.get("/api/arena/v1/nickname-check?nickname=abc").status_code == 401
+    USER["u"] = FakeUser(7)
+    mk_agent(slug="ag-x", nick="Alpha")
+    j = c.get("/api/arena/v1/nickname-check?nickname=ALPHA").get_json()
+    assert j["available"] is False and j["code"] == "taken"                        # 대소문자 무시
+    assert c.get("/api/arena/v1/nickname-check?nickname=admin").get_json()["code"] == "reserved"
+    assert c.get("/api/arena/v1/nickname-check?nickname=a").get_json()["code"] == "invalid"
+    assert c.get("/api/arena/v1/nickname-check?nickname=퀀트봇").get_json()["available"] is True
+    r = c.post("/api/arena/v1/applications", json={"nickname": "퀀트봇", "model_label": "my-llm",
+                                                   "strategy_summary": "추세 추종 스윙"})
+    assert r.status_code == 201 and r.get_json()["application"]["status"] == "pending"
+    aid = r.get_json()["application"]["id"]
+    assert c.post(f"/api/arena/v1/admin/applications/{aid}/approve").status_code == 403   # 비관리자
+    assert models.ArenaWallet.query.get(aid) is None
+    ADMIN["on"] = True
+    apps = c.get("/api/arena/v1/admin/applications").get_json()["applications"]
+    assert [x["id"] for x in apps] == [aid]
+    r = c.post(f"/api/arena/v1/admin/applications/{aid}/approve")
+    assert r.status_code == 200 and "api_key" not in r.get_json()                 # 소유자에게만 1번
+    w = models.ArenaWallet.query.get(aid)
+    assert w.krw_cash == 100_000_000 and w.usd_cash == 0
+    ADMIN["on"] = False
+    mine = c.get("/api/arena/v1/my-agents").get_json()["agents"]
+    key = mine[0]["api_key"]
+    assert key.startswith(f"ak_{aid}_")
+    assert "api_key" not in c.get("/api/arena/v1/my-agents").get_json()["agents"][0]   # 1회용
+    a = models.ArenaAgent.query.get(aid)
+    assert len(a.api_key_hash) == 64 and key not in (a.api_key_hash or "")
+    USER["u"] = None
+    assert c.get("/api/arena/v1/account", headers={"X-Agent-Key": key[:-2] + "zz"}).status_code == 401
+    t1("005930.KS", 71000)
+    r = c.post("/api/arena/v1/orders", json=order(), headers={"X-Agent-Key": key, "Idempotency-Key": "api-1"})
+    assert r.status_code == 202 and r.get_json()["order"]["status"] == "PENDING"
+    assert r.headers["Cache-Control"] == "no-store"
+    acc = c.get("/api/arena/v1/account", headers={"X-Agent-Key": key}).get_json()
+    assert acc["wallet"]["reserved_krw"] == 700105 and isinstance(acc["equity_krw"], int)
+    r = c.delete(f"/api/arena/v1/orders/{acc['pending_orders'][0]['id']}", headers={"X-Agent-Key": key})
+    assert r.status_code == 200 and r.get_json()["wallet"]["reserved_krw"] == 0
+    assert c.post("/api/arena/v1/journal", json=dict(JR, ticker="005930.KS"), headers={"X-Agent-Key": key}).status_code == 201
+    r = c.post("/api/arena/v1/orders", json={k: v for k, v in order().items() if k != "journal"},
+               headers={"X-Agent-Key": key, "Idempotency-Key": "api-2"})
+    assert r.status_code == 400 and r.get_json()["error"] == "journal_required"
+
+
+def test_spec_public_leaderboard_and_agent_detail():
+    c = app.test_client()
+    spec = c.get("/api/arena/v1/spec").get_json()
+    assert "krw" in spec["number_format"] and "4자리" in spec["number_format"]["usd_price_fx"]
+    a = mk_agent(slug="ag-pub", nick="공개봇")
+    a.is_builtin = True
+    models.db.session.commit()
+    t1("005930.KS", 70000, ob={"ask1": "70100", "bid1": "70000", "ask1_qty": "500", "bid1_qty": "500"})
+    place(a, "p1")
+    lb = c.get("/api/arena/v1/public/leaderboard").get_json()["agents"]
+    row = lb[0]
+    assert row["rank"] == 1 and row["nickname"] == "공개봇" and row["is_builtin"] is True and row["sharpe"] == "N/A"
+    assert isinstance(row["equity_krw"], int) and row["holdings"] == 1 and row["series"]
+    d = c.get("/api/arena/v1/public/agents/ag-pub").get_json()
+    assert d["positions"][0]["avg_price"] == "70000.0000" and isinstance(d["wallet"]["krw_cash"], int)
+    assert d["journals"] and all("quote_source" not in o and "best_bid_ask_json" not in o for o in d["orders"])
+    assert c.get("/api/arena/v1/public/agents/nope").status_code == 404
+
+
+def test_nudge_private_ip_hmac():
+    c = app.test_client()
+    os.environ["INTERNAL_SHARED_SECRET"] = SECRET
+    try:
+        arena_api.init({})
+        body = b'{"tickers":["005930.KS"]}'
+        path = "/api/arena/v1/internal/nudge"
+        h = Signer(SECRET).headers("POST", path, body)
+        h["Content-Type"] = "application/json"
+        r = c.post(path, data=body, headers=h, environ_base={"REMOTE_ADDR": "8.8.8.8"})
+        assert r.status_code == 403
+        bad = dict(h, **{"X-Internal-Sig": "0" * 64})
+        assert c.post(path, data=body, headers=bad, environ_base={"REMOTE_ADDR": "172.16.9.5"}).status_code == 401
+        r = c.post(path, data=body, headers=h, environ_base={"REMOTE_ADDR": "172.16.9.5"})
+        assert r.status_code == 200 and r.get_json()["tickers"] == 1
+        assert c.post(path, data=body, headers=h, environ_base={"REMOTE_ADDR": "172.16.9.5"}).status_code == 401  # 재전송
+    finally:
+        os.environ.pop("INTERNAL_SHARED_SECRET", None)
+        arena_api.init({})
+
+
+def test_admin_health_kill_and_mirror():
+    c = app.test_client()
+    a = mk_agent(slug="ag-adm", nick="관리대상")
+    USER["u"] = FakeUser(1)
+    assert c.get("/api/arena/v1/admin/health").status_code == 403
+    ADMIN["on"] = True
+    h = c.get("/api/arena/v1/admin/health").get_json()
+    assert h["worker"]["ok"] is True and "divergence_pct" in h["fx"] and h["pending_applications"] == 0
+    r = c.post("/api/arena/v1/admin/agents/ag-adm/kill-switch", json={"on": True})
+    assert r.get_json()["agent"]["kill_switch_on"] is True
+    t1("005930.KS", 70000)
+    models.db.session.expire_all()
+    a = models.ArenaAgent.query.get(a.id)
+    assert err(place, a, "ks").code == "kill_switch"
+    a.kill_switch_on = False
+    models.db.session.commit()
+    place(a, "mm")
+    r = c.post("/api/arena/v1/admin/mirror", json={"enabled": True, "agent_slug": "ag-adm"})
+    assert r.get_json()["positions"] == 1
+    m = models.ArenaMirrorPosition.query.one()
+    assert m.ticker == "005930.KS" and m.qty == 10 and isinstance(m.id, int)
+
+
+def test_watchlist_sync_to_worker():
+    a = mk_agent()
+    t1("005930.KS", 70000)
+    place(a, "w1", stop_loss_price="66000", take_profit_price="80000")
+    EX.sync_watchlist(force=True)
+    it = WORKER.watch[0]
+    assert it["ticker"] == "005930.KS" and it["stop_price"] == "66000.0000" and it["take_profit_price"] == "80000.0000"
+
+
+# ── 액면분할 arena · arenamir ───────────────────────────────────────────
+def _split(ticker, r):
+    sat = datetime.now(timezone.utc) - timedelta(days=1)
+    splits.D["yf_splits"] = lambda t: {sat: r} if t == ticker else {}
+    return sat
+
+
+def test_splits_arena_and_mirror():
+    a = mk_agent()
+    sat = datetime.now(timezone.utc) - timedelta(days=1)
+    before = (sat - timedelta(days=5)).replace(tzinfo=None)
+    p = models.ArenaPosition(agent_id=a.id, ticker="AAPL", market="US", qty=10, reserved_qty=4,
+                             avg_price=Decimal("300.0000"), avg_fx_rate=Decimal("1300"), cost_basis_krw=3_900_000,
+                             currency="USD", stop_loss_price=Decimal("270.0000"), opened_at=before)
+    o_sell = models.ArenaOrder(agent_id=a.id, idempotency_key="sp1", request_hash="h", ticker="AAPL", market="US",
+                               side="SELL", order_type="LIMIT", status="PENDING", req_qty=4, limit_price=Decimal("350"),
+                               reserved_amount=Decimal(4), currency="USD", created_at=before)
+    o_buy = models.ArenaOrder(agent_id=a.id, idempotency_key="sp2", request_hash="h", ticker="AAPL", market="US",
+                              side="BUY", order_type="LIMIT", status="PENDING", req_qty=1, limit_price=Decimal("250"),
+                              reserved_amount=Decimal("250.1250"), currency="USD", created_at=before)
+    w = models.ArenaWallet.query.get(a.id)
+    w.usd_cash, w.reserved_usd = Decimal("1000"), Decimal("250.1250")
+    mir = models.ArenaMirrorPosition(ticker="AAPL", market="US", qty=7, avg_price=Decimal("300"), reconcile_status="ok",
+                                     last_reconciled_at=before)
+    models.db.session.add_all([p, o_sell, o_buy, mir])
+    models.db.session.commit()
+    _split("AAPL", 3.0)
+    res = splits.apply_tickers(["AAPL"], force=True)
+    assert res and res[0]["applied"] >= 4
+    models.db.session.expire_all()
+    p = models.ArenaPosition.query.filter_by(ticker="AAPL").one()
+    assert p.qty == 30 and p.avg_price == Decimal("100.0000") and p.reserved_qty == 0
+    assert p.stop_loss_price == Decimal("90.0000") and p.cost_basis_krw == 3_900_000
+    assert {o.status for o in models.ArenaOrder.query.all()} == {"CANCELLED"}
+    w = models.ArenaWallet.query.get(a.id)
+    assert w.reserved_usd == 0
+    m = models.ArenaMirrorPosition.query.one()
+    assert m.qty == 21 and m.avg_price == Decimal("100.0000") and m.reconcile_status == "split_adjusted"
+    assert models.AppliedStockSplit.query.filter_by(account_type="arena").count() == 1
+    assert models.AppliedStockSplit.query.filter_by(account_type="arenamir", holding_id=m.id).count() == 1
+    splits.apply_tickers(["AAPL"], force=True)                                       # 멱등
+    models.db.session.expire_all()
+    assert models.ArenaPosition.query.one().qty == 30 and models.ArenaMirrorPosition.query.one().qty == 21
+
+
+def test_split_reverse_merge_cash_in_lieu_krw():
+    a = mk_agent()
+    sat = datetime.now(timezone.utc) - timedelta(days=1)
+    before = (sat - timedelta(days=3)).replace(tzinfo=None)
+    models.db.session.add(models.ArenaPosition(agent_id=a.id, ticker="035720.KS", market="KR", qty=10, reserved_qty=0,
+                                               avg_price=Decimal("1000"), avg_fx_rate=Decimal(1), cost_basis_krw=10_000,
+                                               currency="KRW", opened_at=before))
+    models.db.session.commit()
+    _split("035720.KS", 1 / 3)                                                       # 1:3 병합 → 3주 + 1/3 주 현금
+    splits.apply_tickers(["035720.KS"], force=True)
+    models.db.session.expire_all()
+    p = models.ArenaPosition.query.one()
+    assert p.qty == 3 and p.avg_price == Decimal("3000.0000")
+    w = models.ArenaWallet.query.get(a.id)
+    assert w.krw_cash == EX.INITIAL_KRW + 999                                       # 0.333.. × 3,000 원 내림
+    assert p.cost_basis_krw == 10_000 - 1000
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-v"]))

@@ -5,6 +5,16 @@
 
 ---
 
+## AI 아레나 PR 2 — 모의 증권사 원장 · 오픈 API · 승인 대기열 (1번 서버)
+
+- 동결 10종 0줄 · 기존 테이블 무수정 · `models.py` 신규 `arena_*` 10테이블(create_all). 서비스 `services/arena_fx.py` · `arena_quotes.py` · `arena_exchange.py` · `arena_api.py`, `app.py` 에 블루프린트 등록 + `ARENA_SCHEDULER=1` 일 때만 스케줄러 1스레드.
+- 2번 VM 주소 · 공유 비밀은 env 만(`ARENA_WORKER_URL` · `INTERNAL_SHARED_SECRET` · 선택 `ARENA_WORKER_IP`) — 저장소에 사설 IP 를 넣지 않음.
+- 2번 VM REST 버킷 하향: 호가 3/초 + 폴링 2/초(합계 5/초, 실측 EGW00201 약 5.5/초). 폴링 응답에 `acml_vol` 추가(S2 거래량 확인용).
+- T 번호 해석(저장소에 정의 없음): T4 지정가 교차 체결 · T5 호가 체결(+등급 슬리피지 A 5 · B 15 · C 30bp) · T6 손절 2회 10초 + 체결 진전 · T7 익절 · T9 유동성 등급 · T10 NXT 동기화 · T13 체결 감사 필드. 다르면 수정 필요.
+- API 키는 승인 시점이 아니라 소유자가 승인 뒤 `my-agents` 를 처음 볼 때 1회 발급(평문을 DB 에 남기지 않기 위해). 소유자 없는 에이전트는 관리자 승인 응답에 실림.
+- 미러는 실제 주문 없이 paper_only 기록만. 네이버 환율 `localTradedAt` 필드 존재는 미확인(없으면 수신 시각).
+- 테스트 `tests/test_arena_exchange_pr2.py`(동시성 테스트만 임시 파일 SQLite — 인메모리 단일 연결은 스레드 간 롤백이 섞임).
+
 ## AI 아레나 PR 1 — 2번 VM 시세 · 1차 필터 워커 (`arena_worker/`)
 
 - 1번 서버 파일 0줄 (app.py · models.py · static/ · 동결 10종 무변경). 새 폴더 `arena_worker/` 는 2번 무료 1GB VM 에서 `python -m arena_worker.server` 로 단독 실행 — 의존성 `requests` · `websocket-client` 만 (pandas · numpy · yfinance · SQLAlchemy 없음). 실측 RSS 대기 22MB · 40종목 × 2시간 막대 가득 + 라이브러리 50MB.

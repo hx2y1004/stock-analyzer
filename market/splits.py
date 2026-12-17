@@ -189,6 +189,137 @@ def _apply_real(h, split_at, sdate, r):
     return {"acct": "real", "user_id": h.user_id, "ticker": h.ticker, "name": h.name, "old_q": old_q, "new_q": h.quantity, "cash": 0}
 
 
+# ── AI 아레나 (PR 2): arena = arena_positions (+ 미체결 지정가 취소) · arenamir = arena_mirror_positions ─────────
+def _arena_lock(agent_id):
+    fn = D.get("arena_lock")
+    if fn is not None:
+        return fn(agent_id)
+    import contextlib
+    return contextlib.nullcontext()
+
+
+def _arena_pre_qty(pos, split_at):
+    """분할 시각 전에 들고 있던 수량 — 아레나 체결 기록(FILLED, filled_at < 분할 시각) 재생. 기록이 없으면 보유 시작 시각으로."""
+    O = D["ArenaOrder"]
+    rows = (O.query.filter(O.agent_id == pos.agent_id, O.ticker == pos.ticker, O.status == "FILLED",
+                           O.filled_at.isnot(None), O.filled_at < split_at).all())
+    if not rows:
+        return int(pos.qty or 0) if (pos.opened_at and pos.opened_at < split_at) else 0
+    q = sum((o.fill_qty or 0) * (1 if o.side == "BUY" else -1) for o in rows)
+    return max(0, min(int(q), int(pos.qty or 0)))
+
+
+def _arena_cancel_pending(agent_id, ticker, split_at):
+    """분할 전에 낸 미체결 지정가 = 분할 전 가격 기준 → 취소하고 예약금 · 예약 수량을 푼다."""
+    from decimal import Decimal
+    O, W, P = D["ArenaOrder"], D["ArenaWallet"], D["ArenaPosition"]
+    n = 0
+    w = W.query.get(agent_id)
+    pos = P.query.filter_by(agent_id=agent_id, ticker=ticker).first()
+    for o in O.query.filter(O.agent_id == agent_id, O.ticker == ticker, O.status == "PENDING",
+                            O.created_at < split_at).all():
+        amt = Decimal(str(o.reserved_amount or 0))
+        if o.side == "BUY" and w is not None:
+            if o.currency == "USD":
+                w.reserved_usd = Decimal(str(w.reserved_usd or 0)) - amt
+            else:
+                w.reserved_krw = int(w.reserved_krw or 0) - int(amt)
+        elif o.side == "SELL" and pos is not None:
+            pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(amt))
+        o.reserved_amount = 0
+        o.status, o.reject_reason = "CANCELLED", "stock_split"
+        n += 1
+    return n
+
+
+def _apply_arena(pos, split_at, sdate, r, price=None):
+    """아레나 포지션 1건: 수량 × 비율(정수 내림, 단주는 새 평단으로 현금 정산 — 손익 0), 평단 = 총 원가 ÷ 새 수량,
+    원가(cost_basis_krw)는 단주 몫만 줄임, 손절 · 익절가는 분할 전 기준이면 ÷ 비율."""
+    from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+    if _done("arena", pos.id, pos.ticker, sdate) or not pos.opened_at or pos.opened_at >= split_at:
+        return None
+    pre = _arena_pre_qty(pos, split_at)
+    if pre <= 0:
+        return None
+    rd = Decimal(str(r))
+    q4 = Decimal("0.0001")
+    old_q, old_avg = int(pos.qty), Decimal(str(pos.avg_price or 0))
+    old_s, old_t = pos.stop_loss_price, pos.take_profit_price
+    new_float = Decimal(pre) * rd + Decimal(old_q - pre)
+    new_int = int(new_float.to_integral_value(ROUND_DOWN))
+    frac = new_float - new_int
+    new_avg = (old_avg * old_q / new_float).quantize(q4, ROUND_HALF_UP) if new_float else old_avg
+    cash = Decimal(0)
+    basis = int(pos.cost_basis_krw or 0)
+    if frac > 0:
+        cash = frac * new_avg
+        w = D["ArenaWallet"].query.get(pos.agent_id)
+        if w is not None:
+            if pos.currency == "USD":
+                cash = cash.quantize(q4, ROUND_DOWN)
+                w.usd_cash = Decimal(str(w.usd_cash or 0)) + cash
+            else:
+                cash = cash.to_integral_value(ROUND_DOWN)
+                w.krw_cash = int(w.krw_cash or 0) + int(cash)
+        pos.cost_basis_krw = basis - int((Decimal(basis) * frac / new_float).to_integral_value(ROUND_HALF_UP))
+    px = float(price) if price else None
+    ns, s_adj = _adjust_level(float(old_s) if old_s is not None else None, r, px)
+    nt, t_adj = _adjust_level(float(old_t) if old_t is not None else None, r, px)
+    pos.stop_loss_price = Decimal(str(ns)).quantize(q4, ROUND_HALF_UP) if ns is not None else None
+    pos.take_profit_price = Decimal(str(nt)).quantize(q4, ROUND_HALF_UP) if nt is not None else None
+    detail = {"qty": [old_q, new_int], "pre_split_qty": pre, "avg_price": [str(old_avg), str(new_avg)],
+              "stop": [str(old_s) if old_s is not None else None, str(pos.stop_loss_price) if pos.stop_loss_price is not None else None],
+              "take_profit": [str(old_t) if old_t is not None else None,
+                              str(pos.take_profit_price) if pos.take_profit_price is not None else None],
+              "cash_in_lieu": str(cash), "currency": pos.currency}
+    _record("arena", pos.id, pos.ticker, sdate, r, detail)
+    if new_int <= 0:
+        D["db"].session.delete(pos)
+    else:
+        pos.qty, pos.avg_price, pos.reserved_qty = new_int, new_avg, 0
+    return detail
+
+
+def _apply_arenamir(m, split_at, sdate, r):
+    """실계좌 미러 포지션(정수 id): 수량 × 비율 내림 · 평단 ÷ 비율. 분할 뒤에 대사한 행은 이미 분할 후 값으로 본다."""
+    from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+    if _done("arenamir", m.id, m.ticker, sdate):
+        return None
+    if m.last_reconciled_at is not None and m.last_reconciled_at >= split_at:
+        return None
+    old_q, old_p = int(m.qty or 0), m.avg_price
+    rd = Decimal(str(r))
+    m.qty = int((Decimal(old_q) * rd).to_integral_value(ROUND_DOWN))
+    if old_p is not None:
+        m.avg_price = (Decimal(str(old_p)) / rd).quantize(Decimal("0.0001"), ROUND_HALF_UP)
+    m.reconcile_status = "split_adjusted"
+    detail = {"qty": [old_q, m.qty], "avg_price": [str(old_p), str(m.avg_price)]}
+    _record("arenamir", m.id, m.ticker, sdate, r, detail)
+    return detail
+
+
+def apply_arena(ticker, split_at, sdate, r, price=None):
+    """한 종목 · 한 분할의 아레나 반영 (에이전트별 락 안에서). → 반영 건수. 커밋은 호출하는 쪽(apply_tickers)."""
+    if not D.get("ArenaPosition"):
+        return 0
+    P, O = D["ArenaPosition"], D["ArenaOrder"]
+    n = 0
+    agents = {a for (a,) in P.query.filter_by(ticker=ticker).with_entities(P.agent_id).all()}
+    agents |= {a for (a,) in O.query.filter_by(ticker=ticker, status="PENDING").with_entities(O.agent_id).all()}
+    for aid in sorted(agents):
+        with _arena_lock(aid):
+            n += _arena_cancel_pending(aid, ticker, split_at)
+            pos = P.query.filter_by(agent_id=aid, ticker=ticker).first()
+            if pos is not None and _apply_arena(pos, split_at, sdate, r, price):
+                n += 1
+    MP = D.get("ArenaMirrorPosition")
+    if MP is not None:
+        for m in MP.query.filter_by(ticker=ticker).all():
+            if _apply_arenamir(m, split_at, sdate, r):
+                n += 1
+    return n
+
+
 def apply_tickers(tickers, force=False, user_id=None):
     """종목들의 미반영 분할을 반영. user_id 를 주면 그 사용자 보유만(모의·실제), 아니면 전체(봇 포함).
     → [{ticker, ratio, split_date, applied: n, notes: [...]}]"""
@@ -240,6 +371,7 @@ def apply_tickers(tickers, force=False, user_id=None):
                         S = M["AiSignal"]
                         for sig in S.query.filter(S.ticker == t, S.status.in_(["PENDING", "ACTIVE"])).all():
                             n += _apply_signal(sig, split_at, sdate, r)
+                        n += apply_arena(t, split_at, sdate, r, price)
                     db.session.commit()
                 except Exception as e:                     # 유니크 충돌(다른 스레드가 먼저 반영) 등 → 되돌리고 다음에
                     db.session.rollback()
@@ -275,6 +407,12 @@ def held_tickers(market=None):
     ts |= {t for (t,) in M["Holding"].query.with_entities(M["Holding"].ticker).all()}
     S = M["AiSignal"]
     ts |= {t for (t,) in S.query.filter(S.status.in_(["PENDING", "ACTIVE"])).with_entities(S.ticker).all()}
+    if M.get("ArenaPosition") is not None:                   # AI 아레나 보유 · 미체결 · 미러
+        AP, AO = M["ArenaPosition"], M["ArenaOrder"]
+        ts |= {t for (t,) in AP.query.with_entities(AP.ticker).all()}
+        ts |= {t for (t,) in AO.query.filter_by(status="PENDING").with_entities(AO.ticker).all()}
+        if M.get("ArenaMirrorPosition") is not None:
+            ts |= {t for (t,) in M["ArenaMirrorPosition"].query.with_entities(M["ArenaMirrorPosition"].ticker).all()}
     if market:
         kr = market == "KR"
         ts = {t for t in ts if (t.endswith(".KS") or t.endswith(".KQ")) == kr}

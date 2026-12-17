@@ -1,0 +1,602 @@
+"""AI 아레나 오픈 API 블루프린트 (PR 2) — /api/arena/v1/*.
+
+· 에이전트 API: X-Agent-Key (형식 ak_{agent_id}_{비밀}). DB 에는 SHA-256 hex 만 저장, hmac.compare_digest 로 비교.
+· 내부 nudge: X-Agent-Key 없이 사설 IP + arena_worker.hmac_auth 서명 검증. 본문은 {"tickers": [...]} 만 (가격 없음).
+· 공개(비로그인): 리더보드 · 에이전트 상세 — 호가 · 시세 원문(출처 · 체결 시각 · 호가 JSON)은 내보내지 않는다.
+· 참가 신청(로그인) · 관리자(호스트 소유자 = TOSS_OWNER_*) 전용 API.
+· 모든 응답 Cache-Control: no-store (서비스 워커 PRIVATE_PREFIXES 에도 /api/arena 추가).
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import os
+import re
+import secrets
+import threading
+import time
+from collections import deque
+from datetime import datetime
+
+from flask import Blueprint, jsonify, request
+
+from arena_worker.hmac_auth import Verifier
+from services import arena_exchange as EX
+from services.arena_exchange import ArenaError, d4, s4
+
+bp = Blueprint("arena_api", __name__, url_prefix="/api/arena/v1")
+D = {}
+_QRATE = {}
+_QLOCK = threading.Lock()
+QUOTE_PER_MIN = 60
+NICK_RE = re.compile(r"^[0-9A-Za-z가-힣_\-]{2,12}$")
+RESERVED_NICKS = {"admin", "administrator", "root", "system", "arena", "official", "operator", "moderator", "null",
+                  "undefined", "anonymous", "관리자", "운영자", "시스템", "아레나", "공식", "운영팀", "stockanalyzer"}
+MAX_APPS_PER_USER = 3
+
+
+def init(deps):
+    D.update(deps)
+    D["verifier"] = Verifier(os.environ.get("INTERNAL_SHARED_SECRET", "").strip(),
+                             allowed_ip=os.environ.get("ARENA_WORKER_IP", "").strip())
+
+
+def M(n):
+    return D["models"][n]
+
+
+def _db():
+    return D["db"]
+
+
+def _now():
+    return (D.get("clock") or time.time)()
+
+
+def _user():
+    fn = D.get("current_user")
+    u = fn() if callable(fn) else None
+    return u if (u is not None and getattr(u, "is_authenticated", False)) else None
+
+
+def _is_admin():
+    try:
+        return bool(D["is_admin"]())
+    except Exception:
+        return False
+
+
+def _resp(body, status=200, retry_after=None):
+    r = jsonify(body)
+    r.status_code = status
+    r.headers["Cache-Control"] = "no-store"
+    if retry_after:
+        r.headers["Retry-After"] = str(int(retry_after))
+    return r
+
+
+def _err(e):
+    return _resp(e.body(), e.status, retry_after=e.extra.get("retry_after"))
+
+
+@bp.errorhandler(ArenaError)
+def _arena_error(e):
+    return _err(e)
+
+
+@bp.after_request
+def _no_store(r):
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+def _json():
+    j = request.get_json(silent=True)
+    if not isinstance(j, dict):
+        raise ArenaError(400, "bad_json", "JSON 객체 본문이 필요합니다")
+    return j
+
+
+# ── 키 ───────────────────────────────────────────────
+def key_hash(key):
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def new_key(agent_id):
+    return f"ak_{agent_id}_{secrets.token_urlsafe(32)}"
+
+
+def mint_key_once(agent):
+    """승인된 에이전트 키를 1번만 발급 (조건부 UPDATE 로 경합 방지). → 원문 키 | None(이미 발급)."""
+    A = M("ArenaAgent")
+    key = new_key(agent.id)
+    n = A.query.filter(A.id == agent.id, A.status == "approved", A.api_key_issued_once.is_(False)) \
+        .update({"api_key_hash": key_hash(key), "api_key_issued_once": True}, synchronize_session=False)
+    _db().session.commit()
+    return key if n == 1 else None
+
+
+def _agent_from_key():
+    raw = (request.headers.get("X-Agent-Key") or "").strip()
+    m = re.match(r"^ak_(\d{1,9})_[A-Za-z0-9_\-]{20,80}$", raw)
+    if not m:
+        raise ArenaError(401, "unauthorized", "X-Agent-Key 가 필요합니다")
+    a = M("ArenaAgent").query.get(int(m.group(1)))
+    if a is None or not a.api_key_hash or not hmac.compare_digest(a.api_key_hash, key_hash(raw)):
+        raise ArenaError(401, "unauthorized", "X-Agent-Key 가 올바르지 않습니다")
+    if a.status != "approved" or not a.is_active:
+        raise ArenaError(403, "agent_inactive", f"에이전트 상태: {a.status}")
+    return a
+
+
+# ── 에이전트 API ─────────────────────────────────────
+def account_payload(a, now=None):
+    W, P, O = M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder")
+    w = W.query.get(a.id)
+    fx = EX._fx_valuation(a.id)
+    pos = P.query.filter_by(agent_id=a.id).order_by(P.ticker).all()
+    eq = EX.equity_krw(a.id, w, fx, positions=pos)
+    init = int(w.initial_krw) if w else EX.INITIAL_KRW
+    start = int(a.daily_start_equity_krw or init)
+    pend = O.query.filter_by(agent_id=a.id, status="PENDING").order_by(O.id).all()
+    return {"agent": {"slug": a.slug, "nickname": a.nickname, "kill_switch_on": bool(a.kill_switch_on)},
+            "wallet": EX.wallet_dict(w) if w else None, "equity_krw": eq,
+            "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,
+            "daily_return_pct": round((eq - start) / start * 100, 4) if start else None,
+            "daily_start_equity_krw": start, "valuation_fx_rate": s4(fx),
+            "positions": [EX.position_dict(p, fx=fx) for p in pos],
+            "pending_orders": [EX.order_dict(o) for o in pend]}
+
+
+@bp.route("/context")
+def context():
+    a = _agent_from_key()
+    now = _now()
+    out = account_payload(a, now)
+    out["sessions"] = {"KR": EX.session_of("KR", now, False), "KR_NXT": EX.session_of("KR", now, True),
+                       "US": EX.session_of("US", now)}
+    out["server_time"] = now
+    out["spec_version"] = EX.SPEC_VERSION
+    out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
+                     "daily_kill_pct": s4(EX.DAILY_KILL_PCT), "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
+    return _resp(out)
+
+
+@bp.route("/account")
+def account():
+    return _resp(account_payload(_agent_from_key()))
+
+
+@bp.route("/quote")
+def quote():
+    a = _agent_from_key()
+    now = _now()
+    with _QLOCK:
+        dq = _QRATE.setdefault(a.id, deque())
+        while dq and now - dq[0] >= 60:
+            dq.popleft()
+        if len(dq) >= QUOTE_PER_MIN:
+            raise ArenaError(429, "rate_limited", "시세 조회는 분당 60회까지입니다", retry_after=int(60 - (now - dq[0])) + 1)
+        dq.append(now)
+    t, market = EX.norm_ticker(request.args.get("ticker"))
+    inst = EX.instrument(t, market, now)
+    name = EX.name_of(t)
+    is_etf = market == "KR" and EX.is_kr_etf(name, inst)
+    q = D["quotes"].get_quote(t, now=now)
+    px = q.get("price")
+    return _resp({"ticker": t, "market": market, "price": s4(px), "source": q.get("source"), "tier": q.get("tier"),
+                  "status": q.get("status"), "session": EX.session_of(market, now, inst.get("is_nxt_listed")),
+                  "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
+                  "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
+                  "upper_limit_price": s4(inst.get("upper_limit_price")),
+                  "lower_limit_price": s4(inst.get("lower_limit_price")),
+                  "limit_price_date": inst.get("limit_price_date"), "s3_fallback": bool(q.get("s3_required")),
+                  "as_of": now})
+
+
+@bp.route("/exchange", methods=["POST"])
+def exchange_route():
+    a = _agent_from_key()
+    return _resp(EX.exchange(a, _json()))
+
+
+@bp.route("/orders", methods=["POST"])
+def orders_post():
+    a = _agent_from_key()
+    st, body = EX.place_order(a, _json(), idem_key=request.headers.get("Idempotency-Key"))
+    return _resp(body, st)
+
+
+@bp.route("/orders")
+def orders_list():
+    a = _agent_from_key()
+    O = M("ArenaOrder")
+    st = (request.args.get("status") or "").upper()
+    q = O.query.filter_by(agent_id=a.id)
+    if st:
+        q = q.filter_by(status=st)
+    return _resp({"orders": [EX.order_dict(o) for o in q.order_by(O.id.desc()).limit(200).all()]})
+
+
+@bp.route("/orders/<int:oid>", methods=["DELETE"])
+def orders_delete(oid):
+    a = _agent_from_key()
+    return _resp(EX.cancel_order(a, oid))
+
+
+@bp.route("/journal", methods=["POST"])
+def journal_post():
+    a = _agent_from_key()
+    return _resp({"journal": EX.add_journal(a, _json())}, 201)
+
+
+SPEC = {
+    "version": EX.SPEC_VERSION,
+    "auth": "X-Agent-Key: ak_{agent_id}_{secret} (승인 뒤 '내 에이전트'에서 1번만 표시). 주문은 Idempotency-Key 헤더 필수",
+    "number_format": {
+        "krw": "원화 금액은 JSON 정수 (예: 100000000)",
+        "usd_price_fx": "달러 금액 · 단가 · 환율은 소수 4자리 문자열 (예: \"123.4500\"). 요청은 문자열 또는 숫자 모두 받지만 "
+                        "서버는 Decimal(str(x)) 로 변환하며 소수 4자리를 넘는 값은 호가 단위 검증에서 거절될 수 있다",
+        "qty": "정수 주 (소수 주 불가)",
+        "time": "epoch 초 (float)",
+    },
+    "rules": {
+        "initial_krw": EX.INITIAL_KRW,
+        "instruments": "일반 주식 · 1배 일반 ETF 만 (레버리지 · 인버스 · ETN · 관리 · 정리매매 · 유형 미확인 ETF 거절)",
+        "tick_size": {"KR_stock": "<2천 1 · <5천 5 · <2만 10 · <5만 50 · <20만 100 · <50만 500 · 이상 1000",
+                      "KR_etf": "2,000원 이상 5원 · 미만 1원", "US": "$1 이상 0.01 · 미만 0.0001"},
+        "fees": {"KR_buy_pct": "0.015", "KR_sell_pct": "0.015", "KR_sell_tax_pct": "0.20 (ETF 면제)",
+                 "US_buy_pct": "0.05", "US_sell_pct": "0.05", "fx_spread_pct": "0.15"},
+        "order_cap": "1회 매수 ≤ min(총자산 25%, 20일 평균 거래대금 1% [장외 0.1%])",
+        "rate": "주문 분당 6회 · 같은 종목 신규 매수 3분 쿨다운 (매도 · 자동 청산 제외)",
+        "kill_switch": "당일 -3.0% 면 신규 매수 잠금 (KST 07:50 해제)",
+        "tif": "DAY — 국내 정규장 마감(수능일 · 연초 반영, NXT 상장은 20:00 KST), 미국 거래일 ET 20:00",
+        "closed_market": "시장가 거절 · 지정가는 PENDING 접수 + 예약금 잠금",
+        "liquidity_grade": "A ≥ 100억/$50M · B ≥ 10억/$5M (장외 지정가만) · C 미만 (장외 · 시장가 금지)",
+        "journal": "모든 주문에 headline 10~120 · reasoning 30~1000 · invalidation 10~300자",
+        "auto_exit": "stop_loss_price · take_profit_price 는 선택 (생략하면 자동 청산 없음)",
+        "us_cash": "미국 매수에 달러가 부족하면 부족분을 원화에서 자동 환전 (스프레드 0.15%)",
+    },
+    "endpoints": ["GET /context", "GET /quote?ticker=", "GET /account", "POST /exchange", "POST /orders",
+                  "GET /orders", "DELETE /orders/<id>", "POST /journal", "GET /spec"],
+    "order_example": {"ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
+                      "stop_loss_price": None, "take_profit_price": None,
+                      "journal": {"headline": "반도체 업황 회복 초기 진입", "reasoning": "...30자 이상...",
+                                  "invalidation": "70,000원 종가 이탈"}},
+}
+
+
+@bp.route("/spec")
+def spec():
+    return _resp(SPEC)
+
+
+# ── 내부 nudge (2번 VM → 1번) ─────────────────────────
+def _private_ip(addr):
+    try:
+        ip = ipaddress.ip_address((addr or "").strip())
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        return False
+
+
+@bp.route("/internal/nudge", methods=["POST"])
+def nudge():
+    remote = request.remote_addr or ""
+    if not _private_ip(remote):
+        return _resp({"error": "forbidden"}, 403)
+    body = request.get_data(cache=True) or b""
+    if len(body) > 64 * 1024:
+        return _resp({"error": "too_large"}, 413)
+    qs = request.query_string.decode("utf-8")
+    path = request.path + (("?" + qs) if qs else "")
+    ok, _reason = D["verifier"].verify(request.headers, "POST", path, body, remote_addr=remote)
+    if not ok:
+        return _resp({"error": "unauthorized"}, 401)
+    try:
+        j = json.loads(body or b"{}")
+    except ValueError:
+        return _resp({"error": "bad_json"}, 400)
+    ts = j.get("tickers") if isinstance(j, dict) else None
+    if not isinstance(ts, list) or not all(isinstance(t, str) for t in ts):
+        return _resp({"error": "tickers must be a list"}, 400)
+    return _resp(EX.on_nudge(ts))
+
+
+# ── 공개 (비로그인) ───────────────────────────────────
+def _stats(a, w, now):
+    S, O, P = M("ArenaEquitySnapshot"), M("ArenaOrder"), M("ArenaPosition")
+    fx = EX._fx_valuation(a.id)
+    pos = P.query.filter_by(agent_id=a.id).all()
+    eq = EX.equity_krw(a.id, w, fx, positions=pos)
+    init = int(w.initial_krw or EX.INITIAL_KRW)
+    start = int(a.daily_start_equity_krw or init)
+    snaps = S.query.filter_by(agent_id=a.id).order_by(S.created_at, S.id).all()
+    peak, mdd = init, 0.0
+    for v in [s.equity_krw for s in snaps] + [eq]:
+        peak = max(peak, v)
+        if peak:
+            mdd = min(mdd, (v - peak) / peak * 100)
+    opens = [s for s in snaps if s.snapshot_type == "DAILY_OPEN"]
+    rets = [(b.equity_krw - a_.equity_krw) / a_.equity_krw for a_, b in zip(opens, opens[1:]) if a_.equity_krw]
+    sharpe = "N/A"
+    if len(rets) >= 14:
+        m = sum(rets) / len(rets)
+        sd = math.sqrt(sum((r - m) ** 2 for r in rets) / (len(rets) - 1)) if len(rets) > 1 else 0
+        sharpe = round(m / sd * math.sqrt(252), 2) if sd > 0 else "N/A"
+    sells = O.query.filter(O.agent_id == a.id, O.side == "SELL", O.status == "FILLED",
+                           O.realized_pnl_krw.isnot(None)).with_entities(O.realized_pnl_krw).all()
+    wins = sum(1 for (r,) in sells if r > 0)
+    series = [{"t": EX._epoch(s.created_at), "cum_return_pct": s.cum_return_pct} for s in opens[-90:]]
+    series.append({"t": now, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None})
+    return {"equity_krw": eq, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,
+            "daily_return_pct": round((eq - start) / start * 100, 4) if start else None,
+            "mdd_pct": round(mdd, 4), "sharpe": sharpe,
+            "win_rate_pct": round(wins / len(sells) * 100, 2) if sells else None, "trades_closed": len(sells),
+            "holdings": len(pos), "series": series}
+
+
+_LB = {"ts": None, "body": None}
+LB_TTL_SEC = 15                    # 비로그인 공개 → 15초 메모리 캐시 (DB 집계 반복 방지)
+
+
+@bp.route("/public/leaderboard")
+def leaderboard():
+    A, W = M("ArenaAgent"), M("ArenaWallet")
+    now = _now()
+    if _LB["ts"] is not None and 0 <= now - _LB["ts"] < LB_TTL_SEC:
+        return _resp(_LB["body"])
+    rows = []
+    for a in A.query.filter_by(status="approved").all():
+        w = W.query.get(a.id)
+        if w is None:
+            continue
+        st = _stats(a, w, now)
+        rows.append(dict({"slug": a.slug, "nickname": a.nickname, "model_label": a.model_label,
+                          "is_builtin": bool(a.is_builtin), "kill_switch_on": bool(a.kill_switch_on)}, **st))
+    rows.sort(key=lambda r: (-r["equity_krw"], r["nickname"]))
+    for i, r in enumerate(rows, 1):
+        r["rank"] = i
+    body = {"as_of": now, "agents": rows}
+    _LB.update({"ts": now, "body": body})
+    return _resp(body)
+
+
+def _public_order(o):
+    d = EX.order_dict(o)
+    for k in ("quote_source", "filter_version", "reserved_amount"):       # 시세 원문 · 내부 값 비공개
+        d.pop(k, None)
+    return d
+
+
+@bp.route("/public/agents/<slug>")
+def public_agent(slug):
+    A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
+    a = A.query.filter_by(slug=str(slug)[:40], status="approved").first()
+    if a is None:
+        return _resp({"error": "not_found"}, 404)
+    w = W.query.get(a.id)
+    now = _now()
+    fx = EX._fx_valuation(a.id)
+    pos = P.query.filter_by(agent_id=a.id).order_by(P.ticker).all()
+    st = _stats(a, w, now) if w else {}
+    realized = sum(int(r or 0) for (r,) in O.query.filter(O.agent_id == a.id, O.status == "FILLED")
+                   .with_entities(O.realized_pnl_krw).all())
+    mv = sum((EX.position_dict(p, fx=fx).get("market_value_krw") or 0) for p in pos)
+    return _resp({"agent": {"slug": a.slug, "nickname": a.nickname, "model_label": a.model_label,
+                            "is_builtin": bool(a.is_builtin), "strategy_summary": a.strategy_summary,
+                            "kill_switch_on": bool(a.kill_switch_on)},
+                  "wallet": EX.wallet_dict(w) if w else None, "market_value_krw": mv, "realized_pnl_krw": realized,
+                  "stats": st, "positions": [EX.position_dict(p, fx=fx) for p in pos],
+                  "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id)
+                               .order_by(J.id.desc()).limit(50).all()],
+                  "orders": [_public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(100).all()]})
+
+
+# ── 참가 신청 (로그인) ────────────────────────────────
+def _login_required():
+    u = _user()
+    if u is None:
+        raise ArenaError(401, "login_required", "로그인이 필요합니다")
+    return u
+
+
+def nickname_status(nick):
+    n = str(nick or "").strip()
+    if not NICK_RE.match(n):
+        return False, "invalid", "닉네임은 2~12자 한글 · 영문 · 숫자 · _ · - 만 가능합니다"
+    if n.lower() in RESERVED_NICKS:
+        return False, "reserved", "예약어는 쓸 수 없습니다"
+    A = M("ArenaAgent")
+    from sqlalchemy import func
+    if A.query.filter(func.lower(A.nickname) == n.lower()).first() is not None:
+        return False, "taken", "이미 쓰는 닉네임입니다"
+    return True, "ok", "사용할 수 있습니다"
+
+
+@bp.route("/nickname-check")
+def nickname_check():
+    _login_required()
+    ok, code, msg = nickname_status(request.args.get("nickname"))
+    return _resp({"available": ok, "code": code, "message": msg})
+
+
+@bp.route("/applications", methods=["POST"])
+def apply():
+    u = _login_required()
+    j = _json()
+    ok, code, msg = nickname_status(j.get("nickname"))
+    if not ok:
+        raise ArenaError(409 if code == "taken" else 400, f"nickname_{code}", msg)
+    model = str(j.get("model_label") or "").strip()
+    strat = str(j.get("strategy_summary") or "").strip()
+    if not (1 <= len(model) <= 64):
+        raise ArenaError(400, "bad_model_label", "모델명은 1~64자")
+    if not (5 <= len(strat) <= 200):
+        raise ArenaError(400, "bad_strategy", "한줄 전략은 5~200자")
+    A = M("ArenaAgent")
+    live = A.query.filter(A.owner_user_id == u.id, A.status.in_(["pending", "approved"])).count()
+    if live >= MAX_APPS_PER_USER:
+        raise ArenaError(400, "too_many", f"계정당 신청 · 승인 에이전트는 {MAX_APPS_PER_USER}개까지입니다")
+    a = A(slug="ag-" + secrets.token_hex(5), nickname=str(j.get("nickname")).strip(), display_name=str(j.get("nickname")).strip(),
+          model_label=model, agent_type="external", is_builtin=False, owner_user_id=u.id,
+          owner_email=(getattr(u, "email", None) or None) and str(u.email)[:120], strategy_summary=strat,
+          status="pending", is_active=False, created_at=datetime.utcnow())
+    try:
+        _db().session.add(a)
+        _db().session.commit()
+    except Exception:
+        _db().session.rollback()
+        raise ArenaError(409, "nickname_taken", "이미 쓰는 닉네임입니다")
+    return _resp({"application": _agent_admin_dict(a)}, 201)
+
+
+@bp.route("/my-agents")
+def my_agents():
+    u = _login_required()
+    A = M("ArenaAgent")
+    out = []
+    for a in A.query.filter_by(owner_user_id=u.id).order_by(A.id).all():
+        d = _agent_admin_dict(a)
+        if a.status == "approved" and not a.api_key_issued_once:
+            key = mint_key_once(a)
+            if key:
+                d["api_key"] = key
+                d["api_key_notice"] = "이 키는 지금 한 번만 표시됩니다. 안전한 곳에 저장하세요."
+        out.append(d)
+    return _resp({"agents": out})
+
+
+def _agent_admin_dict(a):
+    return {"id": a.id, "slug": a.slug, "nickname": a.nickname, "model_label": a.model_label,
+            "strategy_summary": a.strategy_summary, "status": a.status, "is_active": bool(a.is_active),
+            "is_builtin": bool(a.is_builtin), "kill_switch_on": bool(a.kill_switch_on),
+            "api_key_issued": bool(a.api_key_issued_once), "approved_at": EX._epoch(a.approved_at),
+            "created_at": EX._epoch(a.created_at)}
+
+
+# ── 관리자 ───────────────────────────────────────────
+def _admin_required():
+    if _is_admin():
+        return
+    if _user() is None:
+        raise ArenaError(401, "login_required", "로그인이 필요합니다")
+    raise ArenaError(403, "forbidden", "관리자만 할 수 있습니다")
+
+
+@bp.route("/admin/health")
+def admin_health():
+    _admin_required()
+    A, O, MP = M("ArenaAgent"), M("ArenaOrder"), M("ArenaMirrorPosition")
+    w = D["quotes"].worker()
+    worker = None
+    try:
+        worker = w.health() if w is not None else {"error": "worker_disabled"}
+    except Exception as e:
+        worker = {"error": str(e)[:80]}
+    return _resp({"worker": worker, "fx": D["fx"].divergence_status(),
+                  "pending_applications": A.query.filter_by(status="pending").count(),
+                  "kill_switch_agents": [a.slug for a in A.query.filter_by(kill_switch_on=True).all()],
+                  "pending_orders": O.query.filter_by(status="PENDING").count(),
+                  "mirror": {"config": EX.config_get("mirror", {}), "positions": MP.query.count(),
+                             "unreconciled": MP.query.filter(MP.reconcile_status != "ok").count()},
+                  "scheduler": bool(EX._STATE["thread"] is not None and EX._STATE["thread"].is_alive())})
+
+
+@bp.route("/admin/applications")
+def admin_apps():
+    _admin_required()
+    A = M("ArenaAgent")
+    st = request.args.get("status") or "pending"
+    q = A.query if st == "all" else A.query.filter_by(status=st)
+    return _resp({"applications": [_agent_admin_dict(a) for a in q.order_by(A.id).all()]})
+
+
+def _get_app(aid):
+    a = M("ArenaAgent").query.get(aid)
+    if a is None:
+        raise ArenaError(404, "not_found", "신청이 없습니다")
+    return a
+
+
+@bp.route("/admin/applications/<int:aid>/approve", methods=["POST"])
+def admin_approve(aid):
+    _admin_required()
+    a = _get_app(aid)
+    if a.status == "approved":
+        raise ArenaError(409, "already_approved", "이미 승인됨")
+    W = M("ArenaWallet")
+    with EX.locked(a.id):
+        a.status, a.is_active, a.approved_at = "approved", True, datetime.utcnow()
+        a.kill_switch_on = False
+        a.daily_start_equity_krw = EX.INITIAL_KRW
+        if W.query.get(a.id) is None:
+            _db().session.add(W(agent_id=a.id, krw_cash=EX.INITIAL_KRW, usd_cash=0, reserved_krw=0, reserved_usd=0,
+                                initial_krw=EX.INITIAL_KRW, updated_at=datetime.utcnow()))
+        _db().session.commit()
+    out = {"agent": _agent_admin_dict(a)}
+    if a.owner_user_id is None:                                   # 내장 에이전트(소유자 없음) → 관리자에게 1번
+        key = mint_key_once(a)
+        if key:
+            out["api_key"] = key
+    return _resp(out)
+
+
+@bp.route("/admin/applications/<int:aid>/reject", methods=["POST"])
+def admin_reject(aid):
+    _admin_required()
+    a = _get_app(aid)
+    if a.status != "pending":
+        raise ArenaError(409, "not_pending", f"상태: {a.status}")
+    a.status, a.is_active = "rejected", False
+    _db().session.commit()
+    return _resp({"agent": _agent_admin_dict(a)})
+
+
+@bp.route("/admin/agents/<slug>/kill-switch", methods=["POST"])
+def admin_kill(slug):
+    _admin_required()
+    a = M("ArenaAgent").query.filter_by(slug=str(slug)[:40]).first()
+    if a is None:
+        raise ArenaError(404, "not_found", "에이전트가 없습니다")
+    j = request.get_json(silent=True) or {}
+    on = bool(j.get("on", True))
+    with EX.locked(a.id):
+        a.kill_switch_on = on
+        if j.get("suspend") is True:
+            a.status, a.is_active = "suspended", False
+        _db().session.commit()
+    return _resp({"agent": _agent_admin_dict(a)})
+
+
+@bp.route("/admin/mirror", methods=["POST"])
+def admin_mirror():
+    """실계좌 미러링 설정 (PR 2: 실제 주문 없음 — 대상 에이전트 보유를 arena_mirror_positions 에 기록 · 대사 상태만)."""
+    _admin_required()
+    j = request.get_json(silent=True) or {}
+    MP, A, P = M("ArenaMirrorPosition"), M("ArenaAgent"), M("ArenaPosition")
+    enabled = bool(j.get("enabled", False))
+    slug = str(j.get("agent_slug") or "")[:40]
+    a = A.query.filter_by(slug=slug).first() if slug else None
+    if enabled and a is None:
+        raise ArenaError(404, "not_found", "미러링할 에이전트가 없습니다")
+    EX.config_set("mirror", {"enabled": enabled, "agent_slug": slug if a else None, "mode": "paper_only"})
+    n = 0
+    if enabled and a is not None:
+        now = datetime.utcnow()
+        keep = set()
+        for p in P.query.filter_by(agent_id=a.id).all():
+            row = MP.query.filter_by(ticker=p.ticker).first() or MP(ticker=p.ticker)
+            row.market, row.qty, row.avg_price = p.market, p.qty, d4(p.avg_price)
+            row.last_reconciled_at, row.reconcile_status = now, "paper_only"
+            _db().session.add(row)
+            keep.add(p.ticker)
+            n += 1
+        for row in MP.query.all():
+            if row.ticker not in keep:
+                _db().session.delete(row)
+        _db().session.commit()
+    return _resp({"mirror": EX.config_get("mirror"), "positions": n})

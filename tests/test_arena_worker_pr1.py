@@ -426,12 +426,20 @@ def test_kis_token_cache_and_instrument():
 def test_rest_budget_split():
     clock = {"t": 0.0}
     b = kq.RestBudget(clock=lambda: clock["t"])
+    assert (kq.ORDERBOOK_RATE, kq.POLL_RATE) == (3.0, 2.0)            # PR 2: 실측 ~5.5/s EGW00201 → 합계 5.0/s
     picked = b.plan_polls([(f"T{i}", Decimal(i)) for i in range(15, 0, -1)] + [("N", None)])
-    assert picked == [f"T{i}" for i in range(1, 11)]                 # 초당 10 · 손절 거리 가까운 순
-    assert b.orderbook.available() == 6                              # 폴링이 호가 예산을 쓰지 않음
-    assert all(b.orderbook.try_acquire() for _ in range(6)) and not b.orderbook.try_acquire()
+    assert picked == ["T1", "T2"]                                    # 초당 2 · 손절 거리 가까운 순
+    assert b.orderbook.available() == 3                              # 폴링이 호가 예산을 쓰지 않음
+    assert all(b.orderbook.try_acquire() for _ in range(3)) and not b.orderbook.try_acquire()
     clock["t"] += 0.5
-    assert b.orderbook.available() == 3 and b.poll.available() == 5
+    assert b.orderbook.available() == 1 and b.poll.available() == 1
+    clock["t"] += 10
+    assert b.orderbook.available() == 3 and b.poll.available() == 2  # 버스트 상한 = 초당 한도
+    c = cfgmod.load({})
+    assert (c.rest_orderbook_rate, c.rest_poll_rate) == (3.0, 2.0)
+    assert cfgmod.load({"KIS_REST_ORDERBOOK_RATE": "9", "KIS_REST_POLL_RATE": "x"}).rest_orderbook_rate == 3.0
+    cli = kq.KisQuoteClient(c, http=object(), token_cache=object())
+    assert cli.budget.orderbook.rate == 3.0 and cli.budget.poll.rate == 2.0
 
 
 def test_config_redact_and_repr():
