@@ -2,6 +2,7 @@
 
     python scripts/arena_provision_builtins.py              # 없는 봇만 만들고 새 X-Agent-Key 를 1번 출력
     python scripts/arena_provision_builtins.py --rotate bot-github   # 그 내장 봇 키만 다시 발급 (예전 키는 즉시 무효)
+    python scripts/arena_provision_builtins.py --sync-labels         # 이미 있는 내장 봇의 닉네임 · 모델 표시명만 .env 값으로 갱신
 
 · arena_agents (is_builtin=True · agent_type=builtin · status=approved · is_active=True ·
   strategy_summary='완전 자율 AI 트레이딩') + arena_wallets (1억 원) 를 만든다.
@@ -93,6 +94,46 @@ def rotate(db, models, slug):
     return key
 
 
+def sync_labels(db, models, env=None):
+    """이미 있는 내장 봇(is_builtin)의 nickname · model_label 만 env 의 ARENA_BOT_{N}_NICKNAME · _MODEL_LABEL 로 갱신.
+    env 에 값이 없는(또는 자리표시자) 항목은 그대로 둔다. 키 해시 · 지갑 · 주문 · 일지 · 상태는 손대지 않는다.
+    → [{n, slug, action: updated|unchanged|missing|not_builtin|nickname_taken, fields?}] (멱등 — 두 번째는 unchanged)."""
+    from sqlalchemy import func
+    e = os.environ if env is None else env
+    A = models.ArenaAgent
+    out = []
+    for sp in builtin_specs(e):
+        n, slug = sp["n"], sp["slug"]
+        a = A.query.filter_by(slug=slug).first()
+        if a is None:
+            out.append({"n": n, "slug": slug, "action": "missing"})
+            continue
+        if not a.is_builtin:
+            out.append({"n": n, "slug": slug, "action": "not_builtin"})
+            continue
+        nick = _s(e.get(f"ARENA_BOT_{n}_NICKNAME"))[:32]
+        label = _s(e.get(f"ARENA_BOT_{n}_MODEL_LABEL"))[:64]
+        changed = []
+        if nick and nick != a.nickname:
+            clash = A.query.filter(func.lower(A.nickname) == nick.lower(), A.id != a.id).first()
+            if clash is not None:
+                out.append({"n": n, "slug": slug, "action": "nickname_taken"})
+                continue
+            if (a.display_name or "") in ("", a.nickname):     # 표시명을 따로 바꾼 적 없으면 같이 맞춤
+                a.display_name = nick
+            a.nickname = nick
+            changed.append("nickname")
+        if label and label != (a.model_label or ""):
+            a.model_label = label
+            changed.append("model_label")
+        if changed:
+            db.session.commit()
+            out.append({"n": n, "slug": slug, "action": "updated", "fields": changed})
+        else:
+            out.append({"n": n, "slug": slug, "action": "unchanged"})
+    return out
+
+
 def _make_app():
     from flask import Flask
     import models
@@ -112,7 +153,10 @@ def _print_key(n, slug, key):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python scripts/arena_provision_builtins.py")
-    ap.add_argument("--rotate", metavar="SLUG", help="이 내장 봇의 X-Agent-Key 만 다시 발급")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--rotate", metavar="SLUG", help="이 내장 봇의 X-Agent-Key 만 다시 발급")
+    g.add_argument("--sync-labels", action="store_true",
+                   help="이미 있는 내장 봇의 닉네임 · 모델 표시명만 ARENA_BOT_{N}_NICKNAME · _MODEL_LABEL 로 갱신 (키 · 지갑 · 거래 무변경)")
     args = ap.parse_args(argv)
     try:
         from dotenv import load_dotenv
@@ -124,6 +168,11 @@ def main(argv=None):
     with app.app_context():
         for t in (models.ArenaAgent.__table__, models.ArenaWallet.__table__):
             t.create(models.db.engine, checkfirst=True)
+        if args.sync_labels:
+            for r in sync_labels(models.db, models):
+                extra = f" ({', '.join(r['fields'])})" if r.get("fields") else ""
+                print(f"# {r['slug']}: {r['action']}{extra}")
+            return 0
         if args.rotate:
             key = rotate(models.db, models, args.rotate)
             n = next((sp["n"] for sp in specs if sp["slug"] == args.rotate), "N")
