@@ -49,6 +49,18 @@ NUDGE_DEBOUNCE_SEC = 10
 NUDGE_BATCH_SEC = 0.3
 MAX_BODY = 1 << 20
 INSTR_RETRY_SEC = 600
+US_EXCHANGES = ("NAS", "NYS", "AMS")    # M7: 한투 해외 시세 EXCD 후보 (판별 순서)
+
+
+def _positive(v):
+    """REST 가격 문자열이 유한 양수인지 (콤마 허용)."""
+    if v in (None, ""):
+        return False
+    try:
+        d = dec(str(v).replace(",", ""))
+    except Exception:
+        return False
+    return d is not None and d.is_finite() and d > 0
 
 
 def _sessions(now):
@@ -173,6 +185,7 @@ class Worker:
         self.polled = {}
         self.ws_vol = {}             # ticker → WS 누적 거래량 (PR 4 봇 긴급 이벤트 · 거래량 급증 판정용)
         self.code_map = {}
+        self.us_exch = {}            # M7: 미국 ticker → 한투 거래소 코드 "NAS" | "NYS" | "AMS" (REST 로 판별해 캐시)
         self.last_nudge = {}
         self.us_session = None
         self.slots = SlotManager(price_of=self._price, is_pinned=self._pinned, eligible=self._eligible,
@@ -221,7 +234,7 @@ class Worker:
                 nxt = (self.instruments.get(t) or {}).get("is_nxt_listed")
                 out.append((kq.WS_TR_TOTAL if nxt else kq.WS_TR_KRX, kq.kr_code(t)))
             else:
-                out.append((kq.WS_TR_US, kq.us_tr_key(t, item.exchange or "NAS", day=day)))
+                out.append((kq.WS_TR_US, kq.us_tr_key(t, self.us_exchange_of(t, item), day=day)))
         return out
 
     def _push_subscriptions(self):
@@ -384,7 +397,7 @@ class Worker:
                     row = self.kis.inquire_price(kq.kr_code(t)) or {}
                     px, vol = row.get("stck_prpr"), row.get("acml_vol")
                 else:
-                    row = self.kis.us_price(t, item.exchange or "NAS") or {}
+                    row = self._us_poll(t, item)
                     px, vol = row.get("last"), row.get("tvol")
                 v = dec(str(px).replace(",", "")) if px not in (None, "") else None
                 if v is not None and v.is_finite() and v > 0:
@@ -394,6 +407,28 @@ class Worker:
             except Exception as e:
                 log.debug("poll %s: %s", t, type(e).__name__)
         return picked
+
+    def us_exchange_of(self, ticker, item=None):
+        """WS · REST 공용 거래소: watchlist 의 exchange → 판별 캐시 → NAS."""
+        ex = getattr(item, "exchange", None) if item is not None else None
+        return (ex or self.us_exch.get(ticker) or "NAS").upper()
+
+    def _us_poll(self, ticker, item):
+        """M7 — 미국 REST 시세. 아는 거래소(watchlist exchange → 캐시)로 먼저 1회, last 가 비면 남은 후보
+        (NAS · NYS · AMS 순)를 차례로 조회해 양수 last 가 나오면 멈추고 캐시. 첫 조회 뒤 추가 조회는
+        폴링 버킷 토큰을 1개씩 더 써서 초당 한도를 넘지 않는다 (토큰이 없으면 다음 폴링에서 이어 감)."""
+        known = (item.exchange or self.us_exch.get(ticker) or "").upper() or None
+        order = ([known] if known else []) + [ex for ex in US_EXCHANGES if ex != known]
+        budget = getattr(getattr(self.kis, "budget", None), "poll", None)
+        for i, ex in enumerate(order):
+            if i and budget is not None and not budget.try_acquire():
+                break
+            row = self.kis.us_price(ticker, ex) or {}
+            if _positive(row.get("last")):
+                if self.us_exch.get(ticker) != ex:
+                    self.us_exch[ticker] = ex
+                return row
+        return {}
 
     # 조회
     def s3(self, ticker, now):

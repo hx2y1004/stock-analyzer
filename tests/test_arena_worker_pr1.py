@@ -587,3 +587,93 @@ if __name__ == "__main__":
             print("FAIL", fn.__name__, type(e).__name__, e)
     print(f"{len(fns) - bad}/{len(fns)} passed")
     sys.exit(1 if bad else 0)
+
+
+# ── M7: 미국 거래소(NAS · NYS · AMS) 자동 판별 · 캐시 ─────────────────────────────
+class _GrantAll:
+    def __init__(self, n=None):
+        self.n = n                              # None = 무제한, 숫자 = 추가 토큰 수
+
+    def try_acquire(self, k=1):
+        if self.n is None:
+            return True
+        if self.n >= k:
+            self.n -= k
+            return True
+        return False
+
+
+class _ExchKis:
+    """거래소별 응답을 돌려주는 가짜 한투 (NAS 는 빈 값, 지정한 거래소만 시세)."""
+
+    def __init__(self, rows, extra_tokens=None):
+        self.rows = rows                        # (symbol, excd) → output dict
+        self.calls = []
+        poll = _GrantAll(extra_tokens)
+
+        class B:
+            def plan_polls(self_b, items):
+                return [t for t, _ in items]
+        self.budget = B()
+        self.budget.poll = poll
+
+    def us_price(self, symbol, exchange="NAS", bucket=None):
+        self.calls.append((symbol, exchange))
+        return dict(self.rows.get((symbol, exchange)) or {})
+
+    def inquire_price(self, code, bucket=None):
+        return {}
+
+
+def _m7_worker(kis, items):
+    w = Worker(cfgmod.Config(shared_secret=SECRET), clock=lambda: float(KR0), kis=kis)
+    w.set_watchlist(items)
+    w.slots.slots.clear()                       # 전부 슬롯 밖(2티어) → REST 폴링 대상
+    return w
+
+
+def test_m7_nyse_detected_cached_and_single_call_next_poll():
+    kis = _ExchKis({("MRK", "NYS"): {"last": "136.50", "tvol": "123456"}})
+    w = _m7_worker(kis, [{"ticker": "MRK", "market": "US", "stop_price": "100"}])
+    assert "MRK" in w.poll_tier2(now=KR0 + 1)
+    assert kis.calls == [("MRK", "NAS"), ("MRK", "NYS")]                       # NAS 빈 값 → NYS 에서 멈춤
+    assert w.polled["MRK"]["acml_vol"] == "123456" and w.polled["MRK"]["price"] == "136.5"
+    assert w.us_exch["MRK"] == "NYS"
+    kis.calls.clear()
+    w.poll_tier2(now=KR0 + 2)
+    assert kis.calls == [("MRK", "NYS")]                                        # 캐시된 거래소로 1회만
+    assert w.us_exchange_of("MRK") == "NYS"
+
+
+def test_m7_amex_and_known_exchange_fallback_and_ws_key():
+    kis = _ExchKis({("SPY", "AMS"): {"last": "600.10", "tvol": "9"},
+                    ("AAPL", "NAS"): {"last": "200", "tvol": "5"},
+                    ("JPM", "NYS"): {"last": "250", "tvol": ""}})
+    w = _m7_worker(kis, [{"ticker": "SPY", "market": "US", "stop_price": "1"},
+                         {"ticker": "AAPL", "market": "US", "exchange": "NAS", "stop_price": "1"},
+                         {"ticker": "JPM", "market": "US", "exchange": "NAS", "stop_price": "1"}])
+    w.poll_tier2(now=KR0 + 1)
+    assert [c for c in kis.calls if c[0] == "SPY"] == [("SPY", "NAS"), ("SPY", "NYS"), ("SPY", "AMS")]
+    assert [c for c in kis.calls if c[0] == "AAPL"] == [("AAPL", "NAS")]        # 아는 거래소 1회
+    assert [c for c in kis.calls if c[0] == "JPM"] == [("JPM", "NAS"), ("JPM", "NYS")]  # 지정 거래소가 틀리면 나머지
+    assert w.us_exch == {"SPY": "AMS", "AAPL": "NAS", "JPM": "NYS"}
+    assert w.polled["JPM"]["price"] == "250" and w.polled["JPM"]["acml_vol"] is None
+    # WS 키: watchlist exchange 우선 → 캐시 → NAS
+    assert w.us_exchange_of("SPY", w.slots.watch["SPY"]) == "AMS"
+    assert w.us_exchange_of("AAPL", w.slots.watch["AAPL"]) == "NAS"
+    assert w.us_exchange_of("ZZZZ") == "NAS"
+    w.slots.slots = {"SPY": float(KR0)}
+    assert w.ws_pairs() == [(kq.WS_TR_US, kq.us_tr_key("SPY", "AMS", day=False))]
+
+
+def test_m7_not_found_anywhere_and_budget_limits_probes():
+    kis = _ExchKis({}, extra_tokens=1)                                          # 추가 조회 토큰 1개뿐
+    w = _m7_worker(kis, [{"ticker": "XYZ", "market": "US", "stop_price": "1"}])
+    w.poll_tier2(now=KR0 + 1)
+    assert kis.calls == [("XYZ", "NAS"), ("XYZ", "NYS")]                        # AMS 는 토큰 없어 다음 폴링으로
+    assert "XYZ" not in w.polled and "XYZ" not in w.us_exch
+    kis.budget.poll.n = None
+    kis.calls.clear()
+    w.poll_tier2(now=KR0 + 2)
+    assert kis.calls == [("XYZ", "NAS"), ("XYZ", "NYS"), ("XYZ", "AMS")]
+    assert "XYZ" not in w.polled and "XYZ" not in w.us_exch                     # 셋 다 없으면 캐시 안 함
