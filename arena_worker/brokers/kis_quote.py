@@ -43,8 +43,9 @@ WS_TR_KRX = "H0STCNT0"        # 국내 실시간 체결가 (KRX)
 WS_TR_TOTAL = "H0UNCNT0"      # 국내 실시간 체결가 (통합 KRX+NXT) — NXT 상장 종목
 WS_TR_US = "HDFSCNT0"         # 해외 실시간 (지연)체결가
 
-ORDERBOOK_RATE = 6
-POLL_RATE = 10
+# PR 2 실측 반영: 실전 키 버스트가 초당 ~5.5건에서 EGW00201 → 합계 5.0/s 로 안전 하향
+ORDERBOOK_RATE = 3.0
+POLL_RATE = 2.0
 TOKEN_REUSE_MARGIN = 300
 TOKEN_ISSUE_MIN_GAP = 61
 HTTP_TIMEOUT = 5
@@ -342,7 +343,8 @@ class KisQuoteClient:
         self.http = http
         self.clock = clock
         self.cache = token_cache or TokenCache(cfg.token_cache_path, clock=clock)
-        self.budget = budget or RestBudget()
+        self.budget = budget or RestBudget(orderbook_rate=getattr(cfg, "rest_orderbook_rate", ORDERBOOK_RATE),
+                                           poll_rate=getattr(cfg, "rest_poll_rate", POLL_RATE))
         self.nxt = NxtRegistry()
         self._tok_lock = threading.Lock()
         self._token = None

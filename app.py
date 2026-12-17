@@ -9527,6 +9527,53 @@ bot_engine.D["stock_alert_events"] = stock_alerts.check_events    # 30분 주기
 bot_engine.D["disclosures_tick"] = disclosures.tick
 bot_engine.start_scheduler()
 
+# ── AI 아레나 모의 증권사 (PR 2) — 원장 · 오픈 API · 승인 대기열. 동결 봇 파일 0줄, yfinance 미사용 ─────────
+# 2번 VM 주소 · 공유 비밀은 환경변수만 (ARENA_WORKER_URL · INTERNAL_SHARED_SECRET). 배경 루프는 ARENA_SCHEDULER=1 일 때만.
+import models as _arena_models
+import services.arena_fx as arena_fx
+import services.arena_quotes as arena_quotes
+import services.arena_exchange as arena_exchange
+import services.arena_api as arena_api
+from flask_login import current_user as _arena_cu
+
+_ARENA_MODELS = {n: getattr(_arena_models, n) for n in (
+    "ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog", "ArenaJournal", "ArenaEquitySnapshot",
+    "ArenaLiquidityCache", "ArenaMirrorPosition", "ArenaConfig")}
+
+
+def _arena_fx_agreed_load():
+    with app.app_context():
+        row = _ARENA_MODELS["ArenaConfig"].query.get("fx_last_agreed")
+        return json.loads(row.value_json) if row and row.value_json else None
+
+
+def _arena_fx_agreed_save(v):
+    try:
+        arena_exchange.config_set("fx_last_agreed", v)
+    except Exception:
+        db.session.rollback()
+
+
+arena_quotes.init({"worker": arena_quotes.from_env()})
+arena_exchange.init({
+    "db": db, "models": _ARENA_MODELS, "fx": arena_fx, "quotes": arena_quotes,
+    "guard_drop": splits.guard_drop, "alert_owner": lambda t, b, tag: _alert_owner(t, b, tag),
+    "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
+    "kr_warning": lambda t: kr_warnings.get_warning(t, ai_cache),
+})
+arena_api.init({"db": db, "models": _ARENA_MODELS, "quotes": arena_quotes, "fx": arena_fx,
+                "is_admin": _is_toss_owner, "current_user": lambda: _arena_cu})
+with app.app_context():
+    try:
+        arena_fx.init({"load_agreed": _arena_fx_agreed_load, "save_agreed": _arena_fx_agreed_save})
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[ARENA] 환율 기준 불러오기 실패: {e}")
+splits.D.update({k: _ARENA_MODELS[k] for k in ("ArenaPosition", "ArenaOrder", "ArenaWallet", "ArenaMirrorPosition")})
+splits.D["arena_lock"] = arena_exchange.split_lock
+app.register_blueprint(arena_api.bp)
+arena_exchange.start_scheduler(app)
+
 import market.sector_map as sector_map
 import screening.screener as screener
 import screening.screener_signals as screener_signals

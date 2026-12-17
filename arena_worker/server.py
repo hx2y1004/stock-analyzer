@@ -365,7 +365,7 @@ class Worker:
         return done
 
     def poll_tier2(self, now=None):
-        """슬롯 밖 감시 종목 REST 폴링 — 초당 10건 버킷, 손절선 가까운 순."""
+        """슬롯 밖 감시 종목 REST 폴링 — 초당 2건 버킷(PR 2 하향), 손절선 가까운 순. 누적 거래량(acml_vol)도 넘긴다 (1번 서버 S2)."""
         if self.kis is None:
             return []
         now = self.clock() if now is None else now
@@ -378,12 +378,16 @@ class Worker:
                 continue
             try:
                 if item.market == "KR":
-                    px = (self.kis.inquire_price(kq.kr_code(t)) or {}).get("stck_prpr")
+                    row = self.kis.inquire_price(kq.kr_code(t)) or {}
+                    px, vol = row.get("stck_prpr"), row.get("acml_vol")
                 else:
-                    px = (self.kis.us_price(t, item.exchange or "NAS") or {}).get("last")
+                    row = self.kis.us_price(t, item.exchange or "NAS") or {}
+                    px, vol = row.get("last"), row.get("tvol")
                 v = dec(str(px).replace(",", "")) if px not in (None, "") else None
                 if v is not None and v.is_finite() and v > 0:
-                    self.polled[t] = {"price": dstr(v), "ts": now, "source": "kis_rest"}
+                    av = dec(str(vol).replace(",", "")) if vol not in (None, "") else None
+                    self.polled[t] = {"price": dstr(v), "ts": now, "source": "kis_rest",
+                                      "acml_vol": dstr(av) if (av is not None and av.is_finite() and av >= 0) else None}
             except Exception as e:
                 log.debug("poll %s: %s", t, type(e).__name__)
         return picked
