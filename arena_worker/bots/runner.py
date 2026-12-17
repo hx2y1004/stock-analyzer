@@ -58,7 +58,8 @@ RULES_TEXT = """[거래 규칙 — 1번 서버가 그대로 검사한다]
 - 미국 매수에 달러가 모자라면 원화에서 자동 환전(스프레드 0.15%). 환전은 EXCHANGE 로 직접 할 수도 있다.
 - 손절 · 익절가(stop_loss_price · take_profit_price)는 매수 주문에만 선택으로 지정 (생략하면 자동 청산 없음).
 - 당일 -3.0% 면 신규 매수 잠금 (매도는 가능).
-- 티커 형식: 국내 6자리.KS / .KQ (예: 005930.KS), 미국 심볼 (예: AAPL)."""
+- 티커 형식: 국내 6자리.KS / .KQ (예: 005930.KS), 미국 심볼 (예: AAPL).
+- watch_quotes에 현재가가 없는 종목은 추측 가격으로 바로 LIMIT 주문을 내지 말고, 먼저 WATCH에 등록해 다음 사이클에서 실제 현재가를 확인한 뒤 주문하라."""
 
 OUTPUT_FORMAT = """[응답 형식 — JSON 객체 하나만, 설명문 없이]
 {
@@ -294,7 +295,10 @@ def execute_actions(api, slug, actions, cycle_id, dry_run=False):
                 api.post("/journal", body)
                 out.append({"type": t, "ok": True})
         except ArenaApiError as e:
-            out.append({"type": t, "ok": False, "status": e.status, "error": e.code})
+            r = {"type": t, "ok": False, "status": e.status, "error": e.code}
+            if t == "ORDER":
+                r.update(ticker=a.get("ticker"), order_type=a.get("order_type"))
+            out.append(r)
             if e.status == 429:
                 stop = True
     return out
@@ -340,6 +344,8 @@ def run_cycle(slot, api, llm, state=None, trigger=None, now=None, dry_run=False,
     _remember_watch(state, decision.get("watchlist"))
     res["skipped"] = decision["skipped"]
     res["results"] = execute_actions(api, slot.slug, decision["actions"], int(now), dry_run=dry_run)
+    quoted = {str(q.get("ticker") or "").upper() for q in quotes if q.get("price") is not None}
+    res["auto_watch"] = _watch_out_of_band(state, res["results"], quoted)
     res["ok"] = True
     return res
 
@@ -546,6 +552,22 @@ class Runner:
             self.last_event_poll = now
             done.extend(self.poll_events(now))
         return done
+
+
+def _watch_out_of_band(state, results, quoted):
+    """M6 — 이번 사이클 watch_quotes 에 현재가가 없던 종목의 LIMIT 주문이 limit_price_out_of_band 로 거부되면
+    그 종목을 다음 사이클 watch 맨 앞에 넣어 실제 시세를 받게 한다. → 추가한 티커 목록."""
+    added = []
+    for r in results or []:
+        t = str(r.get("ticker") or "").strip().upper()[:30]
+        if (r.get("type") != "ORDER" or r.get("error") != "limit_price_out_of_band" or r.get("order_type") != "LIMIT"
+                or not t or t in quoted or t in added):
+            continue
+        added.append(t)
+    if added:
+        rest = [t for t in state.watch if t not in added]
+        state.watch = (added + rest)[:WATCH_MAX]
+    return added
 
 
 def _remember_watch(state, decision_watch):

@@ -68,6 +68,7 @@ GUARD_DROP_RATIO = Decimal("0.60")                                           # �
 GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
+LIMIT_BAND_PCT = Decimal("0.30")                                             # M6: 지정가 ±30% Fat-Finger 차단
 S2_US_EXT_A_HITS = 3                                                         # M5: 미국 A등급 장외 — 연속 엄격 관통 최소 횟수
 S2_US_EXT_A_MIN_SEC = 30                                                     # M5: 첫 엄격 관통 후 최소 경과(초)
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
@@ -1002,6 +1003,24 @@ def place_order(agent, body, idem_key=None, now=None):
     return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fx)
 
 
+def check_limit_band(limit_price, px):
+    """M6 — 지정가가 현재 시세 대비 ±30%(LIMIT_BAND_PCT) 밖이면 접수 거부 (오타 · 환각 가격 차단).
+    시세가 없거나(장 닫힘 · 조회 실패) 0 이하면 검사하지 않는다."""
+    px, lim = dec(px), dec(limit_price)
+    if px is None or lim is None or px <= 0:
+        return
+    lo, hi = d4(px * (1 - LIMIT_BAND_PCT)), d4(px * (1 + LIMIT_BAND_PCT))
+    if lim < lo or lim > hi:
+        raise ArenaError(400, "limit_price_out_of_band",
+                         f"지정가가 현재가({_plain(px)}) 대비 ±30% 범위를 벗어났습니다 (허용: {_plain(lo)}~{_plain(hi)})",
+                         current_price=s4(px), allowed_min=s4(lo), allowed_max=s4(hi))
+
+
+def _plain(x):
+    """메시지용 숫자 — 소수 끝 0 제거 (70000.0000 → 70000, 129.5000 → 129.5)."""
+    return format(d4(x).normalize(), "f")
+
+
 def _cooldown_check(agent_id, ticker, now):
     last = _COOLDOWN.get((agent_id, ticker))
     if last is not None and now - last < SAME_SIDE_COOLDOWN_SEC:
@@ -1034,6 +1053,8 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
             w = _for_update(W.query.filter_by(agent_id=agent.id)).first()
             if w is None:
                 raise ArenaError(403, "no_wallet", "지갑이 없습니다 (승인 전)")
+            if p["order_type"] == "LIMIT":
+                check_limit_band(p["limit_price"], (q or {}).get("price"))
             pos = _for_update(P.query.filter_by(agent_id=agent.id, ticker=ticker)).first()
             probe = O(agent_id=agent.id, ticker=ticker, market=market, side=side, order_type=p["order_type"],
                       req_qty=p["qty"] or 1)
@@ -1369,7 +1390,7 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
                             st["vol0"] = v1
                         elif (st["hits"] >= S2_HITS and v0 is not None and v1 is not None
                               and v1 - v0 >= Decimal(o.req_qty) * S2_VOL_MULT):
-                            fill = lim
+                            fill = _better_fill(o, price, lim)
                 if fill is None and market == "US" and session == "extended" and grade == "A":
                     fill = _s2_us_ext_a(o, price, lim, now, advanced)
             if fill is not None:
@@ -1412,8 +1433,13 @@ def _s2_us_ext_a(o, price, lim, now, advanced):
     elif advanced:
         st["strict_hits"] += 1
     if st["strict_hits"] >= S2_US_EXT_A_HITS and now - st["first_strict_ts"] >= S2_US_EXT_A_MIN_SEC:
-        return lim
+        return _better_fill(o, price, lim)
     return None
+
+
+def _better_fill(o, price, lim):
+    """M6 — S2 체결가 가격 개선: 매수 min(현재가, 지정가) · 매도 max(현재가, 지정가) (pending_limit_fill 과 같은 식)."""
+    return min(price, lim) if o.side == "BUY" else max(price, lim)
 
 
 def _auto_exit(agent, w, pos, q, now, fallback, is_etf, grade, fx):
