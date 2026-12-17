@@ -1087,3 +1087,123 @@ def test_m6_quoted_ticker_out_of_band_not_rewatched():
     res = r.run_once()[0]
     assert res["results"][0]["error"] == "limit_price_out_of_band" and res["auto_watch"] == []
     assert r.state["bot-github"].watch == []                                        # LLM 이 비운 watchlist 그대로
+
+
+# ── PR M13 — 장외 저빈도 사이클 · 동시 재시작 502 재시도 · 관심 종목 디스크 영속화 ──
+_BOTS4 = ("bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare")
+
+
+def _hold_llms():
+    return {s: CaptureLLM({"actions": [{"type": "HOLD"}]}) for s in _BOTS4}
+
+
+def test_m13_extended_low_frequency_cycle():
+    clk = {"t": T0}
+    sess = {"v": ("afterhours", "closed")}
+    pos = [{"ticker": "005930.KS", "price": "70000", "stop_loss_price": None}]
+    r, _ = _runner(_hold_llms(), FakeArenaServer(positions=pos), clock=lambda: clk["t"],
+                   sessions=lambda now: sess["v"], interval_min=50, stagger_sec=0)
+    assert r.extended_interval == 150 * 60 and r.market_mode(T0) == "extended" and r.market_open(T0)
+    assert len([d for d in r.tick() if not d.get("trigger")]) == 4                # 장외 첫 사이클
+    pos[0]["price"] = "75000"                                                       # +7% 급등이어도
+    r.last_event_poll = 0
+    clk["t"] = T0 + 50 * 60
+    assert r.tick() == []                                                           # 50분 뒤 장외: 건너뜀 · 긴급 이벤트도 없음
+    clk["t"] = T0 + 150 * 60
+    assert len(r.tick()) == 4 and all(not d.get("trigger") for d in r.history[-4:])  # 150분 뒤 실행
+    sess["v"] = ("closed", "closed")                                                # 주말 · 완전 휴장
+    clk["t"] = T0 + 1000 * 60
+    assert r.market_mode(clk["t"]) == "closed" and r.tick() == []
+    # extended_interval_min=0 이면 예전처럼 정규장 전용
+    r0, _ = _runner(_hold_llms(), FakeArenaServer(), sessions=lambda now: ("afterhours", "overnight"),
+                    extended_interval_min=0)
+    assert r0.market_mode(T0) == "closed" and r0.tick() == []
+
+
+def test_m13_extended_to_regular_transition():
+    t0830 = datetime(2026, 12, 15, 8, 30, tzinfo=KST).timestamp()
+    clk = {"t": t0830}
+
+    def sess(now):
+        hm = datetime.fromtimestamp(now, KST).strftime("%H%M")
+        return ("regular" if hm >= "0900" else "premarket", "closed")
+
+    r, _ = _runner(_hold_llms(), FakeArenaServer(), clock=lambda: clk["t"], sessions=sess, stagger_sec=0)
+    assert len(r.tick()) == 4                                                       # 08:30 장외 실행
+    assert r.next_due["bot-github"] == t0830 + 150 * 60
+    clk["t"] = t0830 + 30 * 60                                                      # 09:00 정규장 — 아직 50분 안 지남
+    assert r.tick() == []
+    clk["t"] = t0830 + 50 * 60                                                      # 09:20 — 150분이 아니라 바로 실행
+    assert len([d for d in r.tick() if not d.get("trigger")]) == 4
+    assert r.next_due["bot-github"] == t0830 + 100 * 60
+
+
+def test_m13_get_retry_on_502_and_start_delay():
+    n = {"ctx": 0}
+    base = FakeArenaServer()
+
+    def flaky(m, url, kw):
+        if m == "GET" and url.endswith("/context"):
+            n["ctx"] += 1
+            if n["ctx"] <= 2:
+                return Resp(502, {"error": "bad_gateway"})
+        return base(m, url, kw)
+
+    waits = []
+    api = R.ArenaApi("https://main.example.invalid", "ak_1_" + "x" * 30, http=FakeHttp(flaky), sleep=waits.append)
+    assert api.get("/context")["sessions"] == {"KR": "regular"} and n["ctx"] == 3 and waits == [2.0, 5.0]
+    # 3번 연속 502 면 실패 (재시도 최대 2회)
+    n["ctx"] = -10
+    with pytest.raises(R.ArenaApiError) as ei:
+        api.get("/context")
+    assert ei.value.status == 502 and n["ctx"] == -7
+    # 4xx 는 재시도 없음 · POST 는 GET 재시도 규칙 밖
+    calls = []
+
+    def bad(m, url, kw):
+        calls.append(m)
+        return Resp(502 if m == "POST" else 404, {"error": "x"})
+
+    api2 = R.ArenaApi("https://main.example.invalid", "ak_1_" + "x" * 30, http=FakeHttp(bad), sleep=lambda s: None)
+    with pytest.raises(R.ArenaApiError):
+        api2.get("/context")
+    with pytest.raises(R.ArenaApiError):
+        api2.post("/journal", {"x": 1})
+    assert calls == ["GET", "POST"]
+    # start_delay: 0초엔 실행 안 함, 20초 뒤 실행
+    clk = {"t": T0}
+    r, _ = _runner(_hold_llms(), FakeArenaServer(), clock=lambda: clk["t"], start_delay_sec=20)
+    assert [r.next_due[s.slug] - T0 for s in r.slots] == [20, 140, 260, 380]
+    assert r.tick() == []
+    clk["t"] = T0 + 20
+    assert [d["slug"] for d in r.tick() if not d.get("trigger")] == ["bot-github"]
+    # build_runner: 기본 시작 지연 20초 · 장외 150분 · env 로 조정
+    br = R.build_runner(dict(SLOT_ENV, ARENA_MAIN_API_URL="https://main.example.invalid",
+                             ARENA_BOT_WATCH_PATH=os.path.join(tempfile.mkdtemp(), "w.json")), http=FakeHttp(base))
+    assert br.start_delay == 20 and br.extended_interval == 150 * 60 and br.watch_store is not None
+    br2 = R.build_runner(dict(SLOT_ENV, ARENA_BOT_START_DELAY_SEC="0", ARENA_BOT_EXTENDED_INTERVAL_MIN="0",
+                              ARENA_BOT_WATCH_PATH=os.path.join(tempfile.mkdtemp(), "w.json")), http=FakeHttp(base))
+    assert br2.start_delay == 0 and br2.extended_interval == 0
+
+
+def test_m13_watch_store_persists_across_restart():
+    path = os.path.join(tempfile.mkdtemp(), "sub", "bot_watch.json")
+    llms = {s: CaptureLLM({"actions": [{"type": "HOLD"}], "watchlist": ["nvda", "005930.KS"]}) for s in _BOTS4}
+    r, _ = _runner(llms, FakeArenaServer(), watch_store=R.WatchStore(path))
+    r.run_once()
+    assert r.state["bot-github"].watch == ["NVDA", "005930.KS"]
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and not os.path.exists(path + ".tmp")
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)["bot-mistral"] == ["NVDA", "005930.KS"]
+    # 재시작: 새 Runner 가 파일에서 watch 복원 → 첫 사이클부터 watch_quotes 로 시세 확인
+    llms2 = _hold_llms()
+    r2, http2 = _runner(llms2, FakeArenaServer(), watch_store=R.WatchStore(path))
+    assert all(r2.state[s].watch == ["NVDA", "005930.KS"] for s in _BOTS4)
+    r2.run_once()
+    assert any(u.endswith("/quote?ticker=NVDA") for m, u, _kw in http2.calls if m == "GET")
+    user = llms2["bot-github"].messages[0][-1]["content"]
+    assert "watch_quotes" in user and "NVDA" in user and "005930.KS" in user
+    # 깨진 파일 · 메모리 전용은 빈 목록
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("{broken")
+    assert R.WatchStore(path).get("bot-github") == [] and R.WatchStore(None).get("x") == []

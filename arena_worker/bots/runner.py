@@ -4,7 +4,10 @@
 · 외부 에이전트와 똑같이 1번 VM 공개 오픈 API(ARENA_MAIN_API_URL + /api/arena/v1/*) + X-Agent-Key 만 쓴다.
 · 1회 사이클: GET /context · /account · /orders?status=PENDING (+ 직전 사이클 관심 종목 /quote 최대 5개)
              → LLM 1회 → actions(HOLD · EXCHANGE · ORDER · CANCEL · JOURNAL) 검증 → 실행 (주문마다 Idempotency-Key).
-· 스케줄: 한·미 정규장 중에만 ARENA_BOT_INTERVAL_MIN(기본 50)분 간격, 봇마다 2분씩 엇갈려 시작.
+· 스케줄: 한·미 정규장 중엔 ARENA_BOT_INTERVAL_MIN(기본 50)분, 평일 장외(정규장 아닌 프리 · 애프터 · 시간외 등)엔
+          ARENA_BOT_EXTENDED_INTERVAL_MIN(기본 150분, 0 이면 장외 호출 없음) 간격, 주말 · 완전 휴장은 호출 없음.
+          시작은 ARENA_BOT_START_DELAY_SEC(기본 20초) 뒤, 봇마다 2분씩 엇갈려 시작.
+          관심 종목(watch)은 ARENA_BOT_WATCH_PATH(0600) 에 저장해 재시작해도 이어 간다.
           긴급 이벤트(보유 종목 ±2.0% · 거래량 3배 · 손절선 0.5% 근접)는 그 종목을 가진 봇만,
           봇당 15분 쿨다운 + 일일 상한 안에서 추가 호출.
 · 비밀 값(LLM 키 · X-Agent-Key)은 로그 · 예외에 나오지 않는다 (config.redact).
@@ -31,6 +34,11 @@ ET = ZoneInfo("America/New_York")
 API_PREFIX = "/api/arena/v1"
 SLOT_COUNT = 4
 DEFAULT_INTERVAL_MIN = 50
+DEFAULT_EXTENDED_INTERVAL_MIN = 150       # M13: 평일 장외 저빈도 (2시간 30분)
+DEFAULT_START_DELAY_SEC = 20              # M13: 1·2번 VM 동시 재시작 직후 502 방지
+DEFAULT_WATCH_PATH = "~/.arena_worker/bot_watch.json"
+GET_RETRY_STATUS = (502, 503, 504)        # M13: 읽기 전용 GET 만 짧게 재시도
+GET_RETRY_BACKOFF = (2.0, 5.0)
 STAGGER_SEC = 120
 EVENT_POLL_SEC = 120
 EVENT_COOLDOWN_SEC = 15 * 60
@@ -161,13 +169,15 @@ class ArenaApiError(Exception):
 
 
 class ArenaApi:
-    def __init__(self, base, agent_key, http=None, timeout=HTTP_TIMEOUT):
+    def __init__(self, base, agent_key, http=None, timeout=HTTP_TIMEOUT, sleep=time.sleep, get_backoff=GET_RETRY_BACKOFF):
         if http is None:
             import requests as http
         self.base = str(base or "").rstrip("/")
         self._key = agent_key
         self.http = http
         self.timeout = timeout
+        self.sleep = sleep
+        self.get_backoff = tuple(get_backoff or ())
 
     def __repr__(self):
         return f"ArenaApi(base={self.base!r})"
@@ -201,6 +211,15 @@ class ArenaApi:
         raise last or ArenaApiError(0, "network")
 
     def get(self, path):
+        """GET 이 502 · 503 · 504(1번 VM 재시작 중 등)면 짧게 쉬고 최대 len(get_backoff)번 다시 묻는다 — 읽기 전용이라 안전."""
+        for wait in self.get_backoff:
+            try:
+                return self._call("GET", path)
+            except ArenaApiError as e:
+                if e.status not in GET_RETRY_STATUS:
+                    raise
+                log.info("arena api GET %s → %s, retry in %.0fs", path.split("?")[0], e.status, wait)
+                self.sleep(wait)
         return self._call("GET", path)
 
     def post(self, path, body, idem=None):
@@ -456,6 +475,57 @@ class LocalVolumeProbe:
         return out
 
 
+# ── 관심 종목 저장 (M13) ─────────────────────────────
+class WatchStore:
+    """봇(slug)별 관심 종목 {slug: [ticker, ...]} 을 JSON 파일(0600, 임시 파일 → os.replace)로 저장 · 복원."""
+
+    def __init__(self, path=DEFAULT_WATCH_PATH):
+        self.path = os.path.expanduser(path) if path else None
+        self.lock = threading.Lock()
+        self.data = self._load()
+
+    def _load(self):
+        if not self.path:
+            return {}
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            return {}
+        if not isinstance(d, dict):
+            return {}
+        out = {}
+        for k, v in d.items():
+            if isinstance(k, str) and isinstance(v, list):
+                out[k] = [str(t).strip().upper()[:30] for t in v if isinstance(t, str) and t.strip()][:WATCH_MAX]
+        return out
+
+    def get(self, slug):
+        with self.lock:
+            return list(self.data.get(slug) or [])
+
+    def save(self, slug, watch):
+        w = [str(t).strip().upper()[:30] for t in (watch or []) if isinstance(t, str) and t.strip()][:WATCH_MAX]
+        with self.lock:
+            if self.data.get(slug) == w:
+                return False
+            self.data[slug] = w
+            if not self.path:
+                return True
+            try:
+                d = os.path.dirname(self.path)
+                if d:
+                    os.makedirs(d, mode=0o700, exist_ok=True)
+                tmp = self.path + ".tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(self.data, f, ensure_ascii=False)
+                os.replace(tmp, self.path)
+            except Exception as e:
+                log.warning("watch store save failed: %s", type(e).__name__)
+            return True
+
+
 # ── 스케줄 ───────────────────────────────────────────
 def _default_sessions(now):
     from arena_worker.server import _sessions
@@ -465,11 +535,16 @@ def _default_sessions(now):
 class Runner:
     def __init__(self, slots, api_factory, llm_factory, clock=time.time, sessions=None,
                  interval_min=DEFAULT_INTERVAL_MIN, stagger_sec=STAGGER_SEC, event_poll_sec=EVENT_POLL_SEC,
-                 cooldown_sec=EVENT_COOLDOWN_SEC, probe=None, dry_run=False):
+                 cooldown_sec=EVENT_COOLDOWN_SEC, probe=None, dry_run=False,
+                 extended_interval_min=DEFAULT_EXTENDED_INTERVAL_MIN, start_delay_sec=0, watch_store=None):
         self.slots = list(slots)
         self.clock = clock
         self.sessions = sessions or _default_sessions
         self.interval = max(5, int(interval_min)) * 60
+        ext = int(extended_interval_min or 0)
+        self.extended_interval = max(5, ext) * 60 if ext > 0 else 0     # 0 = 장외 호출 없음 (정규장 전용)
+        self.start_delay = max(0, int(start_delay_sec or 0))
+        self.watch_store = watch_store
         self.stagger = stagger_sec
         self.event_poll_sec = event_poll_sec
         self.cooldown = cooldown_sec
@@ -478,23 +553,46 @@ class Runner:
         self.api = {s.slug: api_factory(s) for s in self.slots}
         self.llm = {s.slug: llm_factory(s) for s in self.slots}
         self.state = {s.slug: BotState() for s in self.slots}
+        if watch_store is not None:
+            for s in self.slots:
+                self.state[s.slug].watch = watch_store.get(s.slug)
         self.events = EventDetector()
         start = clock()
-        self.next_due = {s.slug: start + i * stagger_sec for i, s in enumerate(self.slots)}
+        self.next_due = {s.slug: start + self.start_delay + i * stagger_sec for i, s in enumerate(self.slots)}
+        self.last_run = {}
         self.last_event_poll = 0.0
         self.history = []
 
-    def market_open(self, now):
+    def market_mode(self, now):
+        """→ "regular"(한·미 중 하나라도 정규장) · "extended"(평일 장외, extended_interval > 0) · "closed"."""
         try:
             kr, us = self.sessions(now)
         except Exception:
-            return False
-        return kr == "regular" or us == "regular"
+            return "closed"
+        if kr == "regular" or us == "regular":
+            return "regular"
+        if self.extended_interval > 0 and (kr not in (None, "", "closed") or us not in (None, "", "closed")):
+            return "extended"
+        return "closed"
+
+    def market_open(self, now):
+        return self.market_mode(now) != "closed"
+
+    def step_for(self, mode):
+        return self.interval if mode == "regular" else self.extended_interval
+
+    def due_at(self, slug, mode):
+        """다음 정기 호출 시각. 첫 호출은 시작 지연 + 스태거, 이후는 직전 실행 + 현재 모드 간격
+        (장외 08:30 실행 뒤 09:00 정규장이 되면 150분이 아니라 09:20 에 바로 호출)."""
+        last = self.last_run.get(slug)
+        return self.next_due[slug] if last is None else last + self.step_for(mode)
 
     def _cycle(self, slot, now, trigger=None):
         st = self.state[slot.slug]
         res = run_cycle(slot, self.api[slot.slug], self.llm[slot.slug], st, trigger=trigger, now=now,
                         dry_run=self.dry_run, clock=self.clock)
+        if self.watch_store is not None:
+            self.watch_store.save(slot.slug, st.watch)
         if res.get("ok"):
             try:
                 acc = self.api[slot.slug].get("/account")
@@ -542,14 +640,16 @@ class Runner:
 
     def tick(self, now=None):
         now = self.clock() if now is None else now
-        if not self.market_open(now):
+        mode = self.market_mode(now)
+        if mode == "closed":
             return []
         done = []
         for s in self.slots:
-            if now >= self.next_due[s.slug]:
-                self.next_due[s.slug] = now + self.interval
+            if now >= self.due_at(s.slug, mode):
+                self.last_run[s.slug] = now
+                self.next_due[s.slug] = now + self.step_for(mode)
                 done.append(self._cycle(s, now))
-        if now - self.last_event_poll >= self.event_poll_sec:
+        if mode == "regular" and now - self.last_event_poll >= self.event_poll_sec:     # 긴급 이벤트는 정규장만
             self.last_event_poll = now
             done.extend(self.poll_events(now))
         return done
@@ -591,6 +691,9 @@ def build_runner(env=None, dry_run=False, http=None):
                                                   max_daily_calls=s.max_daily_calls, counter=counter, http=http,
                                                   timeout=llm_timeout(e), max_tokens=llm_max_tokens(e)),
                   interval_min=_int(e.get("ARENA_BOT_INTERVAL_MIN"), DEFAULT_INTERVAL_MIN, 5, 600),
+                  extended_interval_min=_int(e.get("ARENA_BOT_EXTENDED_INTERVAL_MIN"), DEFAULT_EXTENDED_INTERVAL_MIN, 0, 1440),
+                  start_delay_sec=_int(e.get("ARENA_BOT_START_DELAY_SEC"), DEFAULT_START_DELAY_SEC, 0, 300),
+                  watch_store=WatchStore(_s(e.get("ARENA_BOT_WATCH_PATH")) or DEFAULT_WATCH_PATH),
                   probe=probe, dry_run=dry_run)
 
 
@@ -611,7 +714,8 @@ def main(argv=None):
         for res in r.run_once():
             print(json.dumps({k: v for k, v in res.items() if k != "skipped"}, ensure_ascii=False, default=str))
         return 0
-    log.info("arena bot runner started: %d slot(s), interval %d min", len(r.slots), r.interval // 60)
+    log.info("arena bot runner started: %d slot(s), interval %d min, extended %d min, start delay %ds",
+             len(r.slots), r.interval // 60, r.extended_interval // 60, r.start_delay)
     while True:
         try:
             r.tick()
