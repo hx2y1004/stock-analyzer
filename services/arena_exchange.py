@@ -554,7 +554,8 @@ def position_dict(p, price=None, fx=None):
     return {"ticker": p.ticker, "market": p.market, "qty": p.qty, "reserved_qty": p.reserved_qty or 0,
             "avg_price": s4(p.avg_price), "avg_fx_rate": s4(p.avg_fx_rate), "cost_basis_krw": int(p.cost_basis_krw or 0),
             "currency": p.currency, "stop_loss_price": s4(p.stop_loss_price),
-            "take_profit_price": s4(p.take_profit_price), "market_value_krw": krw(mv) if mv is not None else None,
+            "take_profit_price": s4(p.take_profit_price), "price": s4(px) if px is not None else None,
+            "market_value_krw": krw(mv) if mv is not None else None,
             "opened_at": _epoch(p.opened_at)}
 
 

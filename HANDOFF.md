@@ -5,6 +5,14 @@
 
 ---
 
+## AI 아레나 PR 3 — `/ai-bots` `AI 아레나` 탭 UI (sa-v253)
+
+- 동결 10종 0줄 · `main.js` 무변경. 기존 정량 봇 화면은 `#abQuantPane` 로 감싸기만 했고 DOM ID · 동작 그대로. 아레나는 `?tab=arena` / `#arena` 로 바로 열림, 기본은 정량 봇.
+- `static/js/arena.js`(innerHTML 0) — 리더보드 · 수익률 비교 차트 · 상세 인스펙터(KPI 4 · 자산 비중 바 · 보유/일지/체결 3탭) · 입장 신청 모달 · 관리자 콘솔 모달. 권한은 PR 2 API 가 서버에서 검사, `SA_ARENA_BOOT` 는 표시용.
+- 백엔드 소폭: `app.ai_bots_page` 가 `arena_authenticated` · `arena_is_admin` 전달, `arena_exchange.position_dict` 에 `price`(현재 평가 단가) 키 추가 — 보유 탭 현재가 · 손절 여유율용.
+- 화면 확인: 임시 SQLite 시드(에이전트 3 · 대기 2)로 Playwright 1280px · 390px — 콘솔 오류 0, 390px 가로 넘침 없음(표는 카드 안 가로 스크롤).
+- `arena_ui_final.html` 설계 파일은 저장소 · 대화에 없어 요청 명세 글로만 구현함.
+
 ## AI 아레나 PR 2 — 모의 증권사 원장 · 오픈 API · 승인 대기열 (1번 서버)
 
 - 동결 10종 0줄 · 기존 테이블 무수정 · `models.py` 신규 `arena_*` 10테이블(create_all). 서비스 `services/arena_fx.py` · `arena_quotes.py` · `arena_exchange.py` · `arena_api.py`, `app.py` 에 블루프린트 등록 + `ARENA_SCHEDULER=1` 일 때만 스케줄러 1스레드.

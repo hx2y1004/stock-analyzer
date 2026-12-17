@@ -107,26 +107,34 @@ def _guard(tickers):
 
 
 clock = lambda: CLOCK["t"]
-arena_fx.init({"toss_rate": lambda: FX["toss"], "naver_rate": lambda: FX["naver"], "clock": clock})
-arena_quotes.init({"worker": WORKER, "clock": clock,
-                   "toss_prices": lambda ts: {t: dict(TOSS[t]) for t in ts if t in TOSS}})
-EX.init({"db": models.db, "models": MODELS, "fx": arena_fx, "quotes": arena_quotes, "clock": clock,
-         "guard_drop": _guard, "alert_owner": lambda t, b, tag: ALERTS.append((t, b, tag)),
-         "name_of": lambda t: NAMES.get(t, ""), "kr_warning": lambda t: None, "candles": _bars,
-         "us_prev_close": lambda t: Decimal("100")})
-arena_api.init({"db": models.db, "models": MODELS, "quotes": arena_quotes, "fx": arena_fx, "clock": clock,
-                "is_admin": lambda: ADMIN["on"], "current_user": lambda: USER["u"]})
+
+
+def _wire():
+    """가짜 의존성 주입. 다른 테스트가 실행 중 `import app` 으로 실서버용 주입을 덮어써도 매 테스트 다시 연결."""
+    arena_fx.init({"toss_rate": lambda: FX["toss"], "naver_rate": lambda: FX["naver"], "clock": clock})
+    arena_quotes.init({"worker": WORKER, "clock": clock,
+                       "toss_prices": lambda ts: {t: dict(TOSS[t]) for t in ts if t in TOSS}})
+    EX.init({"db": models.db, "models": MODELS, "fx": arena_fx, "quotes": arena_quotes, "clock": clock,
+             "guard_drop": _guard, "alert_owner": lambda t, b, tag: ALERTS.append((t, b, tag)),
+             "name_of": lambda t: NAMES.get(t, ""), "kr_warning": lambda t: None, "candles": _bars,
+             "us_prev_close": lambda t: Decimal("100")})
+    arena_api.init({"db": models.db, "models": MODELS, "quotes": arena_quotes, "fx": arena_fx, "clock": clock,
+                    "is_admin": lambda: ADMIN["on"], "current_user": lambda: USER["u"]})
+    splits.init({"app": app, "db": models.db, "AppliedStockSplit": models.AppliedStockSplit,
+                 "PaperHolding": models.PaperHolding, "Holding": models.Holding, "Transaction": models.Transaction,
+                 "User": models.User, "BotPosition": models.BotPosition, "AiSignal": models.AiSignal,
+                 "DropHoldState": models.DropHoldState, "price": lambda t: None, "fx": lambda: Decimal("1300"),
+                 "ArenaPosition": models.ArenaPosition, "ArenaOrder": models.ArenaOrder, "ArenaWallet": models.ArenaWallet,
+                 "ArenaMirrorPosition": models.ArenaMirrorPosition, "arena_lock": EX.split_lock})
+
+
+_wire()
 app.register_blueprint(arena_api.bp)
-splits.init({"app": app, "db": models.db, "AppliedStockSplit": models.AppliedStockSplit,
-             "PaperHolding": models.PaperHolding, "Holding": models.Holding, "Transaction": models.Transaction,
-             "User": models.User, "BotPosition": models.BotPosition, "AiSignal": models.AiSignal,
-             "DropHoldState": models.DropHoldState, "price": lambda t: None, "fx": lambda: Decimal("1300"),
-             "ArenaPosition": models.ArenaPosition, "ArenaOrder": models.ArenaOrder, "ArenaWallet": models.ArenaWallet,
-             "ArenaMirrorPosition": models.ArenaMirrorPosition, "arena_lock": EX.split_lock})
 
 
 @pytest.fixture(autouse=True)
 def fresh():
+    _wire()
     ctx = app.app_context()
     ctx.push()
     models.db.drop_all()

@@ -1,0 +1,153 @@
+"""AI 아레나 PR 3 — /ai-bots 'AI 아레나' 탭 UI (네트워크 없음).
+
+① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
+② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=244 · SW sa-v253
+④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
+⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER", "ARENA_SCHEDULER"):
+    os.environ.setdefault(k, "0")
+os.environ.setdefault("DISCLOSURES_ENABLED", "0")
+os.environ.setdefault("FLASK_SECRET_KEY", "test-only-key")
+
+
+def _read(p):
+    with open(os.path.join(ROOT, p), encoding="utf-8") as f:
+        return f.read()
+
+
+JS = _read("static/js/arena.js")
+CSS = _read("static/css/style.css")
+API_PY = _read("services/arena_api.py")
+
+
+def test_ai_bots_page_has_arena_tab():
+    import app as A
+    r = A.app.test_client().get("/ai-bots")
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    for s in ('id="arTabQuant"', 'id="arTabArena"', ">정량 봇 v2.3<", ">AI 아레나<", 'id="abQuantPane"', 'id="arenaPane"',
+              'id="arBoard"', 'id="arChart"', 'id="arInspector"', 'id="arApplyModal"', 'id="arAdminModal"',
+              'id="arApplyBtn"', "+ 아레나 입장 신청", "/static/js/arena.js?v="):
+        assert s in html, s
+    # 기존 정량 봇 DOM 유지
+    for s in ('id="abCards"', 'id="abChart"', 'id="abDetail"', 'id="abCompare"', 'id="abModal"', "/static/js/ai_bots.js?v="):
+        assert s in html, s
+    # 아레나 영역은 기본 숨김 (기본 탭 = 정량 봇)
+    assert re.search(r'id="arenaPane"[^>]*\bhidden\b', html)
+    m = re.search(r"window\.SA_ARENA_BOOT = (\{.*?\});", html)
+    assert m
+    boot = json.loads(m.group(1).replace("authenticated:", '"authenticated":').replace("is_admin:", '"is_admin":'))
+    assert boot == {"authenticated": False, "is_admin": False}      # 비로그인은 로컬에서도 관리자 아님
+    assert html.index("ai_bots.js?v=") < html.index("SA_ARENA_BOOT") < html.index("arena.js?v=")
+
+
+def test_arena_js_safe_dom_only():
+    assert "innerHTML" not in JS
+    assert "outerHTML" not in JS and "insertAdjacentHTML" not in JS and "document.write" not in JS
+    assert "textContent" in JS and "replaceChildren" in JS and "createElement" in JS
+    # main.js 는 아레나와 무관 (수정 금지 대상)
+    assert "arena" not in _read("static/js/main.js").lower()
+    # URL 로 바로 열기 + 기본 탭 유지
+    assert "tab') === 'arena'" in JS and "'#arena'" in JS
+    # 화면 문구 규칙
+    assert "공식 내장봇" not in JS and "'AI봇'" in JS and "매수잠금" in JS and "직접 관리" in JS
+
+
+def test_css_guardrails_and_versions():
+    pr3 = CSS[CSS.index("PR 3 (/ai-bots v2.3"):]
+    assert "gradient" not in pr3.lower()
+    after = CSS[CSS.index("sa-v239 홈 실시간 속보"):]
+    widths = re.findall(r"@media[^{]*width[^{]*", after)
+    assert [w.strip() for w in widths] == ["@media (max-width: 640px)", "@media (min-width: 641px)", "@media (min-width: 900px)"]
+    arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
+    assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
+    for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        assert "style.css?v=244" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v253'" in _read("static/service-worker.js")
+    assert "'/api/arena'" in _read("static/service-worker.js")
+
+
+def _route_patterns():
+    out = []
+    for r in re.findall(r'@bp\.route\("([^"]+)"', API_PY):
+        out.append(re.compile("^" + re.sub(r"<(?:[a-z]+:)?[a-z_]+>", "[^/?]+", r) + "$"))
+    return out
+
+
+def test_arena_js_paths_exist_in_api():
+    assert 'url_prefix="/api/arena/v1"' in API_PY and "const API = '/api/arena/v1';" in JS
+    pats = _route_patterns()
+    lits = re.findall(r"api\('(/[^'?]*)", JS)
+    assert len(lits) >= 9
+    for lit in lits:
+        probe = lit + "x" if lit.endswith("/") else lit
+        ok = any(p.match(probe) for p in pats) or any(p.pattern.startswith("^" + re.escape(lit)) or p.pattern.startswith("^" + lit) for p in pats)
+        assert ok, lit
+    # 조립 경로도 실제 라우트와 일치
+    for full in ("/public/leaderboard", "/public/agents/ag-1", "/my-agents", "/nickname-check", "/applications",
+                 "/admin/health", "/admin/applications", "/admin/applications/3/approve", "/admin/applications/3/reject",
+                 "/admin/agents/ag-1/kill-switch", "/admin/mirror"):
+        assert any(p.match(full) for p in pats), full
+    assert "'approve'" in JS and "'reject'" in JS and "'/kill-switch'" in JS
+    assert "status=pending" in JS
+
+
+def test_position_dict_has_price():
+    from decimal import Decimal
+    from services import arena_exchange as EX
+
+    class P:
+        ticker, market, qty, reserved_qty, currency = "005930.KS", "KR", 10, 0, "KRW"
+        avg_price, avg_fx_rate, cost_basis_krw = Decimal("70000"), None, 700105
+        stop_loss_price, take_profit_price, opened_at = None, None, None
+    d = EX.position_dict(P(), price=Decimal("71000"))
+    assert d["price"] == "71000.0000" and d["market_value_krw"] == 710000 and d["stop_loss_price"] is None
+
+
+def test_series_data_node():
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+global.window = {};
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] };
+global.location = { search: '', hash: '', href: 'http://x/ai-bots' };
+eval(src);
+const A = window.__arena;
+const now = Math.floor(Date.now() / 1000);
+const r = { series: [{ t: now - 40 * 86400, cum_return_pct: 1 }, { t: now - 2 * 86400, cum_return_pct: 2 },
+  { t: now - 86400, cum_return_pct: 3 }, { t: now - 86400, cum_return_pct: 4 }, { t: now, cum_return_pct: null }] };
+const all = A.seriesData(r, 'ALL'), d7 = A.seriesData(r, '7D');
+console.log(JSON.stringify({ all: all.map((p) => p.value), d7: d7.map((p) => p.value), pct: A.pct(1.234), neg: A.pct(-0.5), won: A.won(1234567) }));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_ui_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-500:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["all"] == [1, 2, 4] and out["d7"] == [2, 4]
+    assert out["pct"] == "+1.23%" and out["neg"] == "-0.50%" and out["won"] == "1,234,567원"
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_") and callable(f):
+            f()
+            print("OK", n)

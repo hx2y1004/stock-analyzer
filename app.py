@@ -10549,7 +10549,15 @@ def _bot_account(u, fx=None):
 
 @app.route("/ai-bots")
 def ai_bots_page():
-    return render_template("ai_bots.html")
+    authed = bool(current_user.is_authenticated)
+    # AI 아레나 탭 관리자 표시 (화면용 힌트일 뿐 — 실제 권한은 /api/arena/v1/admin/* 가 서버에서 다시 검사)
+    is_admin = False
+    if authed:
+        try:
+            is_admin = bool(_is_toss_owner())
+        except Exception:
+            is_admin = False
+    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin)
 
 
 def _intraday_status():

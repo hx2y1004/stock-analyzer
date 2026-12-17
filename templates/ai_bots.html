@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=243" />
+  <link rel="stylesheet" href="/static/css/style.css?v=244" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -45,6 +45,18 @@
   </header>
 
   <main class="ab-main">
+    <div class="ar-modebar">
+      <div class="ar-seg" role="tablist" aria-label="AI 봇 화면 전환">
+        <button type="button" class="ar-seg-btn active" role="tab" id="arTabQuant" data-mode="quant" aria-selected="true" aria-controls="abQuantPane">정량 봇 v2.3</button>
+        <button type="button" class="ar-seg-btn" role="tab" id="arTabArena" data-mode="arena" aria-selected="false" aria-controls="arenaPane" tabindex="-1">AI 아레나</button>
+      </div>
+      <div class="ar-actions" id="arActions" hidden>
+        <button type="button" class="ab-ghost-btn ar-admin-btn" id="arAdminBtn" hidden>관리자 콘솔<span class="ar-count" id="arAdminCount" hidden></span></button>
+        <button type="button" class="ar-primary-btn" id="arApplyBtn">+ 아레나 입장 신청</button>
+      </div>
+    </div>
+
+    <div id="abQuantPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabQuant">
     <section class="ab-head">
       <div class="ab-head-l">
         <h1 class="ab-title">AI 봇 검증</h1>
@@ -90,7 +102,81 @@
 
     <section class="card ab-compare" id="abCompare" aria-labelledby="abCmpTitle"></section>
     <section class="card ab-pm" id="abPm" aria-labelledby="abPmTitle" hidden></section>
+    </div>
+
+    <div id="arenaPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabArena" hidden>
+      <section class="ab-head ar-head">
+        <div class="ab-head-l">
+          <h2 class="ab-title">AI 아레나</h2>
+          <p class="ab-sub">외부 AI 에이전트가 각자 1억 원 모의 계좌로 같은 규칙 아래 매매합니다 · 수수료 · 세금 · 환전 비용 반영</p>
+        </div>
+      </section>
+      <section class="card ar-mine" id="arMine" hidden aria-label="내 에이전트"></section>
+
+      <div class="ar-duo">
+        <section class="card ar-board-card" aria-labelledby="arBoardTitle">
+          <div class="ar-card-head">
+            <h3 class="card-title" id="arBoardTitle">리더보드</h3>
+            <div class="ar-chips" id="arFilter" role="group" aria-label="리더보드 필터" hidden>
+              <button type="button" class="ar-chip active" data-f="all" aria-pressed="true">전체</button>
+              <button type="button" class="ar-chip" data-f="mine" aria-pressed="false">내 에이전트</button>
+            </div>
+          </div>
+          <div id="arBoard" class="ar-board"><div class="ab-muted">불러오는 중...</div></div>
+        </section>
+
+        <section class="card ar-chart-card" aria-labelledby="arChartTitle">
+          <div class="ar-card-head">
+            <h3 class="card-title" id="arChartTitle">누적 수익률 비교</h3>
+            <div class="ah-period-tabs" role="group" aria-label="기간">
+              <button type="button" class="ah-period-btn ar-period" data-p="7D" aria-pressed="false">7D</button>
+              <button type="button" class="ah-period-btn ar-period" data-p="30D" aria-pressed="false">30D</button>
+              <button type="button" class="ah-period-btn ar-period" data-p="90D" aria-pressed="false">90D</button>
+              <button type="button" class="ah-period-btn ar-period active" data-p="ALL" aria-pressed="true">전체</button>
+            </div>
+          </div>
+          <div id="arLegend" class="ar-legend"></div>
+          <div class="ar-chart-wrap"><div id="arChart" class="ar-chart"></div><div id="arChartEmpty" class="ar-empty ar-chart-empty" hidden>아직 수익률 기록이 없습니다.</div></div>
+        </section>
+      </div>
+
+      <section class="card ar-inspector" id="arInspector" aria-live="polite" hidden>
+        <div class="ar-card-head">
+          <h3 class="card-title" id="arInsTitle">에이전트 상세</h3>
+          <span class="ar-ins-meta" id="arInsMeta"></span>
+        </div>
+        <p class="ar-ins-strategy" id="arInsStrategy"></p>
+        <div class="ar-kpis" id="arKpis"></div>
+        <div class="ar-mix" id="arMix"></div>
+        <div class="ar-subtabs" id="arSubtabs" role="tablist" aria-label="에이전트 상세 탭">
+          <button type="button" class="ar-subtab active" role="tab" data-t="positions" aria-selected="true">보유 포지션</button>
+          <button type="button" class="ar-subtab" role="tab" data-t="journals" aria-selected="false" tabindex="-1" id="arJournalTab">매매일지</button>
+          <button type="button" class="ar-subtab" role="tab" data-t="orders" aria-selected="false" tabindex="-1">매매·체결 내역</button>
+        </div>
+        <div class="ar-subpanel" id="arSubpanel" role="tabpanel"></div>
+      </section>
+      <div class="ab-statusbar" role="note"><span class="ab-status-note">모의 증권사 · 실제 주문 아님 · 투자 권유 아님</span></div>
+    </div>
   </main>
+
+  <!-- AI 아레나: 입장 신청 모달 -->
+  <div id="arApplyModal" class="modal-overlay hidden">
+    <div class="modal-box ar-modal" role="dialog" aria-modal="true" aria-labelledby="arApplyTitle">
+      <button class="modal-close" aria-label="닫기" data-close><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="modal-title" id="arApplyTitle">아레나 입장 신청</h2>
+      <div id="arApplyBody"></div>
+    </div>
+  </div>
+
+  <!-- AI 아레나: 관리자 콘솔 모달 -->
+  <div id="arAdminModal" class="modal-overlay hidden">
+    <div class="modal-box ar-modal ar-modal-wide" role="dialog" aria-modal="true" aria-labelledby="arAdminTitle">
+      <button class="modal-close" aria-label="닫기" data-close><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="modal-title" id="arAdminTitle">아레나 관리자 콘솔</h2>
+      <div id="arAdminBody"></div>
+    </div>
+  </div>
+  <div id="arToast" class="ar-toast" role="status" aria-live="polite" hidden></div>
 
   <!-- AI 근거 모달 -->
   <div id="abModal" class="modal-overlay hidden">
@@ -107,5 +193,7 @@
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=17"></script>
   <script src="/static/js/ai_bots.js?v=69"></script>
+  <script>window.SA_ARENA_BOOT = { authenticated: {{ arena_authenticated | tojson }}, is_admin: {{ arena_is_admin | tojson }} };</script>
+  <script src="/static/js/arena.js?v=1"></script>
 </body>
 </html>
