@@ -451,6 +451,13 @@ def position_price(p, price_map=None):
     if price_map and p.ticker in price_map and price_map[p.ticker] is not None:
         return dec(price_map[p.ticker])
     lp = D["quotes"].last_price(p.ticker)
+    if lp is None:                                                            # M8: 재시작 직후 캐시 비면 최종가 1회 복구
+        ensure = getattr(D["quotes"], "ensure_last_price", None)
+        if ensure is not None:
+            try:
+                lp = ensure(p.ticker)
+            except Exception:
+                lp = None
     return lp if lp is not None else d4(p.avg_price)
 
 
