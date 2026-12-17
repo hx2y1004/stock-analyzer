@@ -1192,3 +1192,104 @@ def test_m6_stale_hallucinated_pending_buy_fills_at_current_price():
     _run(["129.00", "129.10", "129.20"])                                            # 장외 A등급 3회 · 30초
     o = _status(oid)
     assert o.status == "FILLED" and o.fill_price == Decimal("129.20")
+
+
+# ── M8: 재시작 직후 보유 포지션 최종가 자동 복구 ─────────────────────────────
+KR_AFTER = datetime(2026, 12, 15, 16, 30, tzinfo=KST).timestamp()      # 화 16:30 KST 장 마감 뒤
+
+
+def _m8_counters():
+    calls = {"toss": 0, "worker": 0}
+    toss_fn = arena_quotes.D["toss_prices"]
+    wq = WORKER.quote
+
+    def toss(ts):
+        calls["toss"] += 1
+        return toss_fn(ts)
+
+    def quote(ticker, need_orderbook=False):
+        calls["worker"] += 1
+        return wq(ticker, need_orderbook=need_orderbook)
+    arena_quotes.D["toss_prices"] = toss
+    WORKER.quote = quote
+    return calls
+
+
+def _m8_pos(t="009150.KS", avg="990000"):
+    return models.ArenaPosition(agent_id=1, ticker=t, market="KR", currency="KRW", qty=1, reserved_qty=0,
+                                avg_price=Decimal(avg), cost_basis_krw=990149)
+
+
+def test_m8_restart_recovers_close_once_then_cached():
+    CLOCK["t"] = KR_AFTER
+    TOSS["009150.KS"] = {"price": 994000,                                          # 장 마감 15:30 체결 → 1시간 지난 시각
+                         "timestamp": datetime(2026, 12, 15, 15, 30, tzinfo=KST).astimezone(timezone.utc).isoformat()}
+    calls = _m8_counters()
+    try:
+        assert arena_quotes.last_price("009150.KS") is None                       # 재시작 직후 캐시 비어 있음
+        p = _m8_pos()
+        assert EX.position_price(p) == Decimal("994000")
+        assert arena_quotes._LAST["009150.KS"][0] == Decimal("994000")
+        assert arena_quotes._LAST["009150.KS"][2] == "toss_last"                    # S1 확인가 아님 → 평가 전용 최종가
+        n = dict(calls)
+        assert n["worker"] == 1 and n["toss"] >= 1
+        assert EX.position_price(p) == Decimal("994000")                           # 두 번째는 캐시
+        assert calls == n
+        assert "009150.KS" not in arena_quotes._MISS
+    finally:
+        _wire()
+        WORKER.__dict__.pop("quote", None)                                          # 클래스 메서드로 복원
+
+
+def test_m8_fresh_quote_uses_confirmed_price():
+    CLOCK["t"] = KR_OPEN
+    _toss("009150.KS", 994000)
+    p = _m8_pos()
+    assert EX.position_price(p) == Decimal("994000")
+    assert arena_quotes._LAST["009150.KS"][2] == "toss_s1"
+
+
+def test_m8_no_quote_falls_back_to_avg_with_60s_cooldown():
+    CLOCK["t"] = KR_AFTER
+    calls = _m8_counters()
+    try:
+        p = _m8_pos()
+        assert EX.position_price(p) == Decimal("990000")                           # 평단 폴백
+        assert arena_quotes._MISS["009150.KS"] == KR_AFTER and "009150.KS" not in arena_quotes._LAST
+        n = dict(calls)
+        assert n["worker"] == 1
+        CLOCK["t"] += 30
+        assert EX.position_price(p) == Decimal("990000")
+        assert EX.position_price(p) == Decimal("990000")
+        assert calls == n                                                           # 쿨다운 안 재조회 없음
+        CLOCK["t"] = KR_AFTER + 61
+        TOSS["009150.KS"] = {"price": 994000, "timestamp": datetime.fromtimestamp(CLOCK["t"] - 1, timezone.utc).isoformat()}
+        assert EX.position_price(p) == Decimal("994000")                           # 쿨다운 지나면 다시 1회
+        assert calls["worker"] == n["worker"] + 1 and "009150.KS" not in arena_quotes._MISS
+    finally:
+        _wire()
+        WORKER.__dict__.pop("quote", None)                                          # 클래스 메서드로 복원
+
+
+def test_m8_price_map_and_cache_skip_network_and_mock_without_ensure():
+    calls = _m8_counters()
+    try:
+        p = _m8_pos()
+        assert EX.position_price(p, {"009150.KS": "995000"}) == Decimal("995000")
+        arena_quotes.remember("009150.KS", "993000")
+        assert EX.position_price(p) == Decimal("993000")
+        assert calls == {"toss": 0, "worker": 0}
+    finally:
+        _wire()
+        WORKER.__dict__.pop("quote", None)                                          # 클래스 메서드로 복원
+
+    class NoEnsure:                                                                 # 예전 mock quotes (ensure 없음)
+        @staticmethod
+        def last_price(t):
+            return None
+    old = EX.D["quotes"]
+    EX.D["quotes"] = NoEnsure()
+    try:
+        assert EX.position_price(_m8_pos(t="000660.KS", avg="120000")) == Decimal("120000")
+    finally:
+        EX.D["quotes"] = old

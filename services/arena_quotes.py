@@ -37,12 +37,15 @@ D = {}                      # 주입: worker(WorkerClient) · toss_prices(ticker
 _S1 = {}                    # ticker → deque[(price Decimal, trade_ts epoch|None, recv epoch)]
 _S1_LOCK = threading.Lock()
 _LAST = {}                  # ticker → (price Decimal, epoch, source) 마지막으로 확인한 가격 (평가 · 리더보드용, 원문 비공개)
+_MISS = {}                  # M8: ticker → 마지막 복구 실패 시각 (ensure_last_price 60초 쿨다운)
+MISS_COOLDOWN_SEC = 60
 
 
 def init(deps):
     D.update(deps)
     _S1.clear()
     _LAST.clear()
+    _MISS.clear()
 
 
 def _now():
@@ -270,6 +273,43 @@ def s3_fallback_needed(q):
 def last_price(ticker):
     hit = _LAST.get(ticker)
     return hit[0] if hit else None
+
+
+def _latest_s1_raw(ticker, since):
+    """토스 원본 샘플 중 since 이후 받은 가장 최근 가격 (신선도 검사 없음 — 장 마감 뒤 종가 · 평가 전용)."""
+    with _S1_LOCK:
+        dq = [x for x in (_S1.get(ticker) or []) if x[2] >= since]
+    return dq[-1][0] if dq else None
+
+
+def ensure_last_price(ticker, now=None):
+    """M8 — 평가용 마지막 가격. _LAST 에 있으면 그대로(네트워크 0). 비어 있으면(재시작 직후)
+    60초 실패 쿨다운을 지나야 get_quote 1회 → 2번 VM · 토스 S1 · 2티어 폴링 가격.
+    그래도 없으면(장 마감 뒤 토스 체결 시각이 60초보다 오래돼 S1 확인가가 안 됨) 방금 받은 토스 원본 최종가를
+    평가 전용으로 쓴다 (추가 호출 없음, source toss_last). 모두 실패면 쿨다운 기록 후 None."""
+    hit = _LAST.get(ticker)
+    if hit:
+        return hit[0]
+    now = _now() if now is None else now
+    miss = _MISS.get(ticker)
+    if miss is not None and now - miss < MISS_COOLDOWN_SEC:
+        return None
+    px = None
+    try:
+        px = get_quote(ticker, need_orderbook=False, now=now, allow_s1=True).get("price")
+        if px is None:
+            raw = _latest_s1_raw(ticker, now)
+            if raw is not None and raw > 0:
+                _LAST[ticker] = (raw, now, "toss_last")
+                px = raw
+    except Exception as e:
+        log.warning("[ARENA-Q] 최종가 복구 실패 %s: %s", ticker, type(e).__name__)
+        px = None
+    if px is None:
+        _MISS[ticker] = now
+        return None
+    _MISS.pop(ticker, None)
+    return _LAST[ticker][0] if ticker in _LAST else px
 
 
 def remember(ticker, price, now=None, source="fill"):
