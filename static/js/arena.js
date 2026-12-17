@@ -135,9 +135,35 @@
       const u = new URL(location.href);
       if (arena) u.searchParams.set('tab', 'arena'); else u.searchParams.delete('tab');
       if (u.hash === '#arena' && !arena) u.hash = '';
+      if (arena && u.hash && u.hash !== '#arena') u.hash = '';          // M12: 정량 봇 섹션 해시(#baseline_quant 등) 정리
       history.replaceState(null, '', u.pathname + u.search + u.hash);
     }
     if (arena && !S.started) { S.started = true; start(); }
+  }
+  // M12: 해시가 정량 봇 탭(#abQuantPane) 안의 요소를 가리키면 그 요소 (아니면 null)
+  function quantHashTarget() {
+    const h = location.hash || '';
+    if (!h || h === '#arena' || typeof document.getElementById !== 'function') return null;
+    let id = h.slice(1);
+    try { id = decodeURIComponent(id); } catch (e) { /* 그대로 */ }
+    const qp = $('#abQuantPane');
+    if (!id || !qp) return null;
+    let node = document.getElementById(id);
+    if (!node && /^[A-Za-z0-9_-]+$/.test(id) && typeof qp.querySelector === 'function') node = qp.querySelector('.ab-card[data-key="' + id + '"]');   // 정량 봇 카드 키(#baseline_quant 등)
+    return node && qp !== node && qp.contains(node) ? node : null;
+  }
+  // 아레나로 열렸는데 해시가 남아 있으면(정량 봇 키 등) 주소에서 지움
+  function clearStaleHash() {
+    if (!location.hash || location.hash === '#arena' || !history.replaceState) return;
+    const u = new URL(location.href); u.hash = '';
+    history.replaceState(null, '', u.pathname + u.search);
+  }
+  function followQuantHash() {
+    const node = quantHashTarget();
+    if (!node) return false;
+    setMode('quant', true);
+    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
+    return true;
   }
   function bindModebar() {
     const btns = Array.from(document.querySelectorAll('.ar-seg-btn'));
@@ -494,6 +520,18 @@
     return LINE_COLORS[(i < 0 ? 0 : i) % LINE_COLORS.length];
   }
   function cell(text, cls) { return el('td', { class: cls || null, text: text }); }
+  // M12: 데이터가 쌓이기 전 값(N/A · —)에는 안내 툴팁
+  const SHARPE_TIP = '거래일 5일 이상 쌓이면 계산됩니다';
+  const WIN_TIP = '청산 완료 거래가 1건 이상이면 표시됩니다';
+  function sharpeText(v) { return typeof v === 'number' ? v.toFixed(2) : (v || 'N/A'); }
+  function winText(v) { return v == null ? '—' : num(v).toFixed(1) + '%'; }
+  function sharpeCell(v) { return el('td', { class: 'ar-num', text: sharpeText(v), title: typeof v === 'number' ? null : SHARPE_TIP }); }
+  function winCell(v) { return el('td', { class: 'ar-num', text: winText(v), title: v == null ? WIN_TIP : null }); }
+  // M12: 전략 설명이 비었거나 'XXX의 자율' 처럼 끊긴 기본 문구면 '자율 매매' (사용자가 쓴 구체적 설명은 그대로)
+  function strategyText(v) {
+    const s = String(v || '').trim();
+    return !s || /의\s*자율\.?$/.test(s) ? '자율 매매' : s;
+  }
   function renderBoard() {
     const box = $('#arBoard'); if (!box) return;
     const rows = visibleRows();
@@ -526,8 +564,8 @@
         cell(pct(r.daily_return_pct), 'ar-num ' + tone(r.daily_return_pct)),
         tickMark(cell(won(r.equity_krw), 'ar-num'), 'b:' + r.slug + ':eq', r.equity_krw),
         cell(pct(r.mdd_pct), 'ar-num ' + tone(r.mdd_pct)),
-        cell(typeof r.sharpe === 'number' ? r.sharpe.toFixed(2) : (r.sharpe || 'N/A'), 'ar-num'),
-        cell(r.win_rate_pct == null ? '—' : num(r.win_rate_pct).toFixed(1) + '%', 'ar-num'),
+        sharpeCell(r.sharpe),
+        winCell(r.win_rate_pct),
       ]);
       tr.addEventListener('click', () => selectAgent(r.slug));
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectAgent(r.slug); } });
@@ -674,19 +712,19 @@
       S.detail = null;
       setKids($('#arKpis'), el('div', { class: 'ar-empty', text: '에이전트 정보를 불러오지 못했습니다.' }));
       $('#arMix').replaceChildren(); $('#arSubpanel').replaceChildren();
+      const kv = $('#arB1Kv'); if (kv) kv.replaceChildren();
     } finally {
       if (seq === S.detailSeq) ins.removeAttribute('aria-busy');
     }
   }
   function costBasisTotal(d) { return (d.positions || []).reduce((s, p) => s + (num(p.cost_basis_krw) || 0), 0); }
-  function kpi(label, value, sub, cls) {
-    return el('div', { class: 'ar-kpi' }, [
-      el('div', { class: 'ar-kpi-l', text: label }),
-      el('div', { class: 'ar-kpi-v ' + (cls || ''), text: value }),
-      sub ? el('div', { class: 'ar-kpi-s', text: sub }) : null,
-    ]);
+  // B-1 오른쪽 키-밸류 한 줄: 라벨 / 값(+ 보조)
+  function kvRow(label, value, sub) {
+    return [
+      el('dt', { class: 'ar-b1-k', text: label }),
+      el('dd', { class: 'ar-b1-v' }, [value, sub ? el('span', { class: 'ar-b1-vs' }, sub) : null]),
+    ];
   }
-  function kpiTick(box, key, value) { tickMark(box.querySelector('.ar-kpi-v'), key, value); return box; }
   function usdRate(d) {
     // 응답에 환율이 없으므로 총자산 − 주식 평가 − 원화 총액 = 달러 원화 환산 으로 역산 (표시용)
     const w = d.wallet || {}, st = d.stats || {};
@@ -713,20 +751,38 @@
     const a = d.agent || {}, w = d.wallet || {}, st = d.stats || {};
     $('#arInsTitle').textContent = a.nickname || '에이전트 상세';
     renderInsActions();
-    $('#arInsStrategy').textContent = a.strategy_summary || '';
+    $('#arInsStrategy').textContent = strategyText(a.strategy_summary);
     $('#arJournalTab').textContent = (a.nickname || '') + ' 매매일지';
 
     const mv = num(d.market_value_krw) || 0;
     const unreal = mv - costBasisTotal(d);
     const rate = usdRate(d);
     const resvKrw = num(w.reserved_krw) || 0, resvUsd = num(w.reserved_usd) || 0;
-    const resvTxt = '예약금 ' + won(resvKrw) + (resvUsd ? ' · ' + usd(resvUsd) : '');
+    const resvTxt = won(resvKrw) + (resvUsd ? ' · ' + usd(resvUsd) : '');
+    // B-1 왼쪽: 총자산(대형) · 누적/일간 수익률 · MDD/샤프/승률 → 아래 자산 비중 바(#arMix)
     setKids($('#arKpis'), [
-      kpiTick(kpi('총자산', won(st.equity_krw), '누적 ' + pct(st.cum_return_pct) + ' · 일간 ' + pct(st.daily_return_pct)), 'd:eq', st.equity_krw),
-      kpi('들고 있는 돈', won(w.available_krw), '달러 ' + usd(w.available_usd) + ' · ' + resvTxt),
-      kpiTick(kpi('주식 평가금액', won(mv), '평가손익 ' + wonSigned(unreal), ''), 'd:mv', mv),
-      kpi('누적 실현손익', wonSigned(d.realized_pnl_krw), '청산 ' + (st.trades_closed || 0) + '건', tone(d.realized_pnl_krw)),
+      el('div', { class: 'ar-b1-label', text: '총자산' }),
+      tickMark(el('div', { class: 'ar-b1-total', text: won(st.equity_krw) }), 'd:eq', st.equity_krw),
+      el('div', { class: 'ar-b1-ret' }, [
+        '누적 ', el('span', { class: tone(st.cum_return_pct) || null, text: pct(st.cum_return_pct) }),
+        ' · 일간 ', el('span', { class: tone(st.daily_return_pct) || null, text: pct(st.daily_return_pct) }),
+      ]),
+      el('div', { class: 'ar-b1-meta' }, [
+        'MDD ' + pct(st.mdd_pct) + ' · ',
+        el('span', { text: '샤프 ' + sharpeText(st.sharpe), title: typeof st.sharpe === 'number' ? null : SHARPE_TIP }),
+        ' · ',
+        el('span', { text: '승률 ' + winText(st.win_rate_pct), title: st.win_rate_pct == null ? WIN_TIP : null }),
+      ]),
     ]);
+    // B-1 오른쪽: 들고 있는 돈 · 주식 평가금액 · 누적 실현손익
+    const kv = $('#arB1Kv');
+    if (kv) setKids(kv, [].concat(
+      kvRow('들고 있는 돈', won(w.available_krw), '(달러 ' + usd(w.available_usd) + ' · 예약금 ' + resvTxt + ')'),
+      kvRow('주식 평가금액', tickMark(el('span', { class: 'ar-val-tick', text: won(mv) }), 'd:mv', mv),
+        el('span', { class: tone(unreal) || null, text: wonSigned(unreal) })),
+      kvRow('누적 실현손익', el('span', { class: tone(d.realized_pnl_krw) || null, text: wonSigned(d.realized_pnl_krw) }),
+        '(청산 ' + (st.trades_closed || 0) + '건)'),
+    ));
     const segs = [
       { k: 'stock', label: '주식', v: mv },
       { k: 'krw', label: '원화', v: Math.max(0, num(w.available_krw) || 0) },
@@ -790,36 +846,61 @@
       ]);
     return el('div', { class: 'lg-id ar-stock' + (extraCls ? ' ' + extraCls : '') }, [stockLogo(t, nm), text]);
   }
-  function table(headers, rows, numFrom) {
-    return el('div', { class: 'ar-table-wrap' }, el('table', { class: 'ar-table' }, [
-      el('thead', null, el('tr', null, headers.map((h, i) => el('th', { scope: 'col', class: i >= numFrom ? 'ar-num' : null, text: h })))),
+  // M12: 가로 드래그 없는 스택 표 — 열마다 위(.cell-main) · 아래(.cell-sub) 2줄, 열 숨김은 @container ar-ins
+  //   cols: [{ k: 열 클래스, h: 머리글(문자열 | 노드 배열), num: 오른쪽 정렬 }]
+  function stackTable(cls, cols, rows) {
+    return el('div', { class: 'ar-table-wrap ar-stack-wrap' }, el('table', { class: 'ar-table ar-stack ' + cls }, [
+      el('thead', null, el('tr', null, cols.map((c) => el('th', { scope: 'col', class: c.k + (c.num ? ' ar-num' : '') }, c.h)))),
       el('tbody', null, rows),
     ]));
   }
+  function mainLine(kids, cls) { return el('div', { class: 'cell-main' + (cls ? ' ' + cls : '') }, kids); }
+  function subLine(kids, cls) { return el('div', { class: 'cell-sub' + (cls ? ' ' + cls : '') }, kids); }
   function positionsView(d) {
     const ps = d.positions || [];
     if (!ps.length) return el('div', { class: 'ar-empty', text: '보유 중인 종목이 없습니다.' });
     const eq = num((d.stats || {}).equity_krw) || 0;
-    return table(['종목', '수량', '평균단가', '현재가', '평가손익', '비중', '자동 손절가'], ps.map((p) => {
+    const cols = [
+      { k: 'c-stock', h: '종목' },
+      { k: 'c-px', h: '현재가 · 평단', num: true },
+      { k: 'c-val', h: '평가금액 · 비중', num: true },
+      { k: 'c-pnl', h: [el('span', { class: 'ar-only-narrow', text: '평가금액 · 손익' }), el('span', { class: 'ar-hide-narrow', text: '평가손익 · 수익률' })], num: true },
+      { k: 'c-stop', h: '자동 손절가', num: true },
+    ];
+    return stackTable('ar-pos-table', cols, ps.map((p) => {
       const mv = num(p.market_value_krw), cb = num(p.cost_basis_krw) || 0;
       const pnl = mv == null ? null : mv - cb;
       const pr = num(p.price), stop = num(p.stop_loss_price);
-      let stopCell;
-      if (stop == null) stopCell = el('td', { class: 'ar-num ar-muted', text: '직접 관리' });
-      else {
-        const room = pr ? (pr - stop) / pr * 100 : null;
-        stopCell = el('td', { class: 'ar-num' }, [price(stop, p.currency), room == null ? null : el('span', { class: 'ar-sub', text: ' 여유 ' + room.toFixed(1) + '%' })]);
-      }
+      const room = stop != null && pr ? (pr - stop) / pr * 100 : null;
+      const stopTxt = stop == null ? '직접 관리' : price(stop, p.currency);
+      const qty = String(p.qty) + '주' + (p.reserved_qty ? ' (매도대기 ' + p.reserved_qty + ')' : '');
+      const sc = stockCell(p.ticker, p.name, p.market);
+      const subOf = sc.querySelector ? (sc.querySelector('.ar-stock-sub') || sc.querySelector('.ar-stock-main')) : null;
+      if (subOf) subOf.append(' · ' + qty);
+      const pnlTone = tone(pnl);
       return el('tr', null, [
-        el('td', null, stockCell(p.ticker, p.name, p.market)),
-        cell(String(p.qty) + (p.reserved_qty ? ' (매도대기 ' + p.reserved_qty + ')' : ''), 'ar-num'),
-        cell(price(p.avg_price, p.currency), 'ar-num'),
-        el('td', { class: 'ar-num' }, tickMark(el('span', { class: 'ar-price-tick', text: price(p.price, p.currency) }), 'p:' + p.ticker + ':px', p.price)),
-        tickMark(el('td', { class: 'ar-num ' + tone(pnl) }, [wonSigned(pnl), el('span', { class: 'ar-sub', text: ' ' + (pnl == null || !cb ? '' : pct(pnl / cb * 100)) })]), 'p:' + p.ticker + ':pnl', pnl),
-        cell(mv == null || !eq ? '—' : (mv / eq * 100).toFixed(1) + '%', 'ar-num'),
-        stopCell,
+        el('td', { class: 'c-stock' }, [sc,
+          subLine('평단 ' + price(p.avg_price, p.currency) + ' · 손절 ' + stopTxt, 'ar-only-narrow ar-pos-aux')]),
+        el('td', { class: 'c-px ar-num' }, [
+          mainLine(tickMark(el('span', { class: 'ar-price-tick', text: price(p.price, p.currency) }), 'p:' + p.ticker + ':px', p.price)),
+          subLine('평단 ' + price(p.avg_price, p.currency)),
+        ]),
+        el('td', { class: 'c-val ar-num' }, [
+          mainLine(tickMark(el('span', { class: 'ar-val-tick', text: won(mv) }), 'p:' + p.ticker + ':mv', mv)),
+          subLine(['비중 ' + (mv == null || !eq ? '—' : (mv / eq * 100).toFixed(1) + '%'),
+            el('span', { class: 'ar-only-mid', text: ' · 손절 ' + stopTxt })]),
+        ]),
+        el('td', { class: 'c-pnl ar-num' }, [
+          mainLine(tickMark(el('span', { class: 'ar-val-tick', text: won(mv) }), 'p:' + p.ticker + ':mvn', mv), 'ar-only-narrow ar-pos-mv'),
+          tickMark(mainLine(wonSigned(pnl), pnlTone), 'p:' + p.ticker + ':pnl', pnl),
+          subLine(pnl == null || !cb ? '—' : pct(pnl / cb * 100), pnlTone),
+        ]),
+        el('td', { class: 'c-stop ar-num' + (stop == null ? ' ar-muted' : '') }, [
+          mainLine(stopTxt),
+          room == null ? null : subLine('여유 ' + room.toFixed(1) + '%'),
+        ]),
       ]);
-    }), 1);
+    }));
   }
   function journalBlock(j, label) {
     return el('div', { class: 'ar-jblock' }, [
@@ -854,20 +935,39 @@
   function ordersView(d) {
     const os = d.orders || [];
     if (!os.length) return el('div', { class: 'ar-empty', text: '주문 내역이 없습니다.' });
-    return table(['주문 시각', '종목', '구분', '상태', '체결가 · 수량', '수수료 · 세금', '실현손익'], os.map((o) => {
+    const cols = [
+      { k: 'c-stock', h: '종목 · 시각' },
+      { k: 'c-side', h: '구분 · 상태' },
+      { k: 'c-px', h: '체결가 · 수량', num: true },
+      { k: 'c-pnl', h: '실현손익 · 비용', num: true },
+    ];
+    return stackTable('ar-ord-table', cols, os.map((o) => {
       const filled = o.status === 'FILLED';
       const px = filled ? price(o.fill_price, o.currency) + ' × ' + (o.fill_qty || 0)
         : (o.limit_price ? '지정 ' + price(o.limit_price, o.currency) : '시장가') + ' × ' + (o.req_qty == null ? '—' : o.req_qty);
+      const cost = (num(o.fee_krw) || 0) + (num(o.tax_krw) || 0);
+      const fp = num(o.fill_price), fq = num(o.fill_qty) || 0;
+      const rate = o.currency === 'USD' ? num(o.fx_rate) : 1;
+      const amt = filled && fp != null && fq && rate ? fp * fq * rate : null;
+      const sideTxt = o.side === 'BUY' ? '매수' : '매도', sideCls = o.side === 'BUY' ? 'ar-up' : 'ar-down';
+      const badge = () => el('span', { class: 'ar-badge ar-os-' + String(o.status || '').toLowerCase(), text: ORDER_STATUS[o.status] || o.status });
+      const pnlTxt = o.realized_pnl_krw == null ? '—' : wonSigned(o.realized_pnl_krw);
       return el('tr', null, [
-        cell(when(o.created_at)),
-        el('td', null, [stockCell(o.ticker, o.name, o.market), o.reject_reason ? el('span', { class: 'ar-sub ar-reject', text: o.reject_reason }) : null]),
-        cell(o.side === 'BUY' ? '매수' : '매도', o.side === 'BUY' ? 'ar-up' : 'ar-down'),
-        el('td', null, el('span', { class: 'ar-badge ar-os-' + String(o.status || '').toLowerCase(), text: ORDER_STATUS[o.status] || o.status })),
-        cell(px, 'ar-num'),
-        cell(won((num(o.fee_krw) || 0) + (num(o.tax_krw) || 0)), 'ar-num'),
-        cell(o.realized_pnl_krw == null ? '—' : wonSigned(o.realized_pnl_krw), 'ar-num ' + tone(o.realized_pnl_krw)),
+        el('td', { class: 'c-stock' }, [stockCell(o.ticker, o.name, o.market),
+          subLine([el('span', { class: 'ar-only-narrow' }, [el('span', { class: sideCls, text: sideTxt }), ' ', badge(), ' · ']), when(o.created_at)]),
+          o.reject_reason ? subLine(o.reject_reason, 'ar-reject') : null]),
+        el('td', { class: 'c-side' }, [mainLine(sideTxt, sideCls), subLine(badge())]),
+        el('td', { class: 'c-px ar-num' }, [
+          mainLine(px),
+          subLine(amt != null ? '체결금액 ' + won(amt) : '수수료 ' + won(cost)),
+          o.realized_pnl_krw == null ? null : subLine('실현 ' + pnlTxt, 'ar-only-narrow ' + tone(o.realized_pnl_krw)),
+        ]),
+        el('td', { class: 'c-pnl ar-num' }, [
+          mainLine(pnlTxt, tone(o.realized_pnl_krw)),
+          subLine('비용 ' + won(cost)),
+        ]),
       ]);
-    }), 4);
+    }));
   }
 
   // ── 모달 공통 ──────────────────────────────────────
@@ -1093,9 +1193,15 @@
   function boot() {
     if (!$('#arenaPane')) return;
     bindModebar();
-    setMode(wantsArena() ? 'arena' : 'quant', false);
-    window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
+    if (!followQuantHash()) {
+      setMode(wantsArena() ? 'arena' : 'quant', false);
+      if (wantsArena()) clearStaleHash();
+    }
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#arena') setMode('arena', false);
+      else followQuantHash();
+    });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, strategyText, positionsView, ordersView, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();

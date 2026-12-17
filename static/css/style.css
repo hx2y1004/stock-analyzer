@@ -10259,14 +10259,14 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-board { flex: 1; min-width: 0; }
 .ar-board .ar-table-wrap { overscroll-behavior-x: contain; scrollbar-width: thin; }
 .ar-board-table tbody tr { height: 54px; }
-.ar-board-table th, .ar-board-table td { padding-left: 8px; padding-right: 8px; }
+.ar-board-table th, .ar-board-table td { padding-left: 6px; padding-right: 6px; }
 .ar-board-table td { padding-top: 6px; padding-bottom: 6px; }
 .ar-board-table th:first-child, .ar-board-table td:first-child { padding-left: 8px; }
-.ar-board-table th:last-child, .ar-board-table td:last-child { padding-right: 14px; }
+.ar-board-table th:last-child, .ar-board-table td:last-child { padding-right: 10px; }
 .ar-board-table .ar-num, .ar-board-table .ar-rank { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ar-name-l1 { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ar-name-l1 > * { flex-shrink: 0; }
-.ar-name-l2 { padding-left: 14px; max-width: 170px; color: var(--text3); font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-name-l2 { padding-left: 14px; max-width: 150px; color: var(--text3); font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ar-name-l2:empty { display: none; }
 .ar-badge-me { color: var(--text); border-color: var(--text2); background: transparent; }
 .ar-mine { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
@@ -10305,7 +10305,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* ══ 아레나 PR M3 — 종목 로고 · 한국명 셀 (.lg-id + .sa-logo--sm 재사용, 단색 · 새 미디어쿼리 없음) ══ */
 .ar-stock { gap: 8px; }
 .ar-stock .ar-stock-text { display: flex; flex-direction: column; line-height: 1.3; }
-.ar-stock-name { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-stock-name { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-stock-main { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ar-stock-main .ar-stock-name { display: inline; }
 .ar-stock-sub { display: inline-flex; align-items: center; gap: 4px; color: var(--text3); font-size: 11px; white-space: nowrap; }
@@ -10334,4 +10334,84 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (prefers-reduced-motion: reduce) {
   .ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }
   .ar-price-tick.ar-tick-up::after, .ar-price-tick.ar-tick-down::after { animation: none; opacity: 0; }
+}
+
+/* ══ 아레나 PR M12 — 상세 패널 B-1 슬림 계좌 · 가로 드래그 없는 스택 표 (@container ar-ins, 단색 · 새 화면 폭 미디어쿼리 없음) ══ */
+.ar-inspector { container-type: inline-size; container-name: ar-ins; min-width: 0; }
+.ar-b1-panel { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; margin-bottom: 14px; background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.ar-b1-left { min-width: 0; padding-right: 14px; display: flex; flex-direction: column; gap: 2px; }
+.ar-b1-main { min-width: 0; }
+.ar-b1-label { color: var(--text3); font-size: 12px; }
+.ar-b1-total { margin-top: 2px; font-size: 22px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ar-b1-ret { margin-top: 2px; color: var(--text2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ar-b1-meta { margin-top: 2px; color: var(--text3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ar-b1-meta [title] { cursor: help; }
+.ar-b1-panel .ar-mix { margin: 8px 0 0; }
+.ar-b1-panel .ar-mix-bar { height: 6px; border-radius: 3px; background: var(--bg2); }
+.ar-b1-panel .ar-mix-legend { margin-top: 6px; gap: 3px 10px; font-size: 11.5px; }
+.ar-b1-panel .ar-mix-sw { width: 8px; height: 8px; }
+.ar-b1-right { margin: 0; min-width: 0; padding-left: 14px; border-left: 1px solid var(--border); display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 8px 12px; }
+.ar-b1-k { margin: 0; color: var(--text3); font-size: 12px; white-space: nowrap; align-self: baseline; }
+.ar-b1-v { margin: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 6px; font-size: 14px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.ar-b1-vs { color: var(--text3); font-size: 11.5px; font-weight: 500; overflow-wrap: anywhere; }
+.ar-b1-panel .ar-up { color: #F04452; }
+.ar-b1-panel .ar-down { color: #5BA4FF; }
+@container ar-ins (max-width: 560px) {
+  .ar-b1-panel { grid-template-columns: minmax(0, 1fr); }
+  .ar-b1-left { padding-right: 0; padding-bottom: 10px; }
+  .ar-b1-right { padding-left: 0; padding-top: 10px; border-left: 0; border-top: 1px solid var(--border); }
+}
+
+/* 스택 표: 고정 레이아웃 · 가로 스크롤 없음 · 머리글만 살짝 밝게 */
+.ar-stack-wrap { overflow-x: visible; }
+.ar-stack { table-layout: fixed; width: 100%; }
+.ar-stack thead tr { background: #181E2B; }
+.ar-stack th { overflow: hidden; text-overflow: ellipsis; }
+.ar-stack td { padding-top: 8px; padding-bottom: 8px; overflow: hidden; vertical-align: top; }
+.ar-stack tbody tr td { background: transparent; }
+.ar-stack .cell-main, .ar-stack .cell-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-stack .cell-main { font-weight: 600; line-height: 1.35; }
+.ar-stack .cell-sub { margin-top: 2px; color: var(--text3); font-size: 11.5px; line-height: 1.3; }
+.ar-stack .ar-stock { min-width: 0; }
+.ar-stack .ar-stock-text, .ar-stack .ar-stock-main, .ar-stack .ar-stock-sub { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ar-stack .ar-stock-name { overflow: hidden; text-overflow: ellipsis; }
+.ar-stack .ar-stock-sub { display: block; }
+.ar-stack .ar-stock-sub .ar-mkt { vertical-align: 1px; }
+.ar-stack .ar-reject { white-space: normal; overflow-wrap: anywhere; }
+.ar-stack .c-px .cell-main { overflow: visible; padding-right: 14px; }
+.ar-only-mid, .ar-only-narrow { display: none; }
+/* 손익 색: .cell-main/.cell-sub 가 덮지 않도록 표 범위로 고정 */
+.ar-stack .ar-up, .ar-stack .cell-main.ar-up, .ar-stack .cell-sub.ar-up { color: #F04452; }
+.ar-stack .ar-down, .ar-stack .cell-main.ar-down, .ar-stack .cell-sub.ar-down { color: #5BA4FF; }
+.ar-pos-table .c-stock { width: 32%; }
+.ar-pos-table .c-px { width: 17%; }
+.ar-pos-table .c-val { width: 20%; }
+.ar-pos-table .c-pnl { width: 17%; }
+.ar-pos-table .c-stop { width: 14%; }
+.ar-ord-table .c-stock { width: 36%; }
+.ar-ord-table .c-side { width: 16%; }
+.ar-ord-table .c-px { width: 26%; }
+.ar-ord-table .c-pnl { width: 22%; }
+.ar-val-tick { display: inline-block; font-variant-numeric: tabular-nums; }
+@container ar-ins (max-width: 780px) {
+  .ar-pos-table .c-stop { display: none; }
+  .ar-pos-table .c-stock { width: 38%; }
+  .ar-pos-table .c-px { width: 18%; }
+  .ar-pos-table .c-val { width: 23%; }
+  .ar-pos-table .c-pnl { width: 21%; }
+  .ar-pos-table .ar-only-mid { display: inline; }
+}
+@container ar-ins (max-width: 460px) {
+  .ar-pos-table .c-px, .ar-pos-table .c-val, .ar-ord-table .c-side, .ar-ord-table .c-pnl { display: none; }
+  .ar-pos-table .c-stock { width: 54%; }
+  .ar-pos-table .c-pnl { width: 46%; }
+  .ar-ord-table .c-stock { width: 56%; }
+  .ar-ord-table .c-px { width: 44%; }
+  .ar-stack .ar-only-mid { display: none; }
+  .ar-stack .ar-only-narrow { display: block; }
+  .ar-stack span.ar-only-narrow { display: inline; }
+  .ar-stack th .ar-hide-narrow { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-val-tick.ar-tick-up, .ar-val-tick.ar-tick-down { animation: none; }
 }
