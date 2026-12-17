@@ -1,0 +1,3 @@
+# 2번 VM (무료 1GB) 전용 — pandas · numpy · yfinance · SQLAlchemy · psycopg2 금지 (상주 RAM 60~80MB 목표)
+requests==2.33.1
+websocket-client==1.8.0

@@ -1,0 +1,14 @@
+{"ev": "meta", "ticker": "000660.KS", "market": "KR", "grade": "A", "today": "2026-12-15", "limits": {"upper": "65000", "lower": "35000", "date": "2026-12-15"}}
+{"ev": "tick", "ts": 1797292740, "price": "50500", "qty": "10", "cum_vol": 10, "is_expected": true, "session": "auction"}
+{"ev": "tick", "ts": 1797292741, "price": "50500", "qty": "10", "cum_vol": 20, "is_expected": true, "session": "auction"}
+{"ev": "tick", "ts": 1797292742, "price": "50500", "qty": "10", "cum_vol": 30, "is_expected": true, "session": "auction"}
+{"ev": "tick", "ts": 1797292800, "price": "50000", "qty": "10", "cum_vol": 40}
+{"ev": "tick", "ts": 1797292802, "price": "50050", "qty": "10", "cum_vol": 50}
+{"ev": "tick", "ts": 1797292804, "price": "50000", "qty": "10", "cum_vol": 60}
+{"ev": "tick", "ts": 1797292806, "price": "50050", "qty": "10", "cum_vol": 70}
+{"ev": "tick", "ts": 1797292808, "price": "50000", "qty": "10", "cum_vol": 80}
+{"ev": "tick", "ts": 1797292810, "price": "50050", "qty": "10", "cum_vol": 90}
+{"ev": "vi", "now": 1797292820}
+{"ev": "eval", "now": 1797292830}
+{"ev": "tick", "ts": 1797292830, "price": "50200", "qty": "10", "cum_vol": 100, "is_expected": true}
+{"ev": "eval", "now": 1797292941}

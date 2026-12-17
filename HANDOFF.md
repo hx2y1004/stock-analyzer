@@ -5,6 +5,18 @@
 
 ---
 
+## AI 아레나 PR 1 — 2번 VM 시세 · 1차 필터 워커 (`arena_worker/`)
+
+- 1번 서버 파일 0줄 (app.py · models.py · static/ · 동결 10종 무변경). 새 폴더 `arena_worker/` 는 2번 무료 1GB VM 에서 `python -m arena_worker.server` 로 단독 실행 — 의존성 `requests` · `websocket-client` 만 (pandas · numpy · yfinance · SQLAlchemy 없음). 실측 RSS 대기 22MB · 40종목 × 2시간 막대 가득 + 라이브러리 50MB.
+- `hmac_auth`: `X-Internal-Ts`(±30초) · `X-Internal-Seq`(Lock · `max(now_ms, last+1)`, 수신은 순서 역행 허용 · 60초 seq 집합으로 재전송만 401) · `X-Internal-Sig` = HMAC-SHA256(`{ts}:{seq}:{METHOD}:{path+query}:{sha256(body)}`). 서명이 맞은 요청만 seq 집합에 넣음. `ALLOWED_MAIN_VM_IP` 있으면 출발지 IP 도 검사.
+- `tick_filter`: 종목별 `array('d')` 1초 막대 링(7200) + T1(무효 · 역행 · 중복 · 예상 체결가, 국내는 `limit_price_date == 오늘` 일 때만 종목별 상·하한가 밖 폐기, 시간외 단일가 ±10%, 미국 퍼센트 폐기 없음) → T2(국내 3% · 미국 2% · 장외 5% 초과 보류 → 후속 3건↑ · 10초↑ · ±0.5% 안착 또는 교차검증 콜백이면 인정하고 T3 창을 새 가격대로 교체 / 정상 틱 3건 복귀 · 60초 초과면 폐기) → T3(30초 · 장외 120초 VW-Median, 3건 미만 유지) · T8(동시호가 · VI 2분 · 거래정지 · 장운영정보 없을 때 A등급 30초 무체결 + 60초 3%↑ 급변 추정, 개장 09:00~09:05 KST · 09:30~09:35 ET 첫 체결 뒤 60초는 5건 · 60초 창, 정지가 풀린 시각부터 무체결을 다시 셈) · T11(정규장 A/B 60초 무체결 · 시차 5초 초과 → stale, 60초 지속이면 S3) · T12(재연결 · 승격 · 세션 전환 뒤 받은 인정 틱이 T3 최소 건수 찰 때까지 보류). 가격 비교는 모두 `Decimal(str(x))`.
+- `slot_manager`: 40슬롯, 우선순위 손절 거리 ≤5%p → 지정가 ±5% → 중복 보유 · 변동성. 5분 안 선점은 손절 거리 1.0%p 이상 더 가까울 때만(정확히 1.0 허용), T12 · 손절선 아래 슬롯 보호(최대 5분). S3 사유 `slots_full` · `demoted` · `not_eligible`(미국 실시간 미검증) · `t12_hold` · `stale_60s`.
+- `brokers/kis_quote`: 실전 도메인 고정 · 토큰 파일 캐시 0600(만료 5분 전까지 재사용 · 발급 61초 1회) · approval_key 재연결마다 · PINGPONG 은 pong 프레임 에코(공식 예제와 같음) · 건수 필드 다건 파싱 · H0STCNT0(KRX) / NXT 상장이면 H0UNCNT0(통합) / 미국 HDFSCNT0 `D{NAS|NYS|AMS}` · 주간거래 `R{BAQ|BAY|BAA}`. REST 버킷 호가 6/초 · 폴링 10/초(손절 거리순). 종목 정보 = FHKST01010100 `stck_mxpr`/`stck_llam` + CTPF1002R `cptt_trad_tr_psbl_yn`(NXT) · `etf_chas_erng_rt_dbnb`(ETF 배수). 레버리지/인버스 = 이름 키워드(영문 단어 경계) 또는 배수 ≠ 1, ETF 인데 배수 미확인이면 거래 불가. NXT 동기화 실패면 직전 성공 값 + `nxt_source=stale:날짜`, 미확인 `never`. 상하한가 날짜는 KST 08:00 이후 조회분만.
+- `server`: `/internal/health` · `POST /internal/watchlist` · `/internal/quote` · `/internal/nxt_list` · `/internal/nxt_check` (가격은 문자열 십진수 · 시각 epoch 초 · 응답 no-store, 실패 401 은 사유 없이). nudge 는 `{"tickers": [...]}` 만 HMAC 서명해 비동기 전송(트리거 ±0.5% 근접 · 10초 디바운스 · 정지/T12 중엔 안 보냄).
+- `scripts/arena_probe_pr1.py`: 실측 5건(토스 timestamp · 토스 vs 네이버 환율 · 한투 1초 버스트 ≤18건 · 상하한가 필드 · CTPF1002R NXT/ETF 필드) JSON 출력. 토스는 허용 IP(1번 VM)에서만, 한투는 2번 VM 에서 `--only 3,4,5`.
+- **아직 실측 전(프로브로 확인할 것)**: 한투 필드 위치 · 이름은 공식 예제 저장소(open-trading-api examples_llm) 기준. 미국 실시간이 무료 실시간인지(`KIS_US_REALTIME_VERIFIED=false` 동안 미국은 WS 슬롯 밖 · 2티어 폴링 · S3), 08:00 전 상하한가가 전일 값인지, 시간외 단일가 체결의 HOUR_CLS_CODE, 초당 한도 오류가 HTTP 500 + EGW00201 로 오는지.
+- 배포 메모: 사설 IP · 포트 · 공유 비밀은 VM 의 `.env` 에만 (`arena_worker/.env.example` 자리표시자 참고). 테스트 `tests/test_arena_worker_pr1.py` (T14 고정 틱 `tests/fixtures/arena_ticks/`).
+
 ## sa-v251 — 시황 브리핑 장외 선물 자동 전환 (시안 A)
 
 - `app._fetch_us_futures_snapshot`: 네이버 CME 선물(EScv1 · NQcv1, delay_min) → 실패 칸만 Yahoo ES=F · NQ=F(range=1d · 브라우저 UA). CLOSE 는 쿨다운 · 폴백 없음. 3초 예산. `muse_briefing.init` 에 `us_futures_snapshot` · `is_market_open` 주입.
