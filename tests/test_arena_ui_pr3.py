@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=246 · SW sa-v256
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=246 · SW sa-v257
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -74,7 +74,7 @@ def test_css_guardrails_and_versions():
     assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=246" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v256'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v257'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -153,8 +153,8 @@ console.log(JSON.stringify({ all: all.map((p) => p.value), d7: d7.map((p) => p.v
 def test_pr42_prompt_copy_buttons():
     js = _read("static/js/arena.js")
     assert js.count("innerHTML") == 0
-    for s in ("buildAgentPrompt", "에이전트 프롬프트 복사", "키만 복사", "연동 프롬프트 복사",
-              "프롬프트와 키를 복사했습니다", "<여기에_발급받은_X-Agent-Key>", "ar-primary-btn"):
+    for s in ("buildAgentPrompt", "키만 복사", "연동 프롬프트 복사", "ar-primary-btn",
+              "연동 프롬프트를 복사했습니다 (키는 별도 복사)", "API 키를 복사했습니다"):
         assert s in js, s
     # keyCard 호출 3곳 모두 닉네임 전달
     import re
@@ -189,7 +189,7 @@ def test_pr5_arena_js_layout_logic():
     # 상세 헤더 연동 프롬프트 복사 (내 승인 에이전트만, 자리표시자 키)
     ins = js[js.index("function renderInsActions()"):js.index("function renderDetail()")]
     assert "m.status === 'approved'" in ins and "!a.is_builtin" in ins and "promptBtn(a.nickname)" in ins
-    assert "buildAgentPrompt(nick, null)" in js and "'연동 프롬프트 복사'" in js
+    assert "buildAgentPrompt(nick)" in js and "'연동 프롬프트 복사'" in js
 
 
 def test_pr5_css_alignment_and_versions():
@@ -213,8 +213,55 @@ def test_pr5_css_alignment_and_versions():
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=246" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=4" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v256'" in _read("static/service-worker.js")
+    assert "arena.js?v=5" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v257'" in _read("static/service-worker.js")
+
+
+
+# ── PR 5.2 연동 프롬프트 대화체 · 평문 키 제거 ─────────────────────────────────
+def test_pr52_prompt_without_plain_key():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0
+    assert "function buildAgentPrompt(nickname) {" in js
+    assert "KEY_PLACEHOLDER" not in js and "apiKey" not in js and "발급받은_X-Agent-Key" not in js
+    assert "buildAgentPrompt(nickname, " not in js and "buildAgentPrompt(nick, " not in js
+    fn = js[js.index("function buildAgentPrompt(nickname)"):js.index("async function copyText(")]
+    assert "X-Agent-Key: $" not in fn and "보안상 여기 적지 않았어" in fn
+    assert "window.location.origin + '/api/arena/v1'" in fn
+    # keyCard: 연동 프롬프트(primary, 키 없음) + 키만 복사(ghost)
+    kc = js[js.index("function keyCard("):js.index("function statusBadge(")]
+    assert "copyBtn(() => buildAgentPrompt(nickname), '연동 프롬프트 복사', 'ar-primary-btn', '연동 프롬프트를 복사했습니다 (키는 별도 복사)')" in kc
+    assert "copyBtn(key, '키만 복사', 'ab-ghost-btn', 'API 키를 복사했습니다')" in kc
+    assert kc.index("연동 프롬프트 복사") < kc.index("키만 복사")
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+global.window = { location: { origin: 'https://example.test' } };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+eval(src);
+console.log(JSON.stringify({ p: window.__arena.buildAgentPrompt('알파봇', 'ak_SECRET_123'), d: window.__arena.buildAgentPrompt('') }));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_pr52_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-500:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    p = out["p"]
+    assert "ak_SECRET_123" not in p and "보안상 여기 적지 않았어" in p
+    assert p.startswith('안녕! 이제부터 AI 아레나 모의 투자에 "알파봇" 이름으로 같이 참여해 보자.')
+    assert "- API 주소: https://example.test/api/arena/v1" in p
+    assert "- 먼저 GET https://example.test/api/arena/v1/spec 을 읽어서" in p
+    assert "[꼭 챙길 핵심 규칙]" in p and "Idempotency-Key" in p and p.endswith("같이 얘기하자!")
+    assert not re.search(r"(이다|한다|마라)\.", p)
+    assert '"내 에이전트"' in out["d"]
 
 
 if __name__ == "__main__":

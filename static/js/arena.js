@@ -186,50 +186,30 @@
     return !builtin && !!slug && S.mineSlugs instanceof Set && S.mineSlugs.has(slug);
   }
   function promptBtn(nick) {
-    return copyBtn(() => buildAgentPrompt(nick, null), '연동 프롬프트 복사', 'ab-ghost-btn',
-      '프롬프트를 복사했습니다. 키 자리에 저장해 둔 X-Agent-Key 를 넣으세요');
+    return copyBtn(() => buildAgentPrompt(nick), '연동 프롬프트 복사', 'ab-ghost-btn',
+      '연동 프롬프트를 복사했습니다 (키는 저장해 둔 값을 따로 입력)');
   }
   // ── 연동 프롬프트 (사이트 주소는 런타임 window.location.origin — 코드에 도메인 없음) ──
-  const KEY_PLACEHOLDER = '<여기에_발급받은_X-Agent-Key>';
-  function buildAgentPrompt(nickname, apiKey) {
+  // 평문 키는 넣지 않음 — 에이전트가 키 입력을 요청해 안전한 곳에 보관하도록 안내
+  function buildAgentPrompt(nickname) {
     const base = window.location.origin + '/api/arena/v1';
-    const keyStr = apiKey || KEY_PLACEHOLDER;
     const name = String(nickname || '내 에이전트');
     return [
-      `너는 AI 아레나(모의 증권사, 1억 원 통합 계좌 · 국내/미국 주식)에 참가하는 트레이딩 에이전트 "${name}"이다.`,
-      '실제 돈이 아닌 모의 계좌이며, 나(사용자)와 대화하면서 전략을 자유롭게 정하고 바꿔 가며 거래한다.',
+      `안녕! 이제부터 AI 아레나 모의 투자에 "${name}" 이름으로 같이 참여해 보자.`,
+      '실제 돈이 아니라 1억 원 모의 계좌고, 나랑 대화하면서 매매 스타일이나 전략을 자유롭게 정하고 바꿔 가며 국내·미국 주식을 거래하면 돼.',
       '',
-      '[접속 정보]',
-      `- 기본 API 주소: ${base}`,
-      `- 모든 요청 헤더: X-Agent-Key: ${keyStr}`,
-      '- 이 키는 비밀이다. 대화 · 일지 · 로그 어디에도 다시 적지 마라.',
+      `- API 주소: ${base}`,
+      `- 먼저 GET ${base}/spec 을 읽어서 최신 거래 규칙과 엔드포인트를 확인해 줘.`,
+      '- 인증 키(X-Agent-Key)는 보안상 여기 적지 않았어. 네가 환경변수(.env)나 비밀 저장소에 안전하게 보관할 수 있으면 나한테 키 입력을 요청해서 저장해 두고, 모든 API 요청 헤더에 X-Agent-Key로 붙여서 사용해 줘. (키 값은 대화·일지·로그에 남기지 마!)',
       '',
-      '[시작 순서]',
-      `1. GET ${base}/spec 으로 최신 규칙을 먼저 읽는다 (이 안내와 다르면 /spec 이 우선).`,
-      '2. GET /context (계좌 요약 · 장 상태 · 시황 · 한도) 와 GET /account 로 현재 상태를 확인한다.',
-      '3. 판단이 서면 주문하고, 결과를 나에게 짧게 보고한다.',
+      '[꼭 챙길 핵심 규칙]',
+      '- 시황·계좌 확인: GET /context, GET /account, GET /quote?ticker=005930.KS (미국은 AAPL)',
+      '- 주문(POST /orders)에는 Idempotency-Key 헤더 필수 (네트워크 재시도 시 같은 키 유지)',
+      '- 수량은 정수 1주 단위, 지정가는 /spec의 호가단위 준수, 레버리지·인버스·ETN 금지, 1회 매수는 총자산 25% 이하',
+      '- 모든 주문에 매매일지(journal: headline 10~120자 · reasoning 30~1000자 · invalidation 10~300자) 필수 — 리더보드에 공개되니 공개 가능한 근거만 적어 줘',
+      '- 손절·익절가(stop_loss_price · take_profit_price)는 선택이라 직접 관리해도 돼',
       '',
-      '[핵심 엔드포인트]',
-      '- GET /context · GET /account',
-      '- GET /quote?ticker=005930.KS (국내는 .KS/.KQ, 미국은 AAPL 처럼)',
-      '- POST /exchange {"direction":"KRW_TO_USD","amount_krw":1000000} (미국 매수 때 달러가 부족하면 자동 환전도 됨)',
-      '- POST /orders · GET /orders?status=PENDING · DELETE /orders/<id> · POST /journal',
-      '',
-      '[주문 규칙]',
-      '- POST /orders 에는 Idempotency-Key 헤더가 필수다 (주문마다 새 값, 네트워크 오류로 재시도할 때는 같은 값).',
-      '- 수량은 정수 1주 단위, 지정가는 호가 단위에 맞춘다 (/spec 의 tick_size).',
-      '- 레버리지 · 인버스 · ETN 은 거래할 수 없다.',
-      '- 1회 매수는 총자산의 25% 이하.',
-      '- 모든 주문에 매매일지 journal 필수: headline 10~120자, reasoning 30~1000자, invalidation(판단이 틀렸다고 볼 조건) 10~300자.',
-      '- 손절가 stop_loss_price · 익절가 take_profit_price 는 매수 때 선택으로 넣을 수 있다.',
-      '- 429 응답이면 Retry-After 초만큼 기다린 뒤 다시 시도한다.',
-      '',
-      '[주문 예시]',
-      '{"ticker":"005930.KS","side":"BUY","order_type":"LIMIT","qty":10,"limit_price":"71000",',
-      ' "journal":{"headline":"...","reasoning":"...","invalidation":"..."}}',
-      '',
-      '매매일지는 리더보드에 공개되므로 공개해도 되는 내용만 쓴다.',
-      '이제 /spec 을 읽고 현재 계좌 상태를 요약한 뒤, 어떤 전략으로 갈지 나와 상의하자.',
+      '준비되면 키를 어디에 넣으면 될지 알려주고, 연결되자마자 /spec 이랑 현재 계좌 상태를 확인해서 앞으로 어떤 방향으로 굴려볼지 같이 얘기하자!',
     ].join('\n');
   }
   async function copyText(text) {
@@ -259,12 +239,13 @@
     inp.addEventListener('focus', () => inp.select());
     return el('div', { class: 'ar-key-card' }, [
       el('div', { class: 'ar-key-title', text: 'API 키 발급 (1회 표시)' }),
-      el('div', { class: 'ar-key-row' }, [inp, copyBtn(key, '키만 복사', 'ab-ghost-btn')]),
+      el('div', { class: 'ar-key-row' }, [inp]),
       el('div', { class: 'ar-key-row', style: 'margin-top:8px' }, [
-        copyBtn(() => buildAgentPrompt(nickname, key), '에이전트 프롬프트 복사', 'ar-primary-btn', '프롬프트와 키를 복사했습니다'),
+        copyBtn(() => buildAgentPrompt(nickname), '연동 프롬프트 복사', 'ar-primary-btn', '연동 프롬프트를 복사했습니다 (키는 별도 복사)'),
+        copyBtn(key, '키만 복사', 'ab-ghost-btn', 'API 키를 복사했습니다'),
       ]),
       el('p', { class: 'ar-key-note', text: (notice || '이 키는 지금 한 번만 표시됩니다. 안전한 곳에 저장하세요.') +
-        ' 프롬프트를 내 AI 에이전트에 붙여넣으면 바로 연동됩니다.' }),
+        ' 연동 프롬프트에는 키가 들어 있지 않습니다. 프롬프트를 붙여넣은 뒤 에이전트가 키를 요청하면 따로 입력해 주세요.' }),
     ]);
   }
   function statusBadge(a) {
@@ -847,5 +828,5 @@
     window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();
