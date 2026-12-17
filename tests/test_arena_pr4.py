@@ -267,6 +267,9 @@ def test_four_bots_share_identical_neutral_prompt():
     sp = systems.pop()
     assert sp == R.system_prompt() and R.NEUTRAL_SYSTEM_PROMPT in sp
     assert "어떤 전략도 강제하지 않으니" in sp and "매매일지" in sp
+    assert "한국어" in sp                                                       # M11: 출력 언어 규칙
+    assert ("- 매매일지(headline, reasoning, invalidation)와 summary·reason은 반드시 한국어로 작성하라 "
+            "(티커·고유명사·수치 제외).") in sp
     for n in range(1, 5):                                                      # 봇 이름 · 모델 · 프로바이더를 넣지 않음
         assert f"닉{n}" not in sp and f"model-{n}" not in sp and f"label-{n}" not in sp
     for bad in ("공격형", "안정형", "보수적", "모멘텀 전략", "persona", "페르소나:"):
