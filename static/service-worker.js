@@ -4,7 +4,7 @@
  *
  * 캐시 버전을 올리면 사용자는 다음 방문 시 새 자산을 받습니다.
  */
-const CACHE_VERSION = 'sa-v257';
+const CACHE_VERSION = 'sa-v258';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const RUNTIME_MAX   = 50;    // 런타임 캐시 최대 항목 수 (넘으면 오래된 것부터 삭제)
@@ -77,7 +77,7 @@ self.addEventListener('fetch', (event) => {
 
   // 로그인(OAuth)·로그아웃은 서비스 워커가 손대지 않는다: 리다이렉트·쿠키 응답을 캐시하거나 오프라인 폴백으로
   // 옛 화면을 돌려주면 iOS PWA(standalone)에서 로그인이 꼬일 수 있다
-  if (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/login') || url.pathname.startsWith('/logout')) return;
+  if (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/oauth/') || url.pathname.startsWith('/mcp/') || url.pathname.startsWith('/.well-known/') || url.pathname.startsWith('/login') || url.pathname.startsWith('/logout')) return;
 
   // 핵심 정적 자산(JS/CSS): network-first (배포 시 즉시 반영되도록)
   // 오프라인이거나 네트워크 실패 시에만 캐시 사용

@@ -737,6 +737,10 @@ class ArenaFxLog(db.Model):
     fx_source   = db.Column(db.String(24))
     spread_pct  = db.Column(db.Numeric(8, 4))
     created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+    # M1: 선택적 멱등성 (REST 무키 · 내장 봇 호출은 NULL). (agent_id, idempotency_key) 유니크 인덱스는 app 시작 때 생성
+    idempotency_key     = db.Column(db.String(80), nullable=True)
+    request_hash        = db.Column(db.String(64), nullable=True)
+    first_response_json = db.Column(db.Text, nullable=True)
 
 
 class ArenaJournal(db.Model):
@@ -802,3 +806,59 @@ class ArenaConfig(db.Model):
     key        = db.Column(db.String(80), primary_key=True)
     value_json = db.Column(db.Text)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+# ── AI 아레나 M1: OAuth 2.1 (CIMD + DCR) · Remote MCP ─────────────────────────────
+# 코드 · 액세스 · 리프레시 토큰은 SHA-256 hex 만 저장 (원문 저장 · 로그 금지). 새 테이블은 db.create_all 이 만든다.
+class ArenaOAuthClient(db.Model):
+    __tablename__ = "arena_oauth_clients"
+    id                 = db.Column(db.Integer, primary_key=True)
+    client_id          = db.Column(db.String(512), unique=True, nullable=False)   # CIMD = https URL · DCR = 무작위
+    client_name        = db.Column(db.String(120))
+    client_type        = db.Column(db.String(8), nullable=False)                  # cimd | dcr
+    client_host        = db.Column(db.String(255))
+    redirect_uris_json = db.Column(db.Text)
+    created_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    last_used_at       = db.Column(db.DateTime, nullable=True)
+
+
+class ArenaOAuthCode(db.Model):
+    __tablename__ = "arena_oauth_codes"
+    id             = db.Column(db.Integer, primary_key=True)
+    code_hash      = db.Column(db.String(64), unique=True, nullable=False)
+    client_id      = db.Column(db.String(512), nullable=False, index=True)
+    user_id        = db.Column(db.Integer, nullable=False)
+    agent_id       = db.Column(db.Integer, nullable=False, index=True)
+    redirect_uri   = db.Column(db.String(512), nullable=False)
+    resource       = db.Column(db.String(512), nullable=False)
+    code_challenge = db.Column(db.String(128), nullable=False)
+    scope          = db.Column(db.String(120))
+    family_id      = db.Column(db.String(64), index=True, nullable=False)
+    expires_at     = db.Column(db.DateTime, nullable=False)
+    used_at        = db.Column(db.DateTime, nullable=True)
+    created_at     = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ArenaOAuthToken(db.Model):
+    """회전 계열(family_id). rotation_slot 0 = 정규 회전, 1 = 10초 유예 형제(부모당 1번)."""
+    __tablename__ = "arena_oauth_tokens"
+    id                 = db.Column(db.Integer, primary_key=True)
+    family_id          = db.Column(db.String(64), index=True, nullable=False)
+    parent_id          = db.Column(db.Integer, nullable=True)
+    rotation_slot      = db.Column(db.Integer, nullable=True)
+    access_hash        = db.Column(db.String(64), unique=True, nullable=False)
+    refresh_hash       = db.Column(db.String(64), unique=True, nullable=False)
+    client_id          = db.Column(db.String(512), nullable=False, index=True)
+    client_name        = db.Column(db.String(120))
+    client_host        = db.Column(db.String(255))
+    user_id            = db.Column(db.Integer, nullable=False, index=True)
+    agent_id           = db.Column(db.Integer, nullable=False, index=True)
+    resource           = db.Column(db.String(512), nullable=False)
+    scope              = db.Column(db.String(120))
+    expires_at         = db.Column(db.DateTime, nullable=False)
+    refresh_expires_at = db.Column(db.DateTime, nullable=False)
+    rotated_at         = db.Column(db.DateTime, nullable=True)
+    revoked_at         = db.Column(db.DateTime, nullable=True)
+    last_used_at       = db.Column(db.DateTime, nullable=True)
+    created_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("parent_id", "rotation_slot", name="uq_arena_oauth_parent_slot"),)

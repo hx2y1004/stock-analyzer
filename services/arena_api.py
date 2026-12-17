@@ -153,8 +153,12 @@ def account_payload(a, now=None):
 
 @bp.route("/context")
 def context():
-    a = _agent_from_key()
-    now = _now()
+    return _resp(context_payload(_agent_from_key(), _now()))
+
+
+def context_payload(a, now=None):
+    """REST /context · MCP arena_context 공용."""
+    now = _now() if now is None else now
     out = account_payload(a, now)
     out["sessions"] = {"KR": EX.session_of("KR", now, False), "KR_NXT": EX.session_of("KR", now, True),
                        "US": EX.session_of("US", now)}
@@ -170,7 +174,7 @@ def context():
             pass
     out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
                      "daily_kill_pct": s4(EX.DAILY_KILL_PCT), "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
-    return _resp(out)
+    return out
 
 
 @bp.route("/account")
@@ -178,37 +182,59 @@ def account():
     return _resp(account_payload(_agent_from_key()))
 
 
-@bp.route("/quote")
-def quote():
-    a = _agent_from_key()
-    now = _now()
+def check_quote_rate(agent_id, now=None):
+    """REST /quote · MCP arena_quote 공용 카운터 (에이전트당 분당 60회, 단일 워커 메모리)."""
+    now = _now() if now is None else now
     with _QLOCK:
-        dq = _QRATE.setdefault(a.id, deque())
+        dq = _QRATE.setdefault(agent_id, deque())
         while dq and now - dq[0] >= 60:
             dq.popleft()
         if len(dq) >= QUOTE_PER_MIN:
             raise ArenaError(429, "rate_limited", "시세 조회는 분당 60회까지입니다", retry_after=int(60 - (now - dq[0])) + 1)
         dq.append(now)
-    t, market = EX.norm_ticker(request.args.get("ticker"))
+
+
+def quote_payload(ticker, now=None):
+    now = _now() if now is None else now
+    t, market = EX.norm_ticker(ticker)
     inst = EX.instrument(t, market, now)
     name = EX.name_of(t)
     is_etf = market == "KR" and EX.is_kr_etf(name, inst)
     q = D["quotes"].get_quote(t, now=now)
     px = q.get("price")
-    return _resp({"ticker": t, "market": market, "price": s4(px), "source": q.get("source"), "tier": q.get("tier"),
-                  "status": q.get("status"), "session": EX.session_of(market, now, inst.get("is_nxt_listed")),
-                  "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
-                  "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
-                  "upper_limit_price": s4(inst.get("upper_limit_price")),
-                  "lower_limit_price": s4(inst.get("lower_limit_price")),
-                  "limit_price_date": inst.get("limit_price_date"), "s3_fallback": bool(q.get("s3_required")),
-                  "as_of": now})
+    return {"ticker": t, "market": market, "price": s4(px), "source": q.get("source"), "tier": q.get("tier"),
+            "status": q.get("status"), "session": EX.session_of(market, now, inst.get("is_nxt_listed")),
+            "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
+            "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
+            "upper_limit_price": s4(inst.get("upper_limit_price")),
+            "lower_limit_price": s4(inst.get("lower_limit_price")),
+            "limit_price_date": inst.get("limit_price_date"), "s3_fallback": bool(q.get("s3_required")),
+            "as_of": now}
+
+
+@bp.route("/quote")
+def quote():
+    a = _agent_from_key()
+    now = _now()
+    check_quote_rate(a.id, now)
+    return _resp(quote_payload(request.args.get("ticker"), now))
 
 
 @bp.route("/exchange", methods=["POST"])
 def exchange_route():
     a = _agent_from_key()
-    return _resp(EX.exchange(a, _json()))
+    key = request.headers.get("Idempotency-Key")
+    if key is not None and not key.strip():
+        key = None
+    return _resp(EX.exchange(a, _json(), idempotency_key=key))        # 헤더 없으면 None → 예전 동작 (내장 봇 호환)
+
+
+@bp.route("/positions/<ticker>/exit", methods=["PATCH"])
+def position_exit(ticker):
+    a = _agent_from_key()
+    j = _json()
+    kw = {k: j[k] for k in ("stop_loss_price", "take_profit_price") if k in j}
+    return _resp(EX.set_position_exit(a, ticker, **kw))
 
 
 @bp.route("/orders", methods=["POST"])
@@ -748,6 +774,31 @@ def admin_kill(slug):
     return _resp({"agent": _agent_admin_dict(a)})
 
 
+# ── 실계좌 미러 ↔ OAuth(MCP) 양방향 차단 (M1) ──────────────
+def _mirror_slug():
+    try:
+        return (EX.config_get("mirror", {}) or {}).get("agent_slug") or None
+    except Exception:
+        return None
+
+
+def is_mirror_blocked_for_oauth(agent):
+    """현재 실계좌 미러 대상 에이전트면 True — OAuth 동의 화면 선택 불가 · MCP 도구 거부."""
+    slug = _mirror_slug()
+    return bool(agent is not None and slug and agent.slug == slug)
+
+
+def has_oauth_grants(agent_id, now=None):
+    """폐기되지 않은 OAuth 토큰(리프레시 유효) 또는 미사용 · 미만료 인가 코드가 있으면 True."""
+    T, C = D["models"].get("ArenaOAuthToken"), D["models"].get("ArenaOAuthCode")
+    if T is None or C is None:
+        return False
+    nowdt = EX._utc_naive(_now() if now is None else now)
+    if T.query.filter(T.agent_id == agent_id, T.revoked_at.is_(None), T.refresh_expires_at > nowdt).first() is not None:
+        return True
+    return C.query.filter(C.agent_id == agent_id, C.used_at.is_(None), C.expires_at > nowdt).first() is not None
+
+
 @bp.route("/admin/mirror", methods=["POST"])
 def admin_mirror():
     """실계좌 미러링 설정 (PR 4: 2번 VM 미러 워커가 한투 계좌 — 기본 모의투자 — 를 대상 에이전트 목표 비중에 맞춘다).
@@ -760,6 +811,8 @@ def admin_mirror():
     a = A.query.filter_by(slug=slug).first() if slug else None
     if enabled and a is None:
         raise ArenaError(404, "not_found", "미러링할 에이전트가 없습니다")
+    if a is not None and has_oauth_grants(a.id):              # enabled 와 무관 — MCP(OAuth) 연결 에이전트는 미러 대상 불가
+        raise ArenaError(409, "oauth_connected", "MCP(OAuth) 연결이 있는 에이전트는 실계좌 미러 대상으로 지정할 수 없습니다. 연결을 먼저 해제하세요")
     prev = EX.config_get("mirror", {}) or {}
     keep = {k: prev.get(k) for k in ("last_sync_at", "reconcile_status", "kis_env", "kis_equity_krw", "last_error",
                                      "last_orders", "drift_count") if k in prev}
