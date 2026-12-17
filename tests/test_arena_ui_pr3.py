@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=247 · SW sa-v259
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=248 · SW sa-v260
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,8 +73,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
+        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -215,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=6" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
+        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=7" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
 
 
 
@@ -281,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=6" in html
+    assert "arena.js?v=7" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -354,5 +354,127 @@ def test_m2_css_guardrails():
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
+        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
+
+
+# ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
+def test_m3_name_of_display_names():
+    import app as A
+    src = _read("app.py")                       # 다른 테스트가 EX.D 를 가짜로 다시 주입할 수 있어 원문으로 확인
+    init = src[src.index("arena_exchange.init({"):].split("})")[0]
+    assert '"name_of": _arena_name_of,' in init
+    assert A._arena_name_of("009150.KS") == "삼성전기"
+    nv = A._arena_name_of("NVDA")
+    assert "(엔비디아)" in nv and nv.lower().startswith("nvidia")
+    assert A._arena_name_of("AAPL") == "Apple Inc. (애플)"
+    # 영문명을 모르는 미국 종목은 한글명만 · 아무것도 모르면 티커
+    import json as _j
+    ko = _j.load(open(os.path.join(ROOT, "data", "us_name_ko.json"), encoding="utf-8"))
+    db = {s.get("symbol") for s in A.STOCK_DB}
+    only_ko = next(t for t in ko if t not in db and t not in A._US_NAME_FALLBACK)
+    assert A._arena_name_of(only_ko) == ko[only_ko]
+    assert A._arena_name_of("ZZZZ") == "ZZZZ" and A._arena_name_of("") == ""
+    # 국내 종목명은 예전 주입 함수(_stock_name)와 같음 → 국내 ETF · 레버리지 이름 판별 불변
+    for t in ("009150.KS", "005930.KS", "069500.KS", "000000.KQ"):
+        assert A._arena_name_of(t) == A._stock_name(t, "KR"), t
+
+
+def test_m3_dicts_have_name():
+    from decimal import Decimal
+    from services import arena_exchange as EX
+    old = EX.D.get("name_of")
+    EX.D["name_of"] = lambda t: {"009150.KS": "삼성전기", "NVDA": "Nvidia (엔비디아)"}.get(t, "")
+    try:
+        class P:
+            ticker, market, qty, reserved_qty, currency = "009150.KS", "KR", 1, 0, "KRW"
+            avg_price, avg_fx_rate, cost_basis_krw = Decimal("100000"), None, 100015
+            stop_loss_price, take_profit_price, opened_at = None, None, None
+        d = EX.position_dict(P(), price=Decimal("101000"))
+        assert d["name"] == "삼성전기" and d["ticker"] == "009150.KS" and d["price"] == "101000.0000"
+
+        class J:
+            id, journal_type, ticker, action, headline, reasoning, invalidation, entry_journal_id, created_at = (
+                1, "ORDER", "NVDA", "BUY", "h", "r", "i", None, None)
+        assert EX.journal_dict(J())["name"] == "Nvidia (엔비디아)"
+        J.ticker = None
+        assert EX.journal_dict(J())["name"] == ""
+    finally:
+        if old is None:
+            EX.D.pop("name_of", None)
+        else:
+            EX.D["name_of"] = old
+    od = _read("services/arena_exchange.py")
+    fn = od[od.index("def order_dict("):od.index("def position_dict(")]
+    assert '"name": name_of(o.ticker)' in fn
+
+
+def test_m3_arena_js_logo_and_zero_start():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0 and "paper_only" not in js
+    assert not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    sc = js[js.index("function stockLogo("):js.index("function table(")]
+    for s in ("window.SALogo", "L.url(t)", "L.hue(t)", "L.initials(t, name)", "'sa-logo sa-logo--sm'", "'sa-logo-init'",
+              "addEventListener('load', () => L._ok(img))", "addEventListener('error', () => L._fail(img))",
+              "referrerpolicy: 'no-referrer'", "'data-t': t", "loading: 'lazy'", "'lg-id ar-stock'", "ar-mkt"):
+        assert s in sc, s
+    assert "stockCell(p.ticker, p.name, p.market)" in js
+    assert "stockCell(o.ticker, o.name, o.market)" in js
+    assert "stockCell(j.ticker, j.name, null, 'ar-stock-inline')" in js
+    sd = js[js.index("function seriesData("):js.index("function ensureChart(")]
+    assert "pts.length === 1" in sd and "pts[0].time - 86400, value: 0" in sd
+    assert "chart.timeScale().fitContent()" in js
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function mk(tag) {
+  const n = { tag, kids: [], attrs: {}, dataset: {}, className: '', textContent: '', ev: {},
+    setAttribute(k, v) { this.attrs[k] = v; if (k.startsWith('data-')) this.dataset[k.slice(5)] = v; },
+    addEventListener(k, f) { this.ev[k] = f; }, appendChild(c) { this.kids.push(c); return c; } };
+  return n;
+}
+global.window = { location: { origin: 'https://example.test' }, SA_LOGO_TPL: 'https://logo.test/{symbol}.png' };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [],
+  createElement: mk, createTextNode: (t) => ({ tag: '#text', textContent: t }) };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+const ok = [], fail = [];
+window.SALogo = { hue: () => 42, initials: (t, n) => (n || t).slice(0, 2), url: (t) => /\.(KS|KQ)$/.test(t) ? null : 'https://logo.test/' + t + '.png',
+  _ok: (i) => ok.push(i.dataset.t), _fail: (i) => fail.push(i.dataset.t) };
+eval(src);
+const A = window.__arena;
+const now = Math.floor(Date.now() / 1000);
+const one = A.seriesData({ series: [{ t: now, cum_return_pct: 1.5 }] }, 'ALL');
+const two = A.seriesData({ series: [{ t: now - 86400, cum_return_pct: 0.5 }, { t: now, cum_return_pct: 1.5 }] }, 'ALL');
+const us = A.stockCell('NVDA', 'Nvidia (엔비디아)', 'US');
+const kr = A.stockCell('009150.KS', '삼성전기', 'KR');
+const bare = A.stockCell('ZZZZ', '', 'US');
+const logo = us.kids[0], img = logo.kids[1];
+img.ev.load(); img.ev.error();
+const txt = (n) => n.tag === '#text' ? n.textContent : (n.textContent || '') + (n.kids || []).map(txt).join('');
+console.log(JSON.stringify({ one, two, n2: now,
+  usCls: us.className, logoCls: logo.className, logoStyle: logo.attrs.style, hidden: logo.attrs['aria-hidden'],
+  img: { src: img.attrs.src, w: img.attrs.width, rp: img.attrs.referrerpolicy, t: img.dataset.t }, ok, fail,
+  krKids: kr.kids[0].kids.length, usText: txt(us), krText: txt(kr), bareText: txt(bare) }));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_m3_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-800:]
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    now = o["n2"]
+    assert o["one"] == [{"time": now - 86400, "value": 0}, {"time": now, "value": 1.5}]
+    assert o["two"] == [{"time": now - 86400, "value": 0.5}, {"time": now, "value": 1.5}]
+    assert o["usCls"] == "lg-id ar-stock" and o["logoCls"] == "sa-logo sa-logo--sm"
+    assert o["logoStyle"] == "--lg-hue:42" and o["hidden"] == "true"
+    assert o["img"] == {"src": "https://logo.test/NVDA.png", "w": "24", "rp": "no-referrer", "t": "NVDA"}
+    assert o["ok"] == ["NVDA"] and o["fail"] == ["NVDA"]
+    assert o["krKids"] == 1                      # 국내 종목: 이니셜만 (로고 img 없음)
+    assert o["usText"].startswith("NvNvidia (엔비디아)NVDA US") and o["krText"].startswith("삼성삼성전기009150.KS KR")
+    assert o["bareText"] == "ZZZZZZ US"

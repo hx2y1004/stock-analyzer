@@ -9570,11 +9570,26 @@ def _arena_fx_agreed_save(v):
         db.session.rollback()
 
 
+def _arena_name_of(t):
+    """아레나 종목 표시명: 국내 = 한글 종목명(STOCK_DB), 미국 = 'NVIDIA (엔비디아)' 표시명 — 영문명을 모르면 한글명만.
+    외부 호출 0 (STOCK_DB · us_name_ko.json). 국내 ETF 판별(is_kr_etf)은 한글명 그대로라 영향 없음,
+    미국 레버리지 판별은 영문명이 그대로 남아 영향 없음."""
+    t = str(t or "")
+    if not t:
+        return ""
+    if t.upper().endswith((".KS", ".KQ")):
+        return _stock_name(t, "KR")
+    raw = _stock_name(t, "US")
+    if raw and raw.upper() != t.upper():
+        return us_names.format_display_name(t, raw)
+    return us_names.get_ko_name(t) or raw
+
+
 arena_quotes.init({"worker": arena_quotes.from_env()})
 arena_exchange.init({
     "db": db, "models": _ARENA_MODELS, "fx": arena_fx, "quotes": arena_quotes,
     "guard_drop": splits.guard_drop, "alert_owner": lambda t, b, tag: _alert_owner(t, b, tag),
-    "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
+    "name_of": _arena_name_of,
     "kr_warning": lambda t: kr_warnings.get_warning(t, ai_cache),
 })
 def _arena_market_context():

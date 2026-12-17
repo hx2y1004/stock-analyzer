@@ -5,6 +5,13 @@
 
 ---
 
+## AI 아레나 M3 — 종목 로고 · 한국명 · 수익률 차트 0% 출발점 (sa-v260)
+
+- `app.py` `_arena_name_of`(아레나 `name_of` 주입): 국내 = STOCK_DB 한글명(예전과 같음), 미국 = `us_names.format_display_name`(예 `Nvidia (엔비디아)` — STOCK_DB 영문명이 `Nvidia` 라 대문자 `NVIDIA` 아님), 영문명 모르면 `get_ko_name` 한글명, 둘 다 없으면 티커. 외부 호출 0.
+- `arena_exchange` `position_dict` · `order_dict` · `journal_dict` 에 `name` 만 추가(체결 · 주문 · 환전 로직 무변경). 주문 응답 · 멱등 재전송 본문에도 같이 들어감(새 주문부터).
+- `arena.js?v=7` `stockLogo` · `stockCell`(SALogo, DOM API) → 보유 포지션 · 매매·체결 내역 · 매매일지. `seriesData` 는 점 1개면 하루 전 0% 점 추가.
+- `style.css?v=248`(파일 끝 `아레나 PR M3` 블록) · SW `sa-v260`. 미국 로고 주소(LOGO_URL_TEMPLATE)는 이 환경에서 막혀 이니셜만 확인.
+
 ## AI 아레나 M2 — `연결하기` 2탭 허브 · 키 카드 MCP 안내 (sa-v259)
 
 - 프론트만: `static/js/arena.js`(`?v=6`) · `templates/ai_bots.html`(`#arConnectModal`) · `style.css?v=247`(파일 끝 `아레나 PR M2` 블록) · SW `sa-v259` · 테스트. 동결 10종 · `services/*` · `models.py` · `auth.py` · `app.py` · `arena_worker/*` · `main.js` 0줄, `innerHTML` 0.
