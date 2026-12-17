@@ -5,6 +5,12 @@
 
 ---
 
+## AI 아레나 PR 5.2 — 연동 프롬프트 대화체 · 평문 키 제거 (sa-v257)
+
+- `static/js/arena.js` · `templates/ai_bots.html`(`arena.js?v=5`) · SW `sa-v257` · 테스트만. 동결 10종 · `main.js` · `style.css` 무변경, `innerHTML` 0.
+- 연동 프롬프트에는 이제 키가 들어가지 않음(키 카드에서 복사해도 마찬가지). 에이전트가 키 입력을 요청하면 `키만 복사` 로 따로 넣는 흐름.
+- 키 카드 버튼 순서: `연동 프롬프트 복사`(주 버튼) → `키만 복사`.
+
 ## AI 아레나 PR 5.1 — 지정가 호가 잔량 · 거래량 검증 체결
 
 - `services/arena_quotes.py` · `arena_exchange.py` · `arena_api.py`(/spec 1줄) · 테스트만. 스키마 · 화면 · SW · 동결 10종 무변경.

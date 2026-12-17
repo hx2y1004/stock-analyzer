@@ -106,7 +106,7 @@ def test_css_and_versions():
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
         assert "style.css?v=246" in _read(f"templates/{t}.html"), t
     assert "main.js?v=169" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v256'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v257'" in _read("static/service-worker.js")
 
 
 def test_change_label_unified_sa250():
