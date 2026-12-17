@@ -69,6 +69,7 @@ GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
 LIMIT_BAND_PCT = Decimal("0.30")                                             # M6: 지정가 ±30% Fat-Finger 차단
+WATCHLIST_RESYNC_SEC = 60                                                    # M9: 2번 VM 재시작 대비 워치리스트 주기 재전송
 S2_US_EXT_A_HITS = 3                                                         # M5: 미국 A등급 장외 — 연속 엄격 관통 최소 횟수
 S2_US_EXT_A_MIN_SEC = 30                                                     # M5: 첫 엄격 관통 후 최소 경과(초)
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
@@ -95,7 +96,7 @@ _TP = {}                           # pos_id → 연속 S1 도달 횟수 (2티어
 _S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5 미국 A등급 장외: "strict_hits", "first_strict_ts")
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
-_STATE = {"dirty": True, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
+_STATE = {"dirty": True, "watchlist_sync_ts": 0.0, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
 
 
 class ArenaError(Exception):
@@ -1587,11 +1588,25 @@ def watchlist_items():
     return list(agg.values())
 
 
-def sync_watchlist(force=False):
-    if not (force or _STATE["dirty"]):
+def sync_watchlist(force=False, now=None):
+    """2번 VM 에 감시 목록 전송. 변경(dirty) · 강제 · 마지막 성공 뒤 WATCHLIST_RESYNC_SEC(60초) 경과 때만 (M9 —
+    2번 VM 이 재시작돼 메모리 watch 가 비어도 1분 안에 복구). 실패(예외 · None)면 dirty 를 되돌려 다음 틱에 재시도.
+    dirty 는 전송 전에 내려 두고 실패 때만 다시 올린다 — 전송 중 새 주문이 올린 dirty 를 지우지 않기 위해."""
+    now = _now() if now is None else now
+    due = (now - float(_STATE.get("watchlist_sync_ts") or 0.0)) >= WATCHLIST_RESYNC_SEC
+    if not (force or _STATE["dirty"] or due):
         return None
     _STATE["dirty"] = False
-    return D["quotes"].push_watchlist(watchlist_items())
+    try:
+        res = D["quotes"].push_watchlist(watchlist_items())
+    except Exception as e:
+        log.warning("[ARENA] watchlist 동기화 실패: %s", type(e).__name__)
+        res = None
+    if res is None:
+        _STATE["dirty"] = True
+        return None
+    _STATE["watchlist_sync_ts"] = now
+    return res
 
 
 # ── 일일 리셋 · 스냅샷 · T9/T10 일괄 ───────────────────────────
@@ -1755,7 +1770,7 @@ def scheduler_tick(now=None):
             log.warning("[ARENA] nudge %s: %s", t, e)
     backup_check(now)
     snapshot_15m(now)
-    sync_watchlist()
+    sync_watchlist(now=now)
 
 
 def start_scheduler(app):
