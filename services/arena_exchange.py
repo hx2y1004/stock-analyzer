@@ -68,6 +68,8 @@ GUARD_DROP_RATIO = Decimal("0.60")                                           # �
 GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
+S2_US_EXT_A_HITS = 3                                                         # M5: 미국 A등급 장외 — 연속 엄격 관통 최소 횟수
+S2_US_EXT_A_MIN_SEC = 30                                                     # M5: 첫 엄격 관통 후 최소 경과(초)
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
 SPEC_VERSION = "arena-v1-pr4"
 
@@ -89,7 +91,7 @@ _COOLDOWN = {}                     # (agent_id, ticker) → 마지막 신규 매
 _STOP = {}                         # pos_id → {"t", "trade_ts", "vol"}   T6 1차 하회 기록
 _S3CNT = {}                        # pos_id → 연속 S1 하회 횟수 (비상 손절)
 _TP = {}                           # pos_id → 연속 S1 도달 횟수 (2티어 익절)
-_S2 = {}                           # order_id → {"hits", "vol0", "last"}
+_S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5 미국 A등급 장외: "strict_hits", "first_strict_ts")
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
 _STATE = {"dirty": True, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
@@ -1353,12 +1355,13 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
                 lim = d4(o.limit_price)
                 crossed = (price <= lim) if o.side == "BUY" else (price >= lim)
                 st = _S2.get(o.id)
+                advanced = st is not None and now > st["last"]
                 if not crossed:
                     _S2.pop(o.id, None)
                 else:
                     if st is None:
                         _S2[o.id] = {"hits": 1, "vol0": q.get("acml_vol"), "last": now}
-                    elif now > st["last"]:
+                    elif advanced:
                         st["hits"] += 1
                         st["last"] = now
                         v0, v1 = st.get("vol0"), q.get("acml_vol")
@@ -1367,6 +1370,8 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
                         elif (st["hits"] >= S2_HITS and v0 is not None and v1 is not None
                               and v1 - v0 >= Decimal(o.req_qty) * S2_VOL_MULT):
                             fill = lim
+                if fill is None and market == "US" and session == "extended" and grade == "A":
+                    fill = _s2_us_ext_a(o, price, lim, now, advanced)
             if fill is not None:
                 if o.market == "US" and not fx:
                     continue
@@ -1389,6 +1394,26 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
             check_kill(agent, w, now, fx)
         db.session.commit()
     return n
+
+
+def _s2_us_ext_a(o, price, lim, now, advanced):
+    """M5 — 미국 A등급 프리 · 애프터 S2 보완: 엄격 관통(매수 price < lim · 매도 price > lim)이 연속 3회 이상이고
+    첫 엄격 관통 후 30초 이상 지났을 때만 지정가 체결. 호출부가 US · extended · A 등급을 이미 확인한다."""
+    strict = (price < lim) if o.side == "BUY" else (price > lim)
+    st = _S2.get(o.id)
+    if not strict:
+        if st is not None:
+            st["strict_hits"], st["first_strict_ts"] = 0, None
+        return None
+    if st is None:                                                             # 기존 S2 상태가 없을 때(방어)
+        st = _S2[o.id] = {"hits": 1, "vol0": None, "last": now}
+    if not st.get("strict_hits") or st.get("first_strict_ts") is None:
+        st["strict_hits"], st["first_strict_ts"] = 1, now
+    elif advanced:
+        st["strict_hits"] += 1
+    if st["strict_hits"] >= S2_US_EXT_A_HITS and now - st["first_strict_ts"] >= S2_US_EXT_A_MIN_SEC:
+        return lim
+    return None
 
 
 def _auto_exit(agent, w, pos, q, now, fallback, is_etf, grade, fx):
