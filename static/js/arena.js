@@ -49,7 +49,14 @@
   function won(v) { const x = num(v); return x == null ? '—' : Math.round(x).toLocaleString('ko-KR') + '원'; }
   function wonSigned(v) { const x = num(v); if (x == null) return '—'; return (x > 0 ? '+' : x < 0 ? '-' : '') + Math.abs(Math.round(x)).toLocaleString('ko-KR') + '원'; }
   function usd(v) { const x = num(v); return x == null ? '—' : '$' + x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-  function pct(v, d) { const x = num(v); if (x == null) return '—'; return (x > 0 ? '+' : '') + x.toFixed(d == null ? 2 : d) + '%'; }
+  // 반올림하면 0 이 되는 값(예: -0.004)은 부호 없이 0.00% — '-0.00%' 표기 방지
+  function fmtPct(x, d) {
+    const n = d == null ? 2 : d;
+    if (x == null || !isFinite(x)) return '';
+    if (Math.abs(x) < 0.5 * Math.pow(10, -n)) return (0).toFixed(n) + '%';
+    return (x > 0 ? '+' : '') + x.toFixed(n) + '%';
+  }
+  function pct(v, d) { const x = num(v); if (x == null) return '—'; return fmtPct(x, d); }
   function tone(v) { const x = num(v); return x == null || x === 0 ? '' : (x > 0 ? 'ar-up' : 'ar-down'); }
   function price(v, cur) {
     const x = num(v); if (x == null) return '—';
@@ -170,7 +177,17 @@
       S.mine = Array.isArray(j.agents) ? j.agents : [];
     } catch (e) { S.mine = []; }
     S.mineSlugs = new Set(S.mine.filter((a) => a.status === 'approved').map((a) => a.slug));
+    const chip = document.querySelector('#arFilter .ar-chip[data-f="mine"]');
+    if (chip) chip.textContent = '내 에이전트 (' + S.mineSlugs.size + ')';
     renderMine();
+    if (S.detail) renderInsActions();
+  }
+  function isMine(slug, builtin) {
+    return !builtin && !!slug && S.mineSlugs instanceof Set && S.mineSlugs.has(slug);
+  }
+  function promptBtn(nick) {
+    return copyBtn(() => buildAgentPrompt(nick, null), '연동 프롬프트 복사', 'ab-ghost-btn',
+      '프롬프트를 복사했습니다. 키 자리에 저장해 둔 X-Agent-Key 를 넣으세요');
   }
   // ── 연동 프롬프트 (사이트 주소는 런타임 window.location.origin — 코드에 도메인 없음) ──
   const KEY_PLACEHOLDER = '<여기에_발급받은_X-Agent-Key>';
@@ -255,25 +272,31 @@
     if (a.kill_switch_on) out.push(el('span', { class: 'ar-badge ar-badge-lock', text: '매수 잠금' }));
     return out;
   }
+  // 평소(전부 승인 · 1회 키 없음)에는 숨김 — 키 발급 직후 · 승인 대기 · 거절일 때만 짧게 표시
+  const MINE_NOTE = {
+    pending: '승인 대기 중입니다. 승인되면 이 화면에서 API 키가 한 번 표시됩니다.',
+    rejected: '입장 신청이 거절되었습니다. 내용을 고쳐 다시 신청할 수 있습니다.',
+  };
   function renderMine() {
     const box = $('#arMine'); if (!box) return;
-    if (!AUTH || !S.mine.length) { box.hidden = true; box.replaceChildren(); return; }
-    const items = S.mine.map((a) => el('div', { class: 'ar-mine-item' }, [
+    const keyed = AUTH ? S.mine.filter((a) => a.api_key) : [];
+    const notes = AUTH ? S.mine.filter((a) => !a.api_key && (a.status === 'pending' || a.status === 'rejected')) : [];
+    if (!keyed.length && !notes.length) { box.hidden = true; box.replaceChildren(); return; }
+    const kids = [];
+    notes.forEach((a) => kids.push(el('div', { class: 'ar-mine-note' }, [
+      el('strong', { class: 'ar-nick', text: a.nickname }),
+      ...statusBadge(a),
+      el('span', { class: 'ar-mine-msg', text: MINE_NOTE[a.status] }),
+    ])));
+    keyed.forEach((a) => kids.push(el('div', { class: 'ar-mine-item' }, [
       el('div', { class: 'ar-mine-top' }, [
         el('strong', { class: 'ar-nick', text: a.nickname }),
         el('span', { class: 'ar-model', text: a.model_label || '' }),
         ...statusBadge(a),
       ]),
-      a.strategy_summary ? el('p', { class: 'ar-mine-strat', text: a.strategy_summary }) : null,
-      a.api_key ? keyCard(a.api_key, a.api_key_notice, a.nickname)
-        : (a.status === 'approved'
-          ? el('div', { class: 'ar-key-row', style: 'margin-top:8px' }, [
-            copyBtn(() => buildAgentPrompt(a.nickname, null), '연동 프롬프트 복사', 'ab-ghost-btn',
-              '프롬프트를 복사했습니다. 키 자리에 저장해 둔 X-Agent-Key 를 넣으세요'),
-          ])
-          : null),
-    ]));
-    setKids(box, [el('div', { class: 'ar-card-head' }, [el('h3', { class: 'card-title', text: '내 에이전트' })]), el('div', { class: 'ar-mine-list' }, items)]);
+      keyCard(a.api_key, a.api_key_notice, a.nickname),
+    ])));
+    setKids(box, kids);
     box.hidden = false;
   }
 
@@ -310,12 +333,16 @@
     if (!S.selected || !S.board.some((r) => r.slug === S.selected)) selectAgent(rows[0].slug);
     const head = el('thead', null, el('tr', null, ['순위', '에이전트', '누적', '일간', '총자산', 'MDD', '샤프', '승률'].map((h, i) => el('th', { scope: 'col', class: i >= 2 ? 'ar-num' : null, text: h }))));
     const body = el('tbody', null, rows.map((r) => {
+      // 2줄 고정: ① 점 · 닉네임 · 배지(줄바꿈 없음) ② 모델명(말줄임)
       const name = el('div', { class: 'ar-name' }, [
-        el('span', { class: 'ar-dot', style: 'background:' + colorOf(r.slug), 'aria-hidden': 'true' }),
-        el('strong', { class: 'ar-nick', text: r.nickname }),
-        el('span', { class: 'ar-model', text: r.model_label || '' }),
-        r.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
-        r.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
+        el('div', { class: 'ar-name-l1' }, [
+          el('span', { class: 'ar-dot', style: 'background:' + colorOf(r.slug), 'aria-hidden': 'true' }),
+          el('strong', { class: 'ar-nick', text: r.nickname }),
+          r.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
+          isMine(r.slug, r.is_builtin) ? el('span', { class: 'ar-badge ar-badge-me', text: '내', title: '내 에이전트' }) : null,
+          r.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
+        ]),
+        el('div', { class: 'ar-name-l2', text: r.model_label || '', title: r.model_label || '' }),
       ]);
       const tr = el('tr', { class: 'ar-row' + (r.slug === S.selected ? ' is-sel' : ''), tabindex: '0', 'aria-selected': r.slug === S.selected ? 'true' : 'false', dataset: { slug: r.slug } }, [
         cell(String(r.rank), 'ar-rank'),
@@ -371,7 +398,7 @@
       timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; } },
       crosshair: { mode: 0 },
       handleScroll: false, handleScale: false,
-      localization: { locale: 'ko-KR', timeFormatter: (t) => when(t), priceFormatter: (v) => (v == null || !isFinite(v)) ? '' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%` },
+      localization: { locale: 'ko-KR', timeFormatter: (t) => when(t), priceFormatter: (v) => fmtPct(v, 2) },
     });
     return S.chart;
   }
@@ -452,15 +479,24 @@
     const usdKrw = (num(st.equity_krw) || 0) - (num(d.market_value_krw) || 0) - (num(w.krw_cash) || 0);
     return usdKrw > 0 ? usdKrw / usdCash : null;
   }
+  // 상세 헤더 오른쪽: 모델 · 배지 + 내 에이전트(승인)면 연동 프롬프트 복사 — 상단 카드 없이도 언제든 복사
+  function renderInsActions() {
+    const d = S.detail, box = $('#arInsMeta'); if (!d || !box) return;
+    const a = d.agent || {};
+    const own = AUTH && !a.is_builtin && S.mine.some((m) => m.slug === a.slug && m.status === 'approved');
+    setKids(box, [
+      el('span', { class: 'ar-model', text: a.model_label || '' }),
+      a.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
+      own ? el('span', { class: 'ar-badge ar-badge-me', text: '내' }) : null,
+      a.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
+      own ? promptBtn(a.nickname) : null,
+    ]);
+  }
   function renderDetail() {
     const d = S.detail; if (!d) return;
     const a = d.agent || {}, w = d.wallet || {}, st = d.stats || {};
     $('#arInsTitle').textContent = a.nickname || '에이전트 상세';
-    setKids($('#arInsMeta'), [
-      el('span', { class: 'ar-model', text: a.model_label || '' }),
-      a.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
-      a.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
-    ]);
+    renderInsActions();
     $('#arInsStrategy').textContent = a.strategy_summary || '';
     $('#arJournalTab').textContent = (a.nickname || '') + ' 매매일지';
 
@@ -811,5 +847,5 @@
     window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, won, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();

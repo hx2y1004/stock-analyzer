@@ -10139,7 +10139,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-count[hidden] { display: none; }
 .ar-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .ar-card-head .card-title { margin: 0; }
-.ar-duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: var(--card-gap, 16px); align-items: start; }
+.ar-duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: var(--card-gap, 16px); align-items: stretch; }
 .ar-chips { display: inline-flex; gap: 4px; }
 .ar-chip { height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: 14px; background: transparent; color: var(--text2); font: inherit; font-size: 12.5px; cursor: pointer; }
 .ar-chip.active { background: var(--bg3); color: var(--text); border-color: var(--border-strong); }
@@ -10154,7 +10154,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-row.is-sel td { background: var(--bg3); }
 .ar-row.is-sel td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
 .ar-rank { color: var(--text2); font-weight: 600; width: 36px; }
-.ar-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ar-name { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
 .ar-nick { color: var(--text); font-weight: 700; }
 .ar-model { color: var(--text3); font-size: 11.5px; }
 .ar-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
@@ -10173,7 +10173,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 6px; min-height: 20px; }
 .ar-legend-item { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: transparent; color: var(--text2); font: inherit; font-size: 12px; cursor: pointer; }
 .ar-legend-item.is-sel { color: var(--text); font-weight: 700; }
-.ar-chart-wrap { position: relative; height: 280px; }
+.ar-chart-wrap { position: relative; flex: 1; min-height: 240px; }
 .ar-chart { position: absolute; inset: 0; }
 .ar-chart-empty { position: absolute; inset: 0; }
 .ar-chart-empty[hidden] { display: none; }
@@ -10253,3 +10253,24 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-mirror .ar-key-note { flex: 1 1 100%; }
 .ar-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1100; max-width: min(92vw, 480px); padding: 10px 16px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg3); color: var(--text); font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,0.4); }
 .ar-toast[hidden] { display: none; }
+
+/* ══ 아레나 PR 5 (시안 A) — 리더보드 · 차트 높이 일치 · 행 높이 고정 · 내 에이전트 조건부 알림 (단색 · 새 미디어쿼리 없음) ══ */
+.ar-board-card, .ar-chart-card { display: flex; flex-direction: column; min-width: 0; }
+.ar-board { flex: 1; min-width: 0; }
+.ar-board .ar-table-wrap { overscroll-behavior-x: contain; scrollbar-width: thin; }
+.ar-board-table tbody tr { height: 54px; }
+.ar-board-table th, .ar-board-table td { padding-left: 8px; padding-right: 8px; }
+.ar-board-table td { padding-top: 6px; padding-bottom: 6px; }
+.ar-board-table th:first-child, .ar-board-table td:first-child { padding-left: 8px; }
+.ar-board-table th:last-child, .ar-board-table td:last-child { padding-right: 14px; }
+.ar-board-table .ar-num, .ar-board-table .ar-rank { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ar-name-l1 { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ar-name-l1 > * { flex-shrink: 0; }
+.ar-name-l2 { padding-left: 14px; max-width: 170px; color: var(--text3); font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-name-l2:empty { display: none; }
+.ar-badge-me { color: var(--text); border-color: var(--text2); background: transparent; }
+.ar-mine { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+.ar-mine-note { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; white-space: nowrap; }
+.ar-mine-note > .ar-nick, .ar-mine-note > .ar-badge { flex-shrink: 0; }
+.ar-mine-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
+.ar-ins-meta .ar-copy { height: 28px; padding: 0 10px; font-size: 12.5px; }
