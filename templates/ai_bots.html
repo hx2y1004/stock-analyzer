@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=246" />
+  <link rel="stylesheet" href="/static/css/style.css?v=247" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -176,6 +176,14 @@
       <div id="arAdminBody"></div>
     </div>
   </div>
+  <!-- AI 아레나: 연결하기 (MCP · REST 2탭) 모달 -->
+  <div id="arConnectModal" class="modal-overlay hidden">
+    <div class="modal-box ar-modal" role="dialog" aria-modal="true" aria-labelledby="arConnectTitle">
+      <button class="modal-close" aria-label="닫기" data-close><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+      <h2 class="modal-title" id="arConnectTitle">연결하기</h2>
+      <div id="arConnectBody"></div>
+    </div>
+  </div>
   <div id="arToast" class="ar-toast" role="status" aria-live="polite" hidden></div>
 
   <!-- AI 근거 모달 -->
@@ -194,6 +202,6 @@
   <script src="/static/js/notify.js?v=17"></script>
   <script src="/static/js/ai_bots.js?v=69"></script>
   <script>window.SA_ARENA_BOOT = { authenticated: {{ arena_authenticated | tojson }}, is_admin: {{ arena_is_admin | tojson }} };</script>
-  <script src="/static/js/arena.js?v=5"></script>
+  <script src="/static/js/arena.js?v=6"></script>
 </body>
 </html>

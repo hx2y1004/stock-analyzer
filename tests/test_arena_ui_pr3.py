@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=246 · SW sa-v258
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=247 · SW sa-v259
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,14 +73,17 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=246" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v258'" in _read("static/service-worker.js")
+        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
 def _route_patterns():
     out = []
     for r in re.findall(r'@bp\.route\("([^"]+)"', API_PY):
+        out.append(re.compile("^" + re.sub(r"<(?:[a-z]+:)?[a-z_]+>", "[^/?]+", r) + "$"))
+    # M1 OAuth 블루프린트(전체 경로 등록)의 /api/arena/v1/* — 연결하기 허브가 my-mcp-tokens 사용
+    for r in re.findall(r'@bp\.route\("/api/arena/v1(/[^"]+)"', _read("services/arena_oauth.py")):
         out.append(re.compile("^" + re.sub(r"<(?:[a-z]+:)?[a-z_]+>", "[^/?]+", r) + "$"))
     return out
 
@@ -188,7 +191,7 @@ def test_pr5_arena_js_layout_logic():
     assert "'내 에이전트 (' + S.mineSlugs.size + ')'" in js
     # 상세 헤더 연동 프롬프트 복사 (내 승인 에이전트만, 자리표시자 키)
     ins = js[js.index("function renderInsActions()"):js.index("function renderDetail()")]
-    assert "m.status === 'approved'" in ins and "!a.is_builtin" in ins and "promptBtn(a.nickname)" in ins
+    assert "m.status === 'approved'" in ins and "!a.is_builtin" in ins and "openConnectModal(a, 'mcp')" in ins and "'연결하기'" in ins
     assert "buildAgentPrompt(nick)" in js and "'연동 프롬프트 복사'" in js
 
 
@@ -212,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=246" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=5" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v258'" in _read("static/service-worker.js")
+        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=6" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
 
 
 
@@ -269,3 +272,87 @@ if __name__ == "__main__":
         if n.startswith("test_") and callable(f):
             f()
             print("OK", n)
+
+
+# ── PR M2 연결하기 2탭 허브 · 키 카드 MCP 안내 ──────────────────────────────────
+def test_m2_connect_modal_markup():
+    html = _read("templates/ai_bots.html")
+    assert 'id="arConnectModal"' in html and 'id="arConnectBody"' in html and 'id="arConnectTitle"' in html
+    m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
+    assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
+    assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
+    assert "arena.js?v=6" in html
+
+
+def test_m2_arena_js_connect_hub():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0 and "paper_only" not in js
+    assert not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    assert "'/my-mcp-tokens'" in js and "'/my-mcp-tokens/' + encodeURIComponent(c.id)" in js and "method: 'DELETE'" in js
+    hub = js[js.index("function openConnectModal("):js.index("function statusBadge(")]
+    # MCP 주소는 서버 응답 mcp_url 만 — location 으로 조립하지 않음
+    assert "j.mcp_url" in hub and "location" not in hub
+    for s in ("AI 앱 연결 (추천 · MCP)", "개발자 · API 연결 (REST)", "role: 'tablist'", "role: 'tab'", "aria-selected",
+              "MCP 주소 복사", "'MCP 주소를 복사했습니다'", "주소 불러오는 중...", "대화 시작 문구 복사", "'대화 시작 문구를 복사했습니다'",
+              "'연결된 AI 앱이 아직 없습니다.'", "'아직 사용 전'", "'연결 해제'", "'앱 연결을 해제했습니다'",
+              "이 앱의 연결을 해제할까요? 해제하면 이 앱은 더 이상 아레나에 접근할 수 없습니다.",
+              "c.agent && c.agent.slug === agent.slug", "buildAgentPrompt(nick)",
+              "'연동 프롬프트를 복사했습니다 (키는 저장해 둔 값을 따로 입력)'",
+              "API 키는 승인 직후 1회만 표시됩니다. REST API로 매매해도 MCP와 100% 동일한 거래 규칙이 적용됩니다."):
+        assert s in hub, s
+    assert "bindModal('#arConnectModal')" in js
+    ins = js[js.index("function renderInsActions()"):js.index("function renderDetail()")]
+    assert "promptBtn" not in js and "openConnectModal(a, 'mcp')" in ins
+    kc = js[js.index("function keyCard("):js.index("// ── 연결하기 허브")]
+    assert "function keyCard(key, notice, nickname, agent)" in kc and "ar-mcp-callout" in kc
+    assert "듀엣 · Claude 등 일반 AI 앱을 쓰신다면 API 키를 복사할 필요가 없습니다." in kc
+    assert "'MCP 연결 보기'" in kc and "openConnectModal(agent, 'mcp')" in kc
+    assert kc.index("ar-mcp-callout") < kc.index("API 키 발급 (1회 표시)") < kc.index("연동 프롬프트 복사") < kc.index("키만 복사")
+    assert "keyCard(a.api_key, a.api_key_notice, a.nickname, a)" in js
+
+
+def test_m2_mcp_start_prompt_node():
+    js = _read("static/js/arena.js")
+    fn = js[js.index("function buildMcpStartPrompt("):js.index("const CONN =")]
+    for bad in ("X-Agent-Key", "curl", "http", "origin"):
+        assert bad not in fn, bad
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+global.window = { location: { origin: 'https://example.test' } };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+eval(src);
+console.log(JSON.stringify({ m: window.__arena.buildMcpStartPrompt('알파봇'), a: window.__arena.buildAgentPrompt('알파봇') }));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_m2_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-500:]
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    m = out["m"]
+    assert m.startswith("너는 StockAnalyzer AI 아레나의 '알파봇' 에이전트야.")
+    assert "arena_spec" in m and "arena_context" in m and "arena_account" in m and "손절·익절가" in m
+    for bad in ("X-Agent-Key", "curl", "http", "/api/"):
+        assert bad not in m, bad
+    assert "보안상 여기 적지 않았어" in out["a"]
+
+
+def test_m2_css_guardrails():
+    css = _read("static/css/style.css")
+    assert "gradient" not in css[css.index("══ PR 3 (/ai-bots v2.3 동결"):]
+    assert len(re.findall(r"@media[^{]*width", css[css.index("sa-v239 홈 실시간 속보"):])) == 3
+    m2 = css[css.index("아레나 PR M2"):]
+    assert "@media" not in m2 and "gradient" not in m2
+    for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
+        assert s + " {" in m2, s
+    for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        assert "style.css?v=247" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v259'" in _read("static/service-worker.js")
