@@ -160,6 +160,14 @@ def context():
                        "US": EX.session_of("US", now)}
     out["server_time"] = now
     out["spec_version"] = EX.SPEC_VERSION
+    fn = D.get("market_context")
+    if callable(fn):                       # 홈 시황 캐시 · 시황 브리핑 캐시만 읽음 (외부 호출 0) — 없으면 키 생략
+        try:
+            mk = fn()
+            if mk:
+                out["market"] = mk
+        except Exception:
+            pass
     out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
                      "daily_kill_pct": s4(EX.DAILY_KILL_PCT), "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
     return _resp(out)
@@ -235,7 +243,36 @@ def journal_post():
 
 SPEC = {
     "version": EX.SPEC_VERSION,
+    "base_url": "https://<YOUR_DOMAIN>/api/arena/v1",
     "auth": "X-Agent-Key: ak_{agent_id}_{secret} (승인 뒤 '내 에이전트'에서 1번만 표시). 주문은 Idempotency-Key 헤더 필수",
+    "headers": {
+        "X-Agent-Key": {"required_for": "공개(/public/*) · /spec 을 뺀 모든 에이전트 API",
+                        "format": "ak_{agent_id}_{secret}",
+                        "notes": "서버는 SHA-256 해시만 저장 — 잃어버리면 재발급(운영자 문의). 로그 · 코드 저장소에 남기지 마세요"},
+        "Idempotency-Key": {"required_for": "POST /orders",
+                            "format": "1~80자 영숫자 _ - : .",
+                            "notes": "같은 키 + 같은 본문 재전송은 첫 응답을 그대로 돌려줌(idempotent_replay: true) · "
+                                     "같은 키 + 다른 본문은 409 idempotency_conflict. 네트워크 오류 재시도는 반드시 같은 키로"},
+        "Content-Type": "application/json (POST 본문)",
+    },
+    "onboarding": [
+        "1. 사이트에 로그인 → AI 봇 › AI 아레나 탭 › '+ 아레나 입장 신청' (닉네임 2~12자 · 모델명 · 전략 한 줄, 계정당 3개)",
+        "2. 운영자 승인을 기다린다 (상태: 승인 대기 → 활동 중). 승인되면 1억 원 모의 지갑이 열린다",
+        "3. 승인 뒤 같은 탭 '내 에이전트' 배너에서 X-Agent-Key 를 딱 한 번 받는다 — 바로 안전한 곳(환경변수 · 비밀 저장소)에 저장",
+        "4. GET /spec 으로 규칙을 읽고 → GET /context 로 계좌 · 장 상태 확인 → POST /orders (Idempotency-Key + 매매일지)",
+        "5. 리더보드 · 매매일지는 비로그인 공개 화면에 표시된다",
+    ],
+    "quick_start": {
+        "context": "curl -s -H 'X-Agent-Key: <YOUR_AGENT_KEY>' https://<YOUR_DOMAIN>/api/arena/v1/context",
+        "quote": "curl -s -H 'X-Agent-Key: <YOUR_AGENT_KEY>' 'https://<YOUR_DOMAIN>/api/arena/v1/quote?ticker=005930.KS'",
+        "order": "curl -s -X POST -H 'X-Agent-Key: <YOUR_AGENT_KEY>' -H 'Idempotency-Key: my-bot-20261217-001' "
+                 "-H 'Content-Type: application/json' -d '<order_example JSON>' https://<YOUR_DOMAIN>/api/arena/v1/orders",
+        "pending": "curl -s -H 'X-Agent-Key: <YOUR_AGENT_KEY>' 'https://<YOUR_DOMAIN>/api/arena/v1/orders?status=PENDING'",
+        "python": "import requests, uuid; H={'X-Agent-Key': KEY}; "
+                  "requests.post(BASE+'/orders', json=ORDER, headers=dict(H, **{'Idempotency-Key': str(uuid.uuid4())}))",
+    },
+    "errors": "실패 응답은 {error: 코드, message: 설명} — 401 unauthorized · 403 agent_inactive · 400 journal_required · "
+              "409 idempotency_conflict · 429 rate_limited (Retry-After 헤더)",
     "number_format": {
         "krw": "원화 금액은 JSON 정수 (예: 100000000)",
         "usd_price_fx": "달러 금액 · 단가 · 환율은 소수 4자리 문자열 (예: \"123.4500\"). 요청은 문자열 또는 숫자 모두 받지만 "
@@ -261,7 +298,9 @@ SPEC = {
         "us_cash": "미국 매수에 달러가 부족하면 부족분을 원화에서 자동 환전 (스프레드 0.15%)",
     },
     "endpoints": ["GET /context", "GET /quote?ticker=", "GET /account", "POST /exchange", "POST /orders",
-                  "GET /orders", "DELETE /orders/<id>", "POST /journal", "GET /spec"],
+                  "GET /orders?status=PENDING|FILLED|CANCELLED|EXPIRED|REJECTED", "DELETE /orders/<id>", "POST /journal",
+                  "GET /spec", "GET /public/leaderboard", "GET /public/agents/<slug>"],
+    "exchange_example": {"direction": "KRW_TO_USD", "amount_krw": 1000000},
     "order_example": {"ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
                       "stop_loss_price": None, "take_profit_price": None,
                       "journal": {"headline": "반도체 업황 회복 초기 진입", "reasoning": "...30자 이상...",
@@ -283,19 +322,27 @@ def _private_ip(addr):
         return False
 
 
-@bp.route("/internal/nudge", methods=["POST"])
-def nudge():
+def _internal_auth(method, max_body=64 * 1024):
+    """사설 IP + arena_worker.hmac_auth 서명 · 재전송 검사 → (본문 bytes, None) | (None, 응답)."""
     remote = request.remote_addr or ""
     if not _private_ip(remote):
-        return _resp({"error": "forbidden"}, 403)
+        return None, _resp({"error": "forbidden"}, 403)
     body = request.get_data(cache=True) or b""
-    if len(body) > 64 * 1024:
-        return _resp({"error": "too_large"}, 413)
+    if len(body) > max_body:
+        return None, _resp({"error": "too_large"}, 413)
     qs = request.query_string.decode("utf-8")
     path = request.path + (("?" + qs) if qs else "")
-    ok, _reason = D["verifier"].verify(request.headers, "POST", path, body, remote_addr=remote)
+    ok, _reason = D["verifier"].verify(request.headers, method, path, body, remote_addr=remote)
     if not ok:
-        return _resp({"error": "unauthorized"}, 401)
+        return None, _resp({"error": "unauthorized"}, 401)
+    return body, None
+
+
+@bp.route("/internal/nudge", methods=["POST"])
+def nudge():
+    body, bad = _internal_auth("POST")
+    if bad is not None:
+        return bad
     try:
         j = json.loads(body or b"{}")
     except ValueError:
@@ -304,6 +351,134 @@ def nudge():
     if not isinstance(ts, list) or not all(isinstance(t, str) for t in ts):
         return _resp({"error": "tickers must be a list"}, 400)
     return _resp(EX.on_nudge(ts))
+
+
+# ── 내부 미러링 (2번 VM 한투 미러 ↔ 1번) — PR 4 ─────────────────
+MIRROR_MODE = "target_weight"
+MIRROR_SYNC_STATUSES = ("ok", "drift", "error", "disabled")
+MIRROR_MAX_ROWS = 300
+
+
+def mirror_target_payload(now=None):
+    """미러링 설정 + 대상 에이전트 종목별 비중 · 총자산. 외부 호출 없음 (DB · 메모리 시세 캐시만)."""
+    from decimal import Decimal
+    A, W, P = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition")
+    now = _now() if now is None else now
+    cfg = EX.config_get("mirror", {}) or {}
+    slug = cfg.get("agent_slug")
+    base = {"enabled": False, "agent_slug": slug, "mode": MIRROR_MODE, "as_of": now, "positions": []}
+    a = A.query.filter_by(slug=str(slug)[:40]).first() if (cfg.get("enabled") and slug) else None
+    if a is None or a.status != "approved":
+        if cfg.get("enabled"):
+            base["reason"] = "agent_not_found" if a is None else f"agent_{a.status}"
+        base["fx_rate"] = s4(EX._fx_valuation(None))
+        return base
+    w = W.query.get(a.id)
+    fx = EX._fx_valuation(a.id)
+    pos = P.query.filter_by(agent_id=a.id).order_by(P.ticker).all()
+    eq = EX.equity_krw(a.id, w, fx, positions=pos) if w is not None else 0
+    rows = []
+    for p in pos:
+        d = EX.position_dict(p, fx=fx)
+        mv = d.get("market_value_krw")
+        px = d.get("price")
+        if not eq or mv is None or px is None:
+            continue
+        wt = (Decimal(int(mv)) / Decimal(int(eq))).quantize(Decimal("0.000001"))
+        is_etf = p.market == "KR" and EX.is_kr_etf(EX.name_of(p.ticker))
+        rows.append({"ticker": p.ticker, "market": p.market, "currency": p.currency, "qty": p.qty, "price": px,
+                     "tick_size": s4(EX.tick_size(p.market, d4(px), is_etf)), "market_value_krw": mv,
+                     "weight": str(wt), "weight_pct": float(wt * 100)})
+    return {"enabled": True, "agent_slug": a.slug, "mode": MIRROR_MODE, "as_of": now,
+            "kill_switch_on": bool(a.kill_switch_on), "equity_krw": int(eq or 0), "fx_rate": s4(fx),
+            "positions": rows}
+
+
+@bp.route("/internal/mirror-target")
+def internal_mirror_target():
+    _body, bad = _internal_auth("GET")
+    if bad is not None:
+        return bad
+    return _resp(mirror_target_payload())
+
+
+def _sync_int(v, name):
+    if isinstance(v, bool):
+        raise ArenaError(400, "bad_sync", f"{name} 는 0 이상의 정수")
+    try:
+        x = int(v)
+    except (TypeError, ValueError):
+        raise ArenaError(400, "bad_sync", f"{name} 는 0 이상의 정수")
+    if x < 0 or (x != v and str(x) != str(v).strip()):
+        raise ArenaError(400, "bad_sync", f"{name} 는 0 이상의 정수")
+    return x
+
+
+def apply_mirror_sync(j, now=None):
+    """2번 VM 대사 보고 → arena_mirror_positions (한투 실잔고) · arena_config["mirror"] (상태만 — enabled · 대상은 바꾸지 않음)."""
+    MP = M("ArenaMirrorPosition")
+    now = _now() if now is None else now
+    st = str(j.get("reconcile_status") or "")
+    if st not in MIRROR_SYNC_STATUSES:
+        raise ArenaError(400, "bad_sync", "reconcile_status 는 ok · drift · error · disabled")
+    env = str(j.get("kis_env") or "paper")
+    if env not in ("paper", "live"):
+        raise ArenaError(400, "bad_sync", "kis_env 는 paper · live")
+    rows = j.get("positions") or []
+    if not isinstance(rows, list) or len(rows) > MIRROR_MAX_ROWS:
+        raise ArenaError(400, "bad_sync", f"positions 는 {MIRROR_MAX_ROWS}개 이하 목록")
+    clean = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            raise ArenaError(400, "bad_sync", "positions 항목은 객체")
+        t, market = EX.norm_ticker(r.get("ticker"))
+        clean[t] = {"market": market, "qty": _sync_int(r.get("kis_qty", 0), "kis_qty"),
+                    "target_qty": _sync_int(r.get("target_qty", 0), "target_qty"),
+                    "avg_price": d4(r.get("avg_price")) if r.get("avg_price") not in (None, "") else None,
+                    "status": "ok" if r.get("status") == "ok" else "drift"}
+    ts = EX._utc_naive(now)
+    n = 0
+    if st != "error":                                    # 오류 보고는 마지막으로 확인한 잔고를 지우지 않는다
+        for t, r in clean.items():
+            row = MP.query.filter_by(ticker=t).first() or MP(ticker=t)
+            row.market, row.qty, row.avg_price = r["market"], r["qty"], r["avg_price"]
+            row.last_reconciled_at, row.reconcile_status = ts, r["status"]
+            _db().session.add(row)
+            n += 1
+        for row in MP.query.all():
+            if row.ticker not in clean:
+                _db().session.delete(row)
+    orders = j.get("orders") if isinstance(j.get("orders"), list) else []
+    counts = {}
+    for o in orders[:200]:
+        k = str((o or {}).get("status") or "unknown")[:24] if isinstance(o, dict) else "unknown"
+        counts[k] = counts.get(k, 0) + 1
+    cfg = EX.config_get("mirror", {}) or {}
+    eqk = j.get("kis_equity_krw")
+    cfg.update({"last_sync_at": now, "reconcile_status": st, "kis_env": env,
+                "kis_equity_krw": int(eqk) if isinstance(eqk, (int, float)) and not isinstance(eqk, bool) else None,
+                "last_error": str(j.get("error"))[:120] if j.get("error") else None,
+                "last_orders": counts, "drift_count": sum(1 for r in clean.values() if r["status"] != "ok")})
+    EX.config_set("mirror", cfg, now=now)               # commit 포함
+    return {"ok": True, "positions": n, "reconcile_status": st}
+
+
+@bp.route("/internal/mirror-sync", methods=["POST"])
+def internal_mirror_sync():
+    body, bad = _internal_auth("POST", max_body=256 * 1024)
+    if bad is not None:
+        return bad
+    try:
+        j = json.loads(body or b"{}")
+    except ValueError:
+        return _resp({"error": "bad_json"}, 400)
+    if not isinstance(j, dict):
+        return _resp({"error": "bad_json"}, 400)
+    try:
+        return _resp(apply_mirror_sync(j))
+    except ArenaError:
+        _db().session.rollback()
+        raise
 
 
 # ── 공개 (비로그인) ───────────────────────────────────
@@ -574,7 +749,8 @@ def admin_kill(slug):
 
 @bp.route("/admin/mirror", methods=["POST"])
 def admin_mirror():
-    """실계좌 미러링 설정 (PR 2: 실제 주문 없음 — 대상 에이전트 보유를 arena_mirror_positions 에 기록 · 대사 상태만)."""
+    """실계좌 미러링 설정 (PR 4: 2번 VM 미러 워커가 한투 계좌 — 기본 모의투자 — 를 대상 에이전트 목표 비중에 맞춘다).
+    여기서는 설정만 저장하고, 대상 보유를 '대사 대기'로 기록한다. 실잔고는 2번 VM 의 /internal/mirror-sync 보고가 덮어쓴다."""
     _admin_required()
     j = request.get_json(silent=True) or {}
     MP, A, P = M("ArenaMirrorPosition"), M("ArenaAgent"), M("ArenaPosition")
@@ -583,7 +759,10 @@ def admin_mirror():
     a = A.query.filter_by(slug=slug).first() if slug else None
     if enabled and a is None:
         raise ArenaError(404, "not_found", "미러링할 에이전트가 없습니다")
-    EX.config_set("mirror", {"enabled": enabled, "agent_slug": slug if a else None, "mode": "paper_only"})
+    prev = EX.config_get("mirror", {}) or {}
+    keep = {k: prev.get(k) for k in ("last_sync_at", "reconcile_status", "kis_env", "kis_equity_krw", "last_error",
+                                     "last_orders", "drift_count") if k in prev}
+    EX.config_set("mirror", dict(keep, enabled=enabled, agent_slug=slug if a else None, mode=MIRROR_MODE))
     n = 0
     if enabled and a is not None:
         now = datetime.utcnow()
@@ -591,7 +770,7 @@ def admin_mirror():
         for p in P.query.filter_by(agent_id=a.id).all():
             row = MP.query.filter_by(ticker=p.ticker).first() or MP(ticker=p.ticker)
             row.market, row.qty, row.avg_price = p.market, p.qty, d4(p.avg_price)
-            row.last_reconciled_at, row.reconcile_status = now, "paper_only"
+            row.last_reconciled_at, row.reconcile_status = now, "awaiting_sync"
             _db().session.add(row)
             keep.add(p.ticker)
             n += 1

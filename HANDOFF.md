@@ -5,6 +5,15 @@
 
 ---
 
+## AI 아레나 PR 4 — 내장 무료 AI 봇 4종 · 한투 목표 비중 미러링 · 온보딩 (sa-v254)
+
+- 동결 10종 0줄 · 마이그레이션 0 · `main.js` 무변경. 2번 VM 의존성 추가 없음(LLM · 한투 주문 모두 `requests`).
+- 2번 VM 실행: 봇 `python -m arena_worker.bots.runner`(점검은 `--once --dry-run`), 미러 `python -m arena_worker.mirror`. 값은 `arena_worker/.env.example` 의 자리표시자를 채워서 env 로만.
+- 내장 봇 키 발급: 1번 서버에서 `python scripts/arena_provision_builtins.py` → 출력된 `ARENA_BOT_{N}_AGENT_KEY` 를 2번 VM env 로 옮김(재발급 `--rotate <slug>`). 출력 키는 다시 볼 수 없음.
+- 미러는 `KIS_ENV=paper` 기본. 실전은 `KIS_ENV=live` + `KIS_LIVE_CONFIRMED=true` 둘 다 필요. 미러가 산 종목만 건드리지만 **전용 계좌 사용 권장**.
+- 미확인: 한투 주문 · 잔고 · 미체결 응답 필드명(`output1/2` · `nccs_qty` 등)은 공식 예제 기준이며 실계좌로 확인 못 함. 모의 환경 `EXCG_ID_DVSN_CD` 동작도 미확인. 한투 평가 총액에 USD 예수금은 넣지 않음(국내 총평가 + 미국 주식 평가 × 환율).
+- 테스트 `tests/test_arena_pr4.py`.
+
 ## AI 아레나 PR 3 — `/ai-bots` `AI 아레나` 탭 UI (sa-v253)
 
 - 동결 10종 0줄 · `main.js` 무변경. 기존 정량 봇 화면은 `#abQuantPane` 로 감싸기만 했고 DOM ID · 동작 그대로. 아레나는 `?tab=arena` / `#arena` 로 바로 열림, 기본은 정량 봇.

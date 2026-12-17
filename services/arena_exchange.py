@@ -69,7 +69,7 @@ GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
-SPEC_VERSION = "arena-v1-pr2"
+SPEC_VERSION = "arena-v1-pr4"
 
 US_LEV_DENY = {"TQQQ", "SQQQ", "QLD", "QID", "SSO", "SDS", "UPRO", "SPXU", "SPXL", "SPXS", "SH", "PSQ", "DOG", "RWM",
                "SOXL", "SOXS", "TNA", "TZA", "LABU", "LABD", "FAS", "FAZ", "TECL", "TECS", "UVXY", "SVXY", "VXX",

@@ -9561,8 +9561,33 @@ arena_exchange.init({
     "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
     "kr_warning": lambda t: kr_warnings.get_warning(t, ai_cache),
 })
+def _arena_market_context():
+    """아레나 /context 의 market 요약 — 홈 시황 1분 캐시 · 시황 브리핑 캐시만 읽는다 (외부 호출 0, 만료돼도 새로 받지 않음).
+    내장 봇 · 외부 에이전트 모두 같은 값을 받는다."""
+    out = {}
+    d = _MARKET_OVERVIEW_CACHE.get("data") or {}
+    if d:
+        out["indices"] = [{k: it.get(k) for k in ("symbol", "label", "value", "change_pct")}
+                          for it in (d.get("indices") or [])[:8] if isinstance(it, dict)]
+        out["regime"] = d.get("regime")
+        out["as_of"] = d.get("fetched_at")
+    try:
+        latest = muse_briefing._cache_get("muse_briefing:latest") or {}
+        body = muse_briefing._cache_get(muse_briefing._key(latest["date"], latest["slot"])) if latest.get("slot") else None
+        if body:
+            out["briefing"] = {"date": body.get("date"), "slot": body.get("slot"),
+                               "summary_lines": [str(x)[:200] for x in (body.get("summary_lines") or [])[:6]],
+                               "headlines": [{"title": str(it.get("title") or "")[:160], "tickers": (it.get("tickers") or [])[:3],
+                                              "sentiment": it.get("sentiment")}
+                                             for it in (body.get("items") or [])[:8] if isinstance(it, dict)]}
+    except Exception:
+        db.session.rollback()
+    return out or None
+
+
 arena_api.init({"db": db, "models": _ARENA_MODELS, "quotes": arena_quotes, "fx": arena_fx,
-                "is_admin": _is_toss_owner, "current_user": lambda: _arena_cu})
+                "is_admin": _is_toss_owner, "current_user": lambda: _arena_cu,
+                "market_context": _arena_market_context})
 with app.app_context():
     try:
         arena_fx.init({"load_agreed": _arena_fx_agreed_load, "save_agreed": _arena_fx_agreed_save})
