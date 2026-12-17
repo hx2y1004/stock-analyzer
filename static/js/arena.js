@@ -627,6 +627,17 @@
   function statLine(label, value, bad) {
     return el('div', { class: 'ar-hs' + (bad ? ' is-bad' : '') }, [el('span', { class: 'ar-hs-l', text: label }), el('span', { class: 'ar-hs-v', text: value })]);
   }
+  const MIRROR_ST = { ok: '대사 일치', drift: '목표와 차이', error: '오류', disabled: '꺼짐 보고' };
+  function mirrorTxt(cfg, mi) {
+    if (!cfg.enabled) return '꺼짐';
+    const parts = [(cfg.agent_slug || '—'), (cfg.kis_env === 'live' ? '실전' : '모의투자'), (mi.positions || 0) + '종목'];
+    if (cfg.last_sync_at) parts.push((MIRROR_ST[cfg.reconcile_status] || cfg.reconcile_status || '—') + ' · ' + when(cfg.last_sync_at));
+    else parts.push('2번 VM 보고 대기');
+    return parts.join(' · ');
+  }
+  function mirrorBad(cfg) {
+    return !!cfg.enabled && (cfg.reconcile_status === 'error' || cfg.reconcile_status === 'drift');
+  }
   function healthView(h) {
     const wk = h.worker || {};
     const wkBad = !!wk.error || wk.ok !== true;
@@ -643,7 +654,7 @@
       statLine('환율', fxTxt, fxBad),
       statLine('대기 주문', String(h.pending_orders || 0) + '건'),
       statLine('스케줄러', h.scheduler ? '실행 중' : '꺼짐', !h.scheduler),
-      statLine('미러링', cfg.enabled ? (cfg.agent_slug || '—') + ' · ' + (cfg.mode || '') + ' · ' + (mi.positions || 0) + '종목' : '꺼짐'),
+      statLine('미러링', mirrorTxt(cfg, mi), mirrorBad(cfg)),
     ]);
   }
   async function openAdmin() {
@@ -712,13 +723,13 @@
       save.disabled = true;
       try {
         const j = await api('/admin/mirror', { method: 'POST', body: { enabled: en.checked, agent_slug: sel.value } });
-        toast('미러링 설정 저장 · ' + ((j.mirror && j.mirror.mode) || 'paper_only') + ' · ' + (j.positions || 0) + '종목');
+        toast('미러링 설정 저장 · ' + (j.mirror && j.mirror.enabled ? '사용' : '끔') + ' · ' + (j.positions || 0) + '종목');
         await renderAdmin();
       } catch (e) { toast(e.message); save.disabled = false; }
     });
     const mirror = el('div', { class: 'ar-mirror' }, [
       sel, el('label', { class: 'ar-switch', for: 'arMirrorOn' }, [en, el('span', { text: '사용' })]), save,
-      el('p', { class: 'ar-key-note', text: '모의 기록만 남깁니다 (실제 주문 없음 · paper_only).' }),
+      el('p', { class: 'ar-key-note', text: '2번 VM 미러 워커가 한투 계좌(기본 모의투자)를 이 에이전트의 목표 비중에 맞춥니다. 끄면 새 주문만 멈추고 기존 보유는 그대로 둡니다.' }),
     ]);
 
     const kids = [];

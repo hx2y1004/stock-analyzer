@@ -10227,6 +10227,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-form textarea { resize: vertical; }
 .ar-inline { display: flex; gap: 6px; }
 .ar-inline input { flex: 1 1 auto; min-width: 0; }
+.ar-inline > button { white-space: nowrap; flex-shrink: 0; }   /* '중복 확인' 2줄 깨짐 방지 (PR 4) */
 .ar-field-msg { min-height: 16px; font-size: 12px; color: var(--text3); }
 .ar-ok { color: var(--accent); }
 .ar-err { color: var(--up); }

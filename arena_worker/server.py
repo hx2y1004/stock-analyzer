@@ -171,6 +171,7 @@ class Worker:
         self.instruments = {}
         self.instr_tried = {}
         self.polled = {}
+        self.ws_vol = {}             # ticker → WS 누적 거래량 (PR 4 봇 긴급 이벤트 · 거래량 급증 판정용)
         self.code_map = {}
         self.last_nudge = {}
         self.us_session = None
@@ -269,6 +270,8 @@ class Worker:
                     continue
                 if tk.get("halted") is not None:
                     f.set_market_state(recv_ts, halted=tk["halted"])
+                if tk.get("cum_vol") not in (None, ""):
+                    self.ws_vol[t] = tk.get("cum_vol")
                 today = datetime.fromtimestamp(tk["ts"], kq.KST).strftime("%Y-%m-%d")
                 try:
                     f.on_tick(Tick.from_dict(tk), today=today)
@@ -421,6 +424,11 @@ class Worker:
         }
         if tier != 1 and t in self.polled:
             out["polled"] = dict(self.polled[t])
+        av = self.ws_vol.get(t) if tier == 1 else (self.polled.get(t) or {}).get("acml_vol")
+        try:
+            out["acml_vol"] = dstr(dec(str(av).replace(",", ""))) if av not in (None, "") else None
+        except Exception:
+            out["acml_vol"] = None
         if need_orderbook:
             item = self.slots.watch.get(t)
             market = item.market if item else ("KR" if t.endswith((".KS", ".KQ")) else "US")
@@ -498,8 +506,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _auth(self, body):
-        ok, why = self.server.verifier.verify(self.headers, self.command, self.path, body,
-                                              remote_addr=self.client_address[0])
+        ip = self.client_address[0]
+        # 같은 VM 의 봇 러너(루프백)는 출발지 IP 고정 검사만 건너뛴다 — HMAC 서명 · 재전송 검사는 그대로
+        remote = None if ip in ("127.0.0.1", "::1") else ip
+        ok, why = self.server.verifier.verify(self.headers, self.command, self.path, body, remote_addr=remote)
         if not ok:
             log.warning("auth reject %s %s: %s", self.command, urlsplit(self.path).path, why)
             self._send(401, {"error": "unauthorized"})

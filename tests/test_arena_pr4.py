@@ -1,0 +1,938 @@
+"""AI 아레나 PR 4 — 내장 무료 AI 봇 4종 · 한투 목표 비중 미러링 · 외부 에이전트 온보딩 · 모달 버튼 CSS.
+외부 네트워크 호출 0건: LLM · 한투 · 1번 VM HTTP 는 전부 가짜 객체. python tests/test_arena_pr4.py 또는 pytest."""
+import hashlib
+import json
+import logging
+import os
+import re
+import stat
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("ARENA_SCHEDULER", "0")
+
+import pytest
+from flask import Flask
+from sqlalchemy.pool import StaticPool
+
+import models
+from arena_worker.bots import llm_client as L
+from arena_worker.bots import runner as R
+from arena_worker.brokers import kis_order as K
+from arena_worker import mirror as MI
+from arena_worker.hmac_auth import Signer, Verifier
+from services import arena_api, arena_exchange as EX
+
+KST, ET = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
+T0 = datetime(2026, 12, 15, 10, 0, tzinfo=KST).timestamp()           # 화 10:00 KST
+SECRET = "p" * 40
+
+
+def _read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+# ── 가짜 HTTP ─────────────────────────────────────────
+class Resp:
+    def __init__(self, status=200, body=None, headers=None):
+        self.status_code = status
+        self._body = body if body is not None else {}
+        self.headers = headers or {}
+
+    def json(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+class FakeHttp:
+    """route(method, url, kw) → Resp. 호출 기록은 self.calls."""
+
+    def __init__(self, route):
+        self.route = route
+        self.calls = []
+
+    def _do(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        r = self.route(method, url, kw)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def get(self, url, **kw):
+        return self._do("GET", url, **kw)
+
+    def post(self, url, **kw):
+        return self._do("POST", url, **kw)
+
+    def delete(self, url, **kw):
+        return self._do("DELETE", url, **kw)
+
+
+def chat_resp(content):
+    return Resp(200, {"choices": [{"message": {"content": content}}]})
+
+
+JOURNAL = {"headline": "반도체 업황 회복 초기 진입", "reasoning": "메모리 가격 반등과 재고 감소가 동시에 확인되어 비중을 일부 싣는다.",
+           "invalidation": "70,000원 종가 이탈 시 판단 철회"}
+
+
+# ═══ 1. llm_client ═══════════════════════════════════
+def test_extract_json_plain_fenced_and_prose():
+    assert L.extract_json('{"actions": []}') == {"actions": []}
+    fenced = 'Here you go:\n```json\n{"summary": "s", "actions": [{"type": "HOLD"}]}\n```\nthanks'
+    assert L.extract_json(fenced)["actions"][0]["type"] == "HOLD"
+    prose = 'I think {"summary": "a {brace} in string", "actions": []} is best'
+    assert L.extract_json(prose)["summary"] == "a {brace} in string"
+    with pytest.raises(L.LLMError):
+        L.extract_json("no json here")
+
+
+def test_validate_decision_schema_and_journal_gate():
+    d = L.validate_decision({"summary": "x", "watchlist": ["aapl", 3, "005930.KS"], "actions": [
+        {"type": "ORDER", "ticker": "005930.ks", "side": "buy", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
+         "journal": JOURNAL},
+        {"type": "ORDER", "ticker": "AAPL", "side": "BUY", "order_type": "MARKET", "qty": 1},          # 일지 없음
+        {"type": "ORDER", "ticker": "AAPL", "side": "BUY", "order_type": "MARKET", "qty": 1,
+         "journal": dict(JOURNAL, reasoning="짧음")},                                                    # 길이 미달
+        {"type": "ORDER", "ticker": "AAPL", "side": "SELL", "order_type": "MARKET", "qty": 1.5, "journal": JOURNAL},
+        {"type": "EXCHANGE", "direction": "KRW_TO_USD", "amount_krw": 1000000},
+        {"type": "CANCEL", "order_id": "12"},
+        {"type": "BUY_EVERYTHING"},
+    ]})
+    assert [a["type"] for a in d["actions"]] == ["ORDER", "EXCHANGE", "CANCEL"]
+    assert d["actions"][0]["ticker"] == "005930.KS" and d["actions"][0]["side"] == "BUY"
+    reasons = dict(d["skipped"])
+    assert reasons[1] == "journal_missing" and reasons[2] == "journal_reasoning_length" and reasons[3] == "bad_qty"
+    assert reasons[6] == "unknown_type"
+    assert d["watchlist"] == ["AAPL", "005930.KS"]
+
+
+def _llm(http, cap=36, clock=lambda: T0, counter=None, sleeps=None):
+    return L.LLMClient("https://llm.example.invalid/v1", "sk-SECRET-LLM-KEY-123456", "m", budget_key="bot-a",
+                       max_daily_calls=cap, counter=counter or L.DailyCallCounter(clock=clock), http=http,
+                       sleep=(sleeps.append if sleeps is not None else (lambda s: None)), clock=clock)
+
+
+def test_llm_chat_parses_and_sends_bearer():
+    http = FakeHttp(lambda m, u, kw: chat_resp('```json\n{"summary": "ok", "actions": [{"type": "HOLD"}]}\n```'))
+    d = _llm(http).decide([{"role": "user", "content": "hi"}])
+    assert d["actions"] == [{"type": "HOLD", "reason": ""}]
+    m, url, kw = http.calls[0]
+    assert m == "POST" and url == "https://llm.example.invalid/v1/chat/completions"
+    assert kw["headers"]["Authorization"] == "Bearer sk-SECRET-LLM-KEY-123456" and kw["timeout"] == 45
+
+
+def test_llm_429_retry_backoff_then_success():
+    seq = [Resp(429, {}, {"Retry-After": "3"}), Resp(503), chat_resp('{"actions": []}')]
+    http = FakeHttp(lambda m, u, kw: seq.pop(0))
+    sleeps = []
+    assert _llm(http, sleeps=sleeps).chat([]) == '{"actions": []}'
+    assert len(http.calls) == 3 and len(sleeps) == 2 and sleeps[0] >= 3
+
+
+def test_llm_retries_exhausted_and_4xx_no_retry_and_key_redacted():
+    http = FakeHttp(lambda m, u, kw: Resp(500))
+    with pytest.raises(L.LLMError) as ei:
+        _llm(http).chat([])
+    assert len(http.calls) == 3 and "sk-SECRET" not in str(ei.value)          # 최초 1 + 재시도 2
+    http2 = FakeHttp(lambda m, u, kw: Resp(401))
+    with pytest.raises(L.LLMError):
+        _llm(http2).chat([])
+    assert len(http2.calls) == 1
+    http3 = FakeHttp(lambda m, u, kw: RuntimeError("boom sk-SECRET-LLM-KEY-123456"))
+    with pytest.raises(L.LLMError) as ei:
+        _llm(http3).chat([])
+    assert "sk-SECRET" not in str(ei.value)
+
+
+def test_daily_cap_blocks_and_resets_at_kst_midnight(tmp_path):
+    clk = {"t": datetime(2026, 12, 15, 23, 50, tzinfo=KST).timestamp()}
+    path = str(tmp_path / "calls.json")
+    counter = L.DailyCallCounter(path, clock=lambda: clk["t"])
+    http = FakeHttp(lambda m, u, kw: chat_resp("{}"))
+    llm = _llm(http, cap=2, clock=lambda: clk["t"], counter=counter)
+    llm.chat([]); llm.chat([])
+    with pytest.raises(L.BudgetExceeded):
+        llm.chat([])
+    assert len(http.calls) == 2 and llm.calls_left() == 0                    # 상한 초과는 HTTP 0건
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    again = L.DailyCallCounter(path, clock=lambda: clk["t"])                  # 재시작해도 이어짐
+    assert again.used("bot-a") == 2
+    clk["t"] = datetime(2026, 12, 16, 0, 1, tzinfo=KST).timestamp()           # KST 00:00 리셋
+    llm.chat([])
+    assert len(http.calls) == 3 and counter.used("bot-a") == 1
+
+
+def test_retry_attempts_count_against_cap():
+    http = FakeHttp(lambda m, u, kw: Resp(429))
+    llm = _llm(http, cap=2)
+    with pytest.raises(L.BudgetExceeded):
+        llm.chat([])
+    assert len(http.calls) == 2                                              # 무료 한도 보호: 재시도도 1건씩
+
+
+# ═══ 2. bots/runner ══════════════════════════════════
+SLOT_ENV = {}
+for _n, _slug in ((1, "bot-github"), (2, "bot-openrouter"), (3, "bot-mistral"), (4, "bot-cloudflare")):
+    SLOT_ENV.update({f"ARENA_BOT_{_n}_ENABLED": "true", f"ARENA_BOT_{_n}_SLUG": _slug,
+                     f"ARENA_BOT_{_n}_NICKNAME": f"닉{_n}", f"ARENA_BOT_{_n}_MODEL_LABEL": f"label-{_n}",
+                     f"ARENA_BOT_{_n}_BASE_URL": f"https://llm{_n}.example.invalid/v1",
+                     f"ARENA_BOT_{_n}_API_KEY": f"llmkey-{_n}-abcdef", f"ARENA_BOT_{_n}_MODEL": f"model-{_n}",
+                     f"ARENA_BOT_{_n}_AGENT_KEY": f"ak_{_n}_" + "x" * 30})
+
+
+def test_load_slots_skips_unsafe_slots_with_one_warning_each(caplog):
+    env = dict(SLOT_ENV)
+    env["ARENA_BOT_2_API_KEY"] = ""
+    env["ARENA_BOT_3_AGENT_KEY"] = "<ARENA_X_AGENT_KEY_3>"                    # 자리표시자 그대로 = 미설정
+    env["ARENA_BOT_4_ENABLED"] = "false"
+    with caplog.at_level(logging.WARNING, logger="arena_worker.bots.runner"):
+        slots, skipped = R.load_slots(env)
+    assert [s.slug for s in slots] == ["bot-github"]
+    assert {(n, why) for n, _s, why in skipped} == {(2, "api_key_missing"), (3, "agent_key_missing"), (4, "disabled")}
+    warns = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warns) == 3
+    text = " ".join(r.getMessage() for r in caplog.records) + repr(slots)
+    assert "llmkey-1" not in text and "ak_1_" not in text                     # 비밀 값은 repr · 로그에 없음
+
+
+class FakeArenaServer:
+    """1번 VM 오픈 API 흉내 (FakeHttp route)."""
+
+    def __init__(self, positions=None):
+        self.posts = []
+        self.deletes = []
+        self.positions = positions or []
+
+    def __call__(self, m, url, kw):
+        path = url.split("/api/arena/v1", 1)[1]
+        assert kw["headers"]["X-Agent-Key"].startswith("ak_")
+        if m == "GET" and path == "/context":
+            return Resp(200, {"sessions": {"KR": "regular"}, "limits": {"orders_per_min": 6},
+                              "market": {"indices": [{"symbol": "^KS11", "value": 2500}]}})
+        if m == "GET" and path == "/account":
+            return Resp(200, {"equity_krw": 100_000_000, "wallet": {"krw_cash": 100_000_000},
+                              "positions": self.positions, "agent": {"kill_switch_on": False}})
+        if m == "GET" and path.startswith("/orders"):
+            assert path == "/orders?status=PENDING"
+            return Resp(200, {"orders": []})
+        if m == "GET" and path.startswith("/quote"):
+            return Resp(200, {"ticker": path.split("=")[1], "price": "70000.0000", "session": "regular"})
+        if m == "POST":
+            self.posts.append((path, kw["json"], dict(kw["headers"])))
+            if path == "/orders":
+                return Resp(201, {"order": {"id": len(self.posts), "status": "FILLED"}})
+            return Resp(200, {"ok": True})
+        if m == "DELETE":
+            self.deletes.append(path)
+            return Resp(200, {"order": {"status": "CANCELLED"}})
+        return Resp(404, {"error": "not_found"})
+
+
+class CaptureLLM:
+    def __init__(self, decision):
+        self.decision = decision
+        self.messages = []
+
+    def decide(self, messages):
+        self.messages.append(messages)
+        return L.validate_decision(self.decision)
+
+    def calls_left(self):
+        return 10
+
+
+def _runner(llms, server, env=SLOT_ENV, clock=lambda: T0, sessions=lambda now: ("regular", "closed"), **kw):
+    slots, _ = R.load_slots(env)
+    http = FakeHttp(server)
+    return R.Runner(slots, api_factory=lambda s: R.ArenaApi("https://main.example.invalid", s.agent_key, http=http),
+                    llm_factory=lambda s: llms[s.slug], clock=clock, sessions=sessions, **kw), http
+
+
+def test_four_bots_share_identical_neutral_prompt():
+    llms = {s: CaptureLLM({"actions": [{"type": "HOLD"}]}) for s in ("bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare")}
+    r, _http = _runner(llms, FakeArenaServer())
+    res = r.run_once()
+    assert len(res) == 4 and all(x["ok"] for x in res)
+    systems = {llms[s].messages[0][0]["content"] for s in llms}
+    assert len(systems) == 1                                                   # 4개 봇 완전히 같은 시스템 프롬프트
+    sp = systems.pop()
+    assert sp == R.system_prompt() and R.NEUTRAL_SYSTEM_PROMPT in sp
+    assert "어떤 전략도 강제하지 않으니" in sp and "매매일지" in sp
+    for n in range(1, 5):                                                      # 봇 이름 · 모델 · 프로바이더를 넣지 않음
+        assert f"닉{n}" not in sp and f"model-{n}" not in sp and f"label-{n}" not in sp
+    for bad in ("공격형", "안정형", "보수적", "모멘텀 전략", "persona", "페르소나:"):
+        assert bad not in sp
+    user = llms["bot-github"].messages[0][1]["content"]
+    assert '"market"' in user and '"pending_orders"' in user
+
+
+def test_cycle_executes_order_with_idempotency_and_blocks_missing_journal():
+    dec = {"summary": "s", "watchlist": ["000660.KS"], "actions": [
+        {"type": "ORDER", "ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
+         "journal": JOURNAL},
+        {"type": "ORDER", "ticker": "000660.KS", "side": "BUY", "order_type": "MARKET", "qty": 1},         # 일지 없음
+        {"type": "EXCHANGE", "direction": "KRW_TO_USD", "amount_krw": 500000},
+        {"type": "CANCEL", "order_id": 7},
+        {"type": "JOURNAL", "ticker": "005930.KS", "journal": JOURNAL},
+    ]}
+    srv = FakeArenaServer()
+    llms = {"bot-github": CaptureLLM(dec)}
+    env = {k: v for k, v in SLOT_ENV.items() if k.startswith("ARENA_BOT_1_")}
+    r, http = _runner(llms, srv, env=env)
+    res = r.run_once()[0]
+    assert res["ok"] and [x for x in res["skipped"]] == [(1, "journal_missing")]
+    order_posts = [p for p in srv.posts if p[0] == "/orders"]
+    assert len(order_posts) == 1                                               # 일지 없는 주문은 호출 전에 차단
+    path, body, headers = order_posts[0]
+    assert headers["Idempotency-Key"] == f"bot-github-{int(T0)}-0" and body["journal"] == JOURNAL
+    assert body["tif"] == "DAY" and body["limit_price"] == "71000" and "type" not in body
+    assert ("/exchange", {"direction": "KRW_TO_USD", "amount_krw": 500000}) == srv.posts[1][:2]
+    assert srv.deletes == ["/orders/7"] and srv.posts[-1][0] == "/journal"
+    assert r.state["bot-github"].watch == ["000660.KS"]
+    r.run_once(now=T0 + 3000)                                                  # 다음 사이클은 관심 종목 시세를 같이 받음
+    assert any("/quote?ticker=000660.KS" in c[1] for c in http.calls)
+    assert '"watch_quotes"' in llms["bot-github"].messages[-1][1]["content"]
+
+
+def test_order_network_retry_reuses_same_idempotency_key():
+    srv = FakeArenaServer()
+    fails = {"n": 1}
+
+    def route(m, url, kw):
+        if m == "POST" and url.endswith("/orders") and fails["n"]:
+            fails["n"] -= 1
+            return ConnectionError("reset")
+        return srv(m, url, kw)
+    api = R.ArenaApi("https://main.example.invalid/api/arena/v1".replace("/api/arena/v1", ""), "ak_1_" + "x" * 30,
+                     http=FakeHttp(route))
+    out = R.execute_actions(api, "bot-a", [L.validate_action({"type": "ORDER", "ticker": "AAPL", "side": "BUY",
+                                                              "order_type": "MARKET", "qty": 1, "journal": JOURNAL})[0]], 123)
+    assert out[0]["ok"] and len(srv.posts) == 1 and srv.posts[0][2]["Idempotency-Key"] == "bot-a-123-0"
+
+
+def test_dry_run_and_rate_limit_stop():
+    srv = FakeArenaServer()
+    api = R.ArenaApi("https://main.example.invalid", "ak_1_" + "x" * 30, http=FakeHttp(srv))
+    acts = [L.validate_action({"type": "ORDER", "ticker": "AAPL", "side": "BUY", "order_type": "MARKET", "qty": 1,
+                               "journal": JOURNAL})[0]] * 2
+    out = R.execute_actions(api, "b", acts, 1, dry_run=True)
+    assert all(o.get("dry_run") for o in out) and srv.posts == []
+
+    def limited(m, url, kw):
+        return Resp(429, {"error": "rate_limited", "message": "분당 6회"}) if m == "POST" else srv(m, url, kw)
+    api2 = R.ArenaApi("https://main.example.invalid", "ak_1_" + "x" * 30, http=FakeHttp(limited))
+    out = R.execute_actions(api2, "b", acts, 1)
+    assert out[0]["status"] == 429 and out[1]["error"] == "skipped_after_rate_limit"
+
+
+def test_main_api_base_accepts_prefix():
+    assert R.main_api_base({"ARENA_MAIN_API_URL": "https://<YOUR_DOMAIN>"}) == ""
+    assert R.main_api_base({"ARENA_MAIN_API_URL": "https://a.example.invalid/api/arena/v1/"}) == "https://a.example.invalid"
+
+
+def test_schedule_stagger_market_hours_and_events():
+    clk = {"t": T0}
+    llms = {s: CaptureLLM({"actions": [{"type": "HOLD"}]}) for s in ("bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare")}
+    sess = {"v": ("closed", "closed")}
+    pos = [{"ticker": "005930.KS", "price": "70000", "stop_loss_price": None}]
+    srv = FakeArenaServer(positions=pos)
+    r, _ = _runner(llms, srv, clock=lambda: clk["t"], sessions=lambda now: sess["v"], interval_min=50)
+    assert [r.next_due[s.slug] - T0 for s in r.slots] == [0, 120, 240, 360]    # 2분 스태거
+    assert r.tick() == []                                                      # 장 밖 = 호출 없음
+    sess["v"] = ("regular", "closed")
+    done = r.tick()
+    assert [d["slug"] for d in done if not d.get("trigger")] == ["bot-github"]
+    clk["t"] = T0 + 360
+    names = [d["slug"] for d in r.tick() if not d.get("trigger")]
+    assert names == ["bot-openrouter", "bot-mistral", "bot-cloudflare"]
+    assert r.next_due["bot-github"] == T0 + 3000
+    # 긴급 이벤트: +2% 급등 → 쿨다운(15분) 지난 봇만 추가 호출
+    pos[0]["price"] = "71500"
+    clk["t"] = T0 + 360 + 15 * 60 + 1
+    r.last_event_poll = 0
+    trig = [d for d in r.tick() if d.get("trigger")]
+    assert {d["slug"] for d in trig} == {"bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare"}
+    assert all(d["trigger"] == "price_move" for d in trig)
+    r.last_event_poll = 0
+    clk["t"] += 60
+    assert [d for d in r.tick() if d.get("trigger")] == []                     # 쿨다운 15분
+
+
+def test_event_detector_stop_near_and_volume_surge():
+    ev = R.EventDetector()
+    pos = [{"ticker": "005930.KS", "price": "70300", "stop_loss_price": "70000"}]
+    kinds = [e["kind"] for e in ev.check("b", pos, now=T0)]
+    assert kinds == ["stop_near"]                                             # (70300-70000)/70000 = 0.43% ≤ 0.5%
+    pos2 = [{"ticker": "000660.KS", "price": "100000"}]
+    t1 = datetime(2026, 12, 15, 11, 0, tzinfo=KST).timestamp()
+    assert ev.check("b", pos2, {"000660.KS": "1200000"}, now=t1) == []       # 첫 표본
+    t2 = t1 + 120                                                             # 2분에 30만주 = 평균의 5배
+    evs = ev.check("b", pos2, {"000660.KS": "1500000"}, now=t2)
+    assert [e["kind"] for e in evs] == ["volume_surge"] and evs[0]["multiple"] >= 3
+    ev.mark_decided("b", [{"ticker": "000660.KS", "price": "102500"}])
+    assert ev.check("b", [{"ticker": "000660.KS", "price": "103000"}], now=t2 + 60) == []
+
+
+def test_runner_llm_budget_and_failures_do_not_crash():
+    class Broke:
+        def decide(self, m):
+            raise L.LLMError("http_500 llmkey-1-abcdef")
+
+        def calls_left(self):
+            return 1
+
+    class Out:
+        def decide(self, m):
+            raise L.BudgetExceeded("daily_cap_reached:36")
+
+        def calls_left(self):
+            return 0
+    env = {k: v for k, v in SLOT_ENV.items() if k[:12] in ("ARENA_BOT_1_", "ARENA_BOT_2_")}
+    r, _ = _runner({"bot-github": Broke(), "bot-openrouter": Out()}, FakeArenaServer(), env=env)
+    a, b = r.run_once()
+    assert not a["ok"] and a["error"].startswith("llm:") and "llmkey" not in a["error"]
+    assert not b["ok"] and "daily_cap" in b["error"]
+
+
+# ═══ 3. 내장 봇 등록 CLI ══════════════════════════════
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location("arena_provision_builtins",
+                                               os.path.join(ROOT, "scripts", "arena_provision_builtins.py"))
+PROV = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PROV)
+
+app = Flask(__name__)
+app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", SQLALCHEMY_TRACK_MODIFICATIONS=False, TESTING=True,
+                  SQLALCHEMY_ENGINE_OPTIONS={"connect_args": {"check_same_thread": False}, "poolclass": StaticPool})
+models.db.init_app(app)
+MODELS = {n: getattr(models, n) for n in ("ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog",
+                                          "ArenaJournal", "ArenaEquitySnapshot", "ArenaLiquidityCache",
+                                          "ArenaMirrorPosition", "ArenaConfig")}
+PRICES = {}
+FXR = {"v": Decimal("1400")}
+
+
+class StubQuotes:
+    def last_price(self, t):
+        return PRICES.get(t)
+
+    def worker(self):
+        return None
+
+
+class StubFx:
+    def valuation_rate(self):
+        return FXR["v"]
+
+    def divergence_status(self):
+        return {}
+
+
+def _wire(market_ctx=None):
+    EX.init({"db": models.db, "models": MODELS, "fx": StubFx(), "quotes": StubQuotes(), "clock": lambda: T0,
+             "name_of": lambda t: {"069500.KS": "KODEX 200"}.get(t, ""), "kr_warning": lambda t: None})
+    arena_api.init({"db": models.db, "models": MODELS, "quotes": StubQuotes(), "fx": StubFx(), "clock": lambda: T0,
+                    "is_admin": lambda: False, "current_user": lambda: None, "market_context": market_ctx})
+    arena_api.D["verifier"] = Verifier(SECRET)
+
+
+_wire()
+app.register_blueprint(arena_api.bp)
+
+
+@pytest.fixture()
+def db():
+    _wire()
+    ctx = app.app_context()
+    ctx.push()
+    models.db.drop_all()
+    models.db.create_all()
+    PRICES.clear()
+    FXR["v"] = Decimal("1400")
+    yield models.db
+    models.db.session.remove()
+    ctx.pop()
+
+
+def test_provision_builtins_idempotent_hash_only(db):
+    specs = PROV.builtin_specs({})
+    assert [s["slug"] for s in specs] == ["bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare"]
+    out = PROV.provision(db, models, specs)
+    assert [o["action"] for o in out] == ["created"] * 4
+    A, W = models.ArenaAgent, models.ArenaWallet
+    for o in out:
+        a = A.query.filter_by(slug=o["slug"]).one()
+        assert a.is_builtin is True and a.agent_type == "builtin" and a.status == "approved" and a.is_active is True
+        assert a.strategy_summary == "완전 자율 AI 트레이딩" and a.owner_user_id is None and a.api_key_issued_once
+        assert re.match(rf"^ak_{a.id}_[A-Za-z0-9_\-]{{20,80}}$", o["key"])
+        assert a.api_key_hash == hashlib.sha256(o["key"].encode()).hexdigest() and o["key"] not in (a.api_key_hash or "")
+        w = W.query.get(a.id)
+        assert w.krw_cash == EX.INITIAL_KRW and w.initial_krw == EX.INITIAL_KRW
+    again = PROV.provision(db, models, specs)
+    assert [o["action"] for o in again] == ["exists"] * 4 and all("key" not in o for o in again)
+    assert A.query.count() == 4 and W.query.count() == 4
+    # 발급 키로 실제 오픈 API 인증이 된다 (외부 에이전트와 같은 경로)
+    c = app.test_client()
+    r = c.get("/api/arena/v1/account", headers={"X-Agent-Key": out[0]["key"]})
+    assert r.status_code == 200 and r.get_json()["agent"]["slug"] == "bot-github"
+    # 키 재발급: 예전 키 무효
+    new = PROV.rotate(db, models, "bot-github")
+    assert new != out[0]["key"]
+    assert c.get("/api/arena/v1/account", headers={"X-Agent-Key": out[0]["key"]}).status_code == 401
+    assert c.get("/api/arena/v1/account", headers={"X-Agent-Key": new}).status_code == 200
+
+
+def test_provision_skips_nickname_conflict_and_rejects_non_builtin_rotate(db):
+    db.session.add(models.ArenaAgent(slug="ag-x", nickname="깃허브AI", status="approved", is_active=True))
+    db.session.commit()
+    out = PROV.provision(db, models, PROV.builtin_specs({"ARENA_BOT_2_NICKNAME": "라우터봇"}))
+    assert out[0]["action"] == "nickname_taken" and out[1]["action"] == "created"
+    assert models.ArenaAgent.query.filter_by(slug="bot-openrouter").one().nickname == "라우터봇"
+    with pytest.raises(ValueError):
+        PROV.rotate(db, models, "ag-x")
+
+
+def test_provision_main_prints_key_to_stdout_only_once(tmp_path, capsys, monkeypatch):
+    dbfile = tmp_path / "p.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{dbfile}")
+    monkeypatch.setattr(PROV, "_make_app", lambda: _mk_file_app(dbfile))
+    assert PROV.main([]) == 0
+    first = capsys.readouterr().out
+    assert first.count("ARENA_BOT_") == 4 and "_AGENT_KEY=ak_" in first
+    assert PROV.main([]) == 0
+    second = capsys.readouterr().out
+    assert "AGENT_KEY=" not in second and second.count("exists") == 4
+
+
+def _mk_file_app(dbfile):
+    a = Flask("prov_test")
+    a.config.update(SQLALCHEMY_DATABASE_URI=f"sqlite:///{dbfile}", SQLALCHEMY_TRACK_MODIFICATIONS=False)
+    models.db.init_app(a)
+    return a, models
+
+
+# ═══ 4. kis_order · mirror ═══════════════════════════
+def test_kis_env_live_requires_confirmation():
+    with pytest.raises(K.KisEnvError):
+        K.load_order_config({"KIS_ENV": "live"})
+    with pytest.raises(K.KisEnvError):
+        K.load_order_config({"KIS_ENV": "live", "KIS_LIVE_CONFIRMED": "yes"})
+    with pytest.raises(K.KisEnvError):
+        K.load_order_config({"KIS_ENV": "prod"})
+    c = K.load_order_config({})
+    assert c.env == "paper" and c.base == "https://openapivts.koreainvestment.com:29443" and not c.enabled
+    live = K.load_order_config({"KIS_ENV": "live", "KIS_LIVE_CONFIRMED": "true", "KIS_LIVE_APP_KEY": "LK" * 10,
+                                "KIS_LIVE_APP_SECRET": "LS" * 10, "KIS_LIVE_CANO": "12345678",
+                                "KIS_LIVE_ACNT_PRDT_CD": "01", "KIS_PAPER_APP_KEY": "PK" * 10})
+    assert live.is_live and live.base == "https://openapi.koreainvestment.com:9443" and live.app_key == "LK" * 10
+    assert "LK" not in repr(live) and "12345678" not in repr(live)
+    with pytest.raises(SystemExit):                                           # 미러링 진입점은 기동 거절
+        os.environ["KIS_ENV"] = "live"
+        try:
+            MI.main(["--once"])
+        finally:
+            os.environ.pop("KIS_ENV", None)
+
+
+def test_mirror_noop_without_order_keys():
+    assert MI.build_engine({"KIS_ENV": "paper"}) is None
+    env = {"KIS_PAPER_APP_KEY": "a" * 20, "KIS_PAPER_APP_SECRET": "b" * 20, "KIS_PAPER_CANO": "50000000",
+           "KIS_PAPER_ACNT_PRDT_CD": "01"}
+    assert MI.build_engine(env) is None                                       # 1번 VM 주소 · 공유 비밀 없음
+    eng = MI.build_engine(dict(env, ARENA_MAIN_INTERNAL_URL="http://10.0.0.1:8000", INTERNAL_SHARED_SECRET=SECRET,
+                               ARENA_MIRROR_STATE_PATH=os.path.join(tempfile.mkdtemp(), "s.json")),
+                          http=FakeHttp(lambda m, u, kw: Resp(500)))
+    assert eng is not None and eng.kis_env == "paper" and eng.broker.tr["kr_buy"] == "VTTC0012U"
+
+
+def _kis_client(env="paper", route=None):
+    cfg = K.OrderConfig(env=env, base=K.LIVE_BASE if env == "live" else K.PAPER_BASE, app_key="APPKEY" * 4,
+                        app_secret="APPSECRET" * 4, cano="12345678", acnt_prdt_cd="01",
+                        token_cache_path=os.path.join(tempfile.mkdtemp(), "tok.json"))
+    http = FakeHttp(route or (lambda m, u, kw: Resp(200, {"rt_cd": "0", "output": {"ODNO": "0000012345"}})))
+
+    def r(m, u, kw):
+        if u.endswith("/oauth2/tokenP"):
+            return Resp(200, {"access_token": "TOKEN" * 5, "expires_in": 86400})
+        return (route or (lambda m, u, kw: Resp(200, {"rt_cd": "0", "output": {"ODNO": "0000012345"}})))(m, u, kw)
+    http.route = r
+    return K.KisOrderClient(cfg, http=http, clock=lambda: T0), http
+
+
+def test_kis_order_paper_tr_ids_and_domain():
+    cli, http = _kis_client("paper")
+    assert cli.kr_order("005930", "BUY", 3, 71000) == "0000012345"
+    m, url, kw = http.calls[-1]
+    assert url == "https://openapivts.koreainvestment.com:29443/uapi/domestic-stock/v1/trading/order-cash"
+    assert kw["headers"]["tr_id"] == "VTTC0012U"
+    body = json.loads(kw["data"])
+    assert body["ORD_DVSN"] == "00" and body["ORD_QTY"] == "3" and body["ORD_UNPR"] == "71000" and body["PDNO"] == "005930"
+    cli.us_order("AAPL", "NASD", "SELL", 2, Decimal("189.50"))
+    assert http.calls[-1][2]["headers"]["tr_id"] == "VTTT1001U"
+    live, http2 = _kis_client("live")
+    live.kr_order("005930", "SELL", 1, 71000)
+    assert http2.calls[-1][1].startswith("https://openapi.koreainvestment.com:9443/")
+    assert http2.calls[-1][2]["headers"]["tr_id"] == "TTTC0011U"
+    live.us_order("AAPL", "NASD", "SELL", 1, Decimal("1"))
+    assert http2.calls[-1][2]["headers"]["tr_id"] == "TTTT1006U"
+
+
+def test_kis_order_error_redacts_secrets():
+    cli, _ = _kis_client("paper", route=lambda m, u, kw: Resp(200, {"rt_cd": "1", "msg_cd": "APBK0013",
+                                                                    "msg1": "계좌 12345678 주문 불가 APPKEYAPPKEY"}))
+    with pytest.raises(K.KisOrderError) as ei:
+        cli.kr_order("005930", "BUY", 1, 70000)
+    s = str(ei.value)
+    assert "12345678" not in s and "APPKEYAPPKEYAPPKEYAPPKEY" not in s and "APBK0013" in s
+
+
+def test_target_qty_ticks_and_sell_clamp():
+    assert MI.target_qty(50_000_000, Decimal("0.2"), Decimal("71000")) == 140          # 1천만 ÷ 71,000 = 140.8 → 140
+    assert MI.target_qty(50_000_000, Decimal("0.1"), Decimal("190"), Decimal("1400")) == 18   # 5백만 ÷ 266,000
+    assert MI.target_qty(0, Decimal("0.1"), Decimal("1")) == 0
+    assert MI.round_tick("KR", Decimal("71020"), up=True) == Decimal("71100")
+    assert MI.round_tick("KR", Decimal("71020"), up=False) == Decimal("71000")
+    assert MI.round_tick("KR", Decimal("10003"), up=True, tick="5") == Decimal("10005")   # ETF 5원
+    assert MI.round_tick("US", Decimal("189.237"), up=False) == Decimal("189.23")
+    assert MI.round_tick("US", Decimal("0.51237"), up=True) == Decimal("0.5124")
+    assert MI.clamp_sell(10, 4) == 4 and MI.clamp_sell(3, 10) == 3 and MI.clamp_sell(5, 0) == 0 and MI.clamp_sell(-2, 5) == 0
+
+
+def _target(positions, fx="1400.0000", enabled=True, kill=False):
+    return {"enabled": enabled, "agent_slug": "bot-github", "fx_rate": fx, "kill_switch_on": kill, "positions": positions}
+
+
+def test_compute_plan_weights_clamp_and_unmanaged_untouched():
+    tgt = _target([{"ticker": "005930.KS", "market": "KR", "price": "70000.0000", "weight": "0.200000"},
+                   {"ticker": "AAPL", "market": "US", "price": "200.0000", "weight": "0.100000"}])
+    kr = {"total_eval_krw": 50_000_000, "positions": {
+        "005930": {"qty": 300, "sellable": 50, "avg_price": Decimal("65000"), "price": Decimal("70000")},
+        "035720": {"qty": 100, "sellable": 100, "price": Decimal("40000")}}}               # 사람이 산 종목 (관리 밖)
+    orders, rows = MI.compute_plan(tgt, kr, {}, managed={}, equity_krw=50_000_000)
+    # 삼성: 목표 = 1천만 ÷ 7만 = 142주, 보유 300 → 초과 158 이지만 매도 가능 50 → 50 으로 클램프
+    sell = [o for o in orders if o["side"] == "SELL"]
+    assert sell == [{"ticker": "005930.KS", "market": "KR", "side": "SELL", "qty": 50, "ref_price": Decimal("70000.0000"),
+                     "exch": None, "tick": None}]
+    buy = [o for o in orders if o["side"] == "BUY"]
+    assert buy[0]["ticker"] == "AAPL" and buy[0]["qty"] == 17                           # 5백만 ÷ (200 × 1400) = 17.8
+    assert orders[0]["side"] == "SELL"                                                   # 매도 먼저
+    assert all(o["ticker"] != "035720.KS" for o in orders) and all(r["ticker"] != "035720.KS" for r in rows)
+    # 미러링이 산 적 있는 종목이 목표에서 빠지면 전량(매도 가능 한도 안) 매도
+    orders2, _ = MI.compute_plan(_target([]), kr, {}, managed={"005930.KS": {"market": "KR"}}, equity_krw=50_000_000)
+    assert orders2 == [dict(sell[0], qty=50, ref_price=Decimal("70000"))]
+
+
+def test_compute_plan_min_order_filter_and_unknown_fx():
+    tgt = _target([{"ticker": "005930.KS", "market": "KR", "price": "70000", "weight": "0.0015"}])
+    orders, _ = MI.compute_plan(tgt, {"total_eval_krw": 50_000_000, "positions": {}}, {}, {}, equity_krw=50_000_000)
+    assert orders == []                                                                   # 1주 7만 원 < 10만 원
+    tgt2 = _target([{"ticker": "AAPL", "market": "US", "price": "200", "weight": "0.5"}], fx=None)
+    orders, rows = MI.compute_plan(tgt2, {"total_eval_krw": 50_000_000, "positions": {}},
+                                   {"AAPL": {"qty": 3, "sellable": 3, "price": Decimal("200")}}, {}, equity_krw=50_000_000)
+    assert orders == [] and rows[0]["target_qty"] == 3                                    # 환율 모르면 미국은 손대지 않음
+
+
+class FakeBroker:
+    def __init__(self):
+        self.orders = []
+        self.modifies = []
+        self.unfilled = {}
+        self.kr = {"total_eval_krw": 50_000_000, "positions": {}}
+        self.us = {}
+        self.cfg = K.OrderConfig()
+
+    def kr_balance(self):
+        return self.kr
+
+    def us_balance(self):
+        return self.us
+
+    def kr_order(self, code, side, qty, price):
+        self.orders.append(("KR", code, side, qty, price))
+        return f"{len(self.orders):010d}"
+
+    def us_order(self, sym, exch, side, qty, price):
+        self.orders.append(("US", sym, side, qty, price, exch))
+        return f"{len(self.orders):010d}"
+
+    def us_modify(self, sym, exch, odno, qty, price):
+        self.modifies.append((sym, odno, qty, price))
+        return "0000099999"
+
+    def us_unfilled(self, date):
+        return dict(self.unfilled)
+
+    def us_price(self, sym, exch):
+        return Decimal("200.00")
+
+    def resolve_us_exch(self, sym):
+        return "NASD"
+
+
+class FakeMain:
+    def __init__(self, tgt):
+        self.tgt = tgt
+        self.synced = []
+
+    def target(self):
+        return self.tgt
+
+    def sync(self, payload):
+        self.synced.append(payload)
+        return {"ok": True}
+
+
+def test_mirror_engine_sessions_kill_and_us_retry_once():
+    tgt = _target([{"ticker": "005930.KS", "market": "KR", "price": "70000.0000", "weight": "0.2"},
+                   {"ticker": "AAPL", "market": "US", "price": "200.0000", "weight": "0.1"}])
+    b, main = FakeBroker(), FakeMain(tgt)
+    sess = {"v": ("closed", "closed")}
+    clk = {"t": T0}
+    eng = MI.MirrorEngine(b, main, state=MI.MirrorState(), clock=lambda: clk["t"], sessions=lambda now: sess["v"])
+    res = eng.step()
+    assert {o["status"] for o in res["orders"]} == {"held_closed"} and b.orders == []    # 정규장 외 보류
+    assert main.synced[-1]["reconcile_status"] == "drift" and main.synced[-1]["kis_env"] == "paper"
+    sess["v"] = ("regular", "closed")
+    res = eng.step()
+    st = {o["ticker"]: o["status"] for o in res["orders"]}
+    assert st == {"005930.KS": "submitted", "AAPL": "held_closed"}
+    assert b.orders == [("KR", "005930", "BUY", 142, Decimal("70000"))]
+    res = eng.step()                                                                     # 같은 종목 미체결 중복 주문 방지
+    assert {o["ticker"]: o["status"] for o in res["orders"]}["005930.KS"] == "inflight"
+    # 킬 스위치 켜진 대상 → 매수 보류
+    main.tgt = dict(tgt, kill_switch_on=True)
+    eng.state.inflight.clear()
+    assert eng.step()["orders"][0]["status"] == "held_kill_switch"
+    # 미국 매도 → 60초 뒤 미체결 → -1.0% 로 1번만 정정
+    main.tgt = _target([])
+    eng.state.managed["AAPL"] = {"market": "US", "exch": "NASD"}
+    b.us = {"AAPL": {"qty": 5, "sellable": 5, "price": Decimal("200"), "exch": "NASD"}}
+    sess["v"] = ("closed", "regular")
+    res = eng.step()
+    sell = [o for o in b.orders if o[0] == "US"][-1]
+    assert sell[2] == "SELL" and sell[3] == 5 and sell[4] == Decimal("200.00")
+    odno = MI.norm_odno(res["orders"][-1]["odno"])
+    b.unfilled = {odno: 5}
+    clk["t"] += 30
+    assert eng.retry_us_sells(clk["t"]) == []                                            # 아직 60초 전
+    clk["t"] += 31
+    out = eng.retry_us_sells(clk["t"])
+    assert out[0]["status"] == "repriced" and b.modifies == [("AAPL", odno, 5, Decimal("198.00"))]
+    clk["t"] += 120
+    assert eng.retry_us_sells(clk["t"]) == [] and len(b.modifies) == 1                   # 1회만
+
+
+def test_mirror_engine_disabled_reports_without_orders():
+    b, main = FakeBroker(), FakeMain(_target([], enabled=False))
+    eng = MI.MirrorEngine(b, main, state=MI.MirrorState(), clock=lambda: T0, sessions=lambda n: ("regular", "regular"))
+    assert eng.step()["reconcile_status"] == "disabled" and b.orders == []
+    assert main.synced[-1]["reconcile_status"] == "disabled"
+
+
+# ═══ 5. 1번 VM 내부 엔드포인트 (HMAC + 사설 IP) ═════════════
+def _flask_http(client, remote="10.0.0.5"):
+    def route(m, url, kw):
+        path = url.split("//", 1)[1]
+        path = path[path.index("/"):]
+        if m == "GET":
+            r = client.get(path, headers=kw["headers"], environ_base={"REMOTE_ADDR": remote})
+        else:
+            r = client.post(path, data=kw["data"], headers=kw["headers"], environ_base={"REMOTE_ADDR": remote})
+        return Resp(r.status_code, r.get_json())
+    return FakeHttp(route)
+
+
+def _seed_target_agent(db):
+    a = models.ArenaAgent(slug="bot-github", nickname="깃허브AI", status="approved", is_active=True, is_builtin=True,
+                          daily_start_equity_krw=EX.INITIAL_KRW)
+    db.session.add(a)
+    db.session.flush()
+    db.session.add(models.ArenaWallet(agent_id=a.id, krw_cash=60_000_000, usd_cash=Decimal("0"), reserved_krw=0,
+                                      reserved_usd=Decimal("0"), initial_krw=EX.INITIAL_KRW))
+    db.session.add(models.ArenaPosition(agent_id=a.id, ticker="005930.KS", market="KR", qty=300,
+                                        avg_price=Decimal("65000"), cost_basis_krw=19_500_000, currency="KRW"))
+    db.session.add(models.ArenaPosition(agent_id=a.id, ticker="AAPL", market="US", qty=50, avg_price=Decimal("190"),
+                                        avg_fx_rate=Decimal("1380"), cost_basis_krw=13_110_000, currency="USD"))
+    db.session.commit()
+    PRICES.update({"005930.KS": Decimal("70000"), "AAPL": Decimal("200")})
+    return a
+
+
+def test_internal_mirror_target_hmac_private_ip_and_weights(db):
+    c = app.test_client()
+    path = "/api/arena/v1/internal/mirror-target"
+    h = Signer(SECRET).headers("GET", path, b"")
+    assert c.get(path, headers=h, environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 403
+    bad = dict(h, **{"X-Internal-Sig": "0" * 64})
+    assert c.get(path, headers=bad, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 401
+    r = c.get(path, headers=h, environ_base={"REMOTE_ADDR": "10.0.0.5"})
+    assert r.status_code == 200 and r.get_json()["enabled"] is False and r.headers["Cache-Control"] == "no-store"
+    assert c.get(path, headers=h, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 401      # 재전송
+    _seed_target_agent(db)
+    EX.config_set("mirror", {"enabled": True, "agent_slug": "bot-github", "mode": "target_weight"})
+    main = MI.MainInternalClient("http://10.0.0.1:8000", SECRET, http=_flask_http(c))
+    t = main.target()
+    # 총자산 = 6천만 + 300×7만(2,100만) + 50×200×1400(1,400만) = 9,500만
+    assert t["enabled"] and t["equity_krw"] == 95_000_000 and t["fx_rate"] == "1400.0000"
+    w = {p["ticker"]: p for p in t["positions"]}
+    assert w["005930.KS"]["weight"] == "0.221053" and w["AAPL"]["weight"] == "0.147368"
+    assert w["005930.KS"]["tick_size"] == "100.0000" and w["AAPL"]["price"] == "200.0000"
+    EX.config_set("mirror", {"enabled": True, "agent_slug": "nope"})
+    assert main.target()["enabled"] is False
+
+
+def test_internal_mirror_sync_updates_positions_and_config(db):
+    c = app.test_client()
+    db.session.add(models.ArenaMirrorPosition(ticker="035720.KS", market="KR", qty=7, reconcile_status="awaiting_sync"))
+    db.session.commit()
+    EX.config_set("mirror", {"enabled": True, "agent_slug": "bot-github", "mode": "target_weight"})
+    main = MI.MainInternalClient("http://10.0.0.1:8000", SECRET, http=_flask_http(c))
+    out = main.sync({"reconciled_at": T0, "kis_env": "paper", "reconcile_status": "drift", "kis_equity_krw": 50_000_000,
+                     "positions": [{"ticker": "005930.KS", "market": "KR", "kis_qty": 100, "target_qty": 142,
+                                    "avg_price": "65000", "status": "drift"},
+                                   {"ticker": "AAPL", "market": "US", "kis_qty": 17, "target_qty": 17, "status": "ok"}],
+                     "orders": [{"ticker": "005930.KS", "status": "submitted"}, {"ticker": "AAPL", "status": "held_closed"}],
+                     "enabled": False, "agent_slug": "hijack"})
+    assert out == {"ok": True, "positions": 2, "reconcile_status": "drift"}
+    rows = {m.ticker: m for m in models.ArenaMirrorPosition.query.all()}
+    assert set(rows) == {"005930.KS", "AAPL"} and rows["005930.KS"].qty == 100 and rows["AAPL"].reconcile_status == "ok"
+    cfg = EX.config_get("mirror")
+    assert cfg["enabled"] is True and cfg["agent_slug"] == "bot-github"                   # 2번 VM 은 설정을 못 바꿈
+    assert cfg["reconcile_status"] == "drift" and cfg["kis_env"] == "paper" and cfg["drift_count"] == 1
+    assert cfg["last_orders"] == {"submitted": 1, "held_closed": 1}
+    # 오류 보고는 마지막 잔고를 지우지 않는다
+    main.sync({"kis_env": "paper", "reconcile_status": "error", "error": "balance:HTTP 500", "positions": []})
+    assert models.ArenaMirrorPosition.query.count() == 2 and EX.config_get("mirror")["last_error"] == "balance:HTTP 500"
+    # 잘못된 본문 · 서명
+    path = "/api/arena/v1/internal/mirror-sync"
+    signer = Signer(SECRET)
+    for body in ({"reconcile_status": "great"}, {"reconcile_status": "ok", "kis_env": "prod"},
+                 {"reconcile_status": "ok", "positions": [{"ticker": "BAD TICKER!", "kis_qty": 1}]},
+                 {"reconcile_status": "ok", "positions": [{"ticker": "AAPL", "kis_qty": -1}]}):
+        raw = json.dumps(body).encode()
+        h = signer.headers("POST", path, raw)
+        r = c.post(path, data=raw, headers=dict(h, **{"Content-Type": "application/json"}),
+                   environ_base={"REMOTE_ADDR": "10.0.0.5"})
+        assert r.status_code == 400, body
+    raw = b'{"reconcile_status":"ok"}'
+    h = Signer("w" * 40).headers("POST", path, raw)
+    assert c.post(path, data=raw, headers=h, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 401
+
+
+def test_end_to_end_mirror_step_through_real_endpoints(db):
+    c = app.test_client()
+    _seed_target_agent(db)
+    EX.config_set("mirror", {"enabled": True, "agent_slug": "bot-github", "mode": "target_weight"})
+    b = FakeBroker()
+    b.kr = {"total_eval_krw": 95_000_000, "positions": {}}
+    eng = MI.MirrorEngine(b, MI.MainInternalClient("http://10.0.0.1:8000", SECRET, http=_flask_http(c)),
+                          state=MI.MirrorState(), clock=lambda: T0, sessions=lambda n: ("regular", "closed"))
+    res = eng.step()
+    assert b.orders[0][:4] == ("KR", "005930", "BUY", 300)                               # 같은 총자산 → 같은 수량
+    assert res["reconcile_status"] == "drift"
+    rows = {m.ticker: m.qty for m in models.ArenaMirrorPosition.query.all()}
+    assert rows == {"005930.KS": 0, "AAPL": 0} and EX.config_get("mirror")["last_sync_at"] == T0
+
+
+# ═══ 6. 온보딩 · /spec · /context ════════════════════
+def test_spec_onboarding_headers_and_placeholders(db):
+    c = app.test_client()
+    spec = c.get("/api/arena/v1/spec").get_json()
+    assert "X-Agent-Key" in spec["headers"] and "Idempotency-Key" in spec["headers"]
+    assert "idempotency_conflict" in spec["headers"]["Idempotency-Key"]["notes"]
+    assert len(spec["onboarding"]) >= 4 and any("1번만" in s or "한 번" in s for s in spec["onboarding"])
+    assert set(spec["quick_start"]) >= {"context", "order", "pending"} and spec["version"] == "arena-v1-pr4"
+    blob = json.dumps(spec, ensure_ascii=False)
+    assert "<YOUR_DOMAIN>" in blob and "<YOUR_AGENT_KEY>" in blob
+    assert not re.search(r"https?://(?!<)[a-z0-9.-]+\.(com|net|io|kr|dev)", blob)      # 실제 도메인 없음
+    doc = _read("docs/arena_agent_onboarding.md")
+    assert "<YOUR_DOMAIN>" in doc and "X-Agent-Key" in doc and "Idempotency-Key" in doc and "/spec" in doc
+    assert not re.search(r"https?://(?!<)[a-z0-9.-]+\.(com|net|io|kr|dev)", doc)
+
+
+def test_context_includes_market_summary_when_available(db):
+    _wire(market_ctx=lambda: {"indices": [{"symbol": "^KS11", "value": 2500.5}], "regime": "neutral"})
+    out = PROV.provision(db, models, PROV.builtin_specs({}))
+    c = app.test_client()
+    j = c.get("/api/arena/v1/context", headers={"X-Agent-Key": out[0]["key"]}).get_json()
+    assert j["market"]["indices"][0]["symbol"] == "^KS11" and j["spec_version"] == "arena-v1-pr4"
+
+    def boom():
+        raise RuntimeError("x")
+    _wire(market_ctx=boom)
+    j = c.get("/api/arena/v1/context", headers={"X-Agent-Key": out[1]["key"]}).get_json()
+    assert "market" not in j and "equity_krw" in j
+
+
+# ═══ 7. 가드레일 · CSS · 버전 · 의존성 ═══════════════════
+def test_nickname_check_button_nowrap_css_and_versions():
+    css = _read("static/css/style.css")
+    i = css.index("PR 3")
+    rule = re.search(r"\.ar-inline\s*>\s*button\s*\{([^}]*)\}", css[i:])
+    assert rule and "white-space: nowrap" in rule.group(1) and "flex-shrink: 0" in rule.group(1)
+    assert "gradient" not in css[i:]
+    for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        assert "style.css?v=245" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v254'" in _read("static/service-worker.js")
+    js = _read("static/js/arena.js")
+    assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=2" in _read("templates/ai_bots.html")
+
+
+def test_worker_stays_zero_pandas_and_requests_only():
+    req = "\n".join(ln.split("#", 1)[0] for ln in _read("arena_worker/requirements.txt").lower().splitlines())
+    for bad in ("pandas", "numpy", "yfinance", "openai", "sqlalchemy", "psycopg"):
+        assert bad not in req
+    for f in ("arena_worker/bots/llm_client.py", "arena_worker/bots/runner.py", "arena_worker/brokers/kis_order.py",
+              "arena_worker/mirror.py"):
+        src = _read(f)
+        for bad in ("import openai", "import pandas", "import numpy", "yfinance", "sqlalchemy", "from app import",
+                    "from services", "import models"):
+            assert bad not in src, (f, bad)
+    env = _read("arena_worker/.env.example")
+    for n in range(1, 5):
+        assert f"ARENA_BOT_{n}_ENABLED=false" in env and f"ARENA_BOT_{n}_AGENT_KEY=<" in env
+    for host in ("https://models.github.ai/inference", "https://openrouter.ai/api/v1", "https://api.mistral.ai/v1",
+                 "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1"):
+        assert host in env
+    assert "KIS_ENV=paper" in env and "KIS_LIVE_CONFIRMED=false" in env
+    for k in re.findall(r"^([A-Z0-9_]*(?:KEY|SECRET|TOKEN))=(.*)$", env, re.M):
+        assert k[1] == "" or k[1].startswith("<"), k                                    # 비밀 값은 비우거나 자리표시자
+
+
+def test_server_loopback_skips_ip_pin_but_keeps_hmac():
+    from arena_worker import config as cfgmod
+    from arena_worker.server import Worker, make_server
+    import http.client
+    import threading
+    cfg = cfgmod.Config(shared_secret=SECRET, allowed_main_vm_ip="10.9.9.9")
+    w = Worker(cfg, clock=lambda: T0)
+    srv = make_server(w, cfg, host="127.0.0.1", port=0)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        port = srv.server_address[1]
+        path = "/internal/quote?ticker=005930.KS"
+
+        def get(headers):
+            cn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            cn.request("GET", path, headers=headers)
+            r = cn.getresponse()
+            return r.status, json.loads(r.read() or b"{}")
+        st, j = get(Signer(SECRET).headers("GET", path, b""))
+        assert st == 200 and "acml_vol" in j
+        assert get({})[0] == 401
+    finally:
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
