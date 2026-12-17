@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=248 · SW sa-v260
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=249 · SW sa-v261
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -71,10 +71,10 @@ def test_css_guardrails_and_versions():
     widths = re.findall(r"@media[^{]*width[^{]*", after)
     assert [w.strip() for w in widths] == ["@media (max-width: 640px)", "@media (min-width: 641px)", "@media (min-width: 900px)"]
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
-    assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
+    assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
+        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -202,7 +202,7 @@ def test_pr5_css_alignment_and_versions():
     after239 = css[css.index("sa-v239 홈 실시간 속보"):]
     assert len(re.findall(r"@media[^{]*width", after239)) == 3
     pr5 = css[css.index("아레나 PR 5 (시안 A)"):]
-    assert "@media" not in pr5
+    assert "@media" not in pr5.replace("@media (prefers-reduced-motion: reduce)", "")   # M4 동작 줄이기만 허용
     assert "align-items: stretch;" in css[css.index(".ar-duo {"):].split("}")[0]
     assert ".ar-board-card, .ar-chart-card { display: flex; flex-direction: column; min-width: 0; }" in pr5
     assert "flex: 1; min-height: 240px;" in css[css.index(".ar-chart-wrap {"):].split("}")[0]
@@ -215,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=7" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
+        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=8" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
 
 
 
@@ -281,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=7" in html
+    assert "arena.js?v=8" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -350,12 +350,12 @@ def test_m2_css_guardrails():
     assert "gradient" not in css[css.index("══ PR 3 (/ai-bots v2.3 동결"):]
     assert len(re.findall(r"@media[^{]*width", css[css.index("sa-v239 홈 실시간 속보"):])) == 3
     m2 = css[css.index("아레나 PR M2"):]
-    assert "@media" not in m2 and "gradient" not in m2
+    assert "@media" not in m2.replace("@media (prefers-reduced-motion: reduce)", "") and "gradient" not in m2
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=248" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v260'" in _read("static/service-worker.js")
+        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -478,3 +478,87 @@ console.log(JSON.stringify({ one, two, n2: now,
     assert o["krKids"] == 1                      # 국내 종목: 이니셜만 (로고 img 없음)
     assert o["usText"].startswith("NvNvidia (엔비디아)NVDA US") and o["krText"].startswith("삼성삼성전기009150.KS KR")
     assert o["bareText"] == "ZZZZZZ US"
+
+
+# ── PR M4 5초 실시간 자동 갱신 · 시안 A 텍스트 틱 모션 ──────────────────────────
+def test_m4_live_polling_static():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0 and "paper_only" not in js
+    assert not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    assert "const POLL_MS = 5000;" in js and "setInterval(liveTick, POLL_MS)" in js
+    lt = js[js.index("async function liveTick()"):js.index("function pulseLive()")]
+    assert "if (S.inFlight || !paneVisible()) return;" in lt and "S.inFlight = true" in lt and "S.inFlight = false" in lt
+    assert "loadBoard(true)" in lt and "loadDetail(slug, true)" in lt and "Promise.allSettled" in lt
+    assert "chartSig() !== S.chartSig" in lt                      # 시리즈가 바뀔 때만 차트 재생성
+    assert "openModal" not in lt and "closeModal" not in lt and "S.subtab =" not in lt
+    pv = js[js.index("function paneVisible()"):js.index("function startLive()")]
+    assert "document.visibilityState === 'visible'" in pv and "offsetParent !== null" in pv and "!pane.hidden" in pv
+    assert "addEventListener('visibilitychange'" in js
+    ld = js[js.index("async function loadDetail("):js.index("function costBasisTotal(")]
+    sil = ld[:ld.index("const seq = ++S.detailSeq;")]
+    assert "if (silent)" in sil and "aria-busy" not in sil and "++S.detailSeq" not in sil
+    # 틱 대상: 리더보드 누적 · 총자산 / KPI 총자산 · 주식 평가금액 / 포지션 현재가(▲▼) · 평가손익
+    for k in ("'b:' + r.slug + ':cum'", "'b:' + r.slug + ':eq'", "'d:eq'", "'d:mv'", "'p:' + p.ticker + ':px'", "'p:' + p.ticker + ':pnl'",
+              "class: 'ar-price-tick'", "'ar-tick-up'", "'ar-tick-down'", "TICK_MS = 850"):
+        assert k in js, k
+    sa = js[js.index("function selectAgent("):js.index("// ── 수익률 비교 차트")]
+    assert "clearDetailTicks()" in sa
+    html = _read("templates/ai_bots.html")
+    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=8" in html
+
+
+def test_m4_tick_logic_node():
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+global.window = { location: { origin: 'https://example.test' } };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [] };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+const timers = []; global.setTimeout = (f, ms) => { timers.push(ms); return 0; };
+eval(src);
+const T = window.__arena.tick;
+function n() { const c = new Set(); return { classList: { add: (x) => c.add(x), remove: (...xs) => xs.forEach((x) => c.delete(x)) }, c }; }
+const out = [];
+let a = n(); T.mark(a, 'b:x:eq', 100); out.push([...a.c]);          // 첫 로드: 깜빡임 없음
+T.on(true);
+a = n(); T.mark(a, 'b:x:eq', 100); out.push([...a.c]);              // 같은 값: 없음
+a = n(); T.mark(a, 'b:x:eq', 105); out.push([...a.c]);              // 상승
+a = n(); T.mark(a, 'b:x:eq', '101'); out.push([...a.c]);            // 하락 (문자열 숫자)
+a = n(); T.mark(a, 'p:NVDA:px', 10); out.push([...a.c]);            // 새 키: 없음
+T.on(false);
+a = n(); T.mark(a, 'p:NVDA:px', 12); out.push([...a.c]);            // 일반(비 자동 갱신) 렌더: 없음
+T.clear(); T.on(true);
+a = n(); T.mark(a, 'p:NVDA:px', 15); out.push([...a.c]);            // 에이전트 전환 직후: 없음
+a = n(); T.mark(a, 'b:x:eq', 90); out.push([...a.c]);               // 리더보드 키는 유지
+console.log(JSON.stringify({ out, timers }));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_m4_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-800:]
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert o["out"] == [[], [], ["ar-tick-up"], ["ar-tick-down"], [], [], [], ["ar-tick-down"]]
+    assert o["timers"] == [850, 850, 850]
+
+
+def test_m4_css_tick_and_guardrails():
+    css = _read("static/css/style.css")
+    assert "gradient" not in css[css.index("══ PR 3 (/ai-bots v2.3 동결"):]
+    assert len(re.findall(r"@media[^{]*width", css[css.index("sa-v239 홈 실시간 속보"):])) == 3
+    m4 = css[css.index("아레나 PR M4"):]
+    for s in (".ar-tick-up {", ".ar-tick-down {", ".ar-price-tick {", ".ar-price-tick.ar-tick-up::after", ".ar-price-tick.ar-tick-down::after",
+              ".ar-live-pill {", ".ar-live-dot {", ".ar-live-dot.ar-live-pulse", "#F04452", "#3182F6", "0.65s", "0.8s", "tabular-nums"):
+        assert s in m4, s
+    rm = m4[m4.index("@media (prefers-reduced-motion: reduce)"):]
+    assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
+    assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
+    for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        assert "style.css?v=249" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v261'" in _read("static/service-worker.js")

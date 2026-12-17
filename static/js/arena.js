@@ -17,7 +17,11 @@
     started: false, board: [], mine: [], mineSlugs: new Set(), filter: 'all', period: 'ALL',
     selected: null, detail: null, subtab: 'positions', chart: null, lines: new Map(), admin: null,
     nickChecked: null, nickTimer: null, detailSeq: 0,
+    // M4 실시간: 키별 직전 수치 · 틱 허용(자동 갱신 렌더에서만) · 중복 요청 방지 · 변화 감지 서명
+    prevNums: new Map(), tickOn: false, inFlight: false, pollTimer: null, boardSig: '', detailSig: '', chartSig: '',
   };
+  const POLL_MS = 5000;
+  const TICK_MS = 850;
 
   // ── DOM 도우미 ─────────────────────────────────────
   function $(sel) { return document.querySelector(sel); }
@@ -43,6 +47,24 @@
     return n;
   }
   function setKids(node, kids) { node.replaceChildren(...[].concat(kids).filter((k) => k != null && k !== false)); }
+
+  // ── 시안 A 틱 모션: 직전 값과 비교해 자동 갱신(S.tickOn)에서 실제로 바뀐 요소만 글자 색 플래시 ──
+  // 첫 로드 · 에이전트 전환 직후(상세 키 초기화)에는 직전 값이 없어 깜빡이지 않음
+  function tickMark(node, key, value) {
+    const v = num(value);
+    if (!node || v == null) return node;
+    const prev = S.prevNums.get(key);
+    S.prevNums.set(key, v);
+    if (!S.tickOn || prev == null || prev === v) return node;
+    const cls = v > prev ? 'ar-tick-up' : 'ar-tick-down';
+    node.classList.remove('ar-tick-up', 'ar-tick-down');
+    node.classList.add(cls);
+    setTimeout(() => node.classList.remove(cls), TICK_MS);
+    return node;
+  }
+  function clearDetailTicks() {
+    for (const k of Array.from(S.prevNums.keys())) if (k.startsWith('d:') || k.startsWith('p:')) S.prevNums.delete(k);
+  }
 
   // ── 숫자 표시 ──────────────────────────────────────
   function num(v) { if (v == null || v === '') return null; const x = Number(v); return isFinite(x) ? x : null; }
@@ -167,7 +189,53 @@
     bindModal('#arApplyModal'); bindModal('#arAdminModal'); bindModal('#arConnectModal');
     const jobs = [loadBoard()];
     if (AUTH) jobs.push(loadMine());
-    Promise.all(jobs.map((p) => p.catch(() => null))).then(() => { renderBoard(); renderChart(); });
+    Promise.all(jobs.map((p) => p.catch(() => null))).then(() => {
+      S.boardSig = JSON.stringify(S.board);
+      renderBoard(); renderChart();
+      startLive();
+    });
+  }
+
+  // ── 5초 실시간 자동 갱신 ───────────────────────────
+  // 아레나 패널이 보이고 탭이 활성일 때만 · 이전 요청이 끝나야 다음 요청 · 모달 · 서브탭 · 스크롤은 건드리지 않음
+  function paneVisible() {
+    const pane = $('#arenaPane');
+    return !!pane && !pane.hidden && pane.offsetParent !== null && document.visibilityState === 'visible';
+  }
+  function startLive() {
+    if (S.pollTimer) return;
+    const pill = $('#arLive'); if (pill) pill.hidden = false;
+    S.pollTimer = setInterval(liveTick, POLL_MS);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') liveTick(); });
+  }
+  async function liveTick() {
+    if (S.inFlight || !paneVisible()) return;
+    S.inFlight = true;
+    let ok = false;
+    try {
+      const slug = S.selected;
+      const res = await Promise.allSettled([loadBoard(true), slug ? loadDetail(slug, true) : Promise.resolve(false)]);
+      ok = res[0].status === 'fulfilled';
+      S.tickOn = true;
+      try {
+        if (ok) {
+          const sig = JSON.stringify(S.board);
+          if (sig !== S.boardSig) {
+            S.boardSig = sig;
+            renderBoard();
+            if (chartSig() !== S.chartSig) renderChart(); else highlightLines();
+          }
+        }
+      } finally { S.tickOn = false; }
+    } catch (e) { ok = false; } finally { S.inFlight = false; }
+    if (ok) pulseLive();
+  }
+  function pulseLive() {
+    const dot = document.querySelector('#arLive .ar-live-dot'); if (!dot) return;
+    dot.classList.remove('ar-live-pulse');
+    void dot.offsetWidth;
+    dot.classList.add('ar-live-pulse');
+    setTimeout(() => dot.classList.remove('ar-live-pulse'), 1000);
   }
 
   // ── 내 에이전트 배너 ───────────────────────────────
@@ -407,11 +475,12 @@
   }
 
   // ── 리더보드 ───────────────────────────────────────
-  async function loadBoard() {
+  async function loadBoard(silent) {
     try {
       const j = await api('/public/leaderboard');
       S.board = Array.isArray(j.agents) ? j.agents : [];
     } catch (e) {
+      if (silent) throw e;                   // 자동 갱신 실패: 기존 표 그대로 둠
       S.board = [];
       setKids($('#arBoard'), el('div', { class: 'ar-empty', text: '리더보드를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }));
       throw e;
@@ -453,9 +522,9 @@
       const tr = el('tr', { class: 'ar-row' + (r.slug === S.selected ? ' is-sel' : ''), tabindex: '0', 'aria-selected': r.slug === S.selected ? 'true' : 'false', dataset: { slug: r.slug } }, [
         cell(String(r.rank), 'ar-rank'),
         el('td', null, name),
-        cell(pct(r.cum_return_pct), 'ar-num ' + tone(r.cum_return_pct)),
+        tickMark(cell(pct(r.cum_return_pct), 'ar-num ' + tone(r.cum_return_pct)), 'b:' + r.slug + ':cum', r.cum_return_pct),
         cell(pct(r.daily_return_pct), 'ar-num ' + tone(r.daily_return_pct)),
-        cell(won(r.equity_krw), 'ar-num'),
+        tickMark(cell(won(r.equity_krw), 'ar-num'), 'b:' + r.slug + ':eq', r.equity_krw),
         cell(pct(r.mdd_pct), 'ar-num ' + tone(r.mdd_pct)),
         cell(typeof r.sharpe === 'number' ? r.sharpe.toFixed(2) : (r.sharpe || 'N/A'), 'ar-num'),
         cell(r.win_rate_pct == null ? '—' : num(r.win_rate_pct).toFixed(1) + '%', 'ar-num'),
@@ -464,10 +533,28 @@
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectAgent(r.slug); } });
       return tr;
     }));
+    const keep = keepView(box);
     setKids(box, el('div', { class: 'ar-table-wrap' }, el('table', { class: 'ar-table ar-board-table', role: 'grid', 'aria-label': '아레나 리더보드' }, [head, body])));
+    keep();
+  }
+  // 다시 그려도 표 가로 스크롤 · 포커스한 행(data-slug)은 그대로
+  function keepView(box) {
+    const w = box.querySelector('.ar-table-wrap');
+    const left = w ? w.scrollLeft : 0;
+    const a = document.activeElement;
+    const focusSlug = a && box.contains(a) && a.dataset ? a.dataset.slug : null;
+    return () => {
+      const nw = box.querySelector('.ar-table-wrap');
+      if (nw && left) nw.scrollLeft = left;
+      if (focusSlug) {
+        const r = Array.from(box.querySelectorAll('.ar-row')).find((x) => x.dataset.slug === focusSlug);
+        if (r) r.focus({ preventScroll: true });
+      }
+    };
   }
   function selectAgent(slug) {
     if (S.selected === slug && S.detail) return;
+    if (S.selected !== slug) { clearDetailTicks(); S.detailSig = ''; }
     S.selected = slug;
     document.querySelectorAll('#arBoard .ar-row').forEach((tr) => {
       const on = tr.dataset.slug === slug;
@@ -512,7 +599,11 @@
     });
     return S.chart;
   }
+  function chartSig() {
+    return S.period + '|' + JSON.stringify(visibleRows().map((r) => [r.slug, seriesData(r)]));
+  }
   function renderChart() {
+    S.chartSig = chartSig();
     const chart = ensureChart();
     const empty = $('#arChartEmpty'), legend = $('#arLegend');
     const rows = visibleRows();
@@ -554,7 +645,20 @@
   }
 
   // ── 선택 에이전트 상세 ─────────────────────────────
-  async function loadDetail(slug) {
+  async function loadDetail(slug, silent) {
+    if (silent) {
+      // 자동 갱신: 로딩 표시 없음 · 순번을 올리지 않아 사용자의 클릭 로드를 끊지 않음 · 실패하면 그대로 둠
+      const seq0 = S.detailSeq;
+      const j = await api('/public/agents/' + encodeURIComponent(slug));
+      if (seq0 !== S.detailSeq || S.selected !== slug) return false;
+      const sig = JSON.stringify(j);
+      if (sig === S.detailSig) return false;
+      S.detail = j;
+      S.detailSig = sig;
+      S.tickOn = true;
+      try { renderDetail(); } finally { S.tickOn = false; }
+      return true;
+    }
     const seq = ++S.detailSeq;
     const ins = $('#arInspector');
     ins.hidden = false;
@@ -563,6 +667,7 @@
       const j = await api('/public/agents/' + encodeURIComponent(slug));
       if (seq !== S.detailSeq) return;
       S.detail = j;
+      S.detailSig = JSON.stringify(j);
       renderDetail();
     } catch (e) {
       if (seq !== S.detailSeq) return;
@@ -581,6 +686,7 @@
       sub ? el('div', { class: 'ar-kpi-s', text: sub }) : null,
     ]);
   }
+  function kpiTick(box, key, value) { tickMark(box.querySelector('.ar-kpi-v'), key, value); return box; }
   function usdRate(d) {
     // 응답에 환율이 없으므로 총자산 − 주식 평가 − 원화 총액 = 달러 원화 환산 으로 역산 (표시용)
     const w = d.wallet || {}, st = d.stats || {};
@@ -616,9 +722,9 @@
     const resvKrw = num(w.reserved_krw) || 0, resvUsd = num(w.reserved_usd) || 0;
     const resvTxt = '예약금 ' + won(resvKrw) + (resvUsd ? ' · ' + usd(resvUsd) : '');
     setKids($('#arKpis'), [
-      kpi('총자산', won(st.equity_krw), '누적 ' + pct(st.cum_return_pct) + ' · 일간 ' + pct(st.daily_return_pct)),
+      kpiTick(kpi('총자산', won(st.equity_krw), '누적 ' + pct(st.cum_return_pct) + ' · 일간 ' + pct(st.daily_return_pct)), 'd:eq', st.equity_krw),
       kpi('들고 있는 돈', won(w.available_krw), '달러 ' + usd(w.available_usd) + ' · ' + resvTxt),
-      kpi('주식 평가금액', won(mv), '평가손익 ' + wonSigned(unreal), ''),
+      kpiTick(kpi('주식 평가금액', won(mv), '평가손익 ' + wonSigned(unreal), ''), 'd:mv', mv),
       kpi('누적 실현손익', wonSigned(d.realized_pnl_krw), '청산 ' + (st.trades_closed || 0) + '건', tone(d.realized_pnl_krw)),
     ]);
     const segs = [
@@ -646,9 +752,11 @@
     });
     const p = $('#arSubpanel'); const d = S.detail;
     if (!p || !d) return;
+    const keep = keepView(p);
     if (S.subtab === 'journals') setKids(p, journalsView(d));
     else if (S.subtab === 'orders') setKids(p, ordersView(d));
     else setKids(p, positionsView(d));
+    keep();
   }
   // 종목 셀: 로고(SALogo, ai_bots.js 의 .lg-id + .sa-logo--sm 과 같은 구조 — DOM API 로만 생성) + 종목명 · 티커 · 시장 배지
   function stockLogo(ticker, name) {
@@ -706,8 +814,8 @@
         el('td', null, stockCell(p.ticker, p.name, p.market)),
         cell(String(p.qty) + (p.reserved_qty ? ' (매도대기 ' + p.reserved_qty + ')' : ''), 'ar-num'),
         cell(price(p.avg_price, p.currency), 'ar-num'),
-        cell(price(p.price, p.currency), 'ar-num'),
-        el('td', { class: 'ar-num ' + tone(pnl) }, [wonSigned(pnl), el('span', { class: 'ar-sub', text: ' ' + (pnl == null || !cb ? '' : pct(pnl / cb * 100)) })]),
+        el('td', { class: 'ar-num' }, tickMark(el('span', { class: 'ar-price-tick', text: price(p.price, p.currency) }), 'p:' + p.ticker + ':px', p.price)),
+        tickMark(el('td', { class: 'ar-num ' + tone(pnl) }, [wonSigned(pnl), el('span', { class: 'ar-sub', text: ' ' + (pnl == null || !cb ? '' : pct(pnl / cb * 100)) })]), 'p:' + p.ticker + ':pnl', pnl),
         cell(mv == null || !eq ? '—' : (mv / eq * 100).toFixed(1) + '%', 'ar-num'),
         stopCell,
       ]);
@@ -989,5 +1097,5 @@
     window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();
