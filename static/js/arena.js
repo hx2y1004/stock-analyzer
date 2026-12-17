@@ -491,7 +491,11 @@
       if (!t || v == null || t < from) continue;
       byT.set(t, v);
     }
-    return Array.from(byT.entries()).sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t, value: v }));
+    const pts = Array.from(byT.entries()).sort((a, b) => a[0] - b[0]).map(([t, v]) => ({ time: t, value: v }));
+    // 스냅샷이 1개뿐이면(첫날) 하루 전 0% 출발점을 앞에 붙여 0%에서 현재 수익률로 뻗는 선으로 표시.
+    // 2개 이상이면 실제 스냅샷만 그대로 (과거 날짜 왜곡 없음)
+    if (pts.length === 1) pts.unshift({ time: pts[0].time - 86400, value: 0 });
+    return pts;
   }
   function ensureChart() {
     if (S.chart || !window.LightweightCharts) return S.chart;
@@ -646,6 +650,38 @@
     else if (S.subtab === 'orders') setKids(p, ordersView(d));
     else setKids(p, positionsView(d));
   }
+  // 종목 셀: 로고(SALogo, ai_bots.js 의 .lg-id + .sa-logo--sm 과 같은 구조 — DOM API 로만 생성) + 종목명 · 티커 · 시장 배지
+  function stockLogo(ticker, name) {
+    const L = window.SALogo;
+    if (!L) return null;
+    const t = String(ticker || '').trim().toUpperCase();
+    const u = L.url(t);
+    let img = null;
+    if (u) {
+      img = el('img', { src: u, alt: '', width: '24', height: '24', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', 'data-t': t });
+      img.addEventListener('load', () => L._ok(img));
+      img.addEventListener('error', () => L._fail(img));
+    }
+    return el('span', { class: 'sa-logo sa-logo--sm', style: '--lg-hue:' + L.hue(t), 'aria-hidden': 'true' }, [
+      el('span', { class: 'sa-logo-init', text: L.initials(t, name) }),
+      img,
+    ]);
+  }
+  function stockCell(ticker, name, market, extraCls) {
+    const t = String(ticker || ''), nm = String(name || '').trim();
+    const mk = String(market || (/\.(KS|KQ)$/i.test(t) ? 'KR' : 'US')).toUpperCase();
+    const badge = el('span', { class: 'ar-mkt ar-mkt-' + mk.toLowerCase(), text: mk });
+    const hasName = !!nm && nm.toUpperCase() !== t.toUpperCase();
+    const text = hasName
+      ? el('div', { class: 'lg-id-text ar-stock-text' }, [
+        el('strong', { class: 'ar-stock-name', title: nm, text: nm }),
+        el('span', { class: 'ar-stock-sub' }, [t, ' ', badge]),
+      ])
+      : el('div', { class: 'lg-id-text ar-stock-text' }, [
+        el('span', { class: 'ar-stock-main' }, [el('strong', { class: 'ar-stock-name', text: t }), ' ', badge]),
+      ]);
+    return el('div', { class: 'lg-id ar-stock' + (extraCls ? ' ' + extraCls : '') }, [stockLogo(t, nm), text]);
+  }
   function table(headers, rows, numFrom) {
     return el('div', { class: 'ar-table-wrap' }, el('table', { class: 'ar-table' }, [
       el('thead', null, el('tr', null, headers.map((h, i) => el('th', { scope: 'col', class: i >= numFrom ? 'ar-num' : null, text: h })))),
@@ -667,7 +703,7 @@
         stopCell = el('td', { class: 'ar-num' }, [price(stop, p.currency), room == null ? null : el('span', { class: 'ar-sub', text: ' 여유 ' + room.toFixed(1) + '%' })]);
       }
       return el('tr', null, [
-        el('td', null, [el('strong', { text: p.ticker }), el('span', { class: 'ar-sub', text: ' ' + (p.market || '') })]),
+        el('td', null, stockCell(p.ticker, p.name, p.market)),
         cell(String(p.qty) + (p.reserved_qty ? ' (매도대기 ' + p.reserved_qty + ')' : ''), 'ar-num'),
         cell(price(p.avg_price, p.currency), 'ar-num'),
         cell(price(p.price, p.currency), 'ar-num'),
@@ -682,7 +718,7 @@
       label ? el('div', { class: 'ar-jlabel', text: label }) : null,
       el('div', { class: 'ar-jhead' }, [
         el('span', { class: 'ar-badge ar-jtype-' + String(j.type || '').toLowerCase(), text: j.type === 'AUTO_EXIT' ? '자동 청산' : (j.type === 'NOTE' ? '메모' : '주문') }),
-        j.ticker ? el('strong', { text: j.ticker }) : null,
+        j.ticker ? stockCell(j.ticker, j.name, null, 'ar-stock-inline') : null,
         j.action ? el('span', { class: 'ar-sub', text: j.action }) : null,
         el('span', { class: 'ar-sub ar-jtime', text: when(j.created_at) }),
       ]),
@@ -716,7 +752,7 @@
         : (o.limit_price ? '지정 ' + price(o.limit_price, o.currency) : '시장가') + ' × ' + (o.req_qty == null ? '—' : o.req_qty);
       return el('tr', null, [
         cell(when(o.created_at)),
-        el('td', null, [el('strong', { text: o.ticker }), o.reject_reason ? el('span', { class: 'ar-sub', text: ' ' + o.reject_reason }) : null]),
+        el('td', null, [stockCell(o.ticker, o.name, o.market), o.reject_reason ? el('span', { class: 'ar-sub ar-reject', text: o.reject_reason }) : null]),
         cell(o.side === 'BUY' ? '매수' : '매도', o.side === 'BUY' ? 'ar-up' : 'ar-down'),
         el('td', null, el('span', { class: 'ar-badge ar-os-' + String(o.status || '').toLowerCase(), text: ORDER_STATUS[o.status] || o.status })),
         cell(px, 'ar-num'),
@@ -953,5 +989,5 @@
     window.addEventListener('hashchange', () => { if (location.hash === '#arena') setMode('arena', false); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();

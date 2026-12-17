@@ -545,7 +545,7 @@ def order_dict(o):
             "reject_reason": o.reject_reason, "expires_at": _epoch(o.expires_at),
             "created_at": _epoch(o.created_at), "filled_at": _epoch(o.filled_at),
             "reserved_amount": s4(o.reserved_amount), "quote_source": o.quote_source,
-            "filter_version": o.filter_version, "journal_id": o.journal_id}
+            "filter_version": o.filter_version, "journal_id": o.journal_id, "name": name_of(o.ticker)}
 
 
 def position_dict(p, price=None, fx=None):
@@ -557,7 +557,7 @@ def position_dict(p, price=None, fx=None):
             "currency": p.currency, "stop_loss_price": s4(p.stop_loss_price),
             "take_profit_price": s4(p.take_profit_price), "price": s4(px) if px is not None else None,
             "market_value_krw": krw(mv) if mv is not None else None,
-            "opened_at": _epoch(p.opened_at)}
+            "opened_at": _epoch(p.opened_at), "name": name_of(p.ticker)}
 
 
 def wallet_dict(w):
@@ -1260,7 +1260,7 @@ def add_journal(agent, body, now=None):
 def journal_dict(j):
     return {"id": j.id, "type": j.journal_type, "ticker": j.ticker, "action": j.action, "headline": j.headline,
             "reasoning": j.reasoning, "invalidation": j.invalidation, "entry_journal_id": j.entry_journal_id,
-            "created_at": _epoch(j.created_at)}
+            "created_at": _epoch(j.created_at), "name": name_of(j.ticker) if j.ticker else ""}
 
 
 # ── 판정 루프 (nudge · 10초 백업 공용) ─────────────────────────

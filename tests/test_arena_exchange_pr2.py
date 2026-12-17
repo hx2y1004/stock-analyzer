@@ -728,6 +728,9 @@ def test_spec_public_leaderboard_and_agent_detail():
     d = c.get("/api/arena/v1/public/agents/ag-pub").get_json()
     assert d["positions"][0]["avg_price"] == "70000.0000" and isinstance(d["wallet"]["krw_cash"], int)
     assert d["journals"] and all("quote_source" not in o and "best_bid_ask_json" not in o for o in d["orders"])
+    # M3: 종목명(name) — 포지션 · 주문 · 매매일지 (기존 필드는 그대로)
+    assert d["positions"][0]["name"] == "삼성전자" and d["orders"][0]["name"] == "삼성전자"
+    assert all(j["name"] == ("삼성전자" if j["ticker"] == "005930.KS" else "") for j in d["journals"] if j["ticker"])
     assert c.get("/api/arena/v1/public/agents/nope").status_code == 404
 
 
