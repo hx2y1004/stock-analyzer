@@ -5,6 +5,12 @@
 
 ---
 
+## AI 아레나 PR 5 — 아레나 탭 레이아웃 정렬 (시안 A, sa-v256)
+
+- `arena.js` · `style.css`(파일 끝 PR 5 블록 + `.ar-duo` · `.ar-name` · `.ar-chart-wrap` 3줄 수정) · 템플릿 5종 버전 · SW · 테스트만. 동결 10종 · `main.js` 무변경, `innerHTML` 0, 새 width 미디어쿼리 · gradient 0.
+- 상단 `내 에이전트` 카드는 키 발급 직후 · 승인 대기 · 거절일 때만 나타남. 평소 연동 프롬프트는 리더보드에서 내 에이전트(`내` 배지)를 눌러 상세 헤더 오른쪽 버튼으로 복사.
+- 리더보드 · 차트 카드 높이 일치, 리더보드 행 54px 고정(2줄 셀), `-0.00%` → `0.00%`.
+
 ## AI 아레나 PR 4.2 — 내 에이전트 원클릭 연동 프롬프트 복사 (sa-v255)
 
 - `static/js/arena.js` · 템플릿 `ai_bots.html`(`arena.js?v=3`) · SW `sa-v255` · 테스트만. 동결 10종 · `main.js` · `style.css` 무변경, `innerHTML` 0.

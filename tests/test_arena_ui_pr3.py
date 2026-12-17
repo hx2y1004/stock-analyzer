@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=245 · SW sa-v255
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=246 · SW sa-v256
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,8 +73,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=245" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v255'" in _read("static/service-worker.js")
+        assert "style.css?v=246" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v256'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -131,7 +131,8 @@ const now = Math.floor(Date.now() / 1000);
 const r = { series: [{ t: now - 40 * 86400, cum_return_pct: 1 }, { t: now - 2 * 86400, cum_return_pct: 2 },
   { t: now - 86400, cum_return_pct: 3 }, { t: now - 86400, cum_return_pct: 4 }, { t: now, cum_return_pct: null }] };
 const all = A.seriesData(r, 'ALL'), d7 = A.seriesData(r, '7D');
-console.log(JSON.stringify({ all: all.map((p) => p.value), d7: d7.map((p) => p.value), pct: A.pct(1.234), neg: A.pct(-0.5), won: A.won(1234567) }));
+console.log(JSON.stringify({ all: all.map((p) => p.value), d7: d7.map((p) => p.value), pct: A.pct(1.234), neg: A.pct(-0.5), won: A.won(1234567),
+  z: [A.pct(-0.004), A.pct(0.004), A.pct(0), A.pct(-0.005), A.fmtPct(-0.0001, 2), A.pct(-0.04, 1)] }));
 """
     hp = os.path.join(ROOT, "tests", "_arena_ui_harness.js")
     with open(hp, "w", encoding="utf-8") as f:
@@ -144,13 +145,8 @@ console.log(JSON.stringify({ all: all.map((p) => p.value), d7: d7.map((p) => p.v
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out["all"] == [1, 2, 4] and out["d7"] == [2, 4]
     assert out["pct"] == "+1.23%" and out["neg"] == "-0.50%" and out["won"] == "1,234,567원"
+    assert out["z"] == ["0.00%", "0.00%", "0.00%", "-0.01%", "0.00%", "0.0%"]  # PR 5: -0.00% 표기 없음
 
-
-if __name__ == "__main__":
-    for n, f in list(globals().items()):
-        if n.startswith("test_") and callable(f):
-            f()
-            print("OK", n)
 
 
 # ── PR 4.2 연동 프롬프트 복사 ─────────────────────────────────────────────────
@@ -174,3 +170,55 @@ def test_pr42_no_hardcoded_domain():
     urls = re.findall(r"https?://[A-Za-z0-9.-]+", js)
     assert urls == [], urls
     assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", js)
+
+
+# ── PR 5 레이아웃 정렬 (시안 A) ────────────────────────────────────────────────
+def test_pr5_arena_js_layout_logic():
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0
+    assert not re.findall(r"https?://[A-Za-z0-9.-]+", js) and "window.location.origin" in js
+    # -0.00% 정규화 헬퍼 · 차트 축도 같은 헬퍼
+    assert "function fmtPct(" in js and "Math.abs(x) < 0.5 * Math.pow(10, -n)" in js and "priceFormatter: (v) => fmtPct(v, 2)" in js
+    # 상단 카드: 키 발급 직후 · 승인 대기 · 거절만 표시, 평소 숨김
+    mine = js[js.index("function renderMine()"):js.index("// ── 리더보드")]
+    assert "a.api_key" in mine and "'pending'" in mine and "'rejected'" in mine and "box.hidden = true" in mine
+    assert "promptBtn" not in mine and "a.status === 'approved'" not in mine
+    # 리더보드 2줄 고정 + 내 배지 + 필터 개수
+    assert "ar-name-l1" in js and "ar-name-l2" in js and "ar-badge-me" in js and "isMine(r.slug, r.is_builtin)" in js
+    assert "'내 에이전트 (' + S.mineSlugs.size + ')'" in js
+    # 상세 헤더 연동 프롬프트 복사 (내 승인 에이전트만, 자리표시자 키)
+    ins = js[js.index("function renderInsActions()"):js.index("function renderDetail()")]
+    assert "m.status === 'approved'" in ins and "!a.is_builtin" in ins and "promptBtn(a.nickname)" in ins
+    assert "buildAgentPrompt(nick, null)" in js and "'연동 프롬프트 복사'" in js
+
+
+def test_pr5_css_alignment_and_versions():
+    css = _read("static/css/style.css")
+    after3 = css[css.index("══ PR 3 (/ai-bots v2.3 동결"):]
+    assert "gradient" not in after3
+    after239 = css[css.index("sa-v239 홈 실시간 속보"):]
+    assert len(re.findall(r"@media[^{]*width", after239)) == 3
+    pr5 = css[css.index("아레나 PR 5 (시안 A)"):]
+    assert "@media" not in pr5
+    assert "align-items: stretch;" in css[css.index(".ar-duo {"):].split("}")[0]
+    assert ".ar-board-card, .ar-chart-card { display: flex; flex-direction: column; min-width: 0; }" in pr5
+    assert "flex: 1; min-height: 240px;" in css[css.index(".ar-chart-wrap {"):].split("}")[0]
+    assert ".ar-board-table tbody tr { height: 54px; }" in pr5
+    l1 = pr5[pr5.index(".ar-name-l1 {"):].split("}")[0]
+    assert "white-space: nowrap" in l1 and "align-items: center" in l1 and "gap: 6px" in l1
+    assert ".ar-name-l1 > * { flex-shrink: 0; }" in pr5
+    l2 = pr5[pr5.index(".ar-name-l2 {"):].split("}")[0]
+    for k in ("padding-left: 14px", "font-size: 11px", "white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"):
+        assert k in l2, k
+    assert "font-variant-numeric: tabular-nums" in pr5
+    for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        assert "style.css?v=246" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=4" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v256'" in _read("static/service-worker.js")
+
+
+if __name__ == "__main__":
+    for n, f in list(globals().items()):
+        if n.startswith("test_") and callable(f):
+            f()
+            print("OK", n)
