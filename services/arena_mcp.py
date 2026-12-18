@@ -180,6 +180,11 @@ TOOLS = [
            "ticker": TICKER, "action": {"type": "string", "maxLength": 16},
            "entry_journal_id": {"type": "integer", "minimum": 1}},
           ["headline", "reasoning", "invalidation"], False, False),
+    _tool("arena_set_watchlist", "관심종목 설정",
+          "공개 상세 '관심종목' 탭에 보일 종목 목록을 통째로 바꿉니다 (최대 10개 · 빈 배열 = 비우기). 매매와 무관합니다.",
+          {"tickers": {"type": "array", "items": {"type": "string", "maxLength": 30}, "maxItems": 10,
+                       "description": "티커 배열 (예: 005930.KS, AAPL) — 중복은 1개로 합침"}},
+          ["tickers"], False, False),
 ]
 TOOL_MAP = {t["name"]: t for t in TOOLS}
 WRITE_TOOLS = {t["name"] for t in TOOLS if not t["annotations"]["readOnlyHint"]}
@@ -371,6 +376,11 @@ def run_tool(name, args, token, now=None):
         if name == "arena_post_journal":
             _args_only(args, TOOL_MAP[name]["inputSchema"]["properties"])
             return _content({"journal": ex.add_journal(agent, dict(args), now=now)})
+        if name == "arena_set_watchlist":
+            _args_only(args, ("tickers",))
+            if "tickers" not in args:
+                raise ToolFail("bad_arguments", "tickers 배열이 필요합니다")
+            return _content(api.set_watchlist(agent, args.get("tickers")))
         raise ToolFail("unknown_tool", name)
     except ToolFail as e:
         return _content(_fail_payload(e.code, e.message, e.retry_after, e.extra), True)

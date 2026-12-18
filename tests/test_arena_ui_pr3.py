@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=250 · SW sa-v262
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=251 · SW sa-v263
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,8 +73,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -215,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=9" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=10" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
 
 
 
@@ -281,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=9" in html
+    assert "arena.js?v=10" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -354,8 +354,8 @@ def test_m2_css_guardrails():
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -504,7 +504,7 @@ def test_m4_live_polling_static():
     sa = js[js.index("function selectAgent("):js.index("// ── 수익률 비교 차트")]
     assert "clearDetailTicks()" in sa
     html = _read("templates/ai_bots.html")
-    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=9" in html
+    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=10" in html
 
 
 def test_m4_tick_logic_node():
@@ -560,15 +560,15 @@ def test_m4_css_tick_and_guardrails():
     assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
     assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
 
 
 # ── 아레나 PR M12 — B-1 슬림 계좌 패널 · 스택 표 · @container · 해시 · 툴팁 ──
 def test_m12_template_and_css():
     html = _read("templates/ai_bots.html")
     assert 'class="ar-b1-panel" id="arB1"' in html and 'id="arB1Kv"' in html and 'class="ar-b1-right"' in html
-    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=9" in html
+    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=10" in html
     css = _read("static/css/style.css")
     m12 = css[css.index("아레나 PR M12"):]
     for s in (".ar-inspector { container-type: inline-size; container-name: ar-ins;",
@@ -675,3 +675,81 @@ console.log(JSON.stringify({
     assert o["ot"] == "ar-table ar-stack ar-ord-table"
     assert "체결금액 276,000원" in o["o0"] and "매수" in o["o0"]
     assert o["s"] == ["자율 매매", "자율 매매", "자율 매매", "자율 매매", "반도체 눌림목 매수"]
+
+
+# ── 아레나 PR M15 — 4번째 서브탭 '관심종목' · 탭 건수 배지 ──
+def test_m15_template_css_js_static():
+    html = _read("templates/ai_bots.html")
+    st = html[html.index('id="arSubtabs"'):html.index('id="arSubpanel"')]
+    order = [st.index(f'data-t="{t}"') for t in ("positions", "watch", "journals", "orders")]
+    assert order == sorted(order)
+    for cid in ("arCntPositions", "arCntWatch", "arCntJournals", "arCntOrders"):
+        assert f'class="ar-subtab-n" id="{cid}"' in st, cid
+    assert '<span class="ar-subtab-l">관심종목</span>' in st and 'id="arJournalTab">매매일지</span>' in st
+    assert "arena.js?v=10" in html
+    css = _read("static/css/style.css")
+    m15 = css[css.index("아레나 PR M15"):]
+    for s in (".ar-subtab-n {", ".ar-subtab-n[hidden] { display: none; }", ".ar-watch-table .c-stock { width: 68%; }",
+              ".ar-watch-table .c-px { width: 32%; }", "tabular-nums"):
+        assert s in m15, s
+    assert "gradient" not in m15 and "@media" not in m15
+    js = _read("static/js/arena.js")
+    assert js.count("innerHTML") == 0 and "paper_only" not in js and not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    for s in ("else if (S.subtab === 'watch') setKids(p, watchView(d));", "stackTable('ar-watch-table'",
+              "'등록된 관심종목이 없습니다.'", "'w:' + w.ticker + ':px'", "k.startsWith('w:')", "renderTabCounts(d);",
+              "set('#arCntWatch', (d.watchlist || []).length);"):
+        assert s in js, s
+
+
+def test_m15_watch_view_node():
+    node = shutil.which("node")
+    if not node:
+        return
+    harness = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+function mk(tag) {
+  const n = { tag, kids: [], attrs: {}, dataset: {}, className: '', textContent: '', ev: {}, classList: { add() {}, remove() {} },
+    setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(k, f) { this.ev[k] = f; },
+    appendChild(c) { this.kids.push(c); return c; }, append(...xs) { xs.forEach((x) => this.kids.push(typeof x === 'string' ? { tag: '#text', textContent: x } : x)); },
+    querySelector() { return null; } };
+  return n;
+}
+global.window = { location: { origin: 'https://example.test' } };
+global.document = { readyState: 'complete', querySelector: () => null, querySelectorAll: () => [],
+  createElement: mk, createTextNode: (t) => ({ tag: '#text', textContent: t }) };
+global.location = { search: '', hash: '', href: 'https://example.test/ai-bots' };
+eval(src);
+const A = window.__arena;
+const txt = (n) => n.tag === '#text' ? n.textContent : (n.textContent || '') + (n.kids || []).map(txt).join('');
+const find = (n, cls, out = []) => { if (n.className && n.className.split(' ').includes(cls)) out.push(n); (n.kids || []).forEach((k) => find(k, cls, out)); return out; };
+const wv = A.watchView({ watchlist: [
+  { ticker: '005930.KS', name: '삼성전자', market: 'KR', price: '70100.0000', currency: 'KRW' },
+  { ticker: 'NVDA', name: 'Nvidia (엔비디아)', market: 'US', price: '180.5', currency: 'USD' },
+  { ticker: 'MSFT', name: '', market: 'US', price: null, currency: 'USD' } ] });
+const tbl = wv.kids[0], rows = tbl.kids[1].kids;
+const empty = A.watchView({ watchlist: [] }), empty2 = A.watchView({});
+console.log(JSON.stringify({
+  wrap: wv.className, tbl: tbl.className, ths: tbl.kids[0].kids[0].kids.map((th) => [th.className, txt(th)]),
+  n: rows.length, cells: rows.map((r) => r.kids.length), r: rows.map(txt),
+  ticks: rows.map((r) => find(r, 'ar-price-tick').length), muted: find(rows[2], 'ar-muted').length,
+  e: [empty.className, empty.textContent, empty2.textContent],
+}));
+"""
+    hp = os.path.join(ROOT, "tests", "_arena_m15_harness.js")
+    with open(hp, "w", encoding="utf-8") as f:
+        f.write(harness)
+    try:
+        r = subprocess.run([node, hp, os.path.join(ROOT, "static", "js", "arena.js")], capture_output=True, text=True, timeout=60)
+    finally:
+        os.remove(hp)
+    assert r.returncode == 0, r.stderr[-800:]
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert "ar-stack-wrap" in o["wrap"] and o["tbl"] == "ar-table ar-stack ar-watch-table"
+    assert o["ths"] == [["c-stock", "관심종목"], ["c-px ar-num", "현재가"]]
+    assert o["n"] == 3 and o["cells"] == [2, 2, 2]
+    assert "삼성전자" in o["r"][0] and "005930.KS" in o["r"][0] and "KR" in o["r"][0] and "70,100원" in o["r"][0]
+    assert "Nvidia (엔비디아)" in o["r"][1] and "$180.50" in o["r"][1] and "US" in o["r"][1]
+    assert "MSFT" in o["r"][2] and o["r"][2].endswith("-") and o["muted"] == 1
+    assert o["ticks"] == [1, 1, 0]
+    assert o["e"] == ["ar-empty", "등록된 관심종목이 없습니다.", "등록된 관심종목이 없습니다."]

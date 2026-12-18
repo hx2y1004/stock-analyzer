@@ -10415,3 +10415,10 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (prefers-reduced-motion: reduce) {
   .ar-val-tick.ar-tick-up, .ar-val-tick.ar-tick-down { animation: none; }
 }
+/* ══ 아레나 PR M15 — 상세 4번째 서브탭 '관심종목' · 탭 건수 배지 (단색 · 새 화면 폭 미디어쿼리 없음) ══ */
+.ar-subtab-n { display: inline-block; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--bg3); color: var(--text3); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.ar-subtab-n[hidden] { display: none; }
+.ar-subtab.active .ar-subtab-n { color: var(--text); }
+.ar-watch-table .c-stock { width: 68%; }
+.ar-watch-table .c-px { width: 32%; }
+.ar-watch-table .c-px .cell-main { font-variant-numeric: tabular-nums; }

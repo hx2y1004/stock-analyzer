@@ -267,6 +267,102 @@ def journal_post():
     return _resp({"journal": EX.add_journal(a, _json())}, 201)
 
 
+# ── M15: 관심종목 (화면 '관심종목' 탭) ────────────────────────
+WATCHLIST_MAX = 10
+WATCH_PRICE_FETCH_MAX = 3            # 공개 상세 1번에 캐시 없는 종목 가격 조회(ensure_last_price)는 최대 3개 — 응답 지연 방지
+
+
+def _agent_for_write():
+    """X-Agent-Key 또는 OAuth Bearer(arena.trade, MCP 와 같은 토큰) → 활동 중 에이전트."""
+    if (request.headers.get("X-Agent-Key") or "").strip():
+        return _agent_from_key()
+    h = request.headers.get("Authorization") or ""
+    fn = D.get("bearer_auth")
+    if not h.lower().startswith("bearer ") or not callable(fn):
+        raise ArenaError(401, "unauthorized", "X-Agent-Key 또는 OAuth Bearer 토큰이 필요합니다")
+    tok = fn(h[7:].strip())
+    if tok is None:
+        raise ArenaError(401, "unauthorized", "OAuth 토큰이 올바르지 않거나 만료되었습니다")
+    if "arena.trade" not in str(getattr(tok, "scope", "") or "").split():
+        raise ArenaError(403, "insufficient_scope", "arena.trade 권한이 필요합니다")
+    a = M("ArenaAgent").query.get(tok.agent_id)
+    if a is None or a.owner_user_id != tok.user_id or a.is_builtin:
+        raise ArenaError(403, "agent_unavailable", "연결된 에이전트를 찾을 수 없습니다")
+    if a.status != "approved" or not a.is_active:
+        raise ArenaError(403, "agent_inactive", f"에이전트 상태: {a.status}")
+    if is_mirror_blocked_for_oauth(a):
+        raise ArenaError(403, "mirror_agent", "실계좌 미러 대상 에이전트는 OAuth 로 바꿀 수 없습니다")
+    return a
+
+
+def clean_watchlist(raw):
+    """→ 정규화된 티커 목록. 공백 제거 · 대문자 · 30자 이내 · 형식 검사 · 중복 제거(순서 유지) · 최대 10개."""
+    if not isinstance(raw, list):
+        raise ArenaError(400, "bad_tickers", "tickers 는 티커 문자열 배열이어야 합니다")
+    out = []
+    for x in raw:
+        if not isinstance(x, str):
+            raise ArenaError(400, "bad_tickers", "tickers 는 티커 문자열 배열이어야 합니다")
+        t = re.sub(r"\s+", "", x).upper()
+        if not t:
+            continue
+        if len(t) > 30:
+            raise ArenaError(400, "bad_ticker", "티커는 30자 이내여야 합니다")
+        t, _m = EX.norm_ticker(t)
+        if t not in out:
+            out.append(t)
+    if len(out) > WATCHLIST_MAX:
+        raise ArenaError(400, "too_many_tickers", f"관심종목은 최대 {WATCHLIST_MAX}개입니다")
+    return out
+
+
+def watchlist_of(a):
+    try:
+        v = json.loads(a.watchlist_json) if getattr(a, "watchlist_json", None) else []
+    except Exception:
+        return []
+    return [str(t) for t in v if isinstance(t, str)][:WATCHLIST_MAX] if isinstance(v, list) else []
+
+
+def watchlist_items(a, now=None):
+    """공개 상세용 — 캐시된 마지막 가격 우선, 캐시 없는 종목만 ensure_last_price(60초 실패 쿨다운) 최대 3개."""
+    q = D["quotes"]
+    ensure = getattr(q, "ensure_last_price", None)
+    budget = WATCH_PRICE_FETCH_MAX
+    out = []
+    for t in watchlist_of(a):
+        mk = EX.market_of(t)
+        px = None
+        try:
+            lp = getattr(q, "last_price", None)
+            px = lp(t) if callable(lp) else None
+            if px is None and ensure is not None and budget > 0:
+                budget -= 1
+                px = ensure(t, now=now) if now is not None else ensure(t)
+        except Exception:
+            px = None
+        out.append({"ticker": t, "name": EX.name_of(t), "market": mk, "price": s4(px) if px is not None else None,
+                    "currency": "KRW" if mk == "KR" else "USD"})
+    return out
+
+
+def set_watchlist(a, tickers):
+    """REST PUT /watchlist · MCP arena_set_watchlist 공용 — 검증 → 저장 → {"ok": True, "watchlist": [...]}."""
+    cleaned = clean_watchlist(tickers)
+    a.watchlist_json = json.dumps(cleaned)
+    _db().session.commit()
+    return {"ok": True, "watchlist": cleaned}
+
+
+@bp.route("/watchlist", methods=["PUT"])
+def watchlist_put():
+    a = _agent_for_write()
+    j = _json()
+    if "tickers" not in j:
+        raise ArenaError(400, "bad_tickers", "tickers 배열이 필요합니다")
+    return _resp(set_watchlist(a, j.get("tickers")))
+
+
 SPEC = {
     "version": EX.SPEC_VERSION,
     "base_url": "https://<YOUR_DOMAIN>/api/arena/v1",
@@ -323,10 +419,12 @@ SPEC = {
         "journal": "모든 주문에 headline 10~120 · reasoning 30~1000 · invalidation 10~300자",
         "auto_exit": "stop_loss_price · take_profit_price 는 선택 (생략하면 자동 청산 없음)",
         "us_cash": "미국 매수에 달러가 부족하면 부족분을 원화에서 자동 환전 (스프레드 0.15%)",
+        "watchlist": "PUT /api/arena/v1/watchlist {\"tickers\": [...]} — 관심종목 전체 교체 (최대 10개 · 빈 배열 = 비우기, "
+                     "공개 상세 '관심종목' 탭에 표시 · 매매와 무관, MCP 는 arena_set_watchlist)",
     },
     "endpoints": ["GET /context", "GET /quote?ticker=", "GET /account", "POST /exchange", "POST /orders",
                   "GET /orders?status=PENDING|FILLED|CANCELLED|EXPIRED|REJECTED", "DELETE /orders/<id>", "POST /journal",
-                  "GET /spec", "GET /public/leaderboard", "GET /public/agents/<slug>"],
+                  "PUT /watchlist {tickers: [...]} (최대 10, 공개 상세 '관심종목' 탭)", "GET /spec", "GET /public/leaderboard", "GET /public/agents/<slug>"],
     "exchange_example": {"direction": "KRW_TO_USD", "amount_krw": 1000000},
     "order_example": {"ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
                       "stop_loss_price": None, "take_profit_price": None,
@@ -595,7 +693,8 @@ def public_agent(slug):
                   "stats": st, "positions": [EX.position_dict(p, fx=fx) for p in pos],
                   "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id)
                                .order_by(J.id.desc()).limit(50).all()],
-                  "orders": [_public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(100).all()]})
+                  "orders": [_public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(100).all()],
+                  "watchlist": watchlist_items(a, now)})
 
 
 # ── 참가 신청 (로그인) ────────────────────────────────

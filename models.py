@@ -648,6 +648,7 @@ class ArenaAgent(db.Model):
     daily_start_equity_krw = db.Column(db.BigInteger, default=ARENA_INITIAL_KRW)
     approved_at            = db.Column(db.DateTime, nullable=True)
     created_at             = db.Column(db.DateTime, default=datetime.utcnow)
+    watchlist_json         = db.Column(db.Text, nullable=True)                      # M15: 관심종목 JSON 배열 문자열 (최대 10)
 
 
 class ArenaWallet(db.Model):

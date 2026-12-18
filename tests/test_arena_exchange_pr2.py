@@ -1,5 +1,6 @@
 """AI 아레나 PR 2 — 모의 증권사 원장 · 환율 · 시세 S1~S4 · 오픈 API · 승인 대기열 · 액면분할.
 네트워크 없음: SQLite 인메모리 + 가짜 2번 VM · 가짜 토스/네이버. python tests/test_arena_exchange_pr2.py 또는 pytest."""
+import json
 import os
 import sys
 import threading
@@ -1446,3 +1447,88 @@ def test_m14_live_price_skips_ensure():
         assert st == 202
     _m14_with(fake, run)
     assert fake.calls == []                                                         # 실시간 가격 있으면 추가 조회 없음
+
+
+# ── M15: 관심종목 PUT /watchlist · 공개 상세 watchlist ────────────────────
+def _m15_keyed(slug="ag-wl", nick="관심봇"):
+    a = mk_agent(slug=slug, nick=nick)
+    key = arena_api.new_key(a.id)
+    a.api_key_hash = arena_api.key_hash(key)
+    models.db.session.commit()
+    return a, key
+
+
+def test_m15_put_watchlist_normalize_dedupe_limit_and_public_detail():
+    c = app.test_client()
+    a, key = _m15_keyed()
+    H = {"X-Agent-Key": key}
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": ["NVDA"]}).status_code == 401      # 인증 없음
+    r = c.put("/api/arena/v1/watchlist", json={"tickers": [" nvda ", "005930.ks", "NVDA", "a m d", "", "AAPL"]}, headers=H)
+    assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
+    assert r.get_json() == {"ok": True, "watchlist": ["NVDA", "005930.KS", "AMD", "AAPL"]}
+    models.db.session.expire_all()
+    assert json.loads(models.ArenaAgent.query.get(a.id).watchlist_json) == ["NVDA", "005930.KS", "AMD", "AAPL"]
+    # 최대 10개 (중복 제거 뒤 기준) · 30자 초과 · 형식 오류 · 배열 아님 → 400, 저장값 그대로
+    many = [f"T{i}" for i in range(11)]
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": many}, headers=H).get_json()["error"] == "too_many_tickers"
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": many[:10] + ["T0", "t1"]}, headers=H).status_code == 200
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": ["X" * 31]}, headers=H).get_json()["error"] == "bad_ticker"
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": ["$$$"]}, headers=H).get_json()["error"] == "bad_ticker"
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": "NVDA"}, headers=H).get_json()["error"] == "bad_tickers"
+    models.db.session.expire_all()
+    assert len(json.loads(models.ArenaAgent.query.get(a.id).watchlist_json)) == 10
+    # 공개 상세: 캐시된 가격 우선 · 없으면 ensure_last_price · 둘 다 없으면 null
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": ["005930.KS", "AAPL", "MSFT"]}, headers=H).status_code == 200
+    arena_quotes.remember("005930.KS", Decimal("70100"))
+    t1("AAPL", "190.5")
+    arena_quotes._MISS.clear()
+    d = c.get("/api/arena/v1/public/agents/ag-wl").get_json()
+    wl = d["watchlist"]
+    assert [w["ticker"] for w in wl] == ["005930.KS", "AAPL", "MSFT"]
+    assert wl[0] == {"ticker": "005930.KS", "name": "삼성전자", "market": "KR", "price": "70100.0000", "currency": "KRW"}
+    assert wl[1]["market"] == "US" and wl[1]["currency"] == "USD" and wl[1]["name"] == "Apple Inc."
+    assert wl[1]["price"] is not None and Decimal(wl[1]["price"]) == Decimal("190.5")
+    assert wl[2]["price"] is None and wl[2]["name"] == ""
+    # 빈 배열 = 비우기
+    assert c.put("/api/arena/v1/watchlist", json={"tickers": []}, headers=H).get_json() == {"ok": True, "watchlist": []}
+    assert c.get("/api/arena/v1/public/agents/ag-wl").get_json()["watchlist"] == []
+
+
+def test_m15_watchlist_price_fetch_budget_and_bearer_auth():
+    from types import SimpleNamespace
+    c = app.test_client()
+    a, _key = _m15_keyed(slug="ag-wl2", nick="관심봇2")
+    a.owner_user_id = 7
+    a.watchlist_json = json.dumps(["AAPL", "MSFT", "AMD", "NVDA", "TSLA"])
+    models.db.session.commit()
+
+    class Q:                                                                         # 캐시 없음 → ensure 는 3개까지만
+        calls = []
+        @staticmethod
+        def last_price(t):
+            return None
+        @staticmethod
+        def ensure_last_price(t, now=None):
+            Q.calls.append(t)
+            return Decimal("10")
+    old = arena_api.D["quotes"]
+    arena_api.D["quotes"] = Q
+    try:
+        wl = c.get("/api/arena/v1/public/agents/ag-wl2").get_json()["watchlist"]
+    finally:
+        arena_api.D["quotes"] = old
+    assert Q.calls == ["AAPL", "MSFT", "AMD"] and [w["price"] for w in wl] == ["10.0000"] * 3 + [None, None]
+    # OAuth Bearer (MCP 와 같은 토큰): arena.trade 필요 · 소유자 일치
+    toks = {"good": SimpleNamespace(agent_id=a.id, user_id=7, scope="arena.read arena.trade"),
+            "ro": SimpleNamespace(agent_id=a.id, user_id=7, scope="arena.read"),
+            "other": SimpleNamespace(agent_id=a.id, user_id=9, scope="arena.read arena.trade")}
+    arena_api.D["bearer_auth"] = lambda raw: toks.get(raw)
+    try:
+        put = lambda tok: c.put("/api/arena/v1/watchlist", json={"tickers": ["QQQ"]}, headers={"Authorization": "Bearer " + tok})
+        assert put("bad").status_code == 401
+        assert put("ro").get_json()["error"] == "insufficient_scope"
+        assert put("other").status_code == 403
+        r = put("good")
+        assert r.status_code == 200 and r.get_json()["watchlist"] == ["QQQ"]
+    finally:
+        arena_api.D.pop("bearer_auth", None)
