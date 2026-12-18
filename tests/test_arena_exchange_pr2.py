@@ -444,10 +444,15 @@ def test_same_side_cooldown_and_rate():
     assert err(place, a, "rt9", side="SELL", qty=1, limit_price="90000").code == "rate_limited"
 
 
-def test_order_caps_equity_and_turnover():
+def test_order_caps_turnover_only_m20():
+    assert EX.MAX_EQUITY_PCT is None                                                # M20: 총자산 25% 상한 해제
     a = mk_agent()
-    t1("005930.KS", 71000)
-    assert err(place, a, "cap1", qty=400).code == "order_too_large"                # 2,800만 > 총자산 25% (2,500만)
+    BARS["005930.KS"] = (70000, 2_000_000)                                          # 1,400억 → 1% = 14억
+    t1("005930.KS", 70000)
+    st, body = place(a, "cap1", qty=800, limit_price="70000")                       # 5,600만 = 총자산 56%
+    assert st in (201, 202), body
+    p = pos(a)
+    assert p is not None and int(p.qty) == 800
     BARS["000660.KS"] = (100000, 20000)                                             # 20억 → B 등급, 1% = 2,000만
     NXT["000660.KS"] = _nxt(upper_limit_price="150000", lower_limit_price="80000")
     t1("000660.KS", 120000)
@@ -1705,3 +1710,15 @@ def test_m19_admin_respawn_api_resets_round():
     assert any(x["action"] == "RESPAWN" for x in pub["journals"])
     # 다시 부활 시도 → 1억이라 거절
     assert c.post(f"/api/arena/v1/admin/agents/{aid}/respawn").get_json()["error"] == "respawn_not_eligible"
+
+
+def test_m20_turnover_cap_extended_and_context():
+    a = mk_agent()
+    BARS["000660.KS"] = (100000, 20000)                                             # 20억 → 정규 1% = 2,000만
+    NXT["000660.KS"] = _nxt(upper_limit_price="150000", lower_limit_price="80000")
+    t1("000660.KS", 100000)
+    e = err(place, a, "m20a", ticker="000660.KS", qty=210, limit_price="100000")
+    assert e.status == 400 and e.code == "order_too_large" and "총자산" not in str(e) and int(e.extra["max_notional_krw"]) == 20_000_000
+    st, _ = place(a, "m20b", ticker="000660.KS", qty=200, limit_price="100000")    # 정확히 2,000만 → 통과
+    assert st in (201, 202)
+    assert "총자산 비율 상한 없음" in arena_api.SPEC["rules"]["order_cap"]
