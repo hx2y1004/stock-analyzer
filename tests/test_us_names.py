@@ -28,12 +28,17 @@ def _load(name):
 
 KO, DB, SU, TU = _load("us_name_ko.json"), _load("stock_db.json"), _load("sector_universe.json"), _load("theme_universe.json")
 syms = {s["symbol"] for s in DB}
+# 아레나 M17: 미국 대표 ETF 한글명(유니버스 밖) — 표시 전용
+US_ETF_KO = {"QQQ", "QQQM", "SPY", "VOO", "IVV", "VTI", "IWM", "DIA", "VT", "SOXX", "SMH", "XLK", "XLF", "XLE", "XLV",
+             "XLI", "ARKK", "SCHD", "JEPI", "JEPQ", "TLT", "IEF", "SHY", "BND", "HYG", "GLD", "SLV", "USO",
+             "TQQQ", "SQQQ", "SOXL", "SOXS"}
 check(len(KO) >= 180, f"한글명 180개 이상 ({len(KO)}개)")
 US_ALL = set(SU["US"]) | {s["symbol"] for s in DB if not s["symbol"].endswith((".KS", ".KQ"))}
 check(len(US_ALL) >= 569 and not (US_ALL - set(KO)), f"미국 유니버스 전체 {len(US_ALL)}종목 매핑 → 빠짐 {sorted(US_ALL - set(KO))[:10]}")
-check(all(v.strip() and re.search("[가-힣]", v) for v in KO.values()), "모든 한글명이 비어 있지 않고 한글 포함")
+check(all(v.strip() and (re.search("[가-힣]", v) or t in US_ETF_KO) for t, v in KO.items()),
+      "모든 한글명이 비어 있지 않고 한글 포함 (대표 ETF 의 'S&P500 ETF' 같은 표기는 예외)")
 check(not [t for t, v in KO.items() if "(" in v or ")" in v], "한글명 값에 괄호 없음 (표시 때 겹괄호 방지)")
-check(all(t in syms or t in SU["US"] for t in KO), "모든 티커가 stock_db 또는 sector_universe US 안")
+check(all(t in syms or t in SU["US"] or t in US_ETF_KO for t in KO), "모든 티커가 stock_db · sector_universe US · 대표 ETF 목록 안")
 check(all(re.search("[가-힣A-Z0-9]", v) for v in KO.values()), "값이 비어 있지 않음")
 us_theme = {t for th in TU["themes"] if th["market"] == "US" for t in th["tickers"]}
 check(not (us_theme - set(KO)), f"미국 세부 테마 구성 종목 전부 매핑 → 빠짐 {sorted(us_theme - set(KO))}")

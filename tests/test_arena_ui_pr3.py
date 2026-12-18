@@ -375,9 +375,14 @@ def test_m3_name_of_display_names():
     only_ko = next(t for t in ko if t not in db and t not in A._US_NAME_FALLBACK)
     assert A._arena_name_of(only_ko) == ko[only_ko]
     assert A._arena_name_of("ZZZZ") == "ZZZZ" and A._arena_name_of("") == ""
-    # 국내 종목명은 예전 주입 함수(_stock_name)와 같음 → 국내 ETF · 레버리지 이름 판별 불변
-    for t in ("009150.KS", "005930.KS", "069500.KS", "000000.KQ"):
+    # 국내 종목명: STOCK_DB 에 있으면 예전 주입 함수(_stock_name)와 같음
+    for t in ("009150.KS", "005930.KS"):
         assert A._arena_name_of(t) == A._stock_name(t, "KR"), t
+    # M17: STOCK_DB 에 없는 국내 ETF 는 정적 사전 → 'KODEX 200' (is_kr_etf 판별 정확), 모르는 코드는 폴백 실패 시 티커
+    assert A._arena_name_of("069500.KS") == "KODEX 200"
+    A._kr_name_mem_put("000000", "", 600)          # 네거티브 캐시를 미리 넣어 외부 호출 없이 확인
+    assert A._arena_name_of("000000.KQ") == "000000.KQ"
+    A._KR_NAME_MEM.pop("000000", None)
 
 
 def test_m3_dicts_have_name():
