@@ -119,9 +119,11 @@ def test_m17_naver_fallback_negative_cache_fail_soft(net, bad):
     assert len(net["calls"]) == 1, "ai_cache 네거티브 캐시도 재호출 없음"
 
 
-def test_m17_fallback_rejects_non_numeric_code(net):
-    assert A._lookup_kr_name_fallback("ABCDEF.KS") == ""
+def test_m17_fallback_rejects_bad_code(net):
+    assert A._lookup_kr_name_fallback("ABCDEF.KS") == "", "첫 글자는 숫자"
     assert A._lookup_kr_name_fallback("12345.KS") == ""
+    assert A._lookup_kr_name_fallback("0080G01.KS") == ""
+    assert A._lookup_kr_name_fallback("0080-0.KS") == ""
     assert A._lookup_kr_name_fallback("") == ""
     assert net["calls"] == []
 
@@ -145,3 +147,15 @@ def test_m17_us_leverage_still_rejected():
             EX.check_eligibility(t, "US", A._arena_name_of(t), {})
         assert e.value.code == "leveraged_or_inverse"
     EX.check_eligibility("QQQ", "US", A._arena_name_of("QQQ"), {})
+
+
+def test_m17_alnum_code_fallback(net):
+    """신규 영숫자 ETF 코드(0080G0)도 TICKER_RE["KR"] 와 같은 규칙으로 폴백 · 캐시 대상."""
+    assert EX.TICKER_RE["KR"].match("0080G0.KS")
+    net["queue"].append(_Resp(200, {"stockName": "KODEX 방산TOP10"}))
+    nm = A._arena_name_of("0080G0.KS")
+    assert nm == "KODEX 방산TOP10" and EX.is_kr_etf(nm)
+    assert net["calls"][0][0] == "https://m.stock.naver.com/api/stock/0080G0/basic"
+    assert net["store"]["kr_name:0080G0"]["ttl"] == 30 * 86400
+    assert A._arena_name_of("0080g0.KS") == "KODEX 방산TOP10", "소문자 입력도 같은 캐시 키"
+    assert len(net["calls"]) == 1

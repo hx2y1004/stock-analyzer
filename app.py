@@ -9596,7 +9596,7 @@ _KR_NAME_MEM_MAX = 500
 _KR_NAME_MEM_LOCK = threading.Lock()
 _KR_NAME_OK_TTL = 30 * 86400
 _KR_NAME_FAIL_TTL = 600
-_KR_CODE6_RE = re.compile(r"^\d{6}$")
+_KR_CODE6_RE = re.compile(r"[0-9][0-9A-Z]{5}")   # arena_exchange.TICKER_RE["KR"] 와 같은 6자리 KRX 코드 (신규 영숫자 ETF 0080G0 포함)
 
 
 def _kr_name_mem_put(code, name, ttl):
@@ -9608,11 +9608,11 @@ def _kr_name_mem_put(code, name, ttl):
 
 
 def _lookup_kr_name_fallback(ticker):
-    """STOCK_DB · ETF 사전에 없는 국내 종목명 — 메모리 → ai_cache(kr_name:{code}) → 네이버 모바일 basic 의 stockName.
+    """STOCK_DB · ETF 사전에 없는 국내 종목명(6자리 영숫자 KRX 코드) — 메모리 → ai_cache(kr_name:{code}) → 네이버 모바일 basic 의 stockName.
     성공 30일 · 실패/빈값 10분 네거티브 캐시. 예외를 던지지 않는다 (실패면 '')."""
     try:
-        code = str(ticker or "").split(".")[0].strip()
-        if not _KR_CODE6_RE.match(code):
+        code = str(ticker or "").split(".")[0].strip().upper()
+        if not _KR_CODE6_RE.fullmatch(code):
             return ""
         now = time.time()
         with _KR_NAME_MEM_LOCK:
