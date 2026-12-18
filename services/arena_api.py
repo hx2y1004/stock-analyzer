@@ -632,6 +632,11 @@ def _stats(a, w, now):
     wins = sum(1 for (r,) in sells if r > 0)
     series = [{"t": EX._epoch(s.created_at), "cum_return_pct": s.cum_return_pct} for s in opens[-90:]]
     series.append({"t": now, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None})
+    # M16: DAILY_OPEN 이 쌓여도 참가 시점 0% 출발점 유지 (90개↑면 최근 90일 창만)
+    start_dt = a.approved_at or a.created_at
+    start_t = EX._epoch(start_dt) if start_dt else None
+    if len(opens) < 90 and start_t is not None and series and start_t < series[0]["t"]:
+        series.insert(0, {"t": start_t, "cum_return_pct": 0.0})
     return {"equity_krw": eq, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,
             "daily_return_pct": round((eq - start) / start * 100, 4) if start else None,
             "mdd_pct": round(mdd, 4), "sharpe": sharpe,

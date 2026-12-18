@@ -752,7 +752,6 @@
     $('#arInsTitle').textContent = a.nickname || '에이전트 상세';
     renderInsActions();
     $('#arInsStrategy').textContent = strategyText(a.strategy_summary);
-    $('#arJournalTab').textContent = (a.nickname || '') + ' 매매일지';
     renderTabCounts(d);
 
     const mv = num(d.market_value_krw) || 0;

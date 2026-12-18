@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=251 · SW sa-v263
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=252 · SW sa-v264
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -73,8 +73,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
+        assert "style.css?v=252" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v264'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -215,9 +215,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=10" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
+        assert "style.css?v=252" in _read(f"templates/{t}.html"), t
+    assert "arena.js?v=11" in _read("templates/ai_bots.html")
+    assert "CACHE_VERSION = 'sa-v264'" in _read("static/service-worker.js")
 
 
 
@@ -281,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=10" in html
+    assert "arena.js?v=11" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -354,8 +354,8 @@ def test_m2_css_guardrails():
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
+        assert "style.css?v=252" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v264'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -504,7 +504,7 @@ def test_m4_live_polling_static():
     sa = js[js.index("function selectAgent("):js.index("// ── 수익률 비교 차트")]
     assert "clearDetailTicks()" in sa
     html = _read("templates/ai_bots.html")
-    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=10" in html
+    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=11" in html
 
 
 def test_m4_tick_logic_node():
@@ -560,15 +560,15 @@ def test_m4_css_tick_and_guardrails():
     assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
     assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
+        assert "style.css?v=252" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v264'" in _read("static/service-worker.js")
 
 
 # ── 아레나 PR M12 — B-1 슬림 계좌 패널 · 스택 표 · @container · 해시 · 툴팁 ──
 def test_m12_template_and_css():
     html = _read("templates/ai_bots.html")
     assert 'class="ar-b1-panel" id="arB1"' in html and 'id="arB1Kv"' in html and 'class="ar-b1-right"' in html
-    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=10" in html
+    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=11" in html
     css = _read("static/css/style.css")
     m12 = css[css.index("아레나 PR M12"):]
     for s in (".ar-inspector { container-type: inline-size; container-name: ar-ins;",
@@ -686,7 +686,7 @@ def test_m15_template_css_js_static():
     for cid in ("arCntPositions", "arCntWatch", "arCntJournals", "arCntOrders"):
         assert f'class="ar-subtab-n" id="{cid}"' in st, cid
     assert '<span class="ar-subtab-l">관심종목</span>' in st and 'id="arJournalTab">매매일지</span>' in st
-    assert "arena.js?v=10" in html
+    assert "arena.js?v=11" in html
     css = _read("static/css/style.css")
     m15 = css[css.index("아레나 PR M15"):]
     for s in (".ar-subtab-n {", ".ar-subtab-n[hidden] { display: none; }", ".ar-watch-table .c-stock { width: 68%; }",
@@ -753,3 +753,33 @@ console.log(JSON.stringify({
     assert "MSFT" in o["r"][2] and o["r"][2].endswith("-") and o["muted"] == 1
     assert o["ticks"] == [1, 1, 0]
     assert o["e"] == ["ar-empty", "등록된 관심종목이 없습니다.", "등록된 관심종목이 없습니다."]
+
+
+# ── 아레나 PR M16 — 4개 서브탭 시안 C (간결 라벨 · 슬림 숫자 · 모바일 균등 배분) ──
+def test_m16_subtabs_short_labels_slim_counts_container():
+    html = _read("templates/ai_bots.html")
+    st = html[html.index('id="arSubtabs"'):html.index('id="arSubpanel"')]
+    labels = re.findall(r'<span class="ar-subtab-l"[^>]*>([^<]*)</span>', st)
+    assert labels == ["보유", "관심종목", "매매일지", "체결내역"]
+    assert 'id="arJournalTab">매매일지</span>' in st and "보유 포지션" not in st and "매매·체결 내역" not in st
+    assert "arena.js?v=11" in html
+    js = _read("static/js/arena.js")
+    assert "$('#arJournalTab').textContent" not in js and "' 매매일지'" not in js
+    assert "if (pts.length === 1) pts.unshift({ time: pts[0].time - 86400, value: 0 });" in js
+    assert js.count("innerHTML") == 0 and "paper_only" not in js and not re.findall(r"https?://[A-Za-z0-9.-]+", js)
+    css = _read("static/css/style.css")
+    rule = re.search(r"\.ar-subtab-n \{[^}]*\}", css[css.index("아레나 PR M15"):]).group(0)
+    for s_ in ("background: transparent", "border-radius: 0", "padding: 0", "min-width: 0", "font-size: 11.5px",
+               "vertical-align: baseline", "tabular-nums"):
+        assert s_ in rule, s_
+    assert ".ar-subtab.active .ar-subtab-n { color: #7EB3FF; }" in css
+    m16 = css[css.index("아레나 PR M16"):]
+    assert "@container ar-ins (max-width: 460px)" in m16
+    for s_ in (".ar-subtabs { justify-content: space-between; gap: 2px; overflow-x: visible; }",
+               ".ar-subtab { flex: 1 1 auto; padding: 0 3px; font-size: 12px; letter-spacing: -0.02em; }",
+               ".ar-subtab-n { margin-left: 3px; font-size: 11px; }"):
+        assert s_ in m16, s_
+    assert "gradient" not in m16 and "@media" not in m16
+    # 461px↑ 기본은 그대로 (좌측 정렬 · padding 0 12px)
+    assert "padding: 0 12px" in re.search(r"\.ar-subtab \{[^}]*\}", css).group(0)
+
