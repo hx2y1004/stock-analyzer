@@ -173,7 +173,7 @@ def context_payload(a, now=None):
         except Exception:
             pass
     out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
-                     "daily_kill_pct": s4(EX.DAILY_KILL_PCT) if EX.DAILY_KILL_PCT is not None else None, "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
+                     "daily_kill_pct": s4(EX.DAILY_KILL_PCT) if EX.DAILY_KILL_PCT is not None else None, "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100) if EX.MAX_EQUITY_PCT is not None else None}
     return out
 
 
@@ -409,7 +409,7 @@ SPEC = {
                       "KR_etf": "2,000원 이상 5원 · 미만 1원", "US": "$1 이상 0.01 · 미만 0.0001"},
         "fees": {"KR_buy_pct": "0.015", "KR_sell_pct": "0.015", "KR_sell_tax_pct": "0.20 (ETF 면제)",
                  "US_buy_pct": "0.05", "US_sell_pct": "0.05", "fx_spread_pct": "0.15"},
-        "order_cap": "1회 매수 ≤ min(총자산 25%, 20일 평균 거래대금 1% [장외 0.1%])",
+        "order_cap": "1회 매수 ≤ 20일 평균 거래대금 1% (장외 0.1%, 총자산 비율 상한 없음)",
         "rate": "주문 분당 6회 · 같은 종목 신규 매수 3분 쿨다운 (매도 · 자동 청산 제외)",
         "kill_switch": "자동 일간 손실 잠금 없음 (총자산 100만 원 이하 파산 시 관리자 수동 부활 가능 · n회차 표시)",
         "tif": "DAY — 국내 정규장 마감(수능일 · 연초 반영, NXT 상장은 20:00 KST), 미국 거래일 ET 20:00",

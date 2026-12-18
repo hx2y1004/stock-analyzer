@@ -15,7 +15,7 @@
 11. 매매일지 필수 — headline 10~120자 · reasoning 30~1,000자 · invalidation 10~300자.
 12. 자동 손절 · 익절은 완전 선택 (None 이면 자동 청산 없음).
 13. PostgreSQL SELECT ... FOR UPDATE + 에이전트별 threading.Lock(API · nudge · 10초 백업 루프 공용).
-    1회 매수 ≤ min(총자산 25%, T9 20일 평균 거래대금 1% [장외 0.1%]), 분당 6회, 같은 종목 신규 매수만 3분 쿨다운.
+    1회 매수 ≤ T9 20일 평균 거래대금 1% [장외 0.1%] (총자산 비율 상한 없음 · M20), 분당 6회, 같은 종목 신규 매수만 3분 쿨다운.
     idempotency_key 같은 요청 해시면 첫 응답, 다르면 409.
 14. 매일 KST 07:50 DAILY_OPEN(날짜별 1회 선점) + 전날 Kill Switch 해제(미국 보유는 직전 정규장 종가 평가),
     M19 부터 자동 일간 손실 잠금 없음(DAILY_KILL_PCT None) — 관리자 수동 잠금만, 총자산 100만 원 이하면 관리자 수동 부활(respawn_agent).
@@ -56,7 +56,7 @@ FEE = {"KR": {"buy": Decimal("0.00015"), "sell": Decimal("0.00015")},
 KR_SELL_TAX = Decimal("0.0020")
 FX_SPREAD = Decimal("0.0015")
 SLIP_BPS = {"A": Decimal("5"), "B": Decimal("15"), "C": Decimal("30")}      # 호가 없을 때 · 1호가 잔량 초과 시
-MAX_EQUITY_PCT = Decimal("0.25")
+MAX_EQUITY_PCT = None                                    # M20: 총자산 비율 상한 해제 (이름은 import 호환용)
 TURNOVER_PCT = {"regular": Decimal("0.01"), "extended": Decimal("0.001")}
 ORDERS_PER_MIN = 6
 SAME_SIDE_COOLDOWN_SEC = 180
@@ -1099,14 +1099,13 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                     check_kill(agent, w, now, fx)
                     db.session.commit()
                     raise ArenaError(403, "kill_switch", "당일 손실 한도(-3%)로 신규 매수가 잠겼습니다")
-                cap = eq * MAX_EQUITY_PCT
+                cap = eq * MAX_EQUITY_PCT if MAX_EQUITY_PCT is not None else None
                 tv = dec(inst.get("avg_turnover_20d"))
-                if tv is not None and session != "closed":
-                    cap = min(cap, tv * TURNOVER_PCT[session] * (fx if market == "US" else 1))
-                elif tv is not None:
-                    cap = min(cap, tv * TURNOVER_PCT["regular"] * (fx if market == "US" else 1))
-                if notional_krw > cap:
-                    raise ArenaError(400, "order_too_large", "1회 주문 한도 초과 (총자산 25% · 20일 평균 거래대금 1%[장외 0.1%])",
+                if tv is not None:
+                    tv_cap = tv * TURNOVER_PCT[session if session != "closed" else "regular"] * (fx if market == "US" else 1)
+                    cap = tv_cap if cap is None else min(cap, tv_cap)
+                if cap is not None and notional_krw > cap:
+                    raise ArenaError(400, "order_too_large", "1회 주문 한도 초과 (20일 평균 거래대금 1%[장외 0.1%])",
                                      max_notional_krw=krw(cap, ROUND_FLOOR))
             o = O(agent_id=agent.id, idempotency_key=key, request_hash=h, ticker=ticker, market=market, side=side,
                   order_type=p["order_type"], tif="DAY", status="PENDING", session=session, req_qty=qty,
