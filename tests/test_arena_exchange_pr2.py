@@ -240,16 +240,58 @@ def test_integer_qty_journal_and_tick_400():
     assert err(place, a, "", ).code == "idempotency_key_required"
 
 
-def test_leveraged_inverse_etn_blocked():
+def test_m18_leveraged_inverse_active_etf_allowed_etn_blocked():
+    """M18: 레버리지 · 인버스 · 배수 미확인(액티브 · 신규) ETF 전면 허용 — ETN · 관리 · 정리매매만 거절."""
     a = mk_agent()
-    assert err(place, a, "l1", ticker="122630.KS", limit_price="20000").code == "leveraged_or_inverse"
-    NXT["000660.KS"] = _nxt(is_leveraged_or_inverse=True)
-    assert err(place, a, "l2", ticker="000660.KS", limit_price="200000").code == "leveraged_or_inverse"
-    NXT["035720.KS"] = _nxt(is_eligible=False, eligibility_reason="etf_type_unknown")
-    assert err(place, a, "l3", ticker="035720.KS", limit_price="40000").code == "not_eligible"
+    NXT["122630.KS"] = _nxt(is_leveraged_or_inverse=True, is_eligible=False, eligibility_reason="name_keyword")
+    t1("122630.KS", 60000)                                                # 배포 전 캐시(is_eligible=False) 그대로
+    st, body = place(a, "l1", ticker="122630.KS", limit_price="60000", qty=1)
+    assert st in (201, 202) and body["order"]["status"] in ("PENDING", "FILLED")
+    NXT["000660.KS"] = _nxt(is_leveraged_or_inverse=True)                 # 캐시에 레버리지 플래그 → 참고용
+    t1("000660.KS", 80000)
+    st, _ = place(a, "l2", ticker="000660.KS", limit_price="80000", qty=1)
+    assert st in (201, 202)
+    NXT["035720.KS"] = _nxt(is_eligible=False, eligibility_reason="etf_type_unknown")   # 기존 캐시 is_eligible=False
+    t1("035720.KS", 50000)
+    st, _ = place(a, "l3", ticker="035720.KS", limit_price="50000", qty=1)
+    assert st in (201, 202)
     assert err(place, a, "l4", ticker="580001.KS", limit_price="10000").code == "etn_not_allowed"
     CLOCK["t"] = US_OPEN
-    assert err(place, a, "l5", ticker="TQQQ", limit_price="50.00").code == "leveraged_or_inverse"
+    t1("TQQQ", "50.00")
+    st, _ = place(a, "l5", ticker="TQQQ", limit_price="50.00", qty=1)
+    assert st in (201, 202)
+
+
+def test_m18_check_eligibility_matrix():
+    stale = {"is_eligible": False, "is_leveraged_or_inverse": True}       # 배포 전 캐시 값이어도 통과
+    for t, nm in (("252670.KS", "KODEX 200선물인버스2X"), ("114800.KS", "KODEX 인버스"),
+                  ("122630.KS", "KODEX 레버리지"), ("0080G0.KS", "KODEX 방산TOP10"),
+                  ("441800.KS", "TIMEFOLIO Korea플러스배당액티브")):
+        EX.check_eligibility(t, "KR", nm, stale)
+        EX.check_eligibility(t, "KR", nm, {})
+    EX.check_eligibility("999990.KS", "KR", "KODEX 신규테마", {"is_eligible": False})
+    for t, nm in (("SQQQ", "ProShares UltraPro Short QQQ"), ("TQQQ", "ProShares UltraPro QQQ"),
+                  ("SOXL", "Direxion Daily Semiconductor Bull 3X Shares"), ("SH", "ProShares Short S&P500")):
+        EX.check_eligibility(t, "US", nm, {})
+    for t, m, nm in (("580001.KS", "KR", "신한 레버리지 WTI원유 선물 ETN"), ("XYZ", "US", "iPath Some ETN")):
+        with pytest.raises(EX.ArenaError) as e:
+            EX.check_eligibility(t, m, nm, {})
+        assert e.value.code == "etn_not_allowed"
+    old = EX.D.get("kr_warning")
+    try:
+        for lv in ("admin", "delisting"):
+            EX.D["kr_warning"] = lambda _t, _lv=lv: {"level": _lv}
+            with pytest.raises(EX.ArenaError) as e:
+                EX.check_eligibility("005930.KS", "KR", "삼성전자", {})
+            assert e.value.code == "managed_stock"
+        EX.D["kr_warning"] = lambda _t: {"level": "warning"}             # 투자경고는 거래 가능
+        EX.check_eligibility("005930.KS", "KR", "삼성전자", {})
+    finally:
+        if old is None:
+            EX.D.pop("kr_warning", None)
+        else:
+            EX.D["kr_warning"] = old
+    assert not hasattr(EX, "US_LEV_DENY") and not hasattr(EX, "US_LEV_RE") and not hasattr(EX, "KR_LEV_KW")
 
 
 # ── 규칙 5 · 6 예약금 · 장 닫힘 ────────────────────────────────────

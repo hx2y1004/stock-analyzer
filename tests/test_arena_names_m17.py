@@ -78,7 +78,7 @@ def test_m17_kr_etf_from_static_dict_without_network(net):
     assert nm == "KODEX 반도체"
     assert EX.is_kr_etf(nm) is True
     assert A._arena_name_of("122630.ks") == "KODEX 레버리지"
-    assert any(k in A._arena_name_of("122630.KS") for k in EX.KR_LEV_KW), "레버리지 키워드로 국내 레버리지 판별 가능"
+    assert "레버리지" in A._arena_name_of("122630.KS"), "이름으로 국내 레버리지 분류 가능(M18 부터 거래는 허용)"
     assert net["calls"] == [], "정적 사전 히트는 외부 호출 0"
 
 
@@ -141,11 +141,9 @@ def test_m17_us_etf_names(net):
     assert net["calls"] == []
 
 
-def test_m17_us_leverage_still_rejected():
-    for t in ("TQQQ", "SQQQ", "SOXL", "SOXS"):
-        with pytest.raises(EX.ArenaError) as e:
-            EX.check_eligibility(t, "US", A._arena_name_of(t), {})
-        assert e.value.code == "leveraged_or_inverse"
+def test_m17_us_leverage_allowed_m18():
+    for t in ("TQQQ", "SQQQ", "SOXL", "SOXS"):                         # M18: 레버리지 · 인버스 허용
+        EX.check_eligibility(t, "US", A._arena_name_of(t), {})
     EX.check_eligibility("QQQ", "US", A._arena_name_of("QQQ"), {})
 
 

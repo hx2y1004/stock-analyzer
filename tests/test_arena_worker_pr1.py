@@ -176,11 +176,11 @@ def test_t14_06_leveraged_etf_crash_and_block():
     assert "dropped:out_of_limit" not in r                          # ±60% 레버리지 하한 안 → T1 통과
     assert r[-1] == "settled" and Decimal("4495") <= f.confirmed <= Decimal("4510")
     lev, ok, why = kq.classify_leverage(meta["name"], meta["etf_info"])
-    assert lev is True and ok is False
-    assert kq.classify_leverage("KODEX 200", {"etf_dvsn_cd": "1", "etf_chas_erng_rt_dbnb": "2"})[:2] == (True, False)
+    assert lev is True and ok is True                               # M18: 분류만, 거래 허용
+    assert kq.classify_leverage("KODEX 200", {"etf_dvsn_cd": "1", "etf_chas_erng_rt_dbnb": "2"}) == (True, True, "etf_multiplier")
     assert kq.classify_leverage("TIGER 미국S&P500", {"etf_dvsn_cd": "1", "etf_chas_erng_rt_dbnb": "1"}) == (False, True, "etf_1x")
-    assert kq.classify_leverage("KODEX 신규테마", {"etf_dvsn_cd": "1"}) == (False, False, "etf_type_unknown")
-    assert kq.classify_leverage("PROSHARES ULTRA QQQ", {})[:2] == (True, False)
+    assert kq.classify_leverage("KODEX 신규테마", {"etf_dvsn_cd": "1"}) == (False, True, "etf_type_unknown")
+    assert kq.classify_leverage("PROSHARES ULTRA QQQ", {}) == (True, True, "name_keyword")
     assert kq.classify_leverage("삼성전자", {"etf_dvsn_cd": "0"}) == (False, True, "stock")
     assert kq.classify_leverage("TIMKEN BEARINGS", {}) == (False, True, "stock")   # 영문은 단어 경계
 
@@ -412,7 +412,7 @@ def test_kis_token_cache_and_instrument():
         assert info["is_nxt_listed"] is True and info["nxt_source"] == "kis:2026-12-15"
         assert info["upper_limit_price"] == "16000" and info["lower_limit_price"] == "4000"
         assert info["limit_price_date"] == "2026-12-15"
-        assert info["is_leveraged_or_inverse"] is True and info["is_eligible"] is False
+        assert info["is_leveraged_or_inverse"] is True and info["is_eligible"] is True
         http.fail.add(kq.TR_STOCK_INFO)                              # 동기화 실패 → 직전 성공 NXT 값 유지
         info2 = k.instrument_info("122630.KS", now=now["t"])
         assert info2["is_nxt_listed"] is True and info2["nxt_source"] == "stale:2026-12-15"
