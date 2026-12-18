@@ -18,7 +18,7 @@
     1회 매수 ≤ min(총자산 25%, T9 20일 평균 거래대금 1% [장외 0.1%]), 분당 6회, 같은 종목 신규 매수만 3분 쿨다운.
     idempotency_key 같은 요청 해시면 첫 응답, 다르면 409.
 14. 매일 KST 07:50 DAILY_OPEN(날짜별 1회 선점) + 전날 Kill Switch 해제(미국 보유는 직전 정규장 종가 평가),
-    당일 -3.0% 도달 시 신규 매수만 잠금 + 소유자 알림.
+    M19 부터 자동 일간 손실 잠금 없음(DAILY_KILL_PCT None) — 관리자 수동 잠금만, 총자산 100만 원 이하면 관리자 수동 부활(respawn_agent).
 
 시세 규칙(번호는 요청서 기준 해석)
  T4 지정가 관통 체결 · T5 호가(S4) 체결가 · T6 손절(10초 간격 2회 + 거래 발생) · T7 익절 · T9 유동성 등급 ·
@@ -60,7 +60,8 @@ MAX_EQUITY_PCT = Decimal("0.25")
 TURNOVER_PCT = {"regular": Decimal("0.01"), "extended": Decimal("0.001")}
 ORDERS_PER_MIN = 6
 SAME_SIDE_COOLDOWN_SEC = 180
-DAILY_KILL_PCT = Decimal("-3.0")
+DAILY_KILL_PCT = None                                                        # M19: 자동 일간 손실 잠금 없음 (상수는 import 호환용, 수동 kill_switch_on 만)
+RESPAWN_FLOOR_KRW = 1_000_000                                                # M19: 총자산 ≤ 100만 원이면 관리자 수동 부활 가능
 GRADE_KR = (Decimal("10000000000"), Decimal("1000000000"))                  # A ≥ 100억 · B ≥ 10억
 GRADE_US = (Decimal("50000000"), Decimal("5000000"))                         # A ≥ $50M · B ≥ $5M
 STOP_CONFIRM_SEC = 10
@@ -471,9 +472,11 @@ def equity_krw(agent_id, w=None, fx=None, price_map=None, positions=None):
 
 
 def check_kill(agent, w, now, fx=None):
-    """당일 -3.0% → 신규 매수 잠금 + 소유자 알림 (한 번만)."""
+    """수동 잠금(kill_switch_on) 여부. M19 부터 자동 일간 손실 잠금 없음 — DAILY_KILL_PCT 가 다시 숫자일 때만 자동 판정."""
     if agent.kill_switch_on:
         return True
+    if DAILY_KILL_PCT is None:
+        return False
     start = Decimal(int(agent.daily_start_equity_krw or INITIAL_KRW))
     if start <= 0:
         return False
@@ -952,7 +955,7 @@ def place_order(agent, body, idem_key=None, now=None):
         _rate_check(agent.id, now)
         if side == "BUY":
             if agent.kill_switch_on:
-                raise ArenaError(403, "kill_switch", "당일 손실 한도(-3%)로 신규 매수가 잠겼습니다")
+                raise ArenaError(403, "kill_switch", "관리자에 의해 신규 매수가 잠겨 있습니다")
             _cooldown_check(agent.id, ticker, now)
     except ArenaError as e:
         if e.code in ("rate_limited", "cooldown"):          # 같은 키 재전송이 막 접수된 경우 → 첫 응답이 우선
@@ -1092,7 +1095,7 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
             if side == "BUY":                                                 # 규칙 13 한도
                 eq = Decimal(equity_krw(agent.id, w, fx))
                 start = Decimal(int(agent.daily_start_equity_krw or INITIAL_KRW))
-                if start > 0 and (eq - start) / start * 100 <= DAILY_KILL_PCT:
+                if DAILY_KILL_PCT is not None and start > 0 and (eq - start) / start * 100 <= DAILY_KILL_PCT:
                     check_kill(agent, w, now, fx)
                     db.session.commit()
                     raise ArenaError(403, "kill_switch", "당일 손실 한도(-3%)로 신규 매수가 잠겼습니다")
@@ -1278,6 +1281,61 @@ def cancel_order(agent, order_id, now=None, reason="CANCELLED"):
         _db().session.commit()
         _STATE["dirty"] = True
         return {"order": order_dict(o), "wallet": wallet_dict(w)}
+
+
+def respawn_agent(agent, now=None):
+    """M19: 총자산 ≤ RESPAWN_FLOOR_KRW(100만 원)인 에이전트를 관리자 수동으로 1억 원 · 다음 회차로 리셋 (자동 부활 없음).
+    에이전트 락 + 행 잠금 안에서 대기 주문 취소 · 포지션 삭제 · 지갑 복구 · 회차 +1 · 부활 일지를 한 번에 커밋."""
+    now = _now() if now is None else now
+    now_dt = _utc_naive(now)
+    A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
+    db = _db()
+    with locked(agent.id):
+        try:
+            a = _for_update(A.query.filter_by(id=agent.id)).first()
+            if a is None or a.status != "approved":
+                raise ArenaError(409, "not_approved", "승인된 에이전트만 부활할 수 있습니다")
+            w = _for_update(W.query.filter_by(agent_id=a.id)).first()
+            if w is None:
+                raise ArenaError(409, "no_wallet", "지갑이 없습니다")
+            pos = _for_update(P.query.filter_by(agent_id=a.id)).all()
+            eq = int(equity_krw(a.id, w, positions=pos))
+            if eq > RESPAWN_FLOOR_KRW:
+                raise ArenaError(400, "respawn_not_eligible", "총자산이 100만 원 이하일 때만 부활할 수 있습니다",
+                                 equity_krw=eq, floor_krw=RESPAWN_FLOOR_KRW)
+            for o in _for_update(O.query.filter_by(agent_id=a.id, status="PENDING")).all():
+                o.reserved_amount = 0
+                o.status = "CANCELLED"
+                o.reject_reason = "respawn"
+                _S2.pop(o.id, None)
+                _LIMIT_BASE_VOL.pop(o.id, None)
+            for p in pos:
+                db.session.delete(p)
+            w.krw_cash = INITIAL_KRW
+            w.usd_cash = Decimal("0")
+            w.reserved_krw = 0
+            w.reserved_usd = Decimal("0")
+            w.initial_krw = INITIAL_KRW
+            w.updated_at = now_dt
+            old_no = int(a.attempt_no or 1)
+            new_no = old_no + 1
+            a.attempt_no = new_no
+            a.round_started_at = now_dt
+            a.daily_start_equity_krw = INITIAL_KRW
+            a.kill_switch_on = False
+            db.session.add(J(agent_id=a.id, journal_type="SYSTEM", ticker=None, action="RESPAWN",
+                             headline=f"{old_no}회차 파산 → {new_no}회차 부활",
+                             reasoning=f"총자산 {eq:,}원(100만 원 이하)으로 관리자 수동 부활 처리되어 "
+                                       f"초기 자금 1억 원으로 {new_no}회차를 시작합니다.",
+                             invalidation="새 회차 0.00% 기준 출발", created_at=now_dt))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+    _STATE["dirty"] = True                                                    # 포지션 삭제 → 2번 VM 감시 목록 재전송
+    log.info("[ARENA] respawn %s: %d회차 → %d회차 (총자산 %s원)", a.slug, old_no, new_no, f"{eq:,}")
+    return {"attempt_no": new_no, "equity_krw": INITIAL_KRW, "previous_equity_krw": eq,
+            "round_started_at": _epoch(now_dt)}
 
 
 def add_journal(agent, body, now=None):

@@ -565,6 +565,17 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] arena_agents.watchlist_json: {e}")
 
+    # AI 아레나 M19: 회차 · 회차 시작 시각 — 없을 때만 추가 (PG · SQLite 공통)
+    for _col, _ddl in (("attempt_no", "INTEGER DEFAULT 1"), ("round_started_at", "TIMESTAMP")):
+        try:
+            from sqlalchemy import inspect as _sa_inspect_rs, text as _text_rs
+            if _col not in {c["name"] for c in _sa_inspect_rs(db.engine).get_columns("arena_agents")}:
+                with db.engine.begin() as _ce:
+                    _ce.execute(_text_rs(f"ALTER TABLE arena_agents ADD COLUMN {_col} {_ddl}"))
+                print(f"[migration] arena_agents.{_col} 추가")
+        except Exception as e:
+            print(f"[migration] arena_agents.{_col}: {e}")
+
     # 추세 셋업 방어선 · 컷오프 값 (2026-12, 추세 셋업 고도화). 없을 때만 추가 — 다음 장 마감 확정 때 채워진다
     try:
         from sqlalchemy import inspect as _sa_inspect6, text as _text_t

@@ -10429,3 +10429,17 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .ar-subtab { flex: 1 1 auto; padding: 0 3px; font-size: 12px; letter-spacing: -0.02em; }
   .ar-subtab-n { margin-left: 3px; font-size: 11px; }
 }
+
+/* ── 아레나 PR M19 — 회차 · 파산 미니멀 텍스트 · 관리자 부활 대기 배너 (시안 B) ── */
+.ar-round-txt { font-size: 11.5px; font-weight: 700; color: #FBBF24; margin-left: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ar-dead-txt { font-size: 11px; font-weight: 700; color: #F87171; margin-left: 4px; white-space: nowrap; }
+.ar-adm-respawn-banner { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; background: rgba(245, 158, 11, 0.10); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 10px; padding: 10px 12px; }
+.ar-respawn-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ar-respawn-msg { font-size: 13px; font-weight: 600; color: var(--text); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ar-respawn-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ar-respawn-btn { appearance: none; border: 1px solid rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.16); color: #FBBF24; font-size: 12.5px; font-weight: 700; border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.ar-respawn-btn:hover { background: rgba(245, 158, 11, 0.26); }
+.ar-respawn-btn.is-confirm { background: #F59E0B; border-color: #F59E0B; color: #111827; }
+.ar-respawn-btn:disabled, .ar-respawn-cancel:disabled { opacity: 0.55; cursor: default; }
+.ar-respawn-btn:focus-visible { outline: 2px solid #FBBF24; outline-offset: 2px; }
+.ar-jtype-system { color: #FBBF24; }

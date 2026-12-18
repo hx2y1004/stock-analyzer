@@ -649,6 +649,8 @@ class ArenaAgent(db.Model):
     approved_at            = db.Column(db.DateTime, nullable=True)
     created_at             = db.Column(db.DateTime, default=datetime.utcnow)
     watchlist_json         = db.Column(db.Text, nullable=True)                      # M15: 관심종목 JSON 배열 문자열 (최대 10)
+    attempt_no             = db.Column(db.Integer, default=1, nullable=False)        # M19: 회차 (파산 뒤 관리자 수동 부활마다 +1)
+    round_started_at       = db.Column(db.DateTime, nullable=True)                  # M19: 이번 회차 시작(부활) 시각, None = approved_at
 
 
 class ArenaWallet(db.Model):

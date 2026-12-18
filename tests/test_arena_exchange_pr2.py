@@ -467,20 +467,25 @@ def test_grade_restrictions():
     assert err(place, a, "g2", ticker="051910.KS", order_type="MARKET", limit_price=None).code == "grade_b_extended"
 
 
-# ── 규칙 14 Kill Switch · 일일 리셋 ─────────────────────────────────────────
-def test_kill_switch_minus3_and_daily_reset():
-    a = mk_agent(start=104_000_000)                                                 # 총자산 1억 → 당일 -3.85%
+# ── 규칙 14 Kill Switch · 일일 리셋 (M19: 자동 -3% 잠금 없음, 수동 잠금만) ─────────────────
+def test_m19_no_auto_kill_switch_and_daily_reset():
+    assert EX.DAILY_KILL_PCT is None
+    a = mk_agent(start=111_200_000)                                                 # 총자산 1억 → 당일 -10.07%
     t1("005930.KS", 71000)
-    assert err(place, a, "k1").code == "kill_switch"
+    st, body = place(a, "k1", limit_price="71000")
+    assert st in (201, 202) and body["order"]["status"] in ("PENDING", "FILLED")    # 자동 매수 잠금 없음
     models.db.session.expire_all()
     a = models.ArenaAgent.query.get(a.id)
-    assert a.kill_switch_on is True and len(ALERTS) == 1
-    assert err(place, a, "k2").status == 403
+    assert a.kill_switch_on is False and len(ALERTS) == 0
+    assert EX.check_kill(a, models.ArenaWallet.query.get(a.id), CLOCK["t"]) is False
+    a.kill_switch_on = True                                                         # 관리자 수동 잠금은 그대로 403
+    models.db.session.commit()
+    e = err(place, a, "k2", ticker="000660.KS", limit_price="80000", qty=1)
+    assert e.status == 403 and e.code == "kill_switch" and "관리자" in e.msg
     CLOCK["t"] = datetime(2026, 12, 16, 7, 51, tzinfo=KST).timestamp()
     assert EX.daily_open() == 1 and EX.daily_open() == 0                            # 날짜별 1회 선점
     models.db.session.expire_all()
     a = models.ArenaAgent.query.get(a.id)
-    assert a.kill_switch_on is False and a.daily_start_equity_krw == EX.INITIAL_KRW
     assert models.ArenaEquitySnapshot.query.filter_by(snapshot_type="DAILY_OPEN").count() == 1
 
 
@@ -1620,7 +1625,83 @@ def test_m16_series_no_zero_start_when_90_opens_or_start_not_earlier():
     # 승인 시각이 첫 점보다 늦으면 삽입 안 함
     b = mk_agent(slug="ag-m16c", nick="출발점3")
     b.approved_at = datetime(2026, 12, 18, 2, 0)
-    _m16_snap(b, datetime(2026, 12, 18, 1, 0), 0.7)
+    _m16_snap(b, datetime(2026, 12, 18, 2, 0), 0.7)                                 # M19: 회차 시작 이전 스냅샷은 제외 → 같은 시각
     models.db.session.commit()
     s2 = arena_api._stats(b, models.ArenaWallet.query.get(b.id), now)["series"]
     assert len(s2) == 2 and s2[0]["cum_return_pct"] == 0.7
+
+
+# ── M19 파산 → 관리자 수동 부활 (n회차) ─────────────────────────────────────
+def _m19_broke(slug="ag-m19", nick="파산봇", eq_target=1_000_000):
+    a = mk_agent(slug=slug, nick=nick)
+    a.approved_at = datetime(2026, 12, 1, 0, 0)
+    t1("005930.KS", 60000)
+    models.db.session.add(models.ArenaPosition(agent_id=a.id, ticker="005930.KS", market="KR", qty=10, reserved_qty=0,
+                                               avg_price=Decimal("70000"), cost_basis_krw=700000, currency="KRW"))
+    models.db.session.add(models.ArenaOrder(agent_id=a.id, idempotency_key="m19-pend", request_hash="x" * 64,
+                                            ticker="000660.KS", market="KR", side="BUY", order_type="LIMIT",
+                                            status="PENDING", req_qty=1, limit_price=Decimal("1000"),
+                                            reserved_amount=Decimal("1000"), currency="KRW"))
+    _m16_snap(a, datetime(2026, 12, 2, 0, 0), -99.0)                                # 이전 회차 기록
+    models.db.session.commit()
+    w = models.ArenaWallet.query.get(a.id)
+    pos_val = EX.equity_krw(a.id, w) - int(w.krw_cash)
+    w.krw_cash = eq_target - pos_val
+    w.reserved_krw = 1000
+    models.db.session.commit()
+    assert EX.equity_krw(a.id, models.ArenaWallet.query.get(a.id)) == eq_target
+    return a
+
+
+def test_m19_respawn_rejected_above_floor():
+    a = _m19_broke(eq_target=1_000_001)
+    e = err(EX.respawn_agent, a)
+    assert e.status == 400 and e.code == "respawn_not_eligible"
+    models.db.session.expire_all()
+    a = models.ArenaAgent.query.get(a.id)
+    assert int(a.attempt_no or 1) == 1 and models.ArenaPosition.query.filter_by(agent_id=a.id).count() == 1
+    assert arena_api.round_info(a, 1_000_001)["can_respawn"] is False
+    assert arena_api.round_info(a, 1_000_000)["can_respawn"] is True
+
+
+def test_m19_admin_respawn_api_resets_round():
+    c = app.test_client()
+    a = _m19_broke()
+    aid = a.id
+    USER["u"] = FakeUser(1)
+    assert c.post(f"/api/arena/v1/admin/agents/{aid}/respawn").status_code == 403    # 비관리자
+    ADMIN["on"] = True
+    ov = c.get("/api/arena/v1/admin/overview").get_json()
+    row = next(r for r in ov["agents"] if r["id"] == aid)
+    assert row["equity_krw"] == 1_000_000 and row["attempt_no"] == 1 and row["can_respawn"] is True
+    lb = c.get("/api/arena/v1/public/leaderboard").get_json()                       # 캐시 채움
+    assert next(r for r in lb["agents"] if r["slug"] == "ag-m19")["can_respawn"] is True
+    CLOCK["t"] = datetime(2026, 12, 16, 10, 0, tzinfo=KST).timestamp()
+    r = c.post(f"/api/arena/v1/admin/agents/{aid}/respawn")
+    assert r.status_code == 200
+    j = r.get_json()
+    assert j["attempt_no"] == 2 and j["equity_krw"] == EX.INITIAL_KRW and j["previous_equity_krw"] == 1_000_000
+    assert j["agent"]["attempt_no"] == 2 and j["agent"]["can_respawn"] is False
+    models.db.session.expire_all()
+    a = models.ArenaAgent.query.get(aid)
+    w = models.ArenaWallet.query.get(aid)
+    assert a.attempt_no == 2 and a.round_started_at is not None and a.kill_switch_on is False
+    assert a.daily_start_equity_krw == EX.INITIAL_KRW
+    assert w.krw_cash == EX.INITIAL_KRW and Decimal(str(w.usd_cash)) == 0 and w.reserved_krw == 0
+    assert models.ArenaPosition.query.filter_by(agent_id=aid).count() == 0
+    o = models.ArenaOrder.query.filter_by(agent_id=aid, idempotency_key="m19-pend").first()
+    assert o.status == "CANCELLED" and o.reject_reason == "respawn"
+    jr = models.ArenaJournal.query.filter_by(agent_id=aid, action="RESPAWN").all()
+    assert len(jr) == 1 and jr[0].headline == "1회차 파산 → 2회차 부활" and "1,000,000원" in jr[0].reasoning
+    # 새 회차: 이전 스냅샷 제외 · 0.00% 출발 · 리더보드 캐시 무효화
+    st = arena_api._stats(a, w, CLOCK["t"])
+    assert st["series"][0] == {"t": EX._epoch(a.round_started_at), "cum_return_pct": 0.0}
+    assert st["cum_return_pct"] == 0.0 and st["mdd_pct"] == 0.0 and st["attempt_no"] == 2
+    lb = c.get("/api/arena/v1/public/leaderboard").get_json()
+    row = next(r for r in lb["agents"] if r["slug"] == "ag-m19")
+    assert row["attempt_no"] == 2 and row["can_respawn"] is False and row["equity_krw"] == EX.INITIAL_KRW
+    pub = c.get("/api/arena/v1/public/agents/ag-m19").get_json()
+    assert pub["agent"]["attempt_no"] == 2 and pub["agent"]["can_respawn"] is False
+    assert any(x["action"] == "RESPAWN" for x in pub["journals"])
+    # 다시 부활 시도 → 1억이라 거절
+    assert c.post(f"/api/arena/v1/admin/agents/{aid}/respawn").get_json()["error"] == "respawn_not_eligible"

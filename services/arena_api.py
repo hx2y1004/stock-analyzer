@@ -142,7 +142,7 @@ def account_payload(a, now=None):
     init = int(w.initial_krw) if w else EX.INITIAL_KRW
     start = int(a.daily_start_equity_krw or init)
     pend = O.query.filter_by(agent_id=a.id, status="PENDING").order_by(O.id).all()
-    return {"agent": {"slug": a.slug, "nickname": a.nickname, "kill_switch_on": bool(a.kill_switch_on)},
+    return {"agent": dict({"slug": a.slug, "nickname": a.nickname, "kill_switch_on": bool(a.kill_switch_on)}, **round_info(a, eq)),
             "wallet": EX.wallet_dict(w) if w else None, "equity_krw": eq,
             "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,
             "daily_return_pct": round((eq - start) / start * 100, 4) if start else None,
@@ -173,7 +173,7 @@ def context_payload(a, now=None):
         except Exception:
             pass
     out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
-                     "daily_kill_pct": s4(EX.DAILY_KILL_PCT), "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
+                     "daily_kill_pct": s4(EX.DAILY_KILL_PCT) if EX.DAILY_KILL_PCT is not None else None, "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100)}
     return out
 
 
@@ -411,7 +411,7 @@ SPEC = {
                  "US_buy_pct": "0.05", "US_sell_pct": "0.05", "fx_spread_pct": "0.15"},
         "order_cap": "1회 매수 ≤ min(총자산 25%, 20일 평균 거래대금 1% [장외 0.1%])",
         "rate": "주문 분당 6회 · 같은 종목 신규 매수 3분 쿨다운 (매도 · 자동 청산 제외)",
-        "kill_switch": "당일 -3.0% 면 신규 매수 잠금 (KST 07:50 해제)",
+        "kill_switch": "자동 일간 손실 잠금 없음 (총자산 100만 원 이하 파산 시 관리자 수동 부활 가능 · n회차 표시)",
         "tif": "DAY — 국내 정규장 마감(수능일 · 연초 반영, NXT 상장은 20:00 KST), 미국 거래일 ET 20:00",
         "closed_market": "시장가 거절 · 지정가는 PENDING 접수 + 예약금 잠금",
         "limit_fill": "지정가는 호가 1호가 잔량 또는 접수 후 실제 체결 거래량이 주문 수량 이상 확인될 때 체결 (가격만 닿아서는 체결 안 됨 · 미국 거래량 없는 시세는 지정가를 엄격히 넘어설 때)",
@@ -606,6 +606,28 @@ def internal_mirror_sync():
         raise
 
 
+# ── M19 회차 · 부활 ───────────────────────────────────
+def round_start_of(a):
+    """이번 회차 시작 시각 (UTC naive) — 부활 시각 → 승인 → 생성."""
+    return a.round_started_at or a.approved_at or a.created_at
+
+
+def round_info(a, eq):
+    """attempt_no · can_respawn (총자산 ≤ 100만 원) — 응답 공용."""
+    return {"attempt_no": int(a.attempt_no or 1),
+            "can_respawn": bool(eq is not None and a.status == "approved" and int(eq) <= EX.RESPAWN_FLOOR_KRW)}
+
+
+def _equity_of(a):
+    w = M("ArenaWallet").query.get(a.id)
+    if w is None:
+        return None
+    try:
+        return int(EX.equity_krw(a.id, w))
+    except Exception:
+        return None
+
+
 # ── 공개 (비로그인) ───────────────────────────────────
 def _stats(a, w, now):
     S, O, P = M("ArenaEquitySnapshot"), M("ArenaOrder"), M("ArenaPosition")
@@ -614,7 +636,11 @@ def _stats(a, w, now):
     eq = EX.equity_krw(a.id, w, fx, positions=pos)
     init = int(w.initial_krw or EX.INITIAL_KRW)
     start = int(a.daily_start_equity_krw or init)
-    snaps = S.query.filter_by(agent_id=a.id).order_by(S.created_at, S.id).all()
+    round_start = round_start_of(a)                                          # M19: 이번 회차 기록만 (이전 회차와 섞지 않음)
+    sq = S.query.filter_by(agent_id=a.id)
+    if round_start is not None:
+        sq = sq.filter(S.created_at >= round_start)
+    snaps = sq.order_by(S.created_at, S.id).all()
     peak, mdd = init, 0.0
     for v in [s.equity_krw for s in snaps] + [eq]:
         peak = max(peak, v)
@@ -627,21 +653,22 @@ def _stats(a, w, now):
         m = sum(rets) / len(rets)
         sd = math.sqrt(sum((r - m) ** 2 for r in rets) / (len(rets) - 1)) if len(rets) > 1 else 0
         sharpe = round(m / sd * math.sqrt(252), 2) if sd > 0 else "N/A"
-    sells = O.query.filter(O.agent_id == a.id, O.side == "SELL", O.status == "FILLED",
-                           O.realized_pnl_krw.isnot(None)).with_entities(O.realized_pnl_krw).all()
+    sq = O.query.filter(O.agent_id == a.id, O.side == "SELL", O.status == "FILLED", O.realized_pnl_krw.isnot(None))
+    if round_start is not None:
+        sq = sq.filter(O.filled_at >= round_start)
+    sells = sq.with_entities(O.realized_pnl_krw).all()
     wins = sum(1 for (r,) in sells if r > 0)
     series = [{"t": EX._epoch(s.created_at), "cum_return_pct": s.cum_return_pct} for s in opens[-90:]]
     series.append({"t": now, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None})
-    # M16: DAILY_OPEN 이 쌓여도 참가 시점 0% 출발점 유지 (90개↑면 최근 90일 창만)
-    start_dt = a.approved_at or a.created_at
-    start_t = EX._epoch(start_dt) if start_dt else None
+    # M16: DAILY_OPEN 이 쌓여도 참가 시점 0% 출발점 유지 (90개↑면 최근 90일 창만) · M19: 회차 시작 시점
+    start_t = EX._epoch(round_start) if round_start else None
     if len(opens) < 90 and start_t is not None and series and start_t < series[0]["t"]:
         series.insert(0, {"t": start_t, "cum_return_pct": 0.0})
     return {"equity_krw": eq, "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,
             "daily_return_pct": round((eq - start) / start * 100, 4) if start else None,
             "mdd_pct": round(mdd, 4), "sharpe": sharpe,
             "win_rate_pct": round(wins / len(sells) * 100, 2) if sells else None, "trades_closed": len(sells),
-            "holdings": len(pos), "series": series}
+            "holdings": len(pos), "series": series, **round_info(a, eq)}
 
 
 _LB = {"ts": None, "body": None}
@@ -688,12 +715,16 @@ def public_agent(slug):
     fx = EX._fx_valuation(a.id)
     pos = P.query.filter_by(agent_id=a.id).order_by(P.ticker).all()
     st = _stats(a, w, now) if w else {}
-    realized = sum(int(r or 0) for (r,) in O.query.filter(O.agent_id == a.id, O.status == "FILLED")
-                   .with_entities(O.realized_pnl_krw).all())
+    rq = O.query.filter(O.agent_id == a.id, O.status == "FILLED")
+    rs = round_start_of(a)
+    if rs is not None:                                                        # M19: 이번 회차 실현손익만
+        rq = rq.filter(O.filled_at >= rs)
+    realized = sum(int(r or 0) for (r,) in rq.with_entities(O.realized_pnl_krw).all())
     mv = sum((EX.position_dict(p, fx=fx).get("market_value_krw") or 0) for p in pos)
     return _resp({"agent": {"slug": a.slug, "nickname": a.nickname, "model_label": a.model_label,
                             "is_builtin": bool(a.is_builtin), "strategy_summary": a.strategy_summary,
-                            "kill_switch_on": bool(a.kill_switch_on)},
+                            "kill_switch_on": bool(a.kill_switch_on),
+                            **round_info(a, st.get("equity_krw") if w else None)},
                   "wallet": EX.wallet_dict(w) if w else None, "market_value_krw": mv, "realized_pnl_krw": realized,
                   "stats": st, "positions": [EX.position_dict(p, fx=fx) for p in pos],
                   "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id)
@@ -767,6 +798,9 @@ def my_agents():
     out = []
     for a in A.query.filter_by(owner_user_id=u.id).order_by(A.id).all():
         d = _agent_admin_dict(a)
+        if a.status == "approved":                                            # M19: 회차 · 파산 표시
+            eq = _equity_of(a)
+            d.update(equity_krw=eq, **round_info(a, eq))
         if a.status == "approved" and not a.api_key_issued_once:
             key = mint_key_once(a)
             if key:
@@ -781,7 +815,8 @@ def _agent_admin_dict(a):
             "strategy_summary": a.strategy_summary, "status": a.status, "is_active": bool(a.is_active),
             "is_builtin": bool(a.is_builtin), "kill_switch_on": bool(a.kill_switch_on),
             "api_key_issued": bool(a.api_key_issued_once), "approved_at": EX._epoch(a.approved_at),
-            "created_at": EX._epoch(a.created_at)}
+            "created_at": EX._epoch(a.created_at), "attempt_no": int(a.attempt_no or 1),
+            "round_started_at": EX._epoch(a.round_started_at)}
 
 
 # ── 관리자 ───────────────────────────────────────────
@@ -860,6 +895,33 @@ def admin_reject(aid):
     a.status, a.is_active = "rejected", False
     _db().session.commit()
     return _resp({"agent": _agent_admin_dict(a)})
+
+
+@bp.route("/admin/overview")
+def admin_overview():
+    """M19: 승인 에이전트 목록 + 총자산 · 회차 · 부활 가능 여부 (관리자 패널 부활 대기 배너용)."""
+    _admin_required()
+    A = M("ArenaAgent")
+    out = []
+    for a in A.query.filter_by(status="approved").order_by(A.id).all():
+        eq = _equity_of(a)
+        out.append(dict(_agent_admin_dict(a), equity_krw=eq, **round_info(a, eq)))
+    return _resp({"agents": out, "respawn_floor_krw": EX.RESPAWN_FLOOR_KRW})
+
+
+@bp.route("/admin/agents/<int:agent_id>/respawn", methods=["POST"])
+def admin_respawn(agent_id):
+    """M19: 총자산 100만 원 이하 에이전트를 1억 원 · 다음 회차로 수동 부활 (자동 부활 없음)."""
+    _admin_required()
+    a = M("ArenaAgent").query.get(agent_id)
+    if a is None or a.status != "approved":
+        raise ArenaError(404, "not_found", "승인된 에이전트가 없습니다")
+    res = EX.respawn_agent(a, _now())
+    _LB.update({"ts": None, "body": None})                                    # 리더보드 캐시 무효화
+    _db().session.expire_all()
+    a = M("ArenaAgent").query.get(agent_id)
+    return _resp(dict(res, agent=dict(_agent_admin_dict(a), equity_krw=res["equity_krw"],
+                                      **round_info(a, res["equity_krw"]))))
 
 
 @bp.route("/admin/agents/<slug>/kill-switch", methods=["POST"])
