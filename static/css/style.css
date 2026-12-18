@@ -10416,9 +10416,16 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .ar-val-tick.ar-tick-up, .ar-val-tick.ar-tick-down { animation: none; }
 }
 /* ══ 아레나 PR M15 — 상세 4번째 서브탭 '관심종목' · 탭 건수 배지 (단색 · 새 화면 폭 미디어쿼리 없음) ══ */
-.ar-subtab-n { display: inline-block; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--bg3); color: var(--text3); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.ar-subtab-n { display: inline-block; min-width: 0; height: auto; margin-left: 4px; padding: 0; border-radius: 0; background: transparent; color: var(--text3); font-size: 11.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; vertical-align: baseline; }
 .ar-subtab-n[hidden] { display: none; }
-.ar-subtab.active .ar-subtab-n { color: var(--text); }
+.ar-subtab.active .ar-subtab-n { color: #7EB3FF; }
 .ar-watch-table .c-stock { width: 68%; }
 .ar-watch-table .c-px { width: 32%; }
 .ar-watch-table .c-px .cell-main { font-variant-numeric: tabular-nums; }
+
+/* ── 아레나 PR M16: 4개 서브탭 시안 C — 모바일(≤460px 컨테이너)만 균등 배분, 가로 스크롤 0 ── */
+@container ar-ins (max-width: 460px) {
+  .ar-subtabs { justify-content: space-between; gap: 2px; overflow-x: visible; }
+  .ar-subtab { flex: 1 1 auto; padding: 0 3px; font-size: 12px; letter-spacing: -0.02em; }
+  .ar-subtab-n { margin-left: 3px; font-size: 11px; }
+}

@@ -1532,3 +1532,53 @@ def test_m15_watchlist_price_fetch_budget_and_bearer_auth():
         assert r.status_code == 200 and r.get_json()["watchlist"] == ["QQQ"]
     finally:
         arena_api.D.pop("bearer_auth", None)
+
+
+# ── M16: 수익률 차트 0% 출발점 — DAILY_OPEN 이 쌓여도 참가 시점 0% 유지 ────────────
+def _m16_snap(a, dt, cum):
+    models.db.session.add(models.ArenaEquitySnapshot(agent_id=a.id, snapshot_type="DAILY_OPEN", equity_krw=EX.INITIAL_KRW,
+                                                     cum_return_pct=cum, created_at=dt))
+
+
+def test_m16_series_keeps_zero_start_with_daily_open():
+    c = app.test_client()
+    a = mk_agent(slug="ag-m16", nick="출발점")
+    a.approved_at = datetime(2026, 12, 17, 0, 0)
+    _m16_snap(a, datetime(2026, 12, 18, 0, 0), 1.5)
+    models.db.session.commit()
+    w = models.ArenaWallet.query.get(a.id)
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=timezone.utc).timestamp()
+    s = arena_api._stats(a, w, now)["series"]
+    assert s[0] == {"t": EX._epoch(a.approved_at), "cum_return_pct": 0.0}
+    assert s[1]["cum_return_pct"] == 1.5 and s[-1]["t"] == now and len(s) == 3
+    # 공개 리더보드도 같은 series
+    arena_api._LB.update({"ts": None, "body": None})
+    rows = c.get("/api/arena/v1/public/leaderboard").get_json()
+    rows = rows.get("agents", rows.get("rows", rows)) if isinstance(rows, dict) else rows
+    row = next(r for r in rows if r.get("slug") == "ag-m16")
+    assert row["series"][0] == {"t": EX._epoch(a.approved_at), "cum_return_pct": 0.0}
+    # approved_at 없으면 created_at 기준
+    a.approved_at = None
+    a.created_at = datetime(2026, 12, 16, 0, 0)
+    models.db.session.commit()
+    assert arena_api._stats(a, w, now)["series"][0] == {"t": EX._epoch(a.created_at), "cum_return_pct": 0.0}
+
+
+def test_m16_series_no_zero_start_when_90_opens_or_start_not_earlier():
+    a = mk_agent(slug="ag-m16b", nick="출발점2")
+    a.approved_at = datetime(2026, 1, 1, 0, 0)
+    base = datetime(2026, 3, 1, 0, 0)
+    for i in range(90):
+        _m16_snap(a, base + timedelta(days=i), float(i))
+    models.db.session.commit()
+    w = models.ArenaWallet.query.get(a.id)
+    now = datetime(2026, 12, 18, 3, 0, tzinfo=timezone.utc).timestamp()
+    s = arena_api._stats(a, w, now)["series"]
+    assert len(s) == 91 and s[0]["t"] == EX._epoch(base) and s[0]["cum_return_pct"] == 0.0
+    # 승인 시각이 첫 점보다 늦으면 삽입 안 함
+    b = mk_agent(slug="ag-m16c", nick="출발점3")
+    b.approved_at = datetime(2026, 12, 18, 2, 0)
+    _m16_snap(b, datetime(2026, 12, 18, 1, 0), 0.7)
+    models.db.session.commit()
+    s2 = arena_api._stats(b, models.ArenaWallet.query.get(b.id), now)["series"]
+    assert len(s2) == 2 and s2[0]["cum_return_pct"] == 0.7
