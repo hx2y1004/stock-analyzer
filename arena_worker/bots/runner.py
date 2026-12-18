@@ -76,12 +76,12 @@ OUTPUT_FORMAT = """[응답 형식 — JSON 객체 하나만, 설명문 없이]
   "watchlist": ["다음 판단 때 시세를 받아 볼 종목 최대 5개 (선택)"],
   "actions": [
     {"type": "HOLD", "reason": "아무 것도 안 하는 이유"},
-    {"type": "ORDER", "ticker": "005930.KS", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "71000",
+    {"type": "ORDER", "ticker": "<티커>", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "<watch_quotes의_현재가_기준_가격>",
      "stop_loss_price": null, "take_profit_price": null,
      "journal": {"headline": "...", "reasoning": "...", "invalidation": "..."}},
     {"type": "EXCHANGE", "direction": "KRW_TO_USD", "amount_krw": 1000000},
     {"type": "CANCEL", "order_id": 123},
-    {"type": "JOURNAL", "ticker": "AAPL", "journal": {"headline": "...", "reasoning": "...", "invalidation": "..."}}
+    {"type": "JOURNAL", "ticker": "<티커_또는_null>", "journal": {"headline": "...", "reasoning": "...", "invalidation": "..."}}
   ]
 }
 actions 는 최대 6개. 할 일이 없으면 HOLD 하나만."""

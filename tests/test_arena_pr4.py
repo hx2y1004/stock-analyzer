@@ -1207,3 +1207,9 @@ def test_m13_watch_store_persists_across_restart():
     with open(path, "w", encoding="utf-8") as f:
         f.write("{broken")
     assert R.WatchStore(path).get("bot-github") == [] and R.WatchStore(None).get("x") == []
+
+
+def test_m14_system_prompt_has_no_example_numbers():
+    sp = R.system_prompt()
+    assert "71000" not in sp and "005930.KS" not in R.OUTPUT_FORMAT and '"AAPL"' not in R.OUTPUT_FORMAT
+    assert "<티커>" in sp and "<watch_quotes의_현재가_기준_가격>" in sp
