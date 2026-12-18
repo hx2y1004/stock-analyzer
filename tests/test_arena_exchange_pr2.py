@@ -1143,9 +1143,11 @@ def test_m6_band_edges_kr_and_no_quote_skips():
     EX.check_limit_band(Decimal("999999"), None)                                    # 시세 없음 → 검사 안 함
     EX.check_limit_band(Decimal("999999"), Decimal("0"))
     a = mk_agent()
-    CLOCK["t"] = KR_SUNDAY                                                          # 장 닫힘 → 시세 조회 없음 → 대기 접수
+    CLOCK["t"] = KR_SUNDAY                                                          # 장 닫힘 → 실시간 시세 없음
     t1("005930.KS", 70000)
-    st, b = place(a, "sun", limit_price="40000")
+    # M14: 휴장이어도 마지막 확인가(ensure_last_price = 70000)로 ±30% 검사
+    assert err(place, a, "sun", limit_price="40000").code == "limit_price_out_of_band"
+    st, b = place(a, "sun2", limit_price="60000")
     assert st == 202 and b["order"]["status"] == "PENDING"
 
 
@@ -1368,3 +1370,79 @@ def test_m9_scheduler_tick_passes_now():
         assert seen == [T]
     finally:
         EX.sync_watchlist = real
+
+
+# ── M14: 장전 · 장외 지정가 ±30% 밴드 기준가 보강 ─────────────────────────
+class _M14Quotes:
+    """arena_quotes 위임 + get_quote 는 가격 없음(장전 · 장외) · ensure_last_price 는 지정값."""
+    def __init__(self, real, last, has_ensure=True):
+        self._real, self._last, self.calls = real, last, []
+        if has_ensure:
+            self.ensure_last_price = self._ensure
+
+    def __getattr__(self, name):
+        if name == "ensure_last_price":                                             # has_ensure=False → 예전 mock 처럼 없음
+            raise AttributeError(name)
+        return getattr(self._real, name)
+
+    def get_quote(self, ticker, **kw):
+        q = dict(self._real.get_quote(ticker, **kw) or {})
+        q["price"] = None
+        return q
+
+    def _ensure(self, ticker, now=None):
+        self.calls.append(ticker)
+        return self._last
+
+
+def _m14_setup():
+    t1("005930.KS", 180000)
+    NXT["005930.KS"] = _nxt(upper_limit_price="234000", lower_limit_price="50000")  # 상·하한가가 밴드보다 넓게
+
+
+def _m14_with(quotes, fn):
+    old = EX.D["quotes"]
+    EX.D["quotes"] = quotes
+    try:
+        return fn()
+    finally:
+        EX.D["quotes"] = old
+
+
+def test_m14_limit_band_uses_ensure_last_price_when_no_live_price():
+    _m14_setup()
+    fake = _M14Quotes(EX.D["quotes"], Decimal("180000"))
+
+    def run():
+        a = mk_agent()
+        e = err(place, a, "m14a", limit_price="71000")                              # 예시 숫자 그대로 복사한 주문
+        assert e.code == "limit_price_out_of_band"
+        st, b = place(a, "m14b", limit_price="175000")
+        assert st == 202 and b["order"]["status"] in ("PENDING", "FILLED")
+    _m14_with(fake, run)
+    assert fake.calls and fake.calls[0] == "005930.KS"
+
+
+def test_m14_no_ensure_or_none_keeps_old_behavior():
+    _m14_setup()
+    for i, fake in enumerate((_M14Quotes(EX.D["quotes"], None, has_ensure=False),   # 예전 mock (ensure 없음)
+                              _M14Quotes(EX.D["quotes"], None))):                   # ensure 가 None
+        def run():
+            a = mk_agent(slug=f"ag-m14n{i}", nick=f"엠십사{i}")
+            st, b = place(a, f"m14n{i}", limit_price="71000")                       # 기준가 없음 → 검사 생략
+            assert st == 202 and b["order"]["status"] == "PENDING"
+        _m14_with(fake, run)
+
+
+def test_m14_live_price_skips_ensure():
+    _m14_setup()
+    fake = _M14Quotes(EX.D["quotes"], Decimal("180000"))
+    real_gq = fake.get_quote
+    fake.get_quote = lambda t, **kw: dict(real_gq(t, **kw), price=Decimal("180000"))  # 실시간 시세 있음
+
+    def run():
+        a = mk_agent(slug="ag-m14l", nick="엠십사엘")
+        st, _ = place(a, "m14l", limit_price="175000")
+        assert st == 202
+    _m14_with(fake, run)
+    assert fake.calls == []                                                         # 실시간 가격 있으면 추가 조회 없음

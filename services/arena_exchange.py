@@ -1002,13 +1002,32 @@ def place_order(agent, body, idem_key=None, now=None):
     q = None
     if session != "closed":                                                  # 네트워크 (락 밖) — S4 호가는 국내 시장가만
         q = D["quotes"].get_quote(ticker, need_orderbook=(market == "KR"), now=now)  # S4 시장가 · PR 5.1 국내 지정가 호가 잔량
+    band_px = (q or {}).get("price")
+    if p["order_type"] == "LIMIT" and band_px is None:                       # M14: 장전 · 장외 · 휴장도 직전 종가로 ±30% 검사
+        band_px = _band_fallback_price(ticker, now)                          # 네트워크 (락 밖)
     fx = None
     if market == "US":
         try:
             fx = D["fx"].get_rate(now)
         except FxError as e:
             raise ArenaError(e.status, e.code, e.msg)
-    return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fx)
+    return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fx, band_px=band_px)
+
+
+def _band_fallback_price(ticker, now):
+    """M14 — 실시간 시세가 없을 때 ±30% 밴드 기준가 = 마지막 확인가 · 직전 종가(quotes.ensure_last_price, M8).
+    ensure_last_price 가 없는 quotes(예전 mock) · 조회 실패 · 없음이면 None → 검사 생략(신규 상장 등 차단 안 함)."""
+    ensure = getattr(D["quotes"], "ensure_last_price", None)
+    if ensure is None:
+        return None
+    try:
+        try:
+            return ensure(ticker, now=now)
+        except TypeError:                                                     # now 인자 없는 구현
+            return ensure(ticker)
+    except Exception as e:
+        log.warning("[ARENA] 밴드 기준가 조회 실패 %s: %s", ticker, type(e).__name__)
+        return None
 
 
 def check_limit_band(limit_price, px):
@@ -1046,7 +1065,7 @@ def _ref_price(p, q, grade, is_etf, probe):
     return px
 
 
-def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fxt):
+def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fxt, band_px=None):
     db = _db()
     W, P, O, J = M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
     ticker, market, side = p["ticker"], p["market"], p["side"]
@@ -1062,7 +1081,7 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
             if w is None:
                 raise ArenaError(403, "no_wallet", "지갑이 없습니다 (승인 전)")
             if p["order_type"] == "LIMIT":
-                check_limit_band(p["limit_price"], (q or {}).get("price"))
+                check_limit_band(p["limit_price"], band_px if band_px is not None else (q or {}).get("price"))
             pos = _for_update(P.query.filter_by(agent_id=agent.id, ticker=ticker)).first()
             probe = O(agent_id=agent.id, ticker=ticker, market=market, side=side, order_type=p["order_type"],
                       req_qty=p["qty"] or 1)
