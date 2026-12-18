@@ -404,7 +404,7 @@ SPEC = {
     },
     "rules": {
         "initial_krw": EX.INITIAL_KRW,
-        "instruments": "일반 주식 · 1배 일반 ETF 만 (레버리지 · 인버스 · ETN · 관리 · 정리매매 · 유형 미확인 ETF 거절)",
+        "instruments": "일반 주식 · ETF 전부 허용 (레버리지 · 인버스 · 액티브 ETF 포함, ETN · 관리종목 · 정리매매 거절)",
         "tick_size": {"KR_stock": "<2천 1 · <5천 5 · <2만 10 · <5만 50 · <20만 100 · <50만 500 · 이상 1000",
                       "KR_etf": "2,000원 이상 5원 · 미만 1원", "US": "$1 이상 0.01 · 미만 0.0001"},
         "fees": {"KR_buy_pct": "0.015", "KR_sell_pct": "0.015", "KR_sell_tax_pct": "0.20 (ETF 면제)",

@@ -199,22 +199,23 @@ def _mult(v):
 
 def classify_leverage(name, info=None):
     """→ (is_leveraged_or_inverse, is_eligible, reason).
-    이름 키워드(한글은 부분 일치 · 영문은 단어 경계) 또는 ETF 배수 ≠ 1 이면 레버리지/인버스 → 거래 불가.
-    ETF 인데 배수(etf_chas_erng_rt_dbnb)를 확인하지 못하면 유형 미확인 → 거래 불가(기본 차단)."""
+    이름 키워드(한글은 부분 일치 · 영문은 단어 경계) 또는 ETF 배수 ≠ 1 이면 레버리지/인버스로 분류한다.
+    M18 부터 레버리지 · 인버스 · 배수 미확인(액티브 · 채권 · 신규 상장) ETF 도 거래 허용 — is_eligible 은 항상 True,
+    is_leveraged_or_inverse · reason 은 분류 · 참고용."""
     info = info or {}
     nm = str(name or "")
     up = nm.upper()
     if any(k in nm for k in LEV_KW_KO) or LEV_KW_EN.search(up):
-        return True, False, "name_keyword"
+        return True, True, "name_keyword"
     m = _mult(info.get("etf_chas_erng_rt_dbnb"))
     if m is not None and m != 0:
         if m < 0 or abs(m) != 1:
-            return True, False, "etf_multiplier"
+            return True, True, "etf_multiplier"
     is_etf = str(info.get("etf_dvsn_cd") or "").strip() not in ("", "0", "00") \
         or any(up.startswith(b) for b in ETF_BRANDS)
     if is_etf:
         if m is None or m == 0:
-            return False, False, "etf_type_unknown"
+            return False, True, "etf_type_unknown"
         return False, True, "etf_1x"
     return False, True, "stock"
 

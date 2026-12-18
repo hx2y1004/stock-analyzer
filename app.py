@@ -9652,7 +9652,7 @@ def _lookup_kr_name_fallback(ticker):
 def _arena_name_of(t):
     """아레나 종목 표시명: 국내 = 한글 종목명(STOCK_DB → ETF 사전 → 네이버 폴백 캐시), 미국 = 'NVIDIA (엔비디아)' 표시명 —
     영문명을 모르면 한글명만(us_name_ko.json, 주요 ETF 포함). 국내 ETF 이름이 'KODEX …' 로 나오면 is_kr_etf 판별도 정확해진다.
-    미국 레버리지 판별은 티커 거부 목록 · 영문명이 그대로라 영향 없음."""
+    미국 ETN 판별은 영문명이 그대로라 영향 없음 (M18 부터 레버리지 · 인버스는 거래 허용)."""
     t = str(t or "")
     if not t:
         return ""

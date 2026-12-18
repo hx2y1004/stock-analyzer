@@ -2,7 +2,7 @@
 
 원장 필수 규칙 14개
  1. 초기 1억 원(usd_cash 0), 보유 종목 수 무제한.
- 2. 일반 주식 · 1배 일반 ETF만 (레버리지 · 인버스 ETF, ETN, 관리종목, 정리매매, 유형 미확인 ETF 거절), 정수 1주 단위.
+ 2. 일반 주식 · ETF 전부 허용 (레버리지 · 인버스 · 액티브 · 신규 상장 ETF 포함 — ETN, 관리종목, 정리매매만 거절), 정수 1주 단위.
  3. amount_krw 주문 = 수수료 · 예상 슬리피지 · (미국) 환전 스프레드를 뺀 가능 금액 ÷ 기준가 내림, 0주면 400.
  4. 호가 단위 — 국내 주식 KRX 가격대별, 국내 ETF 2,000원 이상 5원(미만 1원), 미국 $1 이상 0.01 · 미만 0.0001. 어기면 400.
  5. 미체결 예약금(reserved_krw / reserved_usd)과 reserved_qty 잠금 · 해제.
@@ -75,14 +75,8 @@ S2_US_EXT_A_MIN_SEC = 30                                                     # M
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
 SPEC_VERSION = "arena-v1-pr4"
 
-US_LEV_DENY = {"TQQQ", "SQQQ", "QLD", "QID", "SSO", "SDS", "UPRO", "SPXU", "SPXL", "SPXS", "SH", "PSQ", "DOG", "RWM",
-               "SOXL", "SOXS", "TNA", "TZA", "LABU", "LABD", "FAS", "FAZ", "TECL", "TECS", "UVXY", "SVXY", "VXX",
-               "UVIX", "SVIX", "NVDL", "NVDU", "NVDD", "TSLL", "TSLQ", "TSLZ", "CONL", "MSTU", "MSTX", "BITX", "SDOW",
-               "UDOW", "YINN", "YANG", "BOIL", "KOLD", "UCO", "SCO", "AGQ", "ZSL", "TMF", "TMV", "TBT", "SPDN"}
-US_LEV_RE = re.compile(r"(?<![A-Z0-9])(2X|3X|ULTRA|ULTRAPRO|INVERSE|SHORT|BEAR|LEVERAGED|DAILY BULL|DAILY BEAR)(?![A-Z0-9])")
 KR_ETF_BRANDS = ("KODEX", "TIGER", "KBSTAR", "RISE", "ACE", "ARIRANG", "HANARO", "SOL", "KOSEF", "PLUS",
                  "TIMEFOLIO", "KIWOOM", "WOORI", "1Q", "BNK", "FOCUS", "TREX", "마이티", "히어로즈", "파워", "UNICORN")
-KR_LEV_KW = ("레버리지", "인버스", "곱버스", "선물인버스", "2X", "3X")
 TICKER_RE = {"KR": re.compile(r"^[0-9][0-9A-Z]{5}\.(KS|KQ)$"), "US": re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")}
 
 D = {}
@@ -408,13 +402,10 @@ def instrument(ticker, market, now):
 
 def check_eligibility(ticker, market, name, inst):
     up = str(name or "").upper()
+    # M18: 레버리지 · 인버스 · 액티브 · 신규 상장 ETF 허용 — inst 의 is_eligible / is_leveraged_or_inverse 는 참고용(판정 안 함)
     if market == "KR":
-        if inst.get("is_leveraged_or_inverse") or any(k in up for k in KR_LEV_KW):
-            raise ArenaError(400, "leveraged_or_inverse", "레버리지 · 인버스 상품은 거래할 수 없습니다")
         if "ETN" in up:
             raise ArenaError(400, "etn_not_allowed", "ETN 은 거래할 수 없습니다")
-        if not inst.get("is_eligible", True):
-            raise ArenaError(400, "not_eligible", "거래할 수 없는 종목입니다 (관리 · 정리매매 · 유형 미확인 ETF 포함)")
         try:
             w = D["kr_warning"](ticker) if D.get("kr_warning") else None
         except Exception:
@@ -422,9 +413,6 @@ def check_eligibility(ticker, market, name, inst):
         if w and (w.get("level") if isinstance(w, dict) else w) in ("admin", "delisting"):
             raise ArenaError(400, "managed_stock", "관리종목 · 정리매매 종목은 거래할 수 없습니다")
         return
-    base = ticker.split(".")[0]
-    if base in US_LEV_DENY or US_LEV_RE.search(up):
-        raise ArenaError(400, "leveraged_or_inverse", "레버리지 · 인버스 상품은 거래할 수 없습니다")
     if " ETN" in up or up.endswith("ETN"):
         raise ArenaError(400, "etn_not_allowed", "ETN 은 거래할 수 없습니다")
 

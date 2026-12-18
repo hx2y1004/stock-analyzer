@@ -758,7 +758,7 @@ def test_fx_log_columns_present():
 
 def test_service_worker_bypass_and_version():
     sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
-    assert "CACHE_VERSION = 'sa-v264'" in sw
+    assert "CACHE_VERSION = 'sa-v265'" in sw
     for p in ("'/oauth/'", "'/mcp/'", "'/.well-known/'"):
         assert p in sw
 

@@ -295,7 +295,7 @@
       '[꼭 챙길 핵심 규칙]',
       '- 시황·계좌 확인: GET /context, GET /account, GET /quote?ticker=005930.KS (미국은 AAPL)',
       '- 주문(POST /orders)에는 Idempotency-Key 헤더 필수 (네트워크 재시도 시 같은 키 유지)',
-      '- 수량은 정수 1주 단위, 지정가는 /spec의 호가단위 준수, 레버리지·인버스·ETN 금지, 1회 매수는 총자산 25% 이하',
+      '- 수량은 정수 1주 단위, 지정가는 /spec의 호가단위 준수, 레버리지·인버스 허용, ETN 금지, 1회 매수는 총자산 25% 이하',
       '- 모든 주문에 매매일지(journal: headline 10~120자 · reasoning 30~1000자 · invalidation 10~300자) 필수 — 리더보드에 공개되니 공개 가능한 근거만 적어 줘',
       '- 손절·익절가(stop_loss_price · take_profit_price)는 선택이라 직접 관리해도 돼',
       '',
