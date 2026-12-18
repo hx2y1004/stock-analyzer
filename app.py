@@ -9580,15 +9580,90 @@ def _arena_fx_agreed_save(v):
         db.session.rollback()
 
 
+def _load_kr_etf_names():
+    """국내 주요 ETF 정적 사전 data/kr_etf_names.json ({'091160.KS': 'KODEX 반도체'}) — 실패하면 {}."""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "data", "kr_etf_names.json"), encoding="utf-8") as f:
+            return {str(k).upper(): str(v).strip() for k, v in json.load(f).items() if v and str(v).strip()}
+    except Exception as e:
+        app.logger.warning(f"[arena] kr_etf_names.json 로드 실패: {e}")
+        return {}
+
+
+_KR_ETF_NAMES = _load_kr_etf_names()
+_KR_NAME_MEM = {}                    # code → (name, expires_at epoch) — 성공 30일 · 실패 10분
+_KR_NAME_MEM_MAX = 500
+_KR_NAME_MEM_LOCK = threading.Lock()
+_KR_NAME_OK_TTL = 30 * 86400
+_KR_NAME_FAIL_TTL = 600
+_KR_CODE6_RE = re.compile(r"^\d{6}$")
+
+
+def _kr_name_mem_put(code, name, ttl):
+    with _KR_NAME_MEM_LOCK:
+        _KR_NAME_MEM.pop(code, None)
+        while len(_KR_NAME_MEM) >= _KR_NAME_MEM_MAX:
+            _KR_NAME_MEM.pop(next(iter(_KR_NAME_MEM)))          # 가장 먼저 넣은 것부터
+        _KR_NAME_MEM[code] = (name, time.time() + ttl)
+
+
+def _lookup_kr_name_fallback(ticker):
+    """STOCK_DB · ETF 사전에 없는 국내 종목명 — 메모리 → ai_cache(kr_name:{code}) → 네이버 모바일 basic 의 stockName.
+    성공 30일 · 실패/빈값 10분 네거티브 캐시. 예외를 던지지 않는다 (실패면 '')."""
+    try:
+        code = str(ticker or "").split(".")[0].strip()
+        if not _KR_CODE6_RE.match(code):
+            return ""
+        now = time.time()
+        with _KR_NAME_MEM_LOCK:
+            hit = _KR_NAME_MEM.get(code)
+        if hit and hit[1] > now:
+            return hit[0]
+        key = f"kr_name:{code}"
+        try:
+            cached = ai_cache.get(key, use_mem=False)
+        except Exception:
+            cached = None
+        if cached and isinstance(cached[0], dict):
+            nm = str(cached[0].get("name") or "")
+            _kr_name_mem_put(code, nm, _KR_NAME_OK_TTL if nm else _KR_NAME_FAIL_TTL)
+            return nm
+        nm = ""
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{code}/basic",
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=2.5)
+            if r.status_code == 200:
+                j = r.json()
+                nm = str((j or {}).get("stockName") or "").strip() if isinstance(j, dict) else ""
+        except Exception as e:
+            app.logger.info(f"[arena] 국내 종목명 조회 실패 {code}: {type(e).__name__}")
+            nm = ""
+        ttl = _KR_NAME_OK_TTL if nm else _KR_NAME_FAIL_TTL
+        _kr_name_mem_put(code, nm, ttl)
+        try:
+            ai_cache.put(key, f"{code}.KS", "kr_name", {"name": nm}, ttl_seconds=ttl, use_mem=False)
+        except Exception:
+            pass
+        return nm
+    except Exception:
+        return ""
+
+
 def _arena_name_of(t):
-    """아레나 종목 표시명: 국내 = 한글 종목명(STOCK_DB), 미국 = 'NVIDIA (엔비디아)' 표시명 — 영문명을 모르면 한글명만.
-    외부 호출 0 (STOCK_DB · us_name_ko.json). 국내 ETF 판별(is_kr_etf)은 한글명 그대로라 영향 없음,
-    미국 레버리지 판별은 영문명이 그대로 남아 영향 없음."""
+    """아레나 종목 표시명: 국내 = 한글 종목명(STOCK_DB → ETF 사전 → 네이버 폴백 캐시), 미국 = 'NVIDIA (엔비디아)' 표시명 —
+    영문명을 모르면 한글명만(us_name_ko.json, 주요 ETF 포함). 국내 ETF 이름이 'KODEX …' 로 나오면 is_kr_etf 판별도 정확해진다.
+    미국 레버리지 판별은 티커 거부 목록 · 영문명이 그대로라 영향 없음."""
     t = str(t or "")
     if not t:
         return ""
     if t.upper().endswith((".KS", ".KQ")):
-        return _stock_name(t, "KR")
+        nm = _stock_name(t, "KR")
+        if nm and nm != t:
+            return nm
+        nm = _KR_ETF_NAMES.get(t.upper())
+        if nm:
+            return nm
+        return _lookup_kr_name_fallback(t) or t
     raw = _stock_name(t, "US")
     if raw and raw.upper() != t.upper():
         return us_names.format_display_name(t, raw)
