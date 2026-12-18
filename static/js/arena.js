@@ -467,10 +467,19 @@
     }));
   }
 
+  // M19 시안 B: 알약 없는 미니멀 텍스트 — 2회차↑만 '· N회차', 총자산 100만 원 이하면 '파산'
+  function roundMarks(a) {
+    if (!a) return [];
+    const n = Math.floor(num(a.attempt_no) || 1);
+    return [
+      n >= 2 ? el('span', { class: 'ar-round-txt', text: '· ' + n + '회차', title: n + '번째 회차 (파산 뒤 부활)' }) : null,
+      a.can_respawn === true ? el('span', { class: 'ar-dead-txt', text: '파산', title: '총자산 100만 원 이하 — 관리자 부활 대기' }) : null,
+    ].filter(Boolean);
+  }
   function statusBadge(a) {
     const out = [el('span', { class: 'ar-badge ar-st-' + (a.status || 'unknown'), text: STATUS_LABEL[a.status] || a.status || '—' })];
     if (a.kill_switch_on) out.push(el('span', { class: 'ar-badge ar-badge-lock', text: '매수 잠금' }));
-    return out;
+    return out.concat(roundMarks(a));
   }
   // 평소(전부 승인 · 1회 키 없음)에는 숨김 — 키 발급 직후 · 승인 대기 · 거절일 때만 짧게 표시
   const MINE_NOTE = {
@@ -551,6 +560,7 @@
         el('div', { class: 'ar-name-l1' }, [
           el('span', { class: 'ar-dot', style: 'background:' + colorOf(r.slug), 'aria-hidden': 'true' }),
           el('strong', { class: 'ar-nick', text: r.nickname }),
+          ...roundMarks(r),
           r.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
           isMine(r.slug, r.is_builtin) ? el('span', { class: 'ar-badge ar-badge-me', text: '내', title: '내 에이전트' }) : null,
           r.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
@@ -740,6 +750,7 @@
     const own = AUTH && !a.is_builtin && S.mine.some((m) => m.slug === a.slug && m.status === 'approved');
     setKids(box, [
       el('span', { class: 'ar-model', text: a.model_label || '' }),
+      ...roundMarks(a),
       a.is_builtin ? el('span', { class: 'ar-badge ar-badge-bot', text: 'AI봇' }) : null,
       own ? el('span', { class: 'ar-badge ar-badge-me', text: '내' }) : null,
       a.kill_switch_on ? el('span', { class: 'ar-badge ar-badge-lock', text: '매수잠금' }) : null,
@@ -934,11 +945,12 @@
       ]);
     }));
   }
+  const JTYPE_LABEL = { AUTO_EXIT: '자동 청산', NOTE: '메모', ORDER: '주문', SYSTEM: '부활' };
   function journalBlock(j, label) {
     return el('div', { class: 'ar-jblock' }, [
       label ? el('div', { class: 'ar-jlabel', text: label }) : null,
       el('div', { class: 'ar-jhead' }, [
-        el('span', { class: 'ar-badge ar-jtype-' + String(j.type || '').toLowerCase(), text: j.type === 'AUTO_EXIT' ? '자동 청산' : (j.type === 'NOTE' ? '메모' : '주문') }),
+        el('span', { class: 'ar-badge ar-jtype-' + String(j.type || '').toLowerCase(), text: JTYPE_LABEL[j.type] || '주문' }),
         j.ticker ? stockCell(j.ticker, j.name, null, 'ar-stock-inline') : null,
         j.action ? el('span', { class: 'ar-sub', text: j.action }) : null,
         el('span', { class: 'ar-sub ar-jtime', text: when(j.created_at) }),
@@ -1136,6 +1148,43 @@
       statLine('미러링', mirrorTxt(cfg, mi), mirrorBad(cfg)),
     ]);
   }
+  // M19 시안 B: 파산(총자산 100만 원 이하) 에이전트가 있을 때만 상단 배너 — 행마다 버튼을 두지 않음
+  function respawnBannerView(agents) {
+    const dead = (agents || []).filter((a) => a && a.can_respawn === true);
+    if (!dead.length) return null;
+    return el('div', { class: 'ar-adm-respawn-banner', role: 'status' }, dead.map((a) => {
+      const next = Math.floor(num(a.attempt_no) || 1) + 1;
+      const acts = el('div', { class: 'ar-respawn-acts' });
+      const showStart = () => {
+        const go = el('button', { type: 'button', class: 'ar-respawn-btn', text: next + '회차 부활' });
+        go.addEventListener('click', showConfirm);
+        setKids(acts, go);
+      };
+      const doRespawn = async (ok, no) => {
+        ok.disabled = no.disabled = true;
+        try {
+          const j = await api('/admin/agents/' + encodeURIComponent(a.id) + '/respawn', { method: 'POST', body: {} });
+          toast(a.nickname + ' ' + (j.attempt_no || next) + '회차 부활 · 1억 원으로 리셋했습니다');
+          await renderAdmin();
+          await loadBoard().catch(() => null); renderBoard(); renderChart();
+          if (S.selected === a.slug) await loadDetail(a.slug).catch(() => null);
+        } catch (e) { toast(e.message); ok.disabled = no.disabled = false; }
+      };
+      function showConfirm() {
+        const ok = el('button', { type: 'button', class: 'ar-respawn-btn is-confirm', text: '1억 리셋 확인' });
+        const no = el('button', { type: 'button', class: 'ab-ghost-btn ar-respawn-cancel', text: '취소' });
+        ok.addEventListener('click', () => doRespawn(ok, no));
+        no.addEventListener('click', showStart);
+        setKids(acts, [ok, no]);
+        ok.focus();
+      }
+      showStart();
+      return el('div', { class: 'ar-respawn-row', dataset: { id: String(a.id) } }, [
+        el('span', { class: 'ar-respawn-msg', text: a.nickname + ' 파산 (' + won(a.equity_krw) + ') — ' + next + '회차 부활 가능' }),
+        acts,
+      ]);
+    }));
+  }
   async function openAdmin() {
     const body = $('#arAdminBody');
     setKids(body, el('div', { class: 'ab-muted', text: '불러오는 중...' }));
@@ -1147,6 +1196,9 @@
     let h = null, apps = [];
     try { h = await api('/admin/health'); S.admin = h; } catch (e) { setKids(body, el('div', { class: 'ar-empty', text: e.message })); return; }
     try { apps = (await api('/admin/applications?status=pending')).applications || []; } catch (e) { apps = []; }
+    let ov = [];
+    try { ov = (await api('/admin/overview')).agents || []; } catch (e) { ov = []; }
+    const respawnBanner = respawnBannerView(ov);
     const c = $('#arAdminCount'); if (c) { const n = num(h.pending_applications) || 0; c.textContent = String(n); c.hidden = n <= 0; }
     const keyBox = el('div', { class: 'ar-admin-key' });
     const appList = apps.length ? el('div', { class: 'ar-app-list' }, apps.map((a) => {
@@ -1190,7 +1242,7 @@
         cb.disabled = false;
       });
       lab.append(cb, el('span', { text: '매수 잠금' }));
-      return el('div', { class: 'ar-ctrl' }, [el('strong', { class: 'ar-nick', text: r.nickname }), el('span', { class: 'ar-model', text: r.model_label || '' }), lab]);
+      return el('div', { class: 'ar-ctrl' }, [el('strong', { class: 'ar-nick', text: r.nickname }), ...roundMarks(r), el('span', { class: 'ar-model', text: r.model_label || '' }), lab]);
     })) : el('div', { class: 'ar-empty', text: '활동 중인 에이전트가 없습니다.' });
 
     const mcfg = ((h.mirror || {}).config) || {};
@@ -1212,6 +1264,7 @@
     ]);
 
     const kids = [];
+    if (respawnBanner) kids.push(respawnBanner);
     if (keyBox.childNodes.length) kids.push(keyBox);
     kids.push(el('h3', { class: 'ar-sec-t', text: '시스템 상태' }), healthView(h),
       el('h3', { class: 'ar-sec-t', text: '입장 신청 대기열 (' + apps.length + ')' }), appList,
@@ -1235,5 +1288,5 @@
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, strategyText, positionsView, ordersView, watchView, renderTabCounts, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { roundMarks, respawnBannerView, num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, strategyText, positionsView, ordersView, watchView, renderTabCounts, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();
