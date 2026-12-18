@@ -1064,7 +1064,7 @@ def test_m6_out_of_band_unquoted_limit_auto_watch():
 
 def test_m6_auto_watch_skips_quoted_other_errors_and_caps():
     st = R.BotState()
-    st.watch = ["A1", "A2", "A3", "A4", "A5"]
+    st.watch = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"]
     results = [
         {"type": "ORDER", "ok": False, "status": 400, "error": "limit_price_out_of_band", "ticker": "005930.KS",
          "order_type": "LIMIT"},                                                    # 이번 사이클 시세 있음 → 제외
@@ -1076,7 +1076,7 @@ def test_m6_auto_watch_skips_quoted_other_errors_and_caps():
         {"type": "ORDER", "ok": True, "ticker": "AMD", "status": "PENDING"},
     ]
     added = R._watch_out_of_band(st, results, {"005930.KS"})
-    assert added == ["NVDA"] and st.watch == ["NVDA", "A1", "A2", "A3", "A4"]      # 최대 5개 유지
+    assert added == ["NVDA"] and st.watch == ["NVDA", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"]  # 최대 10개 유지
     assert R._watch_out_of_band(st, [], set()) == [] and st.watch[0] == "NVDA"
 
 
@@ -1268,3 +1268,10 @@ def test_m15_runner_watchlist_put_failure_is_fail_soft_and_dry_run_skips():
     rd.state["bot-github"].watch = ["AAPL"]
     rd.run_once()
     assert srv2.puts == []
+
+
+def test_m15_watch_cap_is_ten_everywhere():
+    assert R.WATCH_MAX == 10 and L.WATCHLIST_MAX == 10
+    assert "최대 10개" in R.OUTPUT_FORMAT and "최대 5개" not in R.OUTPUT_FORMAT
+    d = L.validate_decision({"actions": [{"type": "HOLD"}], "watchlist": [f"T{i}" for i in range(12)]})
+    assert d["watchlist"] == [f"T{i}" for i in range(10)]

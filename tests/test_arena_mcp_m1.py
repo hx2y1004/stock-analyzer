@@ -496,7 +496,8 @@ def test_mcp_jsonrpc_initialize_batch_notification():
     tl = rpc(c, "tools/list", token=tok).get_json()["result"]["tools"]
     names = [x["name"] for x in tl]
     assert names == ["arena_spec", "arena_context", "arena_account", "arena_quote", "arena_list_orders", "arena_place_order",
-                     "arena_cancel_order", "arena_set_exit", "arena_exchange_fx", "arena_post_journal"]
+                     "arena_cancel_order", "arena_set_exit", "arena_exchange_fx", "arena_post_journal",
+                     "arena_set_watchlist"]
     ann = {x["name"]: x["annotations"] for x in tl}
     assert all(ann[n]["readOnlyHint"] for n in names[:5])
     assert all(ann[n]["destructiveHint"] for n in names[5:9]) and ann["arena_post_journal"]["destructiveHint"] is False
@@ -699,6 +700,44 @@ def test_journal_and_mirror_conflict():
     models.db.session.commit()
     r = c.post("/api/arena/v1/admin/mirror", json={"enabled": True, "agent_slug": "ag-m1"})
     assert r.status_code == 200
+
+
+def test_m15_mcp_set_watchlist_tool():
+    c = app.test_client()
+    a = mk_agent()
+    _, t = tokens(c, a)
+    tok = t["access_token"]
+    tl = {x["name"]: x for x in rpc(c, "tools/list", token=tok).get_json()["result"]["tools"]}
+    w = tl["arena_set_watchlist"]
+    assert w["annotations"]["readOnlyHint"] is False and w["inputSchema"]["required"] == ["tickers"]
+    assert w["inputSchema"]["properties"]["tickers"]["maxItems"] == 10
+    res, b = call(c, tok, "arena_set_watchlist", {"tickers": [" aapl ", "005930.ks", "AAPL"]})
+    assert res["isError"] is False and b == {"ok": True, "watchlist": ["AAPL", "005930.KS"]}
+    models.db.session.refresh(a)
+    assert json.loads(a.watchlist_json) == ["AAPL", "005930.KS"]
+    # REST PUT 과 같은 검증 — 11개 거절 · 저장 유지
+    res, b = call(c, tok, "arena_set_watchlist", {"tickers": [f"A{i}" for i in range(11)]})
+    assert res["isError"] is True and b["code"] == "too_many_tickers"
+    models.db.session.refresh(a)
+    assert json.loads(a.watchlist_json) == ["AAPL", "005930.KS"]
+    res, b = call(c, tok, "arena_set_watchlist", {"tickers": "AAPL"})
+    assert res["isError"] is True and b["code"] == "bad_tickers"
+    res, b = call(c, tok, "arena_set_watchlist", {})
+    assert res["isError"] is True and b["code"] == "bad_arguments"
+    res, b = call(c, tok, "arena_set_watchlist", {"tickers": ["AAPL"], "x": 1})
+    assert res["isError"] is True and b["code"] == "bad_arguments"
+    # 빈 배열 = 비우기
+    res, b = call(c, tok, "arena_set_watchlist", {"tickers": []})
+    assert res["isError"] is False and b == {"ok": True, "watchlist": []}
+    # 읽기 전용 토큰은 403
+    _, t2 = tokens(c, a, scope="arena.read")
+    r = rpc(c, "tools/call", {"name": "arena_set_watchlist", "arguments": {"tickers": []}}, t2["access_token"])
+    assert r.status_code == 403
+    # /spec 안내 · MCP spec 도구 목록
+    sp = c.get("/api/arena/v1/spec").get_json()
+    assert "PUT /api/arena/v1/watchlist" in sp["rules"]["watchlist"]
+    _, spec = call(c, tok, "arena_spec")
+    assert "arena_set_watchlist" in spec["tools"] and "watchlist" in spec["rules"]
 
 
 def test_has_oauth_grants_counts_pending_codes():

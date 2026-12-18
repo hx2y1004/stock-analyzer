@@ -2,7 +2,7 @@
 
 · 전략 · 페르소나 강제 없음: 4개 봇 모두 같은 중립 자율 시스템 프롬프트(NEUTRAL_SYSTEM_PROMPT)를 쓴다.
 · 외부 에이전트와 똑같이 1번 VM 공개 오픈 API(ARENA_MAIN_API_URL + /api/arena/v1/*) + X-Agent-Key 만 쓴다.
-· 1회 사이클: GET /context · /account · /orders?status=PENDING (+ 직전 사이클 관심 종목 /quote 최대 5개)
+· 1회 사이클: GET /context · /account · /orders?status=PENDING (+ 직전 사이클 관심 종목 /quote 최대 10개)
              → LLM 1회 → actions(HOLD · EXCHANGE · ORDER · CANCEL · JOURNAL) 검증 → 실행 (주문마다 Idempotency-Key).
 · 스케줄: 한·미 정규장 중엔 ARENA_BOT_INTERVAL_MIN(기본 50)분, 평일 장외(정규장 아닌 프리 · 애프터 · 시간외 등)엔
           ARENA_BOT_EXTENDED_INTERVAL_MIN(기본 150분, 0 이면 장외 호출 없음) 간격, 주말 · 완전 휴장은 호출 없음.
@@ -46,7 +46,7 @@ EVENT_MOVE_PCT = 2.0
 EVENT_VOL_MULT = 3.0
 EVENT_STOP_NEAR_PCT = 0.5
 EVENT_VOL_MIN_ELAPSED = 15 * 60
-WATCH_MAX = 5
+WATCH_MAX = 10
 HTTP_TIMEOUT = 10
 
 NEUTRAL_SYSTEM_PROMPT = (
@@ -73,7 +73,7 @@ RULES_TEXT = """[거래 규칙 — 1번 서버가 그대로 검사한다]
 OUTPUT_FORMAT = """[응답 형식 — JSON 객체 하나만, 설명문 없이]
 {
   "summary": "이번 판단 요약 (한 줄)",
-  "watchlist": ["다음 판단 때 시세를 받아 볼 종목 최대 5개 (선택)"],
+  "watchlist": ["다음 판단 때 시세를 받아 볼 종목 최대 10개 (선택)"],
   "actions": [
     {"type": "HOLD", "reason": "아무 것도 안 하는 이유"},
     {"type": "ORDER", "ticker": "<티커>", "side": "BUY", "order_type": "LIMIT", "qty": 10, "limit_price": "<watch_quotes의_현재가_기준_가격>",

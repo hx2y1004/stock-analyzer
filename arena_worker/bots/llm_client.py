@@ -32,6 +32,7 @@ BACKOFF_BASE = 2.0
 RETRY_AFTER_CAP = 30.0
 DEFAULT_MAX_DAILY_CALLS = 36
 
+WATCHLIST_MAX = 10                # runner.WATCH_MAX · 1번 VM PUT /watchlist 상한과 같게
 ACTION_TYPES = ("HOLD", "EXCHANGE", "ORDER", "CANCEL", "JOURNAL")
 MAX_ACTIONS = 6                 # 1번 VM 주문 한도 분당 6회와 맞춤
 JOURNAL_LIMITS = {"headline": (10, 120), "reasoning": (30, 1000), "invalidation": (10, 300)}
@@ -322,7 +323,7 @@ def validate_decision(obj):
         else:
             acts.append(v)
     wl = obj.get("watchlist")
-    wl = [str(t).strip().upper()[:30] for t in wl if isinstance(t, str) and t.strip()][:5] if isinstance(wl, list) else []
+    wl = [str(t).strip().upper()[:30] for t in wl if isinstance(t, str) and t.strip()][:WATCHLIST_MAX] if isinstance(wl, list) else []
     return {"summary": str(obj.get("summary") or obj.get("market_view") or "")[:500], "actions": acts,
             "skipped": skipped, "watchlist": wl}
 

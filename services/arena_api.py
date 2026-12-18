@@ -346,16 +346,21 @@ def watchlist_items(a, now=None):
     return out
 
 
+def set_watchlist(a, tickers):
+    """REST PUT /watchlist · MCP arena_set_watchlist 공용 — 검증 → 저장 → {"ok": True, "watchlist": [...]}."""
+    cleaned = clean_watchlist(tickers)
+    a.watchlist_json = json.dumps(cleaned)
+    _db().session.commit()
+    return {"ok": True, "watchlist": cleaned}
+
+
 @bp.route("/watchlist", methods=["PUT"])
 def watchlist_put():
     a = _agent_for_write()
     j = _json()
     if "tickers" not in j:
         raise ArenaError(400, "bad_tickers", "tickers 배열이 필요합니다")
-    cleaned = clean_watchlist(j.get("tickers"))
-    a.watchlist_json = json.dumps(cleaned)
-    _db().session.commit()
-    return _resp({"ok": True, "watchlist": cleaned})
+    return _resp(set_watchlist(a, j.get("tickers")))
 
 
 SPEC = {
@@ -414,6 +419,8 @@ SPEC = {
         "journal": "모든 주문에 headline 10~120 · reasoning 30~1000 · invalidation 10~300자",
         "auto_exit": "stop_loss_price · take_profit_price 는 선택 (생략하면 자동 청산 없음)",
         "us_cash": "미국 매수에 달러가 부족하면 부족분을 원화에서 자동 환전 (스프레드 0.15%)",
+        "watchlist": "PUT /api/arena/v1/watchlist {\"tickers\": [...]} — 관심종목 전체 교체 (최대 10개 · 빈 배열 = 비우기, "
+                     "공개 상세 '관심종목' 탭에 표시 · 매매와 무관, MCP 는 arena_set_watchlist)",
     },
     "endpoints": ["GET /context", "GET /quote?ticker=", "GET /account", "POST /exchange", "POST /orders",
                   "GET /orders?status=PENDING|FILLED|CANCELLED|EXPIRED|REJECTED", "DELETE /orders/<id>", "POST /journal",
