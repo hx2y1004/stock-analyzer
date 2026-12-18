@@ -63,7 +63,7 @@
     return node;
   }
   function clearDetailTicks() {
-    for (const k of Array.from(S.prevNums.keys())) if (k.startsWith('d:') || k.startsWith('p:')) S.prevNums.delete(k);
+    for (const k of Array.from(S.prevNums.keys())) if (k.startsWith('d:') || k.startsWith('p:') || k.startsWith('w:')) S.prevNums.delete(k);
   }
 
   // ── 숫자 표시 ──────────────────────────────────────
@@ -753,6 +753,7 @@
     renderInsActions();
     $('#arInsStrategy').textContent = strategyText(a.strategy_summary);
     $('#arJournalTab').textContent = (a.nickname || '') + ' 매매일지';
+    renderTabCounts(d);
 
     const mv = num(d.market_value_krw) || 0;
     const unreal = mv - costBasisTotal(d);
@@ -799,6 +800,20 @@
     setKids($('#arMix'), [bar, leg]);
     renderSubtabs();
   }
+  // M15: 서브탭 건수 배지 (보유 · 관심 · 일지(짝 진입은 1건으로) · 주문)
+  function journalRows(d) {
+    const js = d.journals || [];
+    const ids = new Set(js.map((j) => j.id));
+    const paired = new Set(js.filter((j) => j.entry_journal_id && ids.has(j.entry_journal_id)).map((j) => j.entry_journal_id));
+    return js.filter((j) => !paired.has(j.id)).length;
+  }
+  function renderTabCounts(d) {
+    const set = (id, n) => { const b = $(id); if (b) { b.textContent = n ? String(n) : ''; b.hidden = !n; } };
+    set('#arCntPositions', (d.positions || []).length);
+    set('#arCntWatch', (d.watchlist || []).length);
+    set('#arCntJournals', journalRows(d));
+    set('#arCntOrders', (d.orders || []).length);
+  }
   function renderSubtabs() {
     document.querySelectorAll('#arSubtabs .ar-subtab').forEach((b) => {
       const on = b.dataset.t === S.subtab;
@@ -811,6 +826,7 @@
     const keep = keepView(p);
     if (S.subtab === 'journals') setKids(p, journalsView(d));
     else if (S.subtab === 'orders') setKids(p, ordersView(d));
+    else if (S.subtab === 'watch') setKids(p, watchView(d));
     else setKids(p, positionsView(d));
     keep();
   }
@@ -898,6 +914,23 @@
         el('td', { class: 'c-stop ar-num' + (stop == null ? ' ar-muted' : '') }, [
           mainLine(stopTxt),
           room == null ? null : subLine('여유 ' + room.toFixed(1) + '%'),
+        ]),
+      ]);
+    }));
+  }
+  // M15: 관심종목 — 2열(종목 · 현재가) 스택 표, 가로 스크롤 없음. 가격 없으면 '-'
+  function watchView(d) {
+    const ws = d.watchlist || [];
+    if (!ws.length) return el('div', { class: 'ar-empty', text: '등록된 관심종목이 없습니다.' });
+    const cols = [{ k: 'c-stock', h: '관심종목' }, { k: 'c-px', h: '현재가', num: true }];
+    return stackTable('ar-watch-table', cols, ws.map((w) => {
+      const has = num(w.price) != null;
+      return el('tr', null, [
+        el('td', { class: 'c-stock' }, [stockCell(w.ticker, w.name, w.market)]),
+        el('td', { class: 'c-px ar-num' }, [
+          mainLine(has
+            ? tickMark(el('span', { class: 'ar-price-tick', text: price(w.price, w.currency) }), 'w:' + w.ticker + ':px', w.price)
+            : el('span', { class: 'ar-muted', text: '-' })),
         ]),
       ]);
     }));
@@ -1203,5 +1236,5 @@
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, strategyText, positionsView, ordersView, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
+  window.__arena = { num, pct, fmtPct, won, buildAgentPrompt, buildMcpStartPrompt, stockCell, strategyText, positionsView, ordersView, watchView, renderTabCounts, tick: { mark: tickMark, on: (v) => { S.tickOn = !!v; }, clear: clearDetailTicks }, seriesData: (r, p) => { const o = S.period; S.period = p || 'ALL'; try { return seriesData(r); } finally { S.period = o; } } };
 })();

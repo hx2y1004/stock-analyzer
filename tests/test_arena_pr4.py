@@ -74,6 +74,9 @@ class FakeHttp:
     def delete(self, url, **kw):
         return self._do("DELETE", url, **kw)
 
+    def put(self, url, **kw):
+        return self._do("PUT", url, **kw)
+
 
 def chat_resp(content):
     return Resp(200, {"choices": [{"message": {"content": content}}]})
@@ -957,10 +960,10 @@ def test_nickname_check_button_nowrap_css_and_versions():
     assert rule and "white-space: nowrap" in rule.group(1) and "flex-shrink: 0" in rule.group(1)
     assert "gradient" not in css[i:]
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=250" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v262'" in _read("static/service-worker.js")
+        assert "style.css?v=251" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v263'" in _read("static/service-worker.js")
     js = _read("static/js/arena.js")
-    assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=9" in _read("templates/ai_bots.html")
+    assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=10" in _read("templates/ai_bots.html")
 
 
 def test_worker_stays_zero_pandas_and_requests_only():
@@ -1213,3 +1216,55 @@ def test_m14_system_prompt_has_no_example_numbers():
     sp = R.system_prompt()
     assert "71000" not in sp and "005930.KS" not in R.OUTPUT_FORMAT and '"AAPL"' not in R.OUTPUT_FORMAT
     assert "<티커>" in sp and "<watch_quotes의_현재가_기준_가격>" in sp
+
+
+# ── M15: 관심종목 PUT /watchlist 동기화 (fail-soft) ─────────────────────────
+class WatchServer(FakeArenaServer):
+    def __init__(self, fail=False):
+        super().__init__()
+        self.puts, self.fail = [], fail
+
+    def __call__(self, m, url, kw):
+        if m == "PUT":
+            path = url.split("/api/arena/v1", 1)[1]
+            self.puts.append((path, kw["json"], kw["headers"].get("X-Agent-Key", "")[:3]))
+            if self.fail:
+                return ConnectionError("down")
+            return Resp(200, {"ok": True, "watchlist": kw["json"]["tickers"]})
+        return super().__call__(m, url, kw)
+
+
+def test_m15_runner_puts_watchlist_only_when_changed():
+    slugs = ("bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare")
+    llms = {s: CaptureLLM({"actions": [{"type": "HOLD"}], "watchlist": ["nvda", "005930.KS"]}) for s in slugs}
+    srv = WatchServer()
+    r, _http = _runner(llms, srv)
+    assert all(x["ok"] for x in r.run_once())
+    assert len(srv.puts) == 4 and all(p == ("/watchlist", {"tickers": ["NVDA", "005930.KS"]}, "ak_") for p in srv.puts)
+    r.run_once()                                                                # 그대로면 다시 보내지 않음
+    assert len(srv.puts) == 4
+    llms["bot-github"].decision = {"actions": [{"type": "HOLD"}], "watchlist": ["AMD"]}
+    r.run_once()
+    assert len(srv.puts) == 5 and srv.puts[-1][1] == {"tickers": ["AMD"]}
+
+
+def test_m15_runner_watchlist_put_failure_is_fail_soft_and_dry_run_skips():
+    slugs = ("bot-github", "bot-openrouter", "bot-mistral", "bot-cloudflare")
+    order = {"type": "ORDER", "ticker": "005930.KS", "side": "BUY", "order_type": "MARKET", "qty": 1,
+             "journal": JOURNAL}
+    llms = {s: CaptureLLM({"actions": [order], "watchlist": ["NVDA"]}) for s in slugs}
+    srv = WatchServer(fail=True)
+    r, _http = _runner(llms, srv)
+    res = r.run_once()
+    assert all(x["ok"] for x in res) and len(srv.puts) == 4                    # 사이클 · 주문은 그대로
+    assert sum(1 for p in srv.posts if p[0] == "/orders") == 4
+    assert r.watch_sent == {}                                                   # 실패 → 다음 사이클에 다시 시도
+    srv.fail = False
+    r.run_once()
+    assert len(srv.puts) == 8 and r.watch_sent["bot-github"] == ["NVDA"]
+    # 복원된 관심종목은 재시작 뒤 첫 사이클에 1번 전송, dry_run 은 전송 안 함
+    srv2 = WatchServer()
+    rd, _h = _runner({s: CaptureLLM({"actions": [{"type": "HOLD"}]}) for s in slugs}, srv2, dry_run=True)
+    rd.state["bot-github"].watch = ["AAPL"]
+    rd.run_once()
+    assert srv2.puts == []

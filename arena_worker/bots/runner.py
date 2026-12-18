@@ -194,6 +194,8 @@ class ArenaApi:
                     r = self.http.get(url, headers=headers, timeout=self.timeout)
                 elif method == "DELETE":
                     r = self.http.delete(url, headers=headers, timeout=self.timeout)
+                elif method == "PUT":
+                    r = self.http.put(url, json=body or {}, headers=headers, timeout=self.timeout)
                 else:
                     r = self.http.post(url, json=body or {}, headers=headers, timeout=self.timeout)
             except Exception as e:
@@ -227,6 +229,9 @@ class ArenaApi:
 
     def delete(self, path):
         return self._call("DELETE", path)
+
+    def put(self, path, body):
+        return self._call("PUT", path, body=body)
 
 
 # ── 프롬프트 ──────────────────────────────────────────
@@ -562,6 +567,7 @@ class Runner:
         self.last_run = {}
         self.last_event_poll = 0.0
         self.history = []
+        self.watch_sent = {}                  # M15: slug → 1번 VM 에 마지막으로 보낸 관심종목 (재시작 뒤 첫 사이클은 무조건 1번 전송)
 
     def market_mode(self, now):
         """→ "regular"(한·미 중 하나라도 정규장) · "extended"(평일 장외, extended_interval > 0) · "closed"."""
@@ -593,6 +599,7 @@ class Runner:
                         dry_run=self.dry_run, clock=self.clock)
         if self.watch_store is not None:
             self.watch_store.save(slot.slug, st.watch)
+        self.sync_watch(slot)
         if res.get("ok"):
             try:
                 acc = self.api[slot.slug].get("/account")
@@ -606,6 +613,24 @@ class Runner:
                  sum(1 for r in res.get("results") or [] if r["type"] == "ORDER" and r.get("ok")),
                  res.get("error") or "-")
         return res
+
+    def sync_watch(self, slot):
+        """M15: 관심종목이 직전 전송값과 다르면 PUT /watchlist (화면 '관심종목' 탭용).
+        Fail-soft — 실패해도 경고 로그만, 다음 사이클에 다시 시도. dry_run 이면 보내지 않는다."""
+        if self.dry_run:
+            return False
+        w = [str(t).strip().upper()[:30] for t in (self.state[slot.slug].watch or [])
+             if isinstance(t, str) and t.strip()][:WATCH_MAX]
+        if self.watch_sent.get(slot.slug) == w:
+            return False
+        try:
+            self.api[slot.slug].put("/watchlist", {"tickers": w})
+        except Exception as e:
+            log.warning("arena bot %s watchlist sync failed: %s", slot.slug,
+                        getattr(e, "code", None) or type(e).__name__)
+            return False
+        self.watch_sent[slot.slug] = w
+        return True
 
     def run_once(self, now=None):
         now = self.clock() if now is None else now

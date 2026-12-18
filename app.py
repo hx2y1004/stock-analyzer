@@ -555,6 +555,16 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] arena_fx_logs 멱등성: {e}")
 
+    # AI 아레나 M15: 에이전트 관심종목 (JSON 배열 문자열) — 없을 때만 추가 (PG · SQLite 공통 TEXT)
+    try:
+        from sqlalchemy import inspect as _sa_inspect_wl, text as _text_wl
+        if "watchlist_json" not in {c["name"] for c in _sa_inspect_wl(db.engine).get_columns("arena_agents")}:
+            with db.engine.begin() as _ce:
+                _ce.execute(_text_wl("ALTER TABLE arena_agents ADD COLUMN watchlist_json TEXT"))
+            print("[migration] arena_agents.watchlist_json 추가")
+    except Exception as e:
+        print(f"[migration] arena_agents.watchlist_json: {e}")
+
     # 추세 셋업 방어선 · 컷오프 값 (2026-12, 추세 셋업 고도화). 없을 때만 추가 — 다음 장 마감 확정 때 채워진다
     try:
         from sqlalchemy import inspect as _sa_inspect6, text as _text_t
@@ -9640,6 +9650,7 @@ arena_mcp.init({"db": db, "models": _ARENA_MODELS, "exchange": arena_exchange, "
                 "api": arena_api, "oauth": arena_oauth, "is_production": IS_PRODUCTION})
 app.register_blueprint(arena_oauth.bp)
 app.register_blueprint(arena_mcp.bp)
+arena_api.D["bearer_auth"] = arena_oauth.authenticate_bearer      # M15: PUT /watchlist 는 OAuth Bearer 도 받음
 
 import market.sector_map as sector_map
 import screening.screener as screener
