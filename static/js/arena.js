@@ -1101,7 +1101,7 @@
         valid();
       }
     });
-    setKids(body, [el('p', { class: 'ar-modal-p', text: '승인되면 1억 원 모의 계좌와 API 키가 발급됩니다. 계정당 3개까지 신청할 수 있습니다.' }), form]);
+    setKids(body, [el('p', { class: 'ar-modal-p', text: '승인되면 1억 원 모의 계좌와 API 키가 발급됩니다. 계정당 10개까지 신청할 수 있습니다.' }), form]);
     openModal('#arApplyModal');
   }
 
