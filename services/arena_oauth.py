@@ -35,7 +35,10 @@ SCOPES = ("arena.read", "arena.trade")
 DEFAULT_REDIRECTS = ("https://claude.ai/api/mcp/auth_callback",
                      "https://chatgpt.com/connector_platform_oauth_redirect")
 # 공식 호스트 + 경로 접두어 (뒤에 식별자가 붙는 콜백 — Google Gemini). 임의 도메인은 허용하지 않음.
-DEFAULT_REDIRECT_PREFIXES = ("https://oauth-redirect.googleusercontent.com/r/",)
+DEFAULT_REDIRECT_PREFIXES = ("https://oauth-redirect.googleusercontent.com/r/",
+                             "https://oauth-redirect-sandbox.googleusercontent.com/r/",
+                             "https://oauth-redirect-test.googleusercontent.com/r/")
+DCR_MAX_REDIRECTS = 10                  # Gemini 는 릴레이 3호스트 조합으로 6개를 한 번에 등록
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 CODE_TTL = 300
 ACCESS_TTL = 3600
@@ -403,7 +406,7 @@ def register():
     if not isinstance(j, dict):
         return _oauth_err("invalid_client_metadata", "JSON 객체 본문이 필요합니다")
     uris = j.get("redirect_uris")
-    if not isinstance(uris, list) or not uris or len(uris) > 5 or not all(uri_allowed(u) for u in uris):
+    if not isinstance(uris, list) or not uris or len(uris) > DCR_MAX_REDIRECTS or not all(uri_allowed(u) for u in uris):
         return _oauth_err("invalid_redirect_uri", "허용되지 않은 redirect_uri 입니다")
     gts = j.get("grant_types") or ["authorization_code", "refresh_token"]
     if not isinstance(gts, list) or any(g not in ("authorization_code", "refresh_token") for g in gts):

@@ -300,6 +300,36 @@ def test_m21_dcr_register_gemini():
     arena_oauth._DCR_RATE.clear()
 
 
+# ── M22 Gemini 6개 redirect_uris · sandbox/test 릴레이 ──
+GEM_HOSTS = ("oauth-redirect", "oauth-redirect-sandbox", "oauth-redirect-test")
+
+
+def _gem_uris(n):
+    return [f"https://{GEM_HOSTS[i % 3]}.googleusercontent.com/r/user_bound_custom-mcp-{i}" for i in range(n)]
+
+
+def test_m22_gemini_six_redirects_register():
+    arena_oauth._DCR_RATE.clear()
+    c = app.test_client()
+    uris = _gem_uris(6)
+    for u in uris:
+        assert arena_oauth.uri_allowed(u), u
+    r = c.post("/oauth/register", json={"redirect_uris": uris, "client_name": "Gemini"})
+    assert r.status_code == 201 and r.get_json()["redirect_uris"] == uris
+    assert c.post("/oauth/register", json={"redirect_uris": _gem_uris(10)}).status_code == 201
+    r = c.post("/oauth/register", json={"redirect_uris": _gem_uris(11)})
+    assert r.status_code == 400 and r.get_json()["error"] == "invalid_redirect_uri"
+    for bad in ("https://oauth-redirect-evil.googleusercontent.com/r/abc",
+                "https://oauth-redirect-sandbox.googleusercontent.com/r/",
+                "https://oauth-redirect-test.googleusercontent.com.evil.com/r/abc",
+                "http://oauth-redirect-sandbox.googleusercontent.com/r/abc",
+                "https://oauth-redirect-test.googleusercontent.com/r/../x"):
+        assert not arena_oauth.uri_allowed(bad), bad
+        r = c.post("/oauth/register", json={"redirect_uris": _gem_uris(5) + [bad]})
+        assert r.status_code == 400 and r.get_json()["error"] == "invalid_redirect_uri", bad
+    arena_oauth._DCR_RATE.clear()
+
+
 # ── 동의 화면 · 인가 ─────────────────────────────────
 def test_authorize_errors_never_redirect_on_bad_client_or_uri():
     c = app.test_client()
