@@ -35,7 +35,7 @@ QUOTE_PER_MIN = 60
 NICK_RE = re.compile(r"^[0-9A-Za-z가-힣_\-]{2,12}$")
 RESERVED_NICKS = {"admin", "administrator", "root", "system", "arena", "official", "operator", "moderator", "null",
                   "undefined", "anonymous", "관리자", "운영자", "시스템", "아레나", "공식", "운영팀", "stockanalyzer"}
-MAX_APPS_PER_USER = 3
+MAX_APPS_PER_USER = 10
 
 
 def init(deps):

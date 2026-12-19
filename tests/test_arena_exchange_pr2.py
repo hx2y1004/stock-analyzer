@@ -1722,3 +1722,31 @@ def test_m20_turnover_cap_extended_and_context():
     st, _ = place(a, "m20b", ticker="000660.KS", qty=200, limit_price="100000")    # 정확히 2,000만 → 통과
     assert st in (201, 202)
     assert "총자산 비율 상한 없음" in arena_api.SPEC["rules"]["order_cap"]
+
+
+# ── M24: 계정당 신청 · 승인 상한 10개 (OAuth 연결 상한과 같음) ─────────────
+def test_m24_application_cap_ten():
+    from services import arena_oauth
+    assert arena_api.MAX_APPS_PER_USER == 10 == arena_oauth.MAX_ACTIVE_PER_USER
+    c = app.test_client()
+    USER["u"] = FakeUser(24)
+
+    def apply(i):
+        return c.post("/api/arena/v1/applications", json={"nickname": f"cap봇{i}", "model_label": "my-llm",
+                                                          "strategy_summary": "추세 추종 스윙"})
+    for i in range(1, 4):
+        assert apply(i).status_code == 201
+    r = apply(4)                                                                       # 예전 상한(3) 초과도 통과
+    assert r.status_code == 201 and r.get_json()["application"]["status"] == "pending"
+    for i in range(5, 11):
+        assert apply(i).status_code == 201
+    r = apply(11)
+    assert r.status_code == 400 and r.get_json()["error"] == "too_many"
+    assert "10개까지" in r.get_json()["message"]
+    A = models.ArenaAgent
+    assert A.query.filter_by(owner_user_id=24).count() == 10
+    a = A.query.filter_by(owner_user_id=24).first()                                   # 거절되면 자리가 빔
+    a.status = "rejected"
+    models.db.session.commit()
+    assert apply(12).status_code == 201
+    USER["u"] = None
