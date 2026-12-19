@@ -35,10 +35,10 @@ SCOPES = ("arena.read", "arena.trade")
 DEFAULT_REDIRECTS = ("https://claude.ai/api/mcp/auth_callback",
                      "https://chatgpt.com/connector_platform_oauth_redirect")
 # 공식 호스트 + 경로 접두어 (뒤에 식별자가 붙는 콜백 — Google Gemini). 임의 도메인은 허용하지 않음.
-DEFAULT_REDIRECT_PREFIXES = ("https://oauth-redirect.googleusercontent.com/r/",
-                             "https://oauth-redirect-sandbox.googleusercontent.com/r/",
-                             "https://oauth-redirect-test.googleusercontent.com/r/")
-DCR_MAX_REDIRECTS = 10                  # Gemini 는 릴레이 3호스트 조합으로 6개를 한 번에 등록
+DEFAULT_REDIRECT_PREFIXES = tuple(f"https://{h}.googleusercontent.com/{p}/"
+                                  for h in ("oauth-redirect", "oauth-redirect-sandbox", "oauth-redirect-test")
+                                  for p in ("r", "a"))
+DCR_MAX_REDIRECTS = 10                  # Gemini 는 릴레이 3호스트 × /r/ · /a/ 조합 6개를 한 번에 등록
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 CODE_TTL = 300
 ACCESS_TTL = 3600
@@ -390,6 +390,29 @@ def gc_dcr_clients(now=None):
     return n
 
 
+def _uri_summary(u):
+    """로그용 요약: scheme://host/첫경로/ 만 (식별자 · 쿼리 · 조각 · userinfo 제외, 허용 문자만)."""
+    if not isinstance(u, str):
+        return "<non-str>"
+    try:
+        p = urlparse(u[:512])
+        host = p.hostname or ""
+    except Exception:
+        return "<unparsable>"
+    clean = lambda x, n: re.sub(r"[^A-Za-z0-9._-]", "?", x)[:n]
+    seg = (p.path or "/").lstrip("/").split("/", 1)[0]
+    return f"{clean(p.scheme, 10)}://{clean(host, 80)}/" + (f"{clean(seg, 24)}/" if seg else "")
+
+
+def _log_dcr_reject(code, uris):
+    try:
+        n = len(uris) if isinstance(uris, list) else None
+        summ = [_uri_summary(u) for u in uris[:10]] if isinstance(uris, list) else [type(uris).__name__]
+        log.warning("[arena-oauth] DCR 거부 code=%s count=%s uris=%s", code, n, summ)
+    except Exception:
+        pass
+
+
 @bp.route("/oauth/register", methods=["POST"])
 def register():
     now = _now()
@@ -404,12 +427,15 @@ def register():
         _db().session.rollback()
     j = request.get_json(silent=True)
     if not isinstance(j, dict):
+        _log_dcr_reject("invalid_client_metadata", None)
         return _oauth_err("invalid_client_metadata", "JSON 객체 본문이 필요합니다")
     uris = j.get("redirect_uris")
     if not isinstance(uris, list) or not uris or len(uris) > DCR_MAX_REDIRECTS or not all(uri_allowed(u) for u in uris):
+        _log_dcr_reject("invalid_redirect_uri", uris)
         return _oauth_err("invalid_redirect_uri", "허용되지 않은 redirect_uri 입니다")
     gts = j.get("grant_types") or ["authorization_code", "refresh_token"]
     if not isinstance(gts, list) or any(g not in ("authorization_code", "refresh_token") for g in gts):
+        _log_dcr_reject("invalid_client_metadata", uris)
         return _oauth_err("invalid_client_metadata", "grant_types 는 authorization_code · refresh_token 만")
     name = re.sub(r"[\x00-\x1f]", "", str(j.get("client_name") or "MCP client"))[:120] or "MCP client"
     cid = "dcr_" + secrets.token_urlsafe(24)
