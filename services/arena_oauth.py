@@ -32,7 +32,10 @@ bp = Blueprint("arena_oauth", __name__)
 D = {}
 
 SCOPES = ("arena.read", "arena.trade")
-DEFAULT_REDIRECTS = ("https://claude.ai/api/mcp/auth_callback",)
+DEFAULT_REDIRECTS = ("https://claude.ai/api/mcp/auth_callback",
+                     "https://chatgpt.com/connector_platform_oauth_redirect")
+# 공식 호스트 + 경로 접두어 (뒤에 식별자가 붙는 콜백 — Google Gemini). 임의 도메인은 허용하지 않음.
+DEFAULT_REDIRECT_PREFIXES = ("https://oauth-redirect.googleusercontent.com/r/",)
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 CODE_TTL = 300
 ACCESS_TTL = 3600
@@ -189,12 +192,22 @@ def _is_loopback(p):
     return p is not None and p.scheme == "http" and (p.hostname or "").lower() in LOOPBACK_HOSTS
 
 
+def _is_allowed_prefix(u, p):
+    """공식 접두어 + 비어 있지 않은 식별자. https · 포트 없음 · 쿼리 없음 · 경로에 '..'(인코딩 포함) 없음."""
+    if p is None or p.scheme != "https" or p.port is not None or p.query:
+        return False
+    path = p.path or ""
+    if ".." in path or "%2e" in path.lower():
+        return False
+    return any(u.startswith(pref) and len(u) > len(pref) for pref in DEFAULT_REDIRECT_PREFIXES)
+
+
 def uri_allowed(u):
-    """등록 단계 허용: 허용 목록 정확 일치 또는 http://localhost · http://127.0.0.1 (포트 무관)."""
+    """등록 단계 허용: 허용 목록 정확 일치 · 공식 접두어(Gemini) · http://localhost · http://127.0.0.1 (포트 무관)."""
     p = _parse_uri(u)
     if p is None:
         return False
-    return u in allowed_exact() or _is_loopback(p)
+    return u in allowed_exact() or _is_allowed_prefix(u, p) or _is_loopback(p)
 
 
 def uri_matches(u, registered):

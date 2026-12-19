@@ -25,7 +25,7 @@ DEFAULT_HEADER_VERSION = "2025-03-26"          # 헤더 없음 = 2025-03-26 으�
 SCOPE_HINT = "arena.read arena.trade"
 SERVER_INFO = {"name": "stock-analyzer-arena", "title": "AI 아레나 모의 증권사", "version": "m1"}
 ORDER_STATUSES = ("PENDING", "FILLED", "CANCELLED", "EXPIRED", "REJECTED", "ALL")
-ALLOWED_ORIGINS = ("https://claude.ai",)
+ALLOWED_ORIGINS = ("https://claude.ai", "https://gemini.google.com", "https://chatgpt.com")
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 
 
