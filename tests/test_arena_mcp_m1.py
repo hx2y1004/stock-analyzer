@@ -330,6 +330,58 @@ def test_m22_gemini_six_redirects_register():
     arena_oauth._DCR_RATE.clear()
 
 
+# ── M23 Gemini /r/ · /a/ 6개 · DCR 거부 요약 로그 ──
+def _gem_ra_uris():
+    return [f"https://{h}.googleusercontent.com/{p}/user_bound_custom-mcp-9f8e7d"
+            for h in GEM_HOSTS for p in ("r", "a")]
+
+
+def test_m23_gemini_r_and_a_register():
+    arena_oauth._DCR_RATE.clear()
+    c = app.test_client()
+    uris = _gem_ra_uris()
+    assert len(uris) == 6 and all(arena_oauth.uri_allowed(u) for u in uris)
+    r = c.post("/oauth/register", json={"redirect_uris": uris, "client_name": "Gemini"})
+    assert r.status_code == 201 and r.get_json()["redirect_uris"] == uris
+    cid = r.get_json()["client_id"]
+    assert arena_oauth.uri_matches(uris[1], json.loads(
+        models.ArenaOAuthClient.query.filter_by(client_id=cid).first().redirect_uris_json))
+    for bad in ("https://oauth-redirect.googleusercontent.com/a/",
+                "https://oauth-redirect-sandbox.googleusercontent.com/a/",
+                "https://oauth-redirect.googleusercontent.com/x/foo",
+                "https://oauth-redirect.googleusercontent.com/a/../x",
+                "https://oauth-redirect-test.googleusercontent.com/a/%2e%2e/x",
+                "https://oauth-redirect.googleusercontent.com/a/abc?code=1",
+                "https://oauth-redirect.googleusercontent.com.evil.com/a/abc",
+                "http://oauth-redirect.googleusercontent.com/a/abc"):
+        assert not arena_oauth.uri_allowed(bad), bad
+        r = c.post("/oauth/register", json={"redirect_uris": uris[:5] + [bad]})
+        assert r.status_code == 400 and r.get_json()["error"] == "invalid_redirect_uri", bad
+    arena_oauth._DCR_RATE.clear()
+
+
+def test_m23_dcr_reject_log_is_summarized(caplog):
+    arena_oauth._DCR_RATE.clear()
+    c = app.test_client()
+    secret_id = "user_bound_SECRET123"
+    bad = ["https://oauth-redirect.googleusercontent.com/a/" + secret_id + "?state=TOPSECRET",
+           "https://u:pw@evil.example.test/cb/deep/" + secret_id + "#frag\nX"]
+    with caplog.at_level("WARNING", logger="arena.oauth"):
+        assert c.post("/oauth/register", json={"redirect_uris": bad}).status_code == 400
+        assert c.post("/oauth/register", json={"redirect_uris": [CB], "grant_types": ["password"]}).status_code == 400
+        assert c.post("/oauth/register", data="x", content_type="text/plain").status_code == 400
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "code=invalid_redirect_uri count=2" in text
+    assert "https://oauth-redirect.googleusercontent.com/a/" in text and "https://evil.example.test/cb/" in text
+    assert text.count("code=invalid_client_metadata") == 2
+    for leak in ("SECRET123", "TOPSECRET", "pw@", "u:pw", "frag", "deep"):
+        assert leak not in text, leak
+    assert arena_oauth._uri_summary("https://h.example.test") == "https://h.example.test/"
+    assert arena_oauth._uri_summary(123) == "<non-str>"
+    assert arena_oauth._uri_summary("https://h.example.test/a\nb/c") .count("\n") == 0
+    arena_oauth._DCR_RATE.clear()
+
+
 # ── 동의 화면 · 인가 ─────────────────────────────────
 def test_authorize_errors_never_redirect_on_bad_client_or_uri():
     c = app.test_client()
