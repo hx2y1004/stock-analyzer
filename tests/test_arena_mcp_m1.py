@@ -261,6 +261,45 @@ def test_dcr_register_rate_and_gc():
     assert models.ArenaOAuthClient.query.count() == 1
 
 
+# ── M21 Google(Gemini) · ChatGPT 공식 리디렉션 · Origin ──
+GEM_CB = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-abc123"
+GPT_CB = "https://chatgpt.com/connector_platform_oauth_redirect"
+
+
+def test_m21_official_redirects_allowed():
+    assert arena_oauth.uri_allowed(GEM_CB) and arena_oauth.uri_allowed(GPT_CB)
+    assert arena_oauth.uri_matches(GEM_CB, [GEM_CB])
+    assert not arena_oauth.uri_matches(GEM_CB, [GEM_CB + "x"])
+    for bad in ("https://oauth-redirect.googleusercontent.com/r/",
+                "https://oauth-redirect.googleusercontent.com/r/../other",
+                "https://oauth-redirect.googleusercontent.com/r/%2e%2e/other",
+                "https://oauth-redirect.googleusercontent.com.evil.com/r/abc",
+                "http://oauth-redirect.googleusercontent.com/r/abc",
+                "https://oauth-redirect.googleusercontent.com:8443/r/abc",
+                "https://oauth-redirect.googleusercontent.com/r/abc?x=1",
+                "https://oauth-redirect.googleusercontent.com/r/abc#f",
+                "https://u@oauth-redirect.googleusercontent.com/r/abc",
+                "https://oauth-redirect.googleusercontent.com/r/a\\b",
+                "https://oauth-redirect.googleusercontent.com/other/abc",
+                GPT_CB + "/x", GPT_CB + "?q=1"):
+        assert not arena_oauth.uri_allowed(bad), bad
+
+
+def test_m21_dcr_register_gemini():
+    arena_oauth._DCR_RATE.clear()
+    c = app.test_client()
+    r = c.post("/oauth/register", json={"redirect_uris": [GEM_CB], "client_name": "Gemini"})
+    assert r.status_code == 201 and r.get_json()["redirect_uris"] == [GEM_CB]
+    r = c.post("/oauth/register", json={"redirect_uris": [GPT_CB], "client_name": "ChatGPT"})
+    assert r.status_code == 201
+    for bad in ("https://oauth-redirect.googleusercontent.com/r/",
+                "https://oauth-redirect.googleusercontent.com/r/../other",
+                "https://oauth-redirect.googleusercontent.com.evil.com/r/abc",
+                "http://oauth-redirect.googleusercontent.com/r/abc"):
+        assert c.post("/oauth/register", json={"redirect_uris": [bad]}).status_code == 400, bad
+    arena_oauth._DCR_RATE.clear()
+
+
 # ── 동의 화면 · 인가 ─────────────────────────────────
 def test_authorize_errors_never_redirect_on_bad_client_or_uri():
     c = app.test_client()
@@ -468,7 +507,10 @@ def test_mcp_401_405_origin_version():
     assert c.get("/mcp/arena").status_code == 405 and c.delete("/mcp/arena").status_code == 405
     tok = t["access_token"]
     assert rpc(c, "ping", token=tok, headers={"Origin": "https://evil.example.test"}).status_code == 403
-    for o in ("https://claude.ai", "http://localhost:6274", "http://127.0.0.1:1", BASE):
+    for o in ("https://gemini.google.com.evil.com", "http://gemini.google.com", "https://chatgpt.com:8443"):
+        assert rpc(c, "ping", token=tok, headers={"Origin": o}).status_code == 403, o
+    for o in ("https://claude.ai", "https://gemini.google.com", "https://chatgpt.com", "https://Gemini.Google.com/",
+              "http://localhost:6274", "http://127.0.0.1:1", BASE):
         assert rpc(c, "ping", token=tok, headers={"Origin": o}).status_code == 200, o
     r = rpc(c, "ping", token=tok, headers={"MCP-Protocol-Version": "2024-11-05"})
     assert r.status_code == 400 and r.get_json()["error"]["code"] == -32600
