@@ -1750,3 +1750,52 @@ def test_m24_application_cap_ten():
     models.db.session.commit()
     assert apply(12).status_code == 201
     USER["u"] = None
+
+
+# ── M26: 미국 주간거래(overnight) 장외 허용 · 국내 당일 상·하한가 갱신 ─────────────────────────────
+US_OVERNIGHT = datetime(2026, 12, 15, 22, 0, tzinfo=ET).timestamp()     # 화 22:00 ET 주간거래(overnight)
+
+
+def test_m26_us_overnight_is_extended():
+    import market.market_hours as mh
+    assert mh.us_session(datetime.fromtimestamp(US_OVERNIGHT, ET)) == "overnight"
+    assert EX.session_of("US", US_OVERNIGHT) == "extended"
+    assert EX.session_of("US", US_PRE) == "extended" and EX.session_of("US", US_OPEN) == "regular"
+
+
+def test_m26_instrument_refreshes_yesterday_limits_after_8am():
+    LC = models.ArenaLiquidityCache
+    t = "005930.KS"
+    yday_upd = datetime(2026, 12, 14, 15, 0, tzinfo=KST).astimezone(timezone.utc).replace(tzinfo=None)
+    models.db.session.add(LC(ticker=t, market="KR", is_eligible=True, grade="A", avg_turnover_20d=10 ** 12,
+                             nxt_source="kis:2026-12-14", is_nxt_listed=False, upper_limit_price=Decimal("90000"),
+                             lower_limit_price=Decimal("48000"), limit_price_date="2026-12-14", updated_at=yday_upd))
+    models.db.session.commit()
+    calls = []
+    orig = WORKER.nxt_check
+    WORKER.nxt_check = lambda tk: calls.append(tk) or orig(tk)
+    try:
+        early = datetime(2026, 12, 15, 7, 30, tzinfo=KST).timestamp()           # 08:00 전 → 재조회 안 함
+        assert EX.instrument(t, "KR", early)["limit_price_date"] == "2026-12-14" and calls == []
+        NXT[t] = _nxt(upper_limit_price="92000", lower_limit_price="50000", limit_price_date="2026-12-15")
+        out = EX.instrument(t, "KR", KR_OPEN)                                    # 10:00 KST → 오늘 값으로 갱신
+        assert calls == [t] and out["limit_price_date"] == "2026-12-15" and out["limit_today"]
+        assert out["upper_limit_price"] == Decimal("92000") and out["lower_limit_price"] == Decimal("50000")
+        assert EX.instrument(t, "KR", KR_OPEN + 5)["limit_price_date"] == "2026-12-15" and calls == [t]
+        # 2번 VM 이 계속 어제 값을 주면 10분 쿨다운 (무한 재시도 방지)
+        row = LC.query.get(t)
+        row.limit_price_date = "2026-12-14"
+        models.db.session.commit()
+        NXT[t] = _nxt(limit_price_date=None)
+        cd = EX.LIMIT_REFRESH_COOLDOWN_SEC
+        EX.instrument(t, "KR", KR_OPEN + 300)
+        assert len(calls) == 1                                                   # 직전 갱신 10분 안 → 안 부름
+        EX.instrument(t, "KR", KR_OPEN + cd)
+        assert len(calls) == 2                                                   # 10분 지남 → 재조회(여전히 미확정)
+        EX.instrument(t, "KR", KR_OPEN + cd + 300)
+        assert len(calls) == 2                                                   # 실패 뒤 10분 쿨다운
+        EX.instrument(t, "KR", KR_OPEN + 2 * cd)
+        assert len(calls) == 3
+    finally:
+        WORKER.nxt_check = orig
+        NXT.pop(t, None)

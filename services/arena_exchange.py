@@ -242,7 +242,7 @@ def session_of(market, now, is_nxt=False):
     s = mh.us_session(dt)
     if s == "regular":
         return "regular"
-    if s in ("premarket", "afterhours"):
+    if s in ("premarket", "afterhours", "overnight"):              # M26: 주간거래(overnight)도 장외 주문 허용
         return "extended"
     return "closed"
 
@@ -356,6 +356,21 @@ def _inst_dict(row):
             "updated_at": _epoch(row.updated_at)}
 
 
+LIMIT_REFRESH_COOLDOWN_SEC = 600       # M26: 상·하한가 재확인 실패 시 10분 쉼 (2번 VM 무한 재시도 방지)
+
+
+def _limits_stale(row, now, today):
+    """KST 08:00 이후인데 캐시된 상·하한가가 오늘 것이 아니면 True. 오늘 08:00 이후 10분 안에 이미 시도했으면 False."""
+    kst = datetime.fromtimestamp(now, KST)
+    if kst.hour < 8 or row.limit_price_date == today:
+        return False
+    if row.updated_at is None:
+        return True
+    upd = _epoch(row.updated_at)
+    open8 = kst.replace(hour=8, minute=0, second=0, microsecond=0).timestamp()
+    return upd < open8 or upd <= now - LIMIT_REFRESH_COOLDOWN_SEC
+
+
 def instrument(ticker, market, now):
     """유동성 · NXT · 상하한가 캐시 (없으면 온디맨드 1회). 네트워크가 있어 락 바깥에서 부른다."""
     LC = M("ArenaLiquidityCache")
@@ -364,6 +379,8 @@ def instrument(ticker, market, now):
     today = kst_date(now).isoformat()
     need_nxt = market == "KR" and (row is None or row.nxt_source in (None, "", "never") and
                                    (row.updated_at is None or _epoch(row.updated_at) < now - 3600))
+    if market == "KR" and row is not None and not need_nxt:
+        need_nxt = _limits_stale(row, now, today)                  # M26: 어제 상·하한가면 08:00 이후 다시 확인
     need_t9 = row is None or row.avg_turnover_20d is None and (row.updated_at is None or
                                                                _epoch(row.updated_at) < now - 3600)
     if not (need_nxt or need_t9):

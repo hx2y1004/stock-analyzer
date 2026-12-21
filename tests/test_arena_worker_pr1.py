@@ -19,6 +19,7 @@ from arena_worker import FILTER_VERSION                                   # noqa
 from arena_worker import config as cfgmod                                 # noqa: E402
 from arena_worker import hmac_auth as H                                   # noqa: E402
 from arena_worker.brokers import kis_quote as kq                          # noqa: E402
+from arena_worker import server                                         # noqa: E402
 from arena_worker.server import NudgeClient, Worker, make_server          # noqa: E402
 from arena_worker.slot_manager import SlotManager, WatchItem              # noqa: E402
 from arena_worker.tick_filter import BarRing, Tick, TickerFilter, vw_median  # noqa: E402
@@ -771,3 +772,82 @@ def test_m10_legacy_plan_polls_signature_still_works():
     w.set_watchlist([{"ticker": "AAPL", "market": "US"}])
     w.slots.slots.clear()
     assert w.poll_tier2(now=KR0) == ["AAPL"] and w.polled["AAPL"]["price"] == "10"
+
+
+
+# ── M26: 주간거래(overnight) REST 폴링은 BAQ · BAY · BAA 먼저 · nxt_check 당일 재조회 ─────────────────────────────
+def test_m26_overnight_poll_uses_day_exchange_codes_first():
+    kis = _ExchKis({("AAPL", "BAQ"): {"last": "201.10", "tvol": "900"},
+                    ("MRK", "NYS"): {"last": "101.00", "tvol": "50"}})
+    w = _m7_worker(kis, [{"ticker": "AAPL", "market": "US", "exchange": "NAS"},
+                         {"ticker": "MRK", "market": "US", "exchange": "NYS"},
+                         {"ticker": "SPY", "market": "US", "exchange": "AMS"}])
+    w.us_session = "overnight"
+    w.poll_tier2(now=KR0 + 1)
+    calls = {t: [c[1] for c in kis.calls if c[0] == t] for t in ("AAPL", "MRK", "SPY")}
+    assert calls["AAPL"] == ["BAQ"]                                             # 주간 코드에서 바로 찾음
+    assert calls["MRK"] == ["BAY", "NYS"]                                       # 주간 값 없음 → 정규장 코드 폴백
+    assert calls["SPY"][:2] == ["BAA", "AMS"]                                   # 아멕스도 주간 코드 먼저
+    assert w.polled["AAPL"]["price"] == "201.1" and w.us_exch["AAPL"] == "NAS"  # 캐시는 정규장 코드 그대로
+    assert w.polled["MRK"]["price"] == "101" and w.us_exch["MRK"] == "NYS"
+    kis.calls.clear()
+    kis.rows[("AAPL", "NAS")] = {"last": "200.00", "tvol": "1000"}
+    w.us_session = "regular"                                                   # 정규장은 예전처럼 정규장 코드만
+    w.poll_tier2(now=KR0 + 2)
+    assert [c[1] for c in kis.calls if c[0] == "AAPL"] == ["NAS"]
+
+
+class _InfoKis:
+    def __init__(self, clock):
+        self.clock = clock
+        self.calls = 0
+        self.limits_ok = True
+
+        class B:
+            poll = None
+        self.budget = B()
+
+    def instrument_info(self, ticker, now=None, bucket=None):
+        self.calls += 1
+        now = self.clock["t"] if now is None else now
+        kst = datetime.fromtimestamp(now, kq.KST)
+        today = kst.strftime("%Y-%m-%d")
+        out = {"ticker": ticker, "is_nxt_listed": True, "nxt_source": "kis:" + today, "is_eligible": True,
+               "is_leveraged_or_inverse": False, "eligibility_reason": "stock", "errors": [],
+               "upper_limit_price": None, "lower_limit_price": None, "limit_price_date": None}
+        if self.limits_ok:
+            out.update({"upper_limit_price": "92000", "lower_limit_price": "50000",
+                        "limit_price_date": today if kst.hour >= 8 else None})
+        return out
+
+
+def test_m26_nxt_check_refreshes_stale_cache_with_short_cooldown():
+    clock = {"t": float(KR0)}                                                  # 2026-12-15 10:00 KST
+    kis = _InfoKis(clock)
+    w = Worker(cfgmod.Config(shared_secret=SECRET), clock=lambda: clock["t"], kis=kis)
+    t = "005930.KS"
+    w.instruments[t] = {"is_nxt_listed": True, "upper_limit_price": "90000", "lower_limit_price": "48000",
+                        "limit_price_date": "2026-12-14", "synced": "2026-12-14", "nxt_source": "kis:2026-12-14"}
+    r = w.nxt_check(t)
+    assert kis.calls == 1 and r["limit_price_date"] == "2026-12-15" and r["upper_limit_price"] == "92000"
+    assert w.nxt_check(t)["limit_price_date"] == "2026-12-15" and kis.calls == 1    # 오늘 값이면 캐시
+    # 오늘 synced 인데 08:00 전에 받아 상하한가 날짜가 비어 있음 → 08:00 이후 재조회, 실패면 직전 값 유지 + 짧은 쿨다운
+    w.instruments[t].update({"limit_price_date": None})
+    kis.limits_ok = False
+    w.nxt_check(t)
+    assert kis.calls == 1                                                      # 직전 조회 쿨다운 안
+    clock["t"] += server.NXT_CHECK_RETRY_SEC
+    r = w.nxt_check(t)
+    assert kis.calls == 2 and r["upper_limit_price"] == "92000" and r["limit_price_date"] is None
+    w.nxt_check(t)
+    assert kis.calls == 2                                                      # 쿨다운 안
+    clock["t"] += server.NXT_CHECK_RETRY_SEC
+    kis.limits_ok = True
+    assert w.nxt_check(t)["limit_price_date"] == "2026-12-15" and kis.calls == 3
+    # 08:00 전에는 synced 가 오늘이면 상하한가 날짜가 없어도 재조회 안 함
+    early = datetime(2026, 12, 16, 7, 0, tzinfo=kq.KST).timestamp()
+    clock["t"] = early
+    w.instruments[t].update({"synced": "2026-12-16", "limit_price_date": None})
+    w.nxt_check(t)
+    assert kis.calls == 3
+
