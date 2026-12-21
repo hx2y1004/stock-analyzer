@@ -321,18 +321,50 @@ function _idxValStr(ix) {
 function _idxChgStr(c) {
   return (c == null || !isFinite(c)) ? '—' : (c > 0 ? '+' : '') + Number(c).toFixed(2) + '%';
 }
+// sa-v269: 20거래일 미니 스파크라인 — 단색 stroke SVG(그라데이션 없음). 점 2개 미만이면 빈 문자열.
+// 색 = 등락 방향(상승 --up · 하락 --down · 보합 --text3), 메인 지수만 첫 종가 기준 점선 1개, 마지막 종가에 점 1개.
+function _buildIdxSparkSvg(points, isUp, isAux) {
+  if (!Array.isArray(points)) return '';
+  const pts = points.map(Number).filter(v => isFinite(v));
+  if (pts.length < 2) return '';
+  const W = isAux ? 44 : 64, H = isAux ? 16 : 26, pad = 2;
+  const min = Math.min(...pts), max = Math.max(...pts);
+  const yOf = v => (max === min) ? H / 2 : pad + (H - pad * 2) * (1 - (v - min) / (max - min));
+  const xOf = i => pad + (W - pad * 2) * i / (pts.length - 1);
+  const color = isUp === 0 ? 'var(--text3)' : (isUp ? 'var(--up)' : 'var(--down)');
+  const line = pts.map((v, i) => `${xOf(i).toFixed(2)},${yOf(v).toFixed(2)}`).join(' ');
+  const by = yOf(pts[0]).toFixed(2);
+  const base = isAux ? '' : `<line class="md-idx-spark-base" x1="0" y1="${by}" x2="${W}" y2="${by}" stroke="rgba(148,163,184,0.22)" stroke-width="1" stroke-dasharray="2 2"/>`;
+  const lx = xOf(pts.length - 1).toFixed(2), ly = yOf(pts[pts.length - 1]).toFixed(2);
+  return `<svg class="md-idx-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${base}` +
+    `<polyline points="${line}" fill="none" stroke="${color}" stroke-width="${isAux ? 1.5 : 1.6}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` +
+    `<circle cx="${lx}" cy="${ly}" r="1.8" fill="${color}"/></svg>`;
+}
+function _idxSparkDir(ix) {
+  const c = ix && ix.change_pct;
+  if (c != null && isFinite(c) && c !== 0) return c > 0;
+  const p = (ix && Array.isArray(ix.spark)) ? ix.spark : [];
+  if (p.length >= 2 && p[p.length - 1] !== p[0]) return p[p.length - 1] > p[0];
+  return 0;
+}
 function _idxSkeleton(indices) {
   const main = indices.filter(ix => ix.kind === 'index');
   const aux = indices.filter(ix => ix.kind === 'fx' || ix.kind === 'vix');
   const mainHtml = main.map(ix => `
     <div class="md-idx-item" data-idx-sym="${_esc(ix.symbol)}">
       <div class="md-idx-head"><span class="md-idx-mkt">${ix.market === 'KR' ? 'KR' : 'US'}</span><span class="md-idx-label">${_esc(ix.label)}</span></div>
-      <div class="md-idx-val">—</div>
-      <div class="md-idx-chg">—</div>
+      <div class="md-idx-body">
+        <div class="md-idx-body-left">
+          <div class="md-idx-val">—</div>
+          <div class="md-idx-chg">—</div>
+        </div>
+        <div class="md-idx-spark-wrap" data-idx-spark></div>
+      </div>
     </div>`).join('');
   const auxHtml = aux.map(ix => `
     <div class="md-idx-pill" data-idx-sym="${_esc(ix.symbol)}">
       <span class="md-idx-pill-name">${_esc(ix.label)}</span>
+      <span class="md-idx-pill-spark" data-idx-spark></span>
       <span class="md-idx-pill-right"><span class="md-idx-pill-val">—</span><span class="md-idx-chg md-idx-pill-chg">—</span></span>
     </div>`).join('');
   return `<div class="md-idx-main">${mainHtml}</div>` + (auxHtml ? `<div class="md-idx-aux">${auxHtml}</div>` : '');
@@ -363,6 +395,12 @@ function _patchIndicesInPlace(indices, allowFlash) {
     const c = ix.change_pct;
     chgEl.classList.toggle('up', c != null && c > 0);
     chgEl.classList.toggle('down', c != null && c < 0);
+    // sa-v269: spark 가 있을 때만 그림을 바꾼다. 15초 경량 응답처럼 spark 가 없거나 비면 기존 SVG 를 지우지 않는다.
+    const sparkEl = node.querySelector('[data-idx-spark]');
+    if (sparkEl && Array.isArray(ix.spark) && ix.spark.length >= 2) {
+      const svg = _buildIdxSparkSvg(ix.spark, _idxSparkDir(ix), node.classList.contains('md-idx-pill'));
+      if (svg && sparkEl.dataset.sk !== svg) { sparkEl.innerHTML = svg; sparkEl.dataset.sk = svg; }
+    }
     node.dataset.v = vs; node.dataset.c = cs;
     node.dataset.n = ix.value == null ? '' : String(ix.value);
     node.dataset.p = c == null ? '' : String(c);

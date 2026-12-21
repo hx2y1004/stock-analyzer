@@ -1324,6 +1324,7 @@ def _overlay_live_indices(payload):
     for it in payload.get("indices") or []:
         lv = items.get(it.get("symbol"))
         if lv and lv.get("ts", 0) > (it.get("ts") or 0):
+            # sa-v269: spark(20일 종가)는 그대로 보존 — 실시간 값은 value · change_pct 에만
             it = {**it, "value": lv["value"], "change_pct": lv["change_pct"], "ts": lv["ts"]}
         rows.append(it)
     out["indices"] = rows
@@ -1391,6 +1392,17 @@ def _cached_vix():
     return None
 
 
+def _spark_from(data, sym, n=20):
+    """sa-v269 홈 지수 미니 스파크라인: 이미 받은 일봉 Close 에서 최근 최대 n개 종가 (추가 호출 0).
+    2개 미만 · 실패면 [], NaN/inf 는 제외."""
+    try:
+        closes = data[sym]["Close"].dropna().tail(n)
+        vals = [round(float(v), 4) for v in closes.tolist() if math.isfinite(float(v))]
+        return vals if len(vals) >= 2 else []
+    except Exception:
+        return []
+
+
 def _market_overview_payload(force_refresh=False):
     """6개 지수 + 미 10년물·금·달러 인덱스 + 매크로 국면. 홈 시황 캐시(1분)를 공유한다 (한 번의 yf.download).
     force_refresh=True (AI 봇 배치): 캐시를 건너뛰고 새로 받는다. 이때는 VIX·거시 지표를 실제로 받았을 때만 캐시를 덮어쓴다
@@ -1424,7 +1436,8 @@ def _market_overview_payload(force_refresh=False):
                 # 넣으면 '오늘' 봉이 생겨 MA20 · 5일 수익률이 바뀐다 → 미국은 무조건 Yahoo 일봉만(None).
                 out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind,
                             "value": nv["value"], "change_pct": nv["change_pct"], "ts": nv.get("ts") or now,
-                            "trend": _index_trend_from(data, sym, mkt, nv.get("value") if mkt == "KR" else None)})
+                            "trend": _index_trend_from(data, sym, mkt, nv.get("value") if mkt == "KR" else None),
+                            "spark": _spark_from(data, sym)})
                 continue
             try:
                 df = data[sym].dropna(subset=["Close"])
@@ -1439,6 +1452,7 @@ def _market_overview_payload(force_refresh=False):
                     "change_pct": round(chg, 2) if chg is not None else None,
                     "ts": now,
                     "trend": _index_trend_from(data, sym, mkt, None),
+                    "spark": _spark_from(data, sym),
                 })
             except Exception:
                 continue
