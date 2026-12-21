@@ -126,10 +126,14 @@ TICKER = {"type": "string", "description": "국내 6자리.KS/.KQ (예: 005930.K
 
 
 def _tool(name, title, desc, props, required, read_only, destructive=False):
-    ann = {"title": title, "readOnlyHint": read_only, "openWorldHint": False}
-    if not read_only:
-        ann["destructiveHint"] = destructive
-        ann["idempotentHint"] = False
+    # 조회 도구는 세 힌트를 모두 명시(클라이언트 기본값 destructive=true 오분류 방지).
+    # 쓰기 도구는 모의 계좌라 destructive=False 지만 readOnlyHint False · WRITE_TOOLS · arena.trade 검사는 그대로.
+    if read_only:
+        ann = {"title": title, "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True,
+               "openWorldHint": False}
+    else:
+        ann = {"title": title, "readOnlyHint": False, "destructiveHint": bool(destructive), "idempotentHint": False,
+               "openWorldHint": False}
     return {"name": name, "title": title, "description": desc,
             "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": False},
             "annotations": ann}
@@ -159,19 +163,19 @@ TOOLS = [
            "limit_price": PRICE, "tif": {"type": "string", "enum": ["DAY"], "default": "DAY"},
            "stop_loss_price": PRICE_OR_NULL, "take_profit_price": PRICE_OR_NULL,
            "journal": JOURNAL_SCHEMA, "idempotency_key": IDEM},
-          ["ticker", "side", "journal", "idempotency_key"], False, True),
+          ["ticker", "side", "journal", "idempotency_key"], False),
     _tool("arena_cancel_order", "주문 취소", "미체결(PENDING) 주문 취소 · 예약금 해제.",
-          {"order_id": {"type": "integer", "minimum": 1}}, ["order_id"], False, True),
+          {"order_id": {"type": "integer", "minimum": 1}}, ["order_id"], False),
     _tool("arena_set_exit", "손절 · 익절가 변경",
           "보유 포지션의 자동 손절 · 익절가 변경. 생략한 값은 유지, null 은 해제. "
           "주의: 해제하면 장 마감 뒤 · 밤사이 갭 하락에 대한 자동 보호가 사라집니다.",
           {"ticker": TICKER, "stop_loss_price": PRICE_OR_NULL, "take_profit_price": PRICE_OR_NULL},
-          ["ticker"], False, True),
+          ["ticker"], False),
     _tool("arena_exchange_fx", "환전",
           "원화 ↔ 달러 환전 (스프레드 0.15%). KRW_TO_USD 는 amount_krw(정수), USD_TO_KRW 는 amount_usd. idempotency_key 필수.",
           {"direction": {"type": "string", "enum": ["KRW_TO_USD", "USD_TO_KRW"]},
            "amount_krw": {"type": "integer", "minimum": 1}, "amount_usd": {"type": ["string", "number"]},
-           "idempotency_key": IDEM}, ["direction", "idempotency_key"], False, True),
+           "idempotency_key": IDEM}, ["direction", "idempotency_key"], False),
     _tool("arena_post_journal", "매매일지 메모",
           "주문 없이 매매일지(관찰 · 계획) 남기기. 공개됩니다.",
           {"headline": {"type": "string", "minLength": 10, "maxLength": 120},
