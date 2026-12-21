@@ -851,3 +851,58 @@ def test_m26_nxt_check_refreshes_stale_cache_with_short_cooldown():
     w.nxt_check(t)
     assert kis.calls == 3
 
+
+
+# ── M27: WS 슬롯 미국 종목 거래소 자동 판별 → 재구독 ─────────────────────────────
+class _SubWs:
+    connected, reconnects = True, 0
+
+    def __init__(self):
+        self.pairs = None
+        self.pushes = 0
+
+    def set_subscriptions(self, pairs):
+        self.pairs = list(pairs)
+        self.pushes += 1
+
+
+def test_m27_slot_us_exchange_probe_and_resubscribe():
+    clock = {"t": float(KR0)}
+    kis = _ExchKis({("TSM", "NYS"): {"last": "210.50", "tvol": "100"}})
+    ws = _SubWs()
+    w = Worker(cfgmod.Config(shared_secret=SECRET, us_realtime_verified=True), clock=lambda: clock["t"], kis=kis, ws=ws)
+    w.set_watchlist([{"ticker": "TSM", "market": "US", "exchange": None, "stop_price": "150"},
+                     {"ticker": "ZZZQ", "market": "US", "stop_price": "10"}])
+    assert "TSM" in w.slots.slots and "ZZZQ" in w.slots.slots
+    assert ("HDFSCNT0", "DNASTSM") in ws.pairs                                 # 모를 때는 NAS 로 시작
+    w.poll_tier2(now=clock["t"])                                                # 회차당 1종목 판별
+    w.poll_tier2(now=clock["t"])
+    assert [c for c in kis.calls if c[0] == "TSM"] == [("TSM", "NAS"), ("TSM", "NYS")]
+    assert w.us_exch["TSM"] == "NYS"
+    assert ("HDFSCNT0", "DNYSTSM") in ws.pairs and ("HDFSCNT0", "DNASTSM") not in ws.pairs   # 즉시 재구독
+    assert ("HDFSCNT0", "DNYSTSM") in w.ws_pairs()
+    n = len(kis.calls)
+    w.poll_tier2(now=clock["t"] + 1)                                            # 판별된 TSM 은 다시 안 함
+    assert not [c for c in kis.calls[n:] if c[0] == "TSM"]
+    assert w.us_exch.get("ZZZQ") is None and "ZZZQ" in w.exch_probe_tried     # 어디에도 없음 → 캐시 안 함
+    n = len(kis.calls)
+    w.poll_tier2(now=clock["t"] + 30)                                           # 쿨다운 안 → 재시도 없음
+    assert not [c for c in kis.calls[n:] if c[0] == "ZZZQ"]
+    w.poll_tier2(now=clock["t"] + 1 + server.EXCH_PROBE_RETRY_SEC)
+    assert [c for c in kis.calls[n:] if c[0] == "ZZZQ"]                         # 쿨다운 뒤 다시 판별
+    w.set_watchlist([{"ticker": "TSM", "market": "US", "stop_price": "150"}])  # 감시 해제 → 기록 정리
+    assert "ZZZQ" not in w.exch_probe_tried
+
+
+def test_m27_probe_respects_poll_budget_and_known_exchange():
+    kis = _ExchKis({("JPM", "NYS"): {"last": "300", "tvol": "1"}}, extra_tokens=0)
+    ws = _SubWs()
+    w = Worker(cfgmod.Config(shared_secret=SECRET, us_realtime_verified=True), clock=lambda: float(KR0), kis=kis, ws=ws)
+    w.set_watchlist([{"ticker": "JPM", "market": "US", "stop_price": "200"},
+                     {"ticker": "SPY", "market": "US", "exchange": "AMS", "stop_price": "400"}])
+    assert w.probe_slot_exchanges(now=KR0) == []                                # 토큰 없음 → 조회 0
+    assert kis.calls == [] and "JPM" not in w.exch_probe_tried
+    kis.budget.poll.n = 1
+    assert w.probe_slot_exchanges(now=KR0) == ["JPM"]                           # SPY 는 거래소를 알아 제외
+    assert kis.calls == [("JPM", "NAS")] and w.us_exch_cursor.get("JPM") == "NYS"   # 추가 조회는 토큰 없어 다음으로
+    assert ("HDFSCNT0", "DAMSSPY") in ws.pairs

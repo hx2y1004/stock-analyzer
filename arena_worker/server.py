@@ -49,6 +49,7 @@ NUDGE_DEBOUNCE_SEC = 10
 NUDGE_BATCH_SEC = 0.3
 MAX_BODY = 1 << 20
 INSTR_RETRY_SEC = 600
+EXCH_PROBE_RETRY_SEC = 60               # M27: WS 슬롯 미국 종목 거래소 판별 실패 시 재시도 간격
 NXT_CHECK_RETRY_SEC = 60                # M26: nxt_check 재조회(어제 값 · 상하한가 미확정) 실패 시 짧은 쿨다운
 US_EXCHANGES = ("NAS", "NYS", "AMS")    # M7: 한투 해외 시세 EXCD 후보 (판별 순서)
 
@@ -183,6 +184,7 @@ class Worker:
         self.filters = {}
         self.instruments = {}
         self.instr_tried = {}
+        self.exch_probe_tried = {}   # M27: ticker → WS 슬롯 거래소 판별 시도 epoch
         self.nxt_tried = {}          # M26: nxt_check 온디맨드 재조회 시도 epoch
         self.polled = {}
         self.ws_vol = {}             # ticker → WS 누적 거래량 (PR 4 봇 긴급 이벤트 · 거래량 급증 판정용)
@@ -264,7 +266,7 @@ class Worker:
             for t in list(self.filters):
                 if t not in keep:
                     self.filters.pop(t, None)
-            for dct in (self.poll_tried, self.us_exch_cursor):                 # M10: 감시 해제 종목 정리
+            for dct in (self.poll_tried, self.us_exch_cursor, self.exch_probe_tried):   # M10 · M27: 감시 해제 종목 정리
                 for t in [k for k in dct if k not in keep]:
                     dct.pop(t, None)
             added, removed = self.slots.set_watchlist(parsed, now)
@@ -392,6 +394,7 @@ class Worker:
         if self.kis is None:
             return []
         now = self.clock() if now is None else now
+        self.probe_slot_exchanges(now)
         with self.lock:
             cands = [(t, self.slots.stop_dist(it)) for t, it in self.slots.watch.items() if t not in self.slots.slots]
         plan = self.kis.budget.plan_polls
@@ -419,6 +422,30 @@ class Worker:
             except Exception as e:
                 log.debug("poll %s: %s", t, type(e).__name__)
         return picked
+
+    def probe_slot_exchanges(self, now=None, limit=1):
+        """M27 — WS 슬롯에 올라간 미국 종목 중 거래소를 모르는(watchlist exchange 없음 · 판별 캐시 없음) 종목을
+        REST 로 판별. 회차당 `limit` 종목 · 종목당 EXCH_PROBE_RETRY_SEC 쿨다운 · 첫 조회도 폴링 버킷 토큰을 쓴다
+        (추가 거래소 조회는 `_us_poll` 이 토큰 1개씩). 판별되면 `_us_poll` 이 바로 재구독한다."""
+        if self.kis is None:
+            return []
+        now = self.clock() if now is None else now
+        with self.lock:
+            todo = [(t, self.slots.watch.get(t)) for t in sorted(self.slots.slots)]
+        todo = [(t, it) for t, it in todo if it is not None and it.market == "US" and not it.exchange
+                and t not in self.us_exch and now - self.exch_probe_tried.get(t, -1e12) >= EXCH_PROBE_RETRY_SEC]
+        budget = getattr(getattr(self.kis, "budget", None), "poll", None)
+        done = []
+        for t, it in todo[:max(0, limit)]:
+            if budget is not None and not budget.try_acquire():
+                break
+            self.exch_probe_tried[t] = now
+            try:
+                self._us_poll(t, it)
+            except Exception as e:
+                log.debug("exch probe %s: %s", t, type(e).__name__)
+            done.append(t)
+        return done
 
     def us_exchange_of(self, ticker, item=None):
         """WS · REST 공용 거래소: watchlist 의 exchange → 판별 캐시 → NAS."""
@@ -448,6 +475,9 @@ class Worker:
             if _positive(row.get("last")):
                 if self.us_exch.get(ticker) != ex:
                     self.us_exch[ticker] = ex
+                    with self.lock:                                            # M27: WS 슬롯이면 올바른 거래소 키로 재구독
+                        if ticker in self.slots.slots:
+                            self._push_subscriptions()
                 self.us_exch_cursor.pop(ticker, None)
                 return row
         self.us_exch_cursor.pop(ticker, None)                                  # 전부 돌았는데 없음 → 캐시 안 함
