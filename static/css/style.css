@@ -10443,3 +10443,52 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .ar-respawn-btn:disabled, .ar-respawn-cancel:disabled { opacity: 0.55; cursor: default; }
 .ar-respawn-btn:focus-visible { outline: 2px solid #FBBF24; outline-offset: 2px; }
 .ar-jtype-system { color: #FBBF24; }
+
+/* ══ sa-v269 홈 시장 현황 20일 미니 스파크라인 · 폴드 열림 거시 · 선행 4열 ═══════════════════════════════
+   반응형 분기는 시장 현황 카드(#mdCardMain) 폭 기준 컨테이너 쿼리 md-card 만 쓴다(새 width 미디어 쿼리 없음).
+   스파크라인은 모든 폭에서 숫자 오른쪽(세로 높이 증가 0). 단색 stroke SVG — 색은 main.js _buildIdxSparkSvg. */
+.md-card-main { container-type: inline-size; container-name: md-card; }
+.md-idx-main .md-idx-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; min-width: 0; }
+.md-idx-main .md-idx-body-left { min-width: 0; flex: 1 1 auto; }
+.md-idx-main .md-idx-spark-wrap { flex: 0 0 auto; width: 62px; height: 28px; display: flex; align-items: flex-end; }
+.md-idx-main .md-idx-spark-wrap:empty { display: none; }
+.md-idx-main .md-idx-spark, .md-idx-aux .md-idx-spark { width: 100%; height: 100%; display: block; overflow: visible; }
+.md-idx-aux .md-idx-pill-spark { flex: 0 0 auto; width: 42px; height: 16px; display: inline-flex; align-items: center; margin-left: auto; }
+.md-idx-aux .md-idx-pill-spark:empty { display: none; }
+/* PC(카드 961px↑): 보조 칸이 250px 세로 2줄 → 이름(USD/KRW)이 잘리지 않게 스파크라인 · 간격을 줄임 */
+@container md-card (min-width: 961px) {
+  .md-idx-aux .md-idx-pill { gap: 6px; padding-left: 9px; padding-right: 9px; }
+  .md-idx-aux .md-idx-pill-right { gap: 6px; }
+  .md-idx-aux .md-idx-pill-spark { width: 28px; height: 14px; }
+}
+/* 폴드 열림 · 태블릿(카드 601~960px): 지수 2×2 칸이 넓다 → 스파크라인 크게, 거시 · 선행은 4열 1줄로 세로 단축 */
+@container md-card (min-width: 601px) and (max-width: 960px) {
+  .md-idx-main .md-idx-spark-wrap { width: 84px; height: 30px; }
+  .md-idx-aux .md-idx-pill-spark { width: 52px; height: 16px; }
+  .md-card-main .md-macro { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 0; }
+  .md-card-main .md-macro .md-mac { padding: 2px 12px; border-left: 1px solid var(--border-soft); }
+  .md-card-main .md-macro .md-mac:first-child { border-left: none; padding-left: 0; }
+  .md-card-main .md-macro .md-mac-val { font-size: 16px; }
+  .md-card-main .md-macro .md-mac-why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .md-card-main .ld-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .md-card-main .ld-grid .ld-cell { padding: 8px 8px; }
+  .md-card-main .ld-grid .ld-val { font-size: 14.5px; }
+  .md-card-main .ld-grid .ld-label { font-size: 11px; }
+  .md-card-main .ld-grid .ld-badge { font-size: 10px; padding: 1px 5px; }
+}
+/* 일반 모바일(카드 ~560px 이하): 숫자 오른쪽 그대로(세로로 내리지 않음) */
+@container md-card (max-width: 560px) {
+  .md-idx-main .md-idx-body { flex-direction: row; align-items: flex-end; gap: 4px; }
+  .md-idx-main .md-idx-val { font-size: 18px; }
+  .md-idx-main .md-idx-spark-wrap { width: 54px; height: 24px; }
+  .md-idx-aux .md-idx-pill-spark { width: 44px; height: 15px; }
+}
+/* 폴드 접힘(카드 ~360px 이하): 8자리 숫자(24,928.76)와 겹치지 않게 칸 여백 · 글자 축소 */
+@container md-card (max-width: 360px) {
+  .md-idx-main .md-idx-item { padding: 2px 8px; }
+  .md-idx-main .md-idx-item:nth-child(2n+1) { padding-left: 0; }
+  .md-idx-main .md-idx-val { font-size: 16.5px; letter-spacing: -0.03em; }
+  .md-idx-main .md-idx-chg { font-size: 11.5px; }
+  .md-idx-main .md-idx-spark-wrap { width: 40px; height: 22px; }
+  .md-idx-aux .md-idx-pill-spark { width: 36px; height: 14px; }
+}
