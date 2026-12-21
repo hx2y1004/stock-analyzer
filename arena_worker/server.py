@@ -49,6 +49,7 @@ NUDGE_DEBOUNCE_SEC = 10
 NUDGE_BATCH_SEC = 0.3
 MAX_BODY = 1 << 20
 INSTR_RETRY_SEC = 600
+NXT_CHECK_RETRY_SEC = 60                # M26: nxt_check 재조회(어제 값 · 상하한가 미확정) 실패 시 짧은 쿨다운
 US_EXCHANGES = ("NAS", "NYS", "AMS")    # M7: 한투 해외 시세 EXCD 후보 (판별 순서)
 
 
@@ -182,6 +183,7 @@ class Worker:
         self.filters = {}
         self.instruments = {}
         self.instr_tried = {}
+        self.nxt_tried = {}          # M26: nxt_check 온디맨드 재조회 시도 epoch
         self.polled = {}
         self.ws_vol = {}             # ticker → WS 누적 거래량 (PR 4 봇 긴급 이벤트 · 거래량 급증 판정용)
         self.code_map = {}
@@ -434,11 +436,15 @@ class Worker:
             i0 = order.index(cur)
             order = order[i0:] + order[:i0]
         budget = getattr(getattr(self.kis, "budget", None), "poll", None)
-        for i, ex in enumerate(order):
+        if self.us_session == "overnight":                                     # M26: 주간거래 코드(BAQ · BAY · BAA) 먼저
+            tries = [(ex, c) for ex in order for c in dict.fromkeys((kq.US_EXCH_DAY.get(ex, ex), ex))]
+        else:
+            tries = [(ex, ex) for ex in order]
+        for i, (ex, code) in enumerate(tries):
             if i and budget is not None and not budget.try_acquire():
                 self.us_exch_cursor[ticker] = ex                               # 토큰 부족 → 다음 폴링에서 여기부터
                 return {}
-            row = self.kis.us_price(ticker, ex) or {}
+            row = self.kis.us_price(ticker, code) or {}
             if _positive(row.get("last")):
                 if self.us_exch.get(ticker) != ex:
                     self.us_exch[ticker] = ex
@@ -498,11 +504,8 @@ class Worker:
     def nxt_check(self, ticker):
         t = str(ticker or "").strip().upper()
         inf = self.instruments.get(t)
-        if inf is None and self.kis is not None and t.endswith((".KS", ".KQ")):
-            inf = self.kis.instrument_info(t, bucket=self.kis.budget.poll)
-            inf["synced"] = datetime.fromtimestamp(self.clock(), kq.KST).strftime("%Y-%m-%d")
-            with self.lock:
-                self.instruments[t] = inf
+        if self.kis is not None and t.endswith((".KS", ".KQ")) and self._nxt_needs_refresh(t, inf):
+            inf = self._nxt_refresh(t, inf)
         keys = ("is_nxt_listed", "upper_limit_price", "lower_limit_price", "limit_price_date",
                 "is_leveraged_or_inverse", "is_eligible", "eligibility_reason", "nxt_source")
         base = {"ticker": t}
@@ -512,6 +515,37 @@ class Worker:
             base.update({"is_nxt_listed": False, "is_eligible": False, "eligibility_reason": "unknown",
                          "nxt_source": "never", "is_leveraged_or_inverse": False})
         return base
+
+    def _nxt_needs_refresh(self, t, inf):
+        """M26 — 캐시 없음은 바로, 캐시가 어제 것(synced) 이거나 KST 08:00 이후 상·하한가가 오늘 것이 아니면
+        NXT_CHECK_RETRY_SEC 쿨다운 뒤 재조회."""
+        if inf is None:
+            return True
+        now = self.clock()
+        kst = datetime.fromtimestamp(now, kq.KST)
+        today = kst.strftime("%Y-%m-%d")
+        stale = inf.get("synced") != today or (kst.hour >= 8 and inf.get("limit_price_date") != today)
+        return stale and now - self.nxt_tried.get(t, -1e12) >= NXT_CHECK_RETRY_SEC
+
+    def _nxt_refresh(self, t, old):
+        now = self.clock()
+        self.nxt_tried[t] = now
+        try:
+            info = self.kis.instrument_info(t, now=now, bucket=self.kis.budget.poll)
+        except Exception as e:                                             # 예상 밖 오류 → 기존 캐시 유지
+            log.warning("[ARENA-W] nxt_check %s 재조회 실패: %s", t, type(e).__name__)
+            return old
+        if old and not (info.get("upper_limit_price") and info.get("lower_limit_price")):
+            for k in ("upper_limit_price", "lower_limit_price", "limit_price_date"):   # 상하한가 실패 → 직전 값 유지
+                info[k] = old.get(k)
+        info["synced"] = datetime.fromtimestamp(now, kq.KST).strftime("%Y-%m-%d")
+        with self.lock:
+            self.instruments[t] = info
+            f = self.filters.get(t)
+            if f is not None:
+                f.set_limits(info.get("upper_limit_price"), info.get("lower_limit_price"),
+                             info.get("limit_price_date"))
+        return info
 
     def nxt_list(self):
         with self.lock:
