@@ -623,8 +623,13 @@ def test_mcp_jsonrpc_initialize_batch_notification():
                      "arena_cancel_order", "arena_set_exit", "arena_exchange_fx", "arena_post_journal",
                      "arena_set_watchlist"]
     ann = {x["name"]: x["annotations"] for x in tl}
-    assert all(ann[n]["readOnlyHint"] for n in names[:5])
-    assert all(ann[n]["destructiveHint"] for n in names[5:9]) and ann["arena_post_journal"]["destructiveHint"] is False
+    for n in names[:5]:                                                              # M25 조회 도구 5종
+        assert ann[n]["readOnlyHint"] is True and ann[n]["destructiveHint"] is False
+        assert ann[n]["idempotentHint"] is True and ann[n]["openWorldHint"] is False
+    for n in names[5:]:                                                              # M25 쓰기 도구 6종 (모의 계좌)
+        assert ann[n]["readOnlyHint"] is False and ann[n]["destructiveHint"] is False
+        assert ann[n]["idempotentHint"] is False and ann[n]["openWorldHint"] is False
+    assert set(names[5:]) == set(arena_mcp.WRITE_TOOLS)                                    # 쓰기 목록 · 스코프 검사 대상 불변
     desc = {x["name"]: x["description"] for x in tl}
     assert "기존 포지션 전체" in desc["arena_place_order"] and "보호" in desc["arena_set_exit"]
     r = rpc(c, "tools/call", {"name": "arena_nope", "arguments": {}}, tok)
@@ -641,6 +646,10 @@ def test_mcp_scope_and_agent_state():
     r = rpc(c, "tools/call", {"name": "arena_post_journal", "arguments": dict(JR)}, tok)
     assert r.status_code == 403 and 'error="insufficient_scope"' in r.headers["WWW-Authenticate"]
     assert 'scope="arena.read arena.trade"' in r.headers["WWW-Authenticate"]
+    for n in sorted(arena_mcp.WRITE_TOOLS):                                          # M25: destructiveHint False 여도 6종 모두 차단
+        r = rpc(c, "tools/call", {"name": n, "arguments": {}}, tok)
+        assert r.status_code == 403 and 'error="insufficient_scope"' in r.headers["WWW-Authenticate"], n
+    assert len(arena_mcp.WRITE_TOOLS) == 6
     # 정지 · 미러 대상 → 401 이 아니라 도구 오류
     a.status = "suspended"
     models.db.session.commit()
