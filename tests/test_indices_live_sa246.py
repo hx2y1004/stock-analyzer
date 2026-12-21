@@ -81,7 +81,7 @@ def _fake_download(symbols, **_k):
     for s in symbols.split():
         base = {"^VIX": 18.0, "^TNX": 4.2, "GC=F": 3700.0, "DX-Y.NYB": 104.0, "^GSPC": 6800.0, "^IXIC": 23000.0,
                 "^KS11": 4900.0, "^KQ11": 900.0, "KRW=X": 1350.0}.get(s, 100.0)
-        cols[(s, "Close")] = [base * (1 + 0.002 * i) for i in range(30)]
+        cols[(s, "Close")] = [base * (1 + 0.002 * i) for i in range(len(idx))]   # 어제가 주말이면 pandas 3 는 29개
     return pd.DataFrame(cols, index=idx)
 
 
