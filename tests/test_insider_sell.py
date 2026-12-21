@@ -104,7 +104,14 @@ def form4(owner, sales=(), buys=(), title="Chief Financial Officer"):
       <nonDerivativeTable>{tx}</nonDerivativeTable></ownershipDocument>"""
 
 
-p = DS.parse_form4(form4("DOE JANE", sales=[("2026-11-25", 4000, 200.0, 50000), ("2026-11-25", 2000, 201.0, 48000)]))
+# 매도 이력(SellLog)은 실행일 기준 SELL_LOG_DAYS(30일)만 보관 → 날짜를 오늘 기준 상대값으로 (고정 날짜면 한 달 뒤 깨짐)
+def _rel(days_ago):
+    return (date.today() - timedelta(days=days_ago)).isoformat()
+
+
+D_SELL, D_SMALL1, D_SMALL2 = _rel(3), _rel(8), _rel(0)      # 소액 1 → 8일 뒤 소액 2, 대량 매도는 그 사이
+
+p = DS.parse_form4(form4("DOE JANE", sales=[(D_SELL, 4000, 200.0, 50000), (D_SELL, 2000, 201.0, 48000)]))
 s = p["sell"]
 check(not p["buys"] and s and s["shares"] == 6000 and round(s["value"]) == 1_202_000 and round(s["stake_pct"], 1) == 11.1,
       f"Form 4: 장내 매도 합계 · 보유 대비 처분 비율 ({s and round(s['stake_pct'], 1)}%)")
@@ -121,16 +128,16 @@ DS.D.update(state_save=lambda k, v, ttl: saved_state.update({k: v}), state_load=
 ev = DS.form4_sell_event(p, "ZZTA", "0001-26-000001")
 check(ev and ev[0] == "insider_sell" and ev[1] == "negative" and "대량 매도" in ev[2] and "$1.2M 매도" in ev[3] and "보유 11% 처분" in ev[3],
       f"Form 4 매도 이벤트: {ev and ev[3][:70]}")
-small1 = DS.parse_form4(form4("SMITH BOB", sales=[("2026-11-20", 100, 50.0, 90000)], title="CTO"))
+small1 = DS.parse_form4(form4("SMITH BOB", sales=[(D_SMALL1, 100, 50.0, 90000)], title="CTO"))
 check(DS.form4_sell_event(small1, "ZZTB", "0001-26-000010") is None, "소액 매도 1명 → 노출 안 함 (이력에만 기록)")
-small2 = DS.parse_form4(form4("LEE ANN", sales=[("2026-11-28", 200, 50.0, 80000)], title="COO"))
+small2 = DS.parse_form4(form4("LEE ANN", sales=[(D_SMALL2, 200, 50.0, 80000)], title="COO"))
 ev2 = DS.form4_sell_event(small2, "ZZTB", "0001-26-000011")
 check(ev2 and "집중 매도" in ev2[2] and "14일 내 2명 집중 매도" in ev2[3], "8일 뒤 다른 임원 소액 매도 → 14일 내 2명 집중 매도")
-small3 = DS.parse_form4(form4("KIM C", sales=[("2026-11-28", 200, 50.0, 80000)], title="VP"))
+small3 = DS.parse_form4(form4("KIM C", sales=[(D_SMALL2, 200, 50.0, 80000)], title="VP"))
 check(DS.form4_sell_event(small3, "ZZTC", "0001-26-000012") is None, "다른 종목 매도와는 묶지 않음")
 DS._sell_log_flush(force=True)
 log2 = INS.SellLog(); log2.load(saved_state.get("insider_sell_log"))
-check(log2.owners_near("ZZTB", "2026-11-25") == {"SMITH BOB", "LEE ANN"}, "매도 이력 저장 · 복원 (재시작에도 집중 매도 판정 유지)")
+check(log2.owners_near("ZZTB", D_SELL) == {"SMITH BOB", "LEE ANN"}, "매도 이력 저장 · 복원 (재시작에도 집중 매도 판정 유지)")
 
 
 # ── 4) DB: 백필 푸시 미발송 · 정기 수집 알림 · 중복 차단 ─────────────────────────────────
