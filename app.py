@@ -1408,7 +1408,8 @@ def _spark_from(data, sym, n=20):
         return []
 
 
-# sa-v270 홈 지수 스파크라인: 당일 5분봉 (시황 1분 캐시와 별개로 3분, 두 시장 모두 마감이면 10분)
+# sa-v270 홈 지수 스파크라인: 당일 분봉 (시황 1분 캐시와 별개로 3분, 두 시장 모두 마감이면 10분)
+# 네이버 실시간 1분봉(지수 4 · 환율) 우선 → 못 채운 심볼과 VIX 만 야후 5분봉(한국 지수는 약 20분 지연)
 _INTRADAY_SPARK_TTL = 180
 _INTRADAY_SPARK_TTL_CLOSED = 600
 _INTRADAY_SPARK_RETRY = 60        # 실패 뒤 재시도 간격 (시황 응답이 매번 느려지지 않게)
@@ -1447,8 +1448,83 @@ def _parse_intraday(data, sym, mkt):
         return None
 
 
+_SPARK_MAX_POINTS = 80
+_NAVER_CHART_SRC = {s: "naver_chart_kr" for s in _NAVER_INDEX} | {s: "naver_chart_us" for s in _NAVER_WORLD_INDEX} | {"KRW=X": "naver_chart_fx"}
+
+
+def _naver_chart_url(sym):
+    if sym in _NAVER_INDEX:
+        return f"https://api.stock.naver.com/chart/domestic/index/{_NAVER_INDEX[sym]}?periodType=day"
+    if sym in _NAVER_WORLD_INDEX:
+        return f"https://api.stock.naver.com/chart/foreign/index/{_NAVER_WORLD_INDEX[sym]}?periodType=day"
+    return ("https://m.stock.naver.com/front-api/chart/pricesByPeriod?reutersCode=FX_USDKRW"
+            "&category=exchange&chartInfoType=marketindex&scriptChartType=day")
+
+
+def _downsample(pts, limit=_SPARK_MAX_POINTS):
+    """균일 간격으로 limit 개까지 줄인다. 첫 점과 마지막 점은 항상 남는다."""
+    n = len(pts)
+    if n <= limit:
+        return list(pts)
+    return [pts[round(i * (n - 1) / (limit - 1))] for i in range(limit)]
+
+
+def _parse_naver_chart(j, sym):
+    """네이버 당일 분봉 → {"points", "session_date"} | None. priceInfos = 가장 최근 세션만(직전 세션은 lastPriceInfos 로 따로 옴),
+    시각 localDateTime(현지 YYYYMMDDHHMMSS) · 값 currentPrice. 환율은 result 안에 있고 고시마다 1건이라 분당 마지막 값만 쓴다."""
+    if not isinstance(j, dict):
+        return None
+    box = j.get("result") if sym == "KRW=X" else j
+    bars = {}
+    for b in sorted(((box or {}).get("priceInfos") or []), key=lambda b: str(b.get("localDateTime") or "")):
+        t, v = str(b.get("localDateTime") or ""), _naver_num(b.get("currentPrice"))
+        if len(t) >= 12 and t[:12].isdigit() and _is_finite(v) and v > 0:
+            bars[t[:12]] = round(float(v), 4)
+    if not bars:
+        return None
+    if sym != "KRW=X":                             # 지수는 하루 안에서 끝난다 — 날짜가 섞여 오면 최근 날짜만 (환율은 자정을 넘김)
+        last = max(bars)[:8]
+        bars = {t: v for t, v in bars.items() if t[:8] == last}
+    d = min(bars)
+    return {"points": _downsample(list(bars.values())), "session_date": f"{d[:4]}-{d[4:6]}-{d[6:8]}"}
+
+
+def _naver_sparks():
+    """네이버로 채운 심볼만 {심볼: 엔트리}. 실패한 소스는 60초 쿨다운(현재가 조회의 쿨다운과는 별개), 예외 없음.
+    점이 2개 미만(개장 직후 · 개장 전)은 정상 응답이라 쿨다운 없이 그 심볼만 야후로 넘긴다."""
+    from concurrent.futures import ThreadPoolExecutor
+    ok = {src: _src_ok(src) for src in set(_NAVER_CHART_SRC.values())}      # 쿨다운은 시작 때 1번만 — 같은 소스의 다른 심볼은 막지 않음
+    want = [s for s, src in _NAVER_CHART_SRC.items() if ok[src]]
+    if not want:
+        return {}
+
+    def one(sym):
+        src = _NAVER_CHART_SRC[sym]
+        try:
+            return _parse_naver_chart(_naver_json(_naver_chart_url(sym), _INDICES_LIVE_TIMEOUT), sym)
+        except Exception as ex:
+            app.logger.warning(f"[intraday_spark] {src} {sym} 실패 → {_INDICES_SRC_COOLDOWN}초 쿨다운: {ex}")
+            _src_fail(src)
+            return None
+    with ThreadPoolExecutor(max_workers=len(want)) as ex:                   # 동시에 받아 홈 응답 지연을 요청 1건 수준으로
+        return {s: e for s, e in zip(want, ex.map(one, want)) if e and len(e["points"]) >= 2}
+
+
+def _yahoo_sparks(syms):
+    """야후 5분봉 요청 1번(5일 — 주말 · 휴일 · 개장 전에도 직전 세션이 있도록). 예외 없음."""
+    if not syms:
+        return {}
+    try:
+        data = yf.download(" ".join(syms), period="5d", interval="5m",
+                           group_by="ticker", progress=False, threads=True, auto_adjust=False)
+    except Exception as e:
+        app.logger.warning(f"[intraday_spark] yahoo {e}")
+        return {}
+    return {s: e for s, _l, m, _k in _OVERVIEW_INDICES if s in syms and (e := _parse_intraday(data, s, m))}
+
+
 def _intraday_sparks(force_refresh=False):
-    """지수 6개의 최근 거래일 5분봉. 야후 요청 1번(5일 — 주말 · 휴일 · 개장 전에도 직전 세션이 있도록).
+    """지수 6개의 최근 거래일 분봉 — 네이버 우선, 못 채운 심볼(VIX 는 항상)만 야후.
     실패하면 기존 캐시 유지(없으면 {}), 예외를 밖으로 내지 않는다."""
     c = _INTRADAY_SPARK_CACHE
 
@@ -1468,11 +1544,8 @@ def _intraday_sparks(force_refresh=False):
         if not locked or (not force_refresh and fresh()):
             return c["items"]
         c["tried"] = time.time()
-        data = yf.download(
-            " ".join(s for s, *_ in _OVERVIEW_INDICES), period="5d", interval="5m",
-            group_by="ticker", progress=False, threads=True, auto_adjust=False,
-        )
-        got = {s: e for s, _l, m, _k in _OVERVIEW_INDICES if (e := _parse_intraday(data, s, m))}
+        got = _naver_sparks()
+        got.update(_yahoo_sparks([s for s, *_ in _OVERVIEW_INDICES if s not in got]))
         if got:
             c["items"] = {**c["items"], **got}      # 일부만 받았으면 나머지는 기존 값
             c["ts"] = time.time()

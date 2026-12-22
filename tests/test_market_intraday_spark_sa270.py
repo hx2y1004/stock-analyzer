@@ -1,4 +1,4 @@
-"""sa-v270 홈 시장 현황 스파크라인: 당일 5분봉 + 전 영업일 종가 점선 + 15초 끝점 연동 — 네트워크 없는 단위 테스트.
+"""sa-v270 홈 시장 현황 스파크라인: 당일 분봉(네이버 우선 · 야후 폴백) + 전 영업일 종가 점선 + 15초 끝점 연동 — 네트워크 없는 단위 테스트.
 
 실행:  python -m pytest tests/test_market_intraday_spark_sa270.py -q   (또는 python tests/test_market_intraday_spark_sa270.py)
 """
@@ -136,6 +136,83 @@ def test_overview_payload_intraday():
         for it in p["indices"]:
             assert it["spark_mode"] == "intraday" and it["spark"][-1] == round(it["value"], 4), it["symbol"]
             assert (it["spark"][-1] > it["prev_close"]) == (it["change_pct"] > 0), it["symbol"]
+
+
+# ── 3-2) 네이버 분봉 우선 · 야후 폴백 ───────────────────────────────────────────────
+def _nv(day, start, n, base=5000.0, step=1.0):
+    """네이버 chart?periodType=day 응답 (2026-12-22 실제 조회 구조)."""
+    t0 = datetime.strptime(f"{day} {start}", "%Y%m%d %H%M")
+    bars = [{"localDateTime": (t0 + timedelta(minutes=i)).strftime("%Y%m%d%H%M%S"), "currentPrice": base + i * step,
+             "openPrice": base, "highPrice": base, "lowPrice": base, "accumulatedTradingVolume": 10} for i in range(n)]
+    return {"code": "KOSPI", "periodType": "day", "marketStatus": "OPEN", "lastClosePrice": 5290.34, "tradeBaseAt": day,
+            "lastTradeBaseAt": "20261221", "priceInfos": bars,
+            "lastPriceInfos": [{"localDateTime": "20261221153000", "currentPrice": 1.0}]}
+
+
+def test_downsample_keeps_ends():
+    for n in (81, 100, 161, 391, 1369):
+        out = A._downsample(list(range(n)))
+        assert len(out) == 80 and out[0] == 0 and out[-1] == n - 1, n
+        gaps = [b - a for a, b in zip(out, out[1:])]
+        assert min(gaps) >= 1 and max(gaps) - min(gaps) <= 1, n                # 균일 · 중복 없음
+    assert A._downsample([1, 2, 3]) == [1, 2, 3]
+
+
+def test_parse_naver_chart():
+    e = A._parse_naver_chart(_nv("20261222", "0900", 391), "^KS11")
+    assert e["session_date"] == "2026-12-22" and len(e["points"]) == 80
+    assert e["points"][0] == 5000.0 and e["points"][-1] == 5390.0              # 직전 세션(lastPriceInfos)은 안 섞임
+    assert len(A._parse_naver_chart(_nv("20261222", "0900", 30), "^KS11")["points"]) == 30
+    # 날짜가 섞이고 순서가 뒤집혀 와도 최근 날짜만 시간순, 잘못된 값은 제외
+    j = {"priceInfos": [{"localDateTime": "20261222090100", "currentPrice": 3}, {"localDateTime": "20261222090000", "currentPrice": "2"},
+                        {"localDateTime": "20261221153000", "currentPrice": 9}, {"localDateTime": "20261222090200", "currentPrice": None}, {}]}
+    assert A._parse_naver_chart(j, "^KS11") == {"points": [2.0, 3.0], "session_date": "2026-12-22"}
+    # 환율: result 안 · 분당 마지막 고시 · 자정을 넘겨도 한 세션
+    fx = {"result": {"priceInfos": [{"localDateTime": "20261222235910", "currentPrice": 1330.0}, {"localDateTime": "20261222235950", "currentPrice": 1331.0},
+                                    {"localDateTime": "20261223000110", "currentPrice": 1332.0}]}}
+    assert A._parse_naver_chart(fx, "KRW=X") == {"points": [1331.0, 1332.0], "session_date": "2026-12-22"}
+    for bad in (None, [], {}, {"priceInfos": []}, {"result": None}):
+        assert A._parse_naver_chart(bad, "^KS11") is None and A._parse_naver_chart(bad, "KRW=X") is None
+
+
+def _naver_fake(fail=(), short=()):
+    def f(url, timeout):
+        assert 0 < timeout <= 3.0
+        if any(k in url for k in fail):
+            raise RuntimeError("HTTP 500")
+        j = _nv("20261222", "0900", 1 if any(k in url for k in short) else 391)
+        return {"result": j} if "FX_USDKRW" in url else j
+    return f
+
+
+def test_naver_first_yahoo_only_vix():
+    with _State():
+        asked = []
+        A._naver_json = _naver_fake()
+        A.yf.download = lambda s, **k: (asked.append(s), _bars(s))[1]
+        items = A._intraday_sparks()
+        assert asked == ["^VIX"] and len(items) == 6
+        for s in ("^KS11", "^KQ11", "^GSPC", "^IXIC", "KRW=X"):
+            assert items[s]["points"][0] == 5000.0 and items[s]["points"][-1] == 5390.0, s
+
+
+def test_naver_failure_falls_back_per_symbol():
+    with _State():
+        asked = []
+        A._naver_json = _naver_fake(fail=("KOSDAQ",), short=(".INX",))
+        A.yf.download = lambda s, **k: (asked.append(s), _bars(s))[1]
+        items = A._intraday_sparks()
+        assert asked == ["^KQ11 ^GSPC ^VIX"]                                   # 실패 · 2개 미만인 심볼만
+        assert items["^KS11"]["points"][-1] == 5390.0 and items["^KQ11"]["points"][-1] == 205.0
+        assert not A._src_ok("naver_chart_kr") and A._src_ok("naver_chart_us")  # 짧은 응답은 실패가 아님
+        assert A._src_ok("naver_kr")                                           # 현재가 조회 쿨다운과 별개
+
+        def boom(*a, **k):
+            raise RuntimeError("down")
+        A._INTRADAY_SPARK_CACHE.update(ts=0.0, tried=0.0, items={})
+        A._INDICES_SRC_FAIL.clear()
+        A._naver_json, A.yf.download = _naver_fake(), boom                     # 야후만 실패 → 네이버 5개는 그대로
+        assert set(A._intraday_sparks()) == {"^KS11", "^KQ11", "^GSPC", "^IXIC", "KRW=X"}
 
 
 # ── 4) 실시간 덮어쓰기: 기준가 갱신 · 끝점만 교체 · 원본 불변 ────────────────────────────
