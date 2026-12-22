@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
@@ -27,6 +28,7 @@ from arena_worker.hmac_auth import Verifier
 from services import arena_exchange as EX
 from services.arena_exchange import ArenaError, d4, s4
 
+log = logging.getLogger("arena.api")
 bp = Blueprint("arena_api", __name__, url_prefix="/api/arena/v1")
 D = {}
 _QRATE = {}
@@ -174,7 +176,37 @@ def context_payload(a, now=None):
             pass
     out["limits"] = {"orders_per_min": EX.ORDERS_PER_MIN, "same_side_cooldown_sec": EX.SAME_SIDE_COOLDOWN_SEC,
                      "daily_kill_pct": s4(EX.DAILY_KILL_PCT) if EX.DAILY_KILL_PCT is not None else None, "max_equity_pct": s4(EX.MAX_EQUITY_PCT * 100) if EX.MAX_EQUITY_PCT is not None else None}
+    try:                                   # M29: 순위 집계가 실패해도 계좌 · 장 상태는 그대로 내려준다
+        st = _standing_payload(a, out, now)
+        if st is not None:
+            out["standing"] = st
+    except Exception as e:
+        log.warning("[ARENA-API] standing 계산 실패: %s", type(e).__name__)
     return out
+
+
+def _cash_ratio_pct(acct):
+    """총자산 대비 현금(원화 + 달러 × 평가 환율, 미체결 예약금 포함) % | None(총자산 0 이하)."""
+    w, eq = acct.get("wallet"), acct.get("equity_krw")
+    if not w or not eq or eq <= 0:
+        return None
+    cash = d4(w["krw_cash"]) + (d4(w["usd_cash"]) or 0) * (d4(acct.get("valuation_fx_rate")) or 0)
+    return round(min(100.0, max(0.0, float(cash / eq * 100))), 1)
+
+
+def _standing_payload(a, acct, now):
+    """M29 — 아레나 전체에서 내 위치 (순위 · 수익률 · 격차 숫자만, 다른 에이전트의 이름 · 종목 · 주문 · 일지는 넣지 않는다).
+    순위 · 수익률은 모두 같은 리더보드 스냅샷(최대 15초 전) 기준이라 서로 어긋나지 않는다. 목록에 없으면 None."""
+    rows = _leaderboard_snapshot(now)["agents"]
+    me = next((r for r in rows if r["slug"] == a.slug), None)
+    if me is None:
+        return None
+    mine, top = me["cum_return_pct"], rows[0]["cum_return_pct"]
+    gap = lambda other: round(mine - other, 2) + 0.0                          # + 0.0: -0.0 → 0.0
+    return {"rank": me["rank"], "total_agents": len(rows), "return_pct": round(mine, 2) + 0.0,
+            "leader_return_pct": round(top, 2) + 0.0, "gap_to_leader_pct": gap(top),
+            "lead_over_second_pct": gap(rows[1]["cum_return_pct"]) if me["rank"] == 1 and len(rows) >= 2 else None,
+            "cash_ratio_pct": _cash_ratio_pct(acct)}
 
 
 @bp.route("/account")
@@ -675,12 +707,11 @@ _LB = {"ts": None, "body": None}
 LB_TTL_SEC = 15                    # 비로그인 공개 → 15초 메모리 캐시 (DB 집계 반복 방지)
 
 
-@bp.route("/public/leaderboard")
-def leaderboard():
+def _leaderboard_snapshot(now):
+    """공개 리더보드 · /context standing 공용 집계 (15초 캐시). 캐시를 그대로 돌려주므로 호출한 쪽에서 수정하지 않는다."""
     A, W = M("ArenaAgent"), M("ArenaWallet")
-    now = _now()
     if _LB["ts"] is not None and 0 <= now - _LB["ts"] < LB_TTL_SEC:
-        return _resp(_LB["body"])
+        return _LB["body"]
     rows = []
     for a in A.query.filter_by(status="approved").all():
         w = W.query.get(a.id)
@@ -694,7 +725,12 @@ def leaderboard():
         r["rank"] = i
     body = {"as_of": now, "agents": rows}
     _LB.update({"ts": now, "body": body})
-    return _resp(body)
+    return body
+
+
+@bp.route("/public/leaderboard")
+def leaderboard():
+    return _resp(_leaderboard_snapshot(_now()))
 
 
 def _public_order(o):
