@@ -321,20 +321,23 @@ function _idxValStr(ix) {
 function _idxChgStr(c) {
   return (c == null || !isFinite(c)) ? '—' : (c > 0 ? '+' : '') + Number(c).toFixed(2) + '%';
 }
-// sa-v269: 20거래일 미니 스파크라인 — 단색 stroke SVG(그라데이션 없음). 점 2개 미만이면 빈 문자열.
-// 색 = 등락 방향(상승 --up · 하락 --down · 보합 --text3), 메인 지수만 첫 종가 기준 점선 1개, 마지막 종가에 점 1개.
-function _buildIdxSparkSvg(points, isUp, isAux) {
+// sa-v270: 당일 5분봉 미니 스파크라인 — 단색 stroke SVG(그라데이션 없음). 점 2개 미만이면 빈 문자열.
+// 색 = 등락 방향(상승 --up · 하락 --down · 보합 --text3), 끝점에 점 1개. 점선 = 전 영업일 종가(prevClose, 메인 지수만) —
+// 세로 범위에 넣어 갭이 커도 보이고, 값이 없으면(20일 일봉 폴백) 그리지 않는다.
+function _buildIdxSparkSvg(points, isUp, isAux, prevClose) {
   if (!Array.isArray(points)) return '';
   const pts = points.map(Number).filter(v => isFinite(v));
   if (pts.length < 2) return '';
   const W = isAux ? 44 : 64, H = isAux ? 16 : 26, pad = 2;
-  const min = Math.min(...pts), max = Math.max(...pts);
+  const hasPrev = prevClose != null && isFinite(prevClose);
+  const range = hasPrev ? pts.concat(Number(prevClose)) : pts;
+  const min = Math.min(...range), max = Math.max(...range);
   const yOf = v => (max === min) ? H / 2 : pad + (H - pad * 2) * (1 - (v - min) / (max - min));
   const xOf = i => pad + (W - pad * 2) * i / (pts.length - 1);
   const color = isUp === 0 ? 'var(--text3)' : (isUp ? 'var(--up)' : 'var(--down)');
   const line = pts.map((v, i) => `${xOf(i).toFixed(2)},${yOf(v).toFixed(2)}`).join(' ');
-  const by = yOf(pts[0]).toFixed(2);
-  const base = isAux ? '' : `<line class="md-idx-spark-base" x1="0" y1="${by}" x2="${W}" y2="${by}" stroke="rgba(148,163,184,0.22)" stroke-width="1" stroke-dasharray="2 2"/>`;
+  const by = hasPrev ? yOf(Number(prevClose)).toFixed(2) : '';
+  const base = (isAux || !hasPrev) ? '' : `<line class="md-idx-spark-base" x1="0" y1="${by}" x2="${W}" y2="${by}" stroke="rgba(148,163,184,0.22)" stroke-width="1" stroke-dasharray="2 2"/>`;
   const lx = xOf(pts.length - 1).toFixed(2), ly = yOf(pts[pts.length - 1]).toFixed(2);
   return `<svg class="md-idx-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${base}` +
     `<polyline points="${line}" fill="none" stroke="${color}" stroke-width="${isAux ? 1.5 : 1.6}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` +
@@ -395,10 +398,23 @@ function _patchIndicesInPlace(indices, allowFlash) {
     const c = ix.change_pct;
     chgEl.classList.toggle('up', c != null && c > 0);
     chgEl.classList.toggle('down', c != null && c < 0);
-    // sa-v269: spark 가 있을 때만 그림을 바꾼다. 15초 경량 응답처럼 spark 가 없거나 비면 기존 SVG 를 지우지 않는다.
+    // sa-v270: overview 응답(spark 있음)은 원본을 통째로 바꾸고, 15초 경량 응답(spark 없음)은 원본 복사본의 끝점만 현재가로 바꿔 그린다.
+    // 원본(_sparkBase)은 고치지 않아 오차가 쌓이지 않는다. 원본이 없거나 20일 일봉이면 기존 SVG 를 그대로 둔다.
     const sparkEl = node.querySelector('[data-idx-spark]');
-    if (sparkEl && Array.isArray(ix.spark) && ix.spark.length >= 2) {
-      const svg = _buildIdxSparkSvg(ix.spark, _idxSparkDir(ix), node.classList.contains('md-idx-pill'));
+    if (sparkEl) {
+      let pts = null;
+      if (Array.isArray(ix.spark) && ix.spark.length >= 2) {
+        node._sparkBase = ix.spark.slice();
+        node._sparkMode = ix.spark_mode || 'intraday';
+        node._prevClose = (ix.prev_close != null && isFinite(ix.prev_close)) ? Number(ix.prev_close) : null;
+        pts = node._sparkBase;
+      } else if (node._sparkMode === 'intraday' && Array.isArray(node._sparkBase) && node._sparkBase.length >= 2
+                 && ix.value != null && isFinite(ix.value)) {
+        pts = node._sparkBase.slice();
+        pts[pts.length - 1] = Number(ix.value);
+        if (c != null && isFinite(c) && (1 + c / 100) !== 0) node._prevClose = Number(ix.value) / (1 + Number(c) / 100);
+      }
+      const svg = pts ? _buildIdxSparkSvg(pts, _idxSparkDir(ix), node.classList.contains('md-idx-pill'), node._prevClose) : '';
       if (svg && sparkEl.dataset.sk !== svg) { sparkEl.innerHTML = svg; sparkEl.dataset.sk = svg; }
     }
     node.dataset.v = vs; node.dataset.c = cs;

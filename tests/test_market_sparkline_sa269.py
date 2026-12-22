@@ -1,4 +1,4 @@
-"""sa-v269 홈 시장 현황 20일 미니 스파크라인 · 폴드 열림 거시 · 선행 4열 — 네트워크 없는 단위 테스트.
+"""sa-v269 홈 시장 현황 20일 미니 스파크라인(sa-v270 부터 5분봉 실패 시 폴백) · 폴드 열림 거시 · 선행 4열 — 네트워크 없는 단위 테스트.
 
 실행:  python -m pytest tests/test_market_sparkline_sa269.py -q   (또는 python tests/test_market_sparkline_sa269.py)
 """
@@ -31,7 +31,9 @@ def _read(*p):
 
 
 def _fake_download_with_nan(symbols, **_k):
-    """30거래일 일봉, 중간에 NaN 1개 — spark 에서 빠져야 한다."""
+    """30거래일 일봉, 중간에 NaN 1개 — spark 에서 빠져야 한다. 5분봉 요청은 빈 응답(→ 20일 일봉 폴백)."""
+    if _k.get("interval") == "5m":
+        return pd.DataFrame()
     idx = pd.bdate_range(end=pd.Timestamp("2026-12-18"), periods=30)
     cols = {}
     for s in symbols.split():
@@ -41,18 +43,19 @@ def _fake_download_with_nan(symbols, **_k):
     return pd.DataFrame(cols, index=idx)
 
 
-# ── 1) overview payload: 6개 항목에 spark(최대 20 · NaN 없음), yf.download 1회 ────────────
-def test_overview_spark_fields_single_download():
+# ── 1) overview payload: 5분봉 실패 폴백 — 6개 항목에 spark(최대 20 · NaN 없음) ────────────
+def test_overview_spark_daily_fallback():
     with _State():
         calls = []
 
         def dl(symbols, **k):
-            calls.append(symbols)
+            calls.append(k.get("interval"))
             return _fake_download_with_nan(symbols, **k)
         A.yf.download = dl
         A._live_fetch = lambda syms, *a, **k: {}
         p = A._market_overview_payload(force_refresh=True)
-        assert len(calls) == 1                                                  # 추가 다운로드 없음
+        assert calls == ["1d", "5m"]                                             # 일봉 1번 + 5분봉 1번
+        assert all(it["spark_mode"] == "daily" and it["prev_close"] is None for it in p["indices"])
         by = {it["symbol"]: it for it in p["indices"]}
         for s in SYMS:
             sp = by[s]["spark"]
@@ -69,20 +72,21 @@ def test_overview_spark_with_live_value_and_short_series():
         A._live_fetch = lambda syms, *a, **k: {s: {"value": 555.0, "change_pct": 1.0} for s in syms}
         p = A._market_overview_payload(force_refresh=True)
         ks = next(it for it in p["indices"] if it["symbol"] == "^KS11")
-        assert ks["value"] == 555.0 and len(ks["spark"]) == 20                  # 실시간 값이어도 spark 는 일봉에서
+        assert ks["value"] == 555.0 and len(ks["spark"]) == 20                  # 폴백 spark 는 일봉 그대로
     one = pd.DataFrame({("^KS11", "Close"): [1.0]}, index=pd.bdate_range(end="2026-12-18", periods=1))
     assert A._spark_from(one, "^KS11") == []                                     # 2개 미만이면 []
     assert A._spark_from(one, "^NOPE") == []                                     # 실패면 []
 
 
-# ── 2) 실시간 덮어쓰기 뒤에도 spark 보존 ─────────────────────────────────────────
+# ── 2) 실시간 덮어쓰기 뒤에도 일봉 폴백 spark 보존 ─────────────────────────────────────────
 def test_overlay_live_keeps_spark():
     with _State():
         t_old = time.time() - 40
         spark = [float(100 + i) for i in range(20)]
         A._MARKET_OVERVIEW_CACHE.update(ts=time.time(), data={
             "indices": [{"symbol": "^KS11", "label": "KOSPI", "market": "KR", "kind": "index", "value": 119.0,
-                         "change_pct": 0.5, "ts": t_old, "trend": None, "spark": spark}],
+                         "change_pct": 0.5, "ts": t_old, "trend": None, "spark": spark,
+                         "spark_mode": "daily", "prev_close": None}],
             "macro": {}, "leading_indicators": {"ok": 1}, "regime": None, "breadth": {}})
         A._live_store({"^KS11": {"value": 121.5, "change_pct": 1.9}})
         out = A._overlay_live_indices(A._MARKET_OVERVIEW_CACHE["data"])
@@ -96,7 +100,7 @@ def test_overlay_live_keeps_spark():
 # ── 3) main.js ───────────────────────────────────────────────────────────────
 def test_main_js_sparkline():
     js = _read("static", "js", "main.js")
-    assert "function _buildIdxSparkSvg(points, isUp, isAux)" in js
+    assert "function _buildIdxSparkSvg(points, isUp, isAux, prevClose)" in js
     assert "linearGradient" not in js and "gradient" not in js[js.index("function _buildIdxSparkSvg"):js.index("function _idxSkeleton")]
     assert "arena" not in js
     fn = js[js.index("function _buildIdxSparkSvg"):js.index("function _idxSkeleton")]
@@ -134,8 +138,8 @@ def test_css_container_queries():
 def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
         assert "style.css?v=254" in _read("templates", f"{t}.html"), t
-    assert "main.js?v=170" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v269'" in _read("static", "service-worker.js")
+    assert "main.js?v=171" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v270'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
