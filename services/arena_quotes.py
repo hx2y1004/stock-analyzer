@@ -214,6 +214,7 @@ def _vol_int(v):
 def get_quote(ticker, need_orderbook=False, now=None, allow_s1=True):
     """→ dict(price Decimal|None, source, tier, status, trade_ts, recv_ts, stale_duration_sec, s3_required, s3_reasons,
     orderbook{ask1,bid1,...}|None, acml_vol int|None, polled_ts, filter_version, worker_error).
+    status: 1티어는 2번 VM 판정 그대로, 그 외는 신선한 2티어 가격(toss_s1 · kis_rest)이 있으면 ok · 없으면 2번 VM 값 그대로 (구분은 tier · source).
     acml_vol: 1티어는 2번 VM /internal/quote 최상위 acml_vol(웹소켓 누적 거래량), 그 외는 신선한 REST 폴링 값."""
     now = _now() if now is None else now
     q = {"ticker": ticker, "price": None, "source": None, "tier": 0, "status": None, "trade_ts": None, "recv_ts": None,
@@ -255,6 +256,10 @@ def get_quote(ticker, need_orderbook=False, now=None, allow_s1=True):
             q["price"], q["source"] = v, "toss_s1"
         elif q.get("polled_price"):
             q["price"], q["source"] = q["polled_price"], "kis_rest"
+    # M28: 2번 VM 은 WS 슬롯 밖 종목(tier 0 · 2)에 항상 stale 을 준다 — 60초 안의 2티어 가격을 확보했으면 정상 시세다.
+    # 1티어의 실제 지연(S3 비상 손절 판단) · halted · t12_hold · 가격 없음은 그대로 둔다.
+    if q["tier"] != 1 and q["price"] is not None and q.get("status") in (None, "stale"):
+        q["status"] = "ok"
     if q["price"] is not None:
         _LAST[ticker] = (q["price"], now, q["source"])
     return q

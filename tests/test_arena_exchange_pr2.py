@@ -904,6 +904,56 @@ def test_split_reverse_merge_cash_in_lieu_krw():
     assert p.cost_basis_krw == 10_000 - 1000
 
 
+# ── M28: WS 슬롯 밖 종목의 status 교정 ─────────────────────────────────────────
+def test_m28_tier0_toss_s1_is_ok():
+    CLOCK["t"] = US_OPEN
+    for worker_says in ({"tier": 0, "status": "stale", "confirmed_price": None}, {"tier": 0, "confirmed_price": None}):
+        QUOTES["SOXX"] = worker_says
+        _toss("SOXX", 250.5)
+        q = arena_quotes.get_quote("SOXX")
+        assert (q["price"], q["source"], q["status"], q["tier"]) == (Decimal("250.5"), "toss_s1", "ok", 0)
+        assert arena_quotes.s3_fallback_needed(q) is False
+    p = arena_api.quote_payload("SOXX")
+    assert (p["status"], p["source"], p["tier"], p["s3_fallback"]) == ("ok", "toss_s1", 0, False) and p["price"] is not None
+
+
+def test_m28_tier2_polled_is_ok_only_while_fresh():
+    CLOCK["t"] = US_OPEN
+    QUOTES["TSM"] = {"tier": 2, "status": "stale", "confirmed_price": None,
+                     "polled": {"price": "200.10", "ts": US_OPEN - 5, "source": "kis_rest", "acml_vol": "1000"}}
+    q = arena_quotes.get_quote("TSM")                                               # 토스 응답 없음 → REST 폴링
+    assert (q["price"], q["source"], q["status"], q["tier"]) == (Decimal("200.10"), "kis_rest", "ok", 2)
+    QUOTES["TSM"]["polled"]["ts"] = US_OPEN - arena_quotes.POLL_MAX_AGE_SEC - 1      # 폴링 값이 오래됨 → 가격 없음
+    q = arena_quotes.get_quote("TSM")
+    assert q["price"] is None and q["status"] == "stale" and q["tier"] == 2
+
+
+def test_m28_no_price_stays_stale():
+    CLOCK["t"] = US_OPEN
+    QUOTES["SOXX"] = {"tier": 0, "status": "stale", "confirmed_price": None}
+    q = arena_quotes.get_quote("SOXX")
+    assert q["price"] is None and q["source"] is None and q["status"] == "stale"
+    assert arena_api.quote_payload("SOXX")["status"] == "stale"
+    old = US_OPEN - arena_quotes.S1_MAX_AGE_SEC - 1                                  # 체결 시각이 오래된 토스 값도 정상 시세가 아님
+    TOSS["SOXX"] = {"price": 250.5, "timestamp": datetime.fromtimestamp(old, timezone.utc).isoformat()}
+    q = arena_quotes.get_quote("SOXX")
+    assert q["price"] is None and q["status"] == "stale"
+
+
+def test_m28_tier1_real_stale_and_halts_untouched():
+    base = {"confirmed_price": "70000", "stale_duration_sec": 75, "s3_fallback_required": True, "filter_version": "pr1-test"}
+    _toss("005930.KS", 69000)
+    QUOTES["005930.KS"] = dict(base, tier=1, status="stale", s3_reasons=["stale_60s"])
+    q = arena_quotes.get_quote("005930.KS")
+    assert (q["price"], q["source"], q["status"], q["tier"]) == (Decimal("69000"), "toss_s1", "stale", 1)
+    assert arena_quotes.s3_fallback_needed(q) is True                                # 기존 S3 비상 손절 그대로
+    for tier in (0, 1, 2):
+        for st in ("halted", "t12_hold"):
+            QUOTES["005930.KS"] = dict(base, tier=tier, status=st, s3_reasons=[])
+            q = arena_quotes.get_quote("005930.KS")
+            assert q["price"] == Decimal("69000") and q["status"] == st, (tier, st)
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
 
