@@ -232,10 +232,15 @@ def quote_payload(ticker, now=None):
     inst = EX.instrument(t, market, now)
     name = EX.name_of(t)
     is_etf = market == "KR" and EX.is_kr_etf(name, inst)
+    sess = EX.session_of(market, now, inst.get("is_nxt_listed"))
     q = D["quotes"].get_quote(t, now=now)
-    px = q.get("price")
-    return {"ticker": t, "market": market, "price": s4(px), "source": q.get("source"), "tier": q.get("tier"),
-            "status": q.get("status"), "session": EX.session_of(market, now, inst.get("is_nxt_listed")),
+    px, src, status = q.get("price"), q.get("source"), q.get("status")
+    if px is None and sess == "closed":            # M30: 장 마감 조회 전용 직전 종가 (장중 시세 장애는 숨기지 않고 stale 그대로)
+        close = D["quotes"].last_close(t, now)
+        if close is not None:
+            px, src, status = close, "last_close", "closed"
+    return {"ticker": t, "market": market, "price": s4(px), "source": src, "tier": q.get("tier"),
+            "status": status, "session": sess,
             "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
             "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
             "upper_limit_price": s4(inst.get("upper_limit_price")),
