@@ -43,8 +43,9 @@ class _State:
             "dl": A.yf.download, "is_enabled": T.is_enabled, "ind": T.get_market_indicator_prices,
             "get_token": T._get_token, "req": T._req,
             "ov": dict(A._MARKET_OVERVIEW_CACHE), "live": dict(A._INDICES_LIVE_CACHE),
-            "fail": dict(A._INDICES_SRC_FAIL), "lead": dict(M._LEAD),
+            "fail": dict(A._INDICES_SRC_FAIL), "lead": dict(M._LEAD), "intra": dict(A._INTRADAY_SPARK_CACHE),
         }
+        A._INTRADAY_SPARK_CACHE.update(ts=0.0, tried=0.0, items={})
         A._INDICES_LIVE_CACHE.update(ts=0.0, items={}, tried={})
         A._INDICES_SRC_FAIL.clear()
         A._MARKET_OVERVIEW_CACHE.update(ts=0.0, data=None)
@@ -62,6 +63,7 @@ class _State:
         A._INDICES_LIVE_CACHE.clear(); A._INDICES_LIVE_CACHE.update(s["live"])
         A._INDICES_SRC_FAIL.clear(); A._INDICES_SRC_FAIL.update(s["fail"])
         M._LEAD.clear(); M._LEAD.update(s["lead"])
+        A._INTRADAY_SPARK_CACHE.update(s["intra"])
         return False
 
 

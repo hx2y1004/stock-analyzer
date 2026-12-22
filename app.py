@@ -1315,7 +1315,7 @@ def _refresh_indices_live(syms, now=None):
 
 
 def _overlay_live_indices(payload):
-    """응답 복사본의 indices value · change_pct 에만 더 최신(ts 큰) live 값을 덮어쓴다. trend · 공유 캐시는 그대로."""
+    """응답 복사본의 indices value · change_pct(+ 5분봉 끝점 · prev_close)에만 더 최신(ts 큰) live 값을 덮어쓴다. trend · 공유 캐시는 그대로."""
     items = _INDICES_LIVE_CACHE.get("items") or {}
     if not payload or not items:
         return payload
@@ -1324,8 +1324,13 @@ def _overlay_live_indices(payload):
     for it in payload.get("indices") or []:
         lv = items.get(it.get("symbol"))
         if lv and lv.get("ts", 0) > (it.get("ts") or 0):
-            # sa-v269: spark(20일 종가)는 그대로 보존 — 실시간 값은 value · change_pct 에만
             it = {**it, "value": lv["value"], "change_pct": lv["change_pct"], "ts": lv["ts"]}
+            # sa-v270: 당일 5분봉이면 기준가와 끝점도 같은 실시간 값으로 (복사본만 — 공유 캐시의 spark 는 그대로).
+            # 20일 일봉 폴백은 기준가(점선) 없이 그대로 둔다
+            if it.get("spark_mode") == "intraday":
+                it["prev_close"] = _calc_prev_close(lv["value"], lv["change_pct"])
+                if len(it.get("spark") or []) >= 2 and _is_finite(lv["value"]):
+                    it["spark"] = it["spark"][:-1] + [round(float(lv["value"]), 4)]
         rows.append(it)
     out["indices"] = rows
     return out
@@ -1393,7 +1398,7 @@ def _cached_vix():
 
 
 def _spark_from(data, sym, n=20):
-    """sa-v269 홈 지수 미니 스파크라인: 이미 받은 일봉 Close 에서 최근 최대 n개 종가 (추가 호출 0).
+    """sa-v269 홈 지수 미니 스파크라인(sa-v270 부터 5분봉이 없을 때만 쓰는 폴백): 이미 받은 일봉 Close 에서 최근 최대 n개 종가 (추가 호출 0).
     2개 미만 · 실패면 [], NaN/inf 는 제외."""
     try:
         closes = data[sym]["Close"].dropna().tail(n)
@@ -1401,6 +1406,112 @@ def _spark_from(data, sym, n=20):
         return vals if len(vals) >= 2 else []
     except Exception:
         return []
+
+
+# sa-v270 홈 지수 스파크라인: 당일 5분봉 (시황 1분 캐시와 별개로 3분, 두 시장 모두 마감이면 10분)
+_INTRADAY_SPARK_TTL = 180
+_INTRADAY_SPARK_TTL_CLOSED = 600
+_INTRADAY_SPARK_RETRY = 60        # 실패 뒤 재시도 간격 (시황 응답이 매번 느려지지 않게)
+_INTRADAY_SPARK_LOCK = threading.Lock()
+_INTRADAY_SPARK_CACHE = {"ts": 0.0, "tried": 0.0, "items": {}}   # items[sym] = {"points": [...], "session_date": "YYYY-MM-DD"}
+
+
+def _is_finite(v):
+    try:
+        return v is not None and math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def _spark_tz(sym, mkt):
+    """5분봉을 하루로 자르는 시간대. 환율은 야후 원본 시간대(런던) — 자정이 한국 외환시장 개장(09:00 KST, 서머타임 08:00)과 맞는다."""
+    if sym == "KRW=X":
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("Europe/London")
+    return market_hours.TZ.get(mkt) or market_hours.TZ["US"]
+
+
+def _parse_intraday(data, sym, mkt):
+    """5일치 5분봉에서 가장 최근 거래일만 {"points", "session_date"} | None."""
+    try:
+        close = data[sym]["Close"].dropna()
+        close = close[[math.isfinite(float(v)) for v in close.tolist()]]
+        if close.empty:
+            return None
+        if close.index.tz is None:
+            close = close.tz_localize("UTC")
+        close = close.tz_convert(_spark_tz(sym, mkt))
+        last = close.index[-1].date()
+        return {"points": [round(float(v), 4) for v in close[close.index.date == last].tolist()], "session_date": str(last)}
+    except Exception:
+        return None
+
+
+def _intraday_sparks(force_refresh=False):
+    """지수 6개의 최근 거래일 5분봉. 야후 요청 1번(5일 — 주말 · 휴일 · 개장 전에도 직전 세션이 있도록).
+    실패하면 기존 캐시 유지(없으면 {}), 예외를 밖으로 내지 않는다."""
+    c = _INTRADAY_SPARK_CACHE
+
+    def fresh():
+        now = time.time()
+        if now - c["tried"] < _INTRADAY_SPARK_RETRY:
+            return True
+        opened = any(market_hours.market_status(m)["open"] for m in ("KR", "US"))
+        return bool(c["items"]) and now - c["ts"] < (_INTRADAY_SPARK_TTL if opened else _INTRADAY_SPARK_TTL_CLOSED)
+
+    locked = False
+    try:
+        if not force_refresh and fresh():
+            return c["items"]
+        # 다른 요청이 받는 중이면 기존 값으로, 아직 아무것도 없으면 잠깐만 기다림
+        locked = _INTRADAY_SPARK_LOCK.acquire(blocking=False) if c["items"] else _INTRADAY_SPARK_LOCK.acquire(timeout=5)
+        if not locked or (not force_refresh and fresh()):
+            return c["items"]
+        c["tried"] = time.time()
+        data = yf.download(
+            " ".join(s for s, *_ in _OVERVIEW_INDICES), period="5d", interval="5m",
+            group_by="ticker", progress=False, threads=True, auto_adjust=False,
+        )
+        got = {s: e for s, _l, m, _k in _OVERVIEW_INDICES if (e := _parse_intraday(data, s, m))}
+        if got:
+            c["items"] = {**c["items"], **got}      # 일부만 받았으면 나머지는 기존 값
+            c["ts"] = time.time()
+    except Exception as e:
+        app.logger.warning(f"[intraday_spark] {e}")
+    finally:
+        if locked:
+            _INTRADAY_SPARK_LOCK.release()
+    return c["items"]
+
+
+def _calc_prev_close(value, change_pct):
+    """화면의 현재가 · 등락률에서 역산한 전 영업일 종가 — 끝점과 점선의 위아래가 등락 부호와 항상 맞는다. 계산 불가면 None."""
+    if not (_is_finite(value) and _is_finite(change_pct)):
+        return None
+    base = 1.0 + float(change_pct) / 100.0
+    return round(float(value) / base, 4) if base else None
+
+
+def _build_intraday_spark(sym, mkt, value, change_pct, is_open, intraday_map, daily_data):
+    """(spark, prev_close, spark_mode). 5분봉이 아예 없을 때만 20일 종가("daily", 점선 없음)로 폴백."""
+    entry = (intraday_map or {}).get(sym)
+    if entry:
+        prev_close = _calc_prev_close(value, change_pct)
+        pts = list(entry.get("points") or [])
+        today = datetime.now(_spark_tz(sym, mkt)).date().isoformat()
+        # 개장 직후 야후 지연: 어제 5분봉(또는 오늘 봉 1개)에 오늘 시세를 잇지 않고 [전일 종가 → 현재가]
+        if len(pts) < 2 or (is_open and entry.get("session_date") != today):
+            if prev_close is not None:
+                return [prev_close, round(float(value), 4)], prev_close, "intraday"
+        else:
+            if _is_finite(value):
+                v = round(float(value), 4)
+                if round(pts[-1], 2) == round(v, 2):
+                    pts[-1] = v                     # 소수 자리만 다른 같은 값이면 점을 늘리지 않음
+                else:
+                    pts.append(v)
+            return pts, prev_close, "intraday"
+    return _spark_from(daily_data, sym), None, "daily"
 
 
 def _market_overview_payload(force_refresh=False):
@@ -1429,6 +1540,13 @@ def _market_overview_payload(force_refresh=False):
         need = [s for s in live_syms if s not in fresh]
         got = _live_fetch(need) if need else {}
         _live_store(got)
+        opens = {m: bool(market_hours.market_status(m)["open"]) for m in ("KR", "US")}
+        intraday = _intraday_sparks()              # 별도 3분 캐시 — force_refresh(봇 배치)여도 캐시를 그대로 씀
+
+        def spark_fields(sym, mkt, value, chg):
+            sp, pc, mode = _build_intraday_spark(sym, mkt, value, chg, opens[mkt], intraday, data)
+            return {"spark": sp, "prev_close": pc, "spark_mode": mode}
+
         for sym, label, mkt, kind in _OVERVIEW_INDICES:
             nv = fresh.get(sym) or got.get(sym)
             if nv:
@@ -1437,7 +1555,7 @@ def _market_overview_payload(force_refresh=False):
                 out.append({"symbol": sym, "label": label, "market": mkt, "kind": kind,
                             "value": nv["value"], "change_pct": nv["change_pct"], "ts": nv.get("ts") or now,
                             "trend": _index_trend_from(data, sym, mkt, nv.get("value") if mkt == "KR" else None),
-                            "spark": _spark_from(data, sym)})
+                            **spark_fields(sym, mkt, nv["value"], nv["change_pct"])})
                 continue
             try:
                 df = data[sym].dropna(subset=["Close"])
@@ -1446,13 +1564,14 @@ def _market_overview_payload(force_refresh=False):
                 cur = float(df["Close"].iloc[-1])
                 prev = float(df["Close"].iloc[-2]) if len(df) >= 2 else None
                 chg = ((cur / prev - 1) * 100) if prev else None
+                val, chg = round(cur, 2), (round(chg, 2) if chg is not None else None)
                 out.append({
                     "symbol": sym, "label": label, "market": mkt, "kind": kind,
-                    "value": round(cur, 2),
-                    "change_pct": round(chg, 2) if chg is not None else None,
+                    "value": val,
+                    "change_pct": chg,
                     "ts": now,
                     "trend": _index_trend_from(data, sym, mkt, None),
-                    "spark": _spark_from(data, sym),
+                    **spark_fields(sym, mkt, val, chg),
                 })
             except Exception:
                 continue
