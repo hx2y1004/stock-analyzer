@@ -287,6 +287,13 @@ def _latest_s1_raw(ticker, since):
     return dq[-1][0] if dq else None
 
 
+def last_close(ticker, now):
+    """M30 — 장 마감 조회 표시 전용 직전 종가 | None. get_quote(ticker, now=now) 가 방금 받아 둔 토스 원본을 먼저 쓰고
+    (장중에 조회해 둔 _LAST 는 종가가 아닐 수 있어 토스가 실패했을 때만), 네트워크 · 캐시 쓰기 없음. 주문 · 청산 판정에 쓰지 않는다."""
+    raw = _latest_s1_raw(ticker, now)
+    return raw if raw is not None else last_price(ticker)
+
+
 def ensure_last_price(ticker, now=None):
     """M8 — 평가용 마지막 가격. _LAST 에 있으면 그대로(네트워크 0). 비어 있으면(재시작 직후)
     60초 실패 쿨다운을 지나야 get_quote 1회 → 2번 VM · 토스 S1 · 2티어 폴링 가격.
