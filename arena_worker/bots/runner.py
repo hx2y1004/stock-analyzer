@@ -259,6 +259,9 @@ def build_user_message(ctx, account, pending, quotes=None, trigger=None, now=Non
         "positions": [_pos_line(p) for p in (acc.get("positions") or [])][:40],
         "pending_orders": [_order_line(o) for o in (pending or [])][:40],
     }
+    st = (ctx or {}).get("standing")                       # M29: 아레나 순위 · 1위 격차 · 현금 비중 (숫자만)
+    if st:
+        data["standing"] = st
     mk = (ctx or {}).get("market")
     if mk:
         data["market"] = mk
