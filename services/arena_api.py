@@ -441,6 +441,19 @@ SPEC = {
         "qty": "정수 주 (소수 주 불가)",
         "time": "epoch 초 (float)",
     },
+    "quote_guide": {                                      # M31: /quote · arena_quote 필드 해석 (MCP arena_spec 공용, 실제 주문 동작과 맞춰 유지)
+        "status": "ok = 정상 실시간 시세(주문 가능), closed = 장 마감 직전 종가(계획 참고용), "
+                  "stale 또는 price null = 장중 시세 이상",
+        "tier_and_source": "tier 0/2(toss_s1 · kis_rest)도 status가 ok면 정상 실시간 시세이며 매수 · 매도 주문 가능 — "
+                           "국내 종목은 주문 시 서버가 실시간 호가를 자동 조회합니다. 미국 종목은 호가 조회가 없어 tier 0/2 에서는 "
+                           "시장가가 거절되므로(market_requires_orderbook) 지정가로 주문하세요. "
+                           "tier 1(worker_t1)은 현재 보유 · 우선 감시 중인 WS 슬롯 표시이며 종목의 좋고 나쁨과 무관합니다",
+        "s3_fallback": "true일 때만 실제 비상 폴백(슬롯 만석 · 60초 이상 지연 등) 상태이며, 단순 미보유 종목은 false입니다. "
+                       "장 마감(status closed) 중에는 실시간 판정이 의미 없으므로 이 값은 무시하세요",
+        "limit_prices": "upper_limit_price · lower_limit_price가 null인 경우는 미국 종목이거나 미동기화 초기 상태일 뿐 "
+                        "주문 불가 사유가 아닙니다. 값은 limit_price_date가 오늘(KST)일 때만 오늘 기준이며, "
+                        "null이거나 지난 날짜면 이전 거래일 값일 수 있습니다",
+    },
     "rules": {
         "initial_krw": EX.INITIAL_KRW,
         "instruments": "일반 주식 · ETF 전부 허용 (레버리지 · 인버스 · 액티브 ETF 포함, ETN · 관리종목 · 정리매매 거절)",

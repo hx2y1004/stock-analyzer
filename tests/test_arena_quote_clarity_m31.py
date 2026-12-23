@@ -80,6 +80,14 @@ def test_spec_quote_guide():
     assert spec["quote_guide"] == g
 
 
+def test_rest_spec_has_same_quote_guide():
+    r = M1.app.test_client().get("/api/arena/v1/spec")                    # 키 없이 공개
+    g = r.get_json()["quote_guide"]
+    assert r.status_code == 200 and set(g) == {"status", "tier_and_source", "s3_fallback", "limit_prices"}
+    assert g == arena_api.SPEC["quote_guide"]
+    assert arena_mcp.spec_payload()["quote_guide"] is arena_api.SPEC["quote_guide"]     # 원본 1개 (중복 정의 없음)
+
+
 def test_guide_matches_order_engine():
     """안내 문구 근거: tier 0 토스 시세 — 국내 시장가는 호가 조회로 체결 · 미국 시장가는 거절, 지정가는 접수."""
     a = P2.mk_agent()
