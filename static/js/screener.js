@@ -852,15 +852,15 @@
     const so = $('#trSort'); if (so) so.value = S.tSort;
     const sign = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
     const setV = (el, v, txt) => { el.textContent = txt; el.className = `tr-kpi-v ${v == null ? '' : sign(v)}`; };
-    // KPI 기준: 진행 중(추세 시작 후) | 누적 검증(신호 포착 후 전진 기록, 비용 차감). 직접 고르기 전에는 검증 10건↑이면 누적 검증
+    // KPI 기준: 현재 추세(추세 시작 후) | 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감). 직접 고르기 전에는 항상 현재 추세
     const fw = trForward(d, markets);
-    const mode = S.tKpi || (fw.total_count >= 10 ? 'fwd' : 'live');
+    const mode = S.tKpi || 'live';
     $$('#trKpiMode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === mode ? 'true' : 'false'));
     const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid'), ex = $('#trKpiEx');
     empty.hidden = true; grid.classList.remove('is-empty');
     if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }
     if (mode === 'fwd') {
-      cap.innerHTML = '신호 포착 후 수익률 <span>(비용 차감)</span>';
+      cap.innerHTML = '종료 포함 누적 수익률 <span>(청산 포함 · 비용 차감)</span>';
       cap.title = `추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
       if (!fw.total_count) {
         empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
@@ -881,10 +881,10 @@
       } else {
         ['#trKpiRet', '#trKpiWin', '#trKpiMfe'].forEach((q) => setV($(q), null, '-'));
       }
-      $('#trKpiN').textContent = `진행 ${fw.open_count.toLocaleString('ko-KR')} · 종료 ${fw.closed_count.toLocaleString('ko-KR')}`;
+      $('#trKpiN').textContent = `진행 ${fw.open_count.toLocaleString('ko-KR')} · 청산 ${fw.closed_count.toLocaleString('ko-KR')}`;
       return;
     }
-    cap.innerHTML = '추세 시작 후 수익률 <span>(익일 시가 기준)</span>';
+    cap.innerHTML = '현재 추세 수익률 <span>(익일 시가 기준)</span>';
     cap.title = '진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률';
     const sm = trSummary(d, markets);
     if (sm.count) {

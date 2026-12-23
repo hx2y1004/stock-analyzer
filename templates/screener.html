@@ -113,10 +113,10 @@
         </div>
         <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
           <div class="tr-kpi-top">
-            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률">추세 시작 후 수익률 <span>(익일 시가 기준)</span></p>
+            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률">현재 추세 수익률 <span>(익일 시가 기준)</span></p>
             <div class="tr-kpi-mode" id="trKpiMode" role="group" aria-label="수익률 기준">
-              <button type="button" data-k="live" aria-pressed="true">진행 중</button>
-              <button type="button" data-k="fwd" aria-pressed="false">누적 검증</button>
+              <button type="button" data-k="live" aria-pressed="true">현재 추세</button>
+              <button type="button" data-k="fwd" aria-pressed="false">종료 포함</button>
             </div>
           </div>
           <div class="tr-kpi-body">
@@ -172,7 +172,7 @@
           <p><strong>시장 강세 순위</strong> 최근 3개월(60일) 수익률 60% + 1개월(20일) 수익률 40%로 만든 상대강도 점수로, 시장별로 최근 20일 평균 거래대금 하한(국내 30억 · 미국 $5M)을 넘는 종목만 줄 세운 순위 · 상위 %예요.</p>
           <p><strong>카드 보조 배지</strong> 꺾임 직전 = 매도선(20일선) 여유 2.5% 이하 또는 +15% 뒤 고점 대비 -7% 이상 하락 · 진입 적기 = 추세 시작 D+5 이내 또는 20일선 여유 2.5~5%. 참고용이며 매매 신호는 아니에요.</p>
           <p><strong>목록 기준</strong> 상태 종목은 거래대금 하한만 통과하면 상태별 상위 40개까지, 상태 없는 종목은 총점 60점↑ · 종가 &gt; 60일선 유효 셋업만 보여요.
-            지수(한국 KOSPI · 미국 S&amp;P 500)가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로). 누적 검증 기록도 같은 청산 기준(종가 &lt; 20일선 · +15% 뒤 고점 -10%)이에요.</p>
+            지수(한국 KOSPI · 미국 S&amp;P 500)가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로). 종료 포함 기록도 같은 청산 기준(종가 &lt; 20일선 · +15% 뒤 고점 -10%)이에요.</p>
         </div>
       </div>
       <div id="trList" class="tr-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
@@ -315,6 +315,6 @@
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=17"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/screener.js?v=48"></script>
+  <script src="/static/js/screener.js?v=49"></script>
 </body>
 </html>
