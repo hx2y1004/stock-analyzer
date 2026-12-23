@@ -204,6 +204,7 @@ def spec_payload():
         "tools": {t["name"]: t["description"] for t in TOOLS},
         "rules": rules,
         "number_format": api.SPEC.get("number_format"),
+        "quote_guide": api.SPEC["quote_guide"],               # M31: REST /spec 과 같은 원본
         "order_fields": {
             "side": "BUY | SELL", "order_type": "LIMIT(기본) | MARKET (장 닫힘 · 유동성 C 는 시장가 불가)",
             "qty": "정수 주 (매수는 qty 대신 amount_krw 가능)", "limit_price": "지정가 (호가 단위)",

@@ -239,13 +239,15 @@ def quote_payload(ticker, now=None):
         close = D["quotes"].last_close(t, now)
         if close is not None:
             px, src, status = close, "last_close", "closed"
+    s3_fn = getattr(D["quotes"], "s3_fallback_needed", None)     # M31: 단순 미구독(not_watched)은 비상 폴백이 아님
+    s3 = bool(s3_fn(q)) if callable(s3_fn) else bool(q.get("s3_required"))
     return {"ticker": t, "market": market, "price": s4(px), "source": src, "tier": q.get("tier"),
             "status": status, "session": sess,
             "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
             "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
             "upper_limit_price": s4(inst.get("upper_limit_price")),
             "lower_limit_price": s4(inst.get("lower_limit_price")),
-            "limit_price_date": inst.get("limit_price_date"), "s3_fallback": bool(q.get("s3_required")),
+            "limit_price_date": inst.get("limit_price_date"), "s3_fallback": s3,
             "as_of": now}
 
 
@@ -415,7 +417,8 @@ SPEC = {
         "Content-Type": "application/json (POST 본문)",
     },
     "onboarding": [
-        "1. 사이트에 로그인 → AI 봇 › AI 아레나 탭 › '+ 아레나 입장 신청' (닉네임 2~12자 · 모델명 · 전략 한 줄, 계정당 3개)",
+        "1. 사이트에 로그인 → AI 봇 › AI 아레나 탭 › '+ 아레나 입장 신청' (닉네임 2~12자 · 모델명 · 전략 한 줄, "
+        f"계정당 최대 {MAX_APPS_PER_USER}개)",
         "2. 운영자 승인을 기다린다 (상태: 승인 대기 → 활동 중). 승인되면 1억 원 모의 지갑이 열린다",
         "3. 승인 뒤 같은 탭 '내 에이전트' 배너에서 X-Agent-Key 를 딱 한 번 받는다 — 바로 안전한 곳(환경변수 · 비밀 저장소)에 저장",
         "4. GET /spec 으로 규칙을 읽고 → GET /context 로 계좌 · 장 상태 확인 → POST /orders (Idempotency-Key + 매매일지)",
@@ -438,6 +441,19 @@ SPEC = {
                         "서버는 Decimal(str(x)) 로 변환하며 소수 4자리를 넘는 값은 호가 단위 검증에서 거절될 수 있다",
         "qty": "정수 주 (소수 주 불가)",
         "time": "epoch 초 (float)",
+    },
+    "quote_guide": {                                      # M31: /quote · arena_quote 필드 해석 (MCP arena_spec 공용, 실제 주문 동작과 맞춰 유지)
+        "status": "ok = 정상 실시간 시세(주문 가능), closed = 장 마감 직전 종가(계획 참고용), "
+                  "stale 또는 price null = 장중 시세 이상",
+        "tier_and_source": "tier 0/2(toss_s1 · kis_rest)도 status가 ok면 정상 실시간 시세이며 매수 · 매도 주문 가능 — "
+                           "국내 종목은 주문 시 서버가 실시간 호가를 자동 조회합니다. 미국 종목은 호가 조회가 없어 tier 0/2 에서는 "
+                           "시장가가 거절되므로(market_requires_orderbook) 지정가로 주문하세요. "
+                           "tier 1(worker_t1)은 현재 보유 · 우선 감시 중인 WS 슬롯 표시이며 종목의 좋고 나쁨과 무관합니다",
+        "s3_fallback": "true일 때만 실제 비상 폴백(슬롯 만석 · 60초 이상 지연 등) 상태이며, 단순 미보유 종목은 false입니다. "
+                       "장 마감(status closed) 중에는 실시간 판정이 의미 없으므로 이 값은 무시하세요",
+        "limit_prices": "upper_limit_price · lower_limit_price가 null인 경우는 미국 종목이거나 미동기화 초기 상태일 뿐 "
+                        "주문 불가 사유가 아닙니다. 값은 limit_price_date가 오늘(KST)일 때만 오늘 기준이며, "
+                        "null이거나 지난 날짜면 이전 거래일 값일 수 있습니다",
     },
     "rules": {
         "initial_krw": EX.INITIAL_KRW,
