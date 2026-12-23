@@ -139,7 +139,7 @@ def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
         assert "style.css?v=254" in _read("templates", f"{t}.html"), t
     assert "main.js?v=171" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v271'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v272'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
