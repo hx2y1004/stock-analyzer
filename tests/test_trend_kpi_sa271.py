@@ -91,7 +91,7 @@ def test_render_node():
     assert r.returncode == 0, r.stderr
     base, fwd, fwd_kr, live_us, empty = json.loads(r.stdout)
     live_cap = "현재 추세 수익률 <span>(익일 시가 기준)</span>"
-    fwd_cap = "종료 포함 누적 수익률 <span>(청산 포함 · 비용 차감)</span>"
+    fwd_cap = "종료 포함 누적 수익률 <span>(비용 차감)</span>"
     assert base == {"pressed": ["live"], "cap": live_cap, "n": "30건", "ret": "+4.0%", "win": "70%"}
     assert fwd == {"pressed": ["fwd"], "cap": fwd_cap, "n": "진행 1,000 · 청산 1,234", "ret": "+2.0%", "win": "45%"}
     assert fwd_kr["pressed"] == ["fwd"] and fwd_kr["n"] == "진행 700 · 청산 500"

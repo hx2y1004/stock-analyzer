@@ -860,7 +860,7 @@
     empty.hidden = true; grid.classList.remove('is-empty');
     if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }
     if (mode === 'fwd') {
-      cap.innerHTML = '종료 포함 누적 수익률 <span>(청산 포함 · 비용 차감)</span>';
+      cap.innerHTML = '종료 포함 누적 수익률 <span>(비용 차감)</span>';
       cap.title = `추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
       if (!fw.total_count) {
         empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
