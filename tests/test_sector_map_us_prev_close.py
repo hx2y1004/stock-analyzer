@@ -297,7 +297,8 @@ def test_08_fetch_toss_date_guard(env, monkeypatch):
     assert (r["AAA"]["prev_close"], r["AAA"]["change_pct"], r["AAA"]["date"]) == (50.0, 10.0, D23)
 
 
-def test_08b_fetch_toss_anchor_first_and_warns_once(env, monkeypatch):
+def test_08b_fetch_toss_uses_anchor_and_warns_once(env, monkeypatch):
+    """기준 행에 쓸 prev_close 가 없으면(어제 봉 · 값 없음) 앵커. 토스와 5% 넘게 다르면 하루 1회 경고만."""
     anchor(env, D22, {"NVDA": 134.93, "AAA": 100.0})
     SM._BASE["US"] = {"date": D23, "full_at": 0, "rows": {"NVDA": base_row("NVDA", D22, 141.44, 0.1), "AAA": base_row("AAA", D23, 10.0, 0.0)}}
     toss(monkeypatch, env, {"NVDA": {"price": 135.85, "session": "regular", "prev_close": 134.93},
@@ -308,6 +309,23 @@ def test_08b_fetch_toss_anchor_first_and_warns_once(env, monkeypatch):
     assert r["NVDA"]["change_pct"] == 0.68 and r["AAA"]["prev_close"] == 100.0       # 앵커를 덮어쓰지 않음
     assert len(env.app.warnings) == 1 and "AAA" in env.app.warnings[0]
     assert SM._SPLIT_WARNED == {(D23, "AAA")}                                        # 어제 키는 정리
+
+
+def test_08d_split_day_uses_todays_row_not_pre_split_anchor(env, monkeypatch):
+    """10:1 분할일: 앵커는 분할 전 종가(134.93), Yahoo 전일 종가는 분할 반영(13.493) → 토스 회차도 -90% 가 되지 않는다."""
+    anchor(env, D22, {t: 134.93 for t in TICKERS})
+    split = [(D21, 14.144), (D22, 13.493), (D23, 13.6)]
+    yahoo(monkeypatch, {"NVDA": split, **{t: OK for t in TICKERS[1:]}})
+    pct = lambda p: {m["ticker"]: m["change_pct"] for g in p["groups"] for m in g["members"]}
+    full = SM.refresh("US", "intraday")
+    assert full["via"] == "full" and pct(full)["NVDA"] == 0.79
+    toss(monkeypatch, env, {"NVDA": {"price": 13.7, "session": "regular", "prev_close": 13.493},
+                            **{t: {"price": 136.0, "session": "regular", "prev_close": 134.93} for t in TICKERS[1:]}})
+    for _ in range(2):
+        p = SM.refresh("US", "intraday")
+        assert p["via"] == "toss" and pct(p) == {"NVDA": 1.53, "AAA": 0.79, "BBB": 0.79, "CCC": 0.79}
+    assert len(env.app.warnings) == 1 and "NVDA" in env.app.warnings[0]               # 앵커 괴리 경고는 그대로 하루 1회
+    assert env.cache.db[PREV_KEY]["prices"]["NVDA"] == 134.93                         # 앵커는 고치지 않음
 
 
 def test_08c_fetch_toss_kr_ignores_anchor(env, monkeypatch):
@@ -354,11 +372,11 @@ def test_11_yesterday_bar_never_enters_todays_anchor(env, monkeypatch):
     assert SM._save_prev_close_anchor("US", D24, [("BBB", 40.0, D22), ("AAA", 0, D24), ("CCC", None, D24)]) is False    # 남는 종목 없음
 
     monkeypatch.setattr(SM, "_today", lambda m: date(2026, 12, 24))
-    SM._BASE["US"] = {"date": D24, "full_at": 0, "rows": {"AAA": base_row("AAA", D24, 30.3, 1.0, prev_close=29.0),
+    SM._BASE["US"] = {"date": D24, "full_at": 0, "rows": {"AAA": base_row("AAA", D23, 30.0, 1.0, prev_close=29.0),
                                                           "BBB": base_row("BBB", D24, 41.0, 2.5, prev_close=41.5)}}
     toss(monkeypatch, env, {"AAA": {"price": 33.0}, "BBB": {"price": 42.0}})
     r = {x["ticker"]: x for x in SM.fetch_toss("US")[0]}
-    assert (r["AAA"]["prev_close"], r["AAA"]["change_pct"]) == (30.0, 10.0)           # 앵커
+    assert (r["AAA"]["prev_close"], r["AAA"]["change_pct"]) == (30.0, 10.0)           # 어제 봉 → 앵커(12/23 종가)
     assert (r["BBB"]["prev_close"], r["BBB"]["change_pct"]) == (41.5, 1.2)            # 앵커에 없음 → 자기 행의 prev_close
 
 

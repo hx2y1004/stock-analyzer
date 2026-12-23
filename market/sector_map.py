@@ -401,8 +401,9 @@ def _warn_anchor_gap(today, ticker, anchor_px, toss_px):
 
 def fetch_toss(market):
     """→ (rows, 데이터 날짜) | None. 오늘 기준(_BASE)이 없거나 토스가 절반 이상 실패하면 None → 전체 받기.
-    전일 종가: ① 미국 앵커 ② 기준 행이 오늘 봉이면 그 prev_close(없으면 역산) ③ 기준 행이 직전 거래일 봉이면 그 가격
-    ④ 토스 정규장 전일 종가 ⑤ 모두 없으면 기준 행 그대로."""
+    전일 종가: ① 기준 행이 오늘 봉이면 그 prev_close — fetch_us 가 결측을 이미 걸렀고 액면분할이 반영된 값
+    ② 미국 앵커 — 분할 전 종가일 수 있어 ① 다음 ③ 오늘 봉인데 prev_close 가 없으면 역산 ④ 직전 거래일 봉이면 그 가격
+    ⑤ 토스 정규장 전일 종가 ⑥ 모두 없으면 기준 행 그대로."""
     import services.toss_api as toss_api
     base = _BASE.get(market)
     today_d = _today(market)
@@ -423,12 +424,15 @@ def fetch_toss(market):
         prev = None
         if info and info.get("price") and b.get("price"):
             toss_prev = _toss_regular_prev(info)
-            if (anchor.get(t) or 0) > 0:
-                prev = anchor[t]
-                _warn_anchor_gap(today, t, prev, toss_prev)
+            anchor_px = anchor.get(t) or 0
+            if anchor_px > 0:
+                _warn_anchor_gap(today, t, anchor_px, toss_prev)
+            if b.get("date") == today and b.get("prev_close"):
+                prev = b["prev_close"]
+            elif anchor_px > 0:
+                prev = anchor_px
             elif b.get("date") == today:
-                prev = b.get("prev_close")
-                if not prev and b.get("change_pct") is not None:
+                if b.get("change_pct") is not None:
                     prev = b["price"] / (1 + b["change_pct"] / 100)
             elif b.get("date") == expected_prev:
                 prev = b["price"]            # 어제 봉 → 그 가격이 곧 전일 종가 (b["prev_close"] 는 그저께 종가라 쓰지 않음)
