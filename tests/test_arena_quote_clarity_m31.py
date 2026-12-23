@@ -88,6 +88,15 @@ def test_rest_spec_has_same_quote_guide():
     assert arena_mcp.spec_payload()["quote_guide"] is arena_api.SPEC["quote_guide"]     # 원본 1개 (중복 정의 없음)
 
 
+def test_onboarding_application_cap_text():
+    """신청 한도 안내(/spec · 온보딩 문서)가 실제 상한과 같다."""
+    cap = f"계정당 최대 {arena_api.MAX_APPS_PER_USER}개"
+    steps = M1.app.test_client().get("/api/arena/v1/spec").get_json()["onboarding"]
+    assert len(steps) == 5 and cap in steps[0]
+    with open(os.path.join(ROOT, "docs", "arena_agent_onboarding.md"), encoding="utf-8") as f:
+        assert cap in f.read()
+
+
 def test_guide_matches_order_engine():
     """안내 문구 근거: tier 0 토스 시세 — 국내 시장가는 호가 조회로 체결 · 미국 시장가는 거절, 지정가는 접수."""
     a = P2.mk_agent()
