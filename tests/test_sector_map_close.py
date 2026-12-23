@@ -130,19 +130,24 @@ try:
     check(p is None and SM._MEM["US"]["marker"] == "old", "저장된 12/2 보다 과거(12/1) 시세 → 덮어쓰지 않고 이전 스냅샷 유지")
     SM.fetch_us = lambda: ([{"ticker": "AAPL", "name": "A", "sector": "tech", "market_cap": 1e12, "price": 1.0, "change_pct": 0.1,
                              "volume": None, "date": "2026-12-03"}], "2026-12-03")
-    orig_put = SM.D["ai_cache"].put
+    orig_put, orig_get = SM.D["ai_cache"].put, SM.D["ai_cache"].get
     SM.D["ai_cache"].put = lambda *a, **k: puts.append(a[0])
+    SM.D["ai_cache"].get = lambda *a, **k: None          # 로컬 DB 에 남은 앵커를 읽지 않게
+    SM._PREV_ANCHOR.clear()
     try:
         p2 = SM.refresh("US", "close")
     finally:
-        SM.D["ai_cache"].put = orig_put
-    check(p2 and p2["data_date"] == "2026-12-03" and SM._MEM["US"]["data_date"] == "2026-12-03" and puts == ["sectormap:US"],
+        SM.D["ai_cache"].put, SM.D["ai_cache"].get = orig_put, orig_get
+    check(p2 and p2["data_date"] == "2026-12-03" and SM._MEM["US"]["data_date"] == "2026-12-03" and "sectormap:US" in puts,
           "더 최신(12/3) 시세는 정상 저장")
+    check(sorted(puts) == ["sectormap:US", "sectormap:prev_close:US"] and SM._PREV_ANCHOR["US"]["date"] == "2026-12-03"
+          and SM._PREV_ANCHOR["US"]["prices"] == {"AAPL": 1.0}, "마감 갱신은 그날(12/3) 종가를 전일 종가 앵커로도 저장")
 finally:
     SM.fetch_us, SM._toss_enabled = saved_f
     SM.D.update(saved_hooks)
     SM._MEM.clear(); SM._MEM.update(saved_mem)
     SM._BASE.pop("US", None)
+    SM._PREV_ANCHOR.clear()
 
 # ── 4) 시작 때 마감 복구 대상 판정 ──────────────────────────────────────────────────
 pre = datetime(2026, 12, 3, 8, 0, tzinfo=ET)              # 12/3 개장 전 → 직전 마감일 12/2
