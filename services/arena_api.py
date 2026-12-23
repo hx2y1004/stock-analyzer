@@ -239,13 +239,15 @@ def quote_payload(ticker, now=None):
         close = D["quotes"].last_close(t, now)
         if close is not None:
             px, src, status = close, "last_close", "closed"
+    s3_fn = getattr(D["quotes"], "s3_fallback_needed", None)     # M31: 단순 미구독(not_watched)은 비상 폴백이 아님
+    s3 = bool(s3_fn(q)) if callable(s3_fn) else bool(q.get("s3_required"))
     return {"ticker": t, "market": market, "price": s4(px), "source": src, "tier": q.get("tier"),
             "status": status, "session": sess,
             "tick_size": s4(EX.tick_size(market, px, is_etf)) if px is not None else None,
             "grade": inst.get("grade"), "is_nxt_listed": inst.get("is_nxt_listed"),
             "upper_limit_price": s4(inst.get("upper_limit_price")),
             "lower_limit_price": s4(inst.get("lower_limit_price")),
-            "limit_price_date": inst.get("limit_price_date"), "s3_fallback": bool(q.get("s3_required")),
+            "limit_price_date": inst.get("limit_price_date"), "s3_fallback": s3,
             "as_of": now}
 
 
