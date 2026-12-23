@@ -515,6 +515,18 @@ with app.app_context():
     except Exception as e:
         print(f"[migration] disclosure_alerts 컬럼: {e}")
 
+    # 추세 셋업 알림 설정 컬럼 2개 (2026-12, sa-v272). 없는 컬럼만 하나씩 추가 — PostgreSQL · SQLite 공통
+    try:
+        from sqlalchemy import inspect as _sa_inspect_ta, text as _text_ta
+        _cols_ta = {c["name"] for c in _sa_inspect_ta(db.engine).get_columns("user_signal_subscriptions")}
+        for _col in ("trend_entry_alerts", "trend_exit_alerts"):
+            if _col not in _cols_ta:
+                with db.engine.begin() as _cta:
+                    _cta.execute(_text_ta(f"ALTER TABLE user_signal_subscriptions ADD COLUMN {_col} BOOLEAN DEFAULT FALSE"))
+                print(f"[migration] user_signal_subscriptions.{_col} 추가")
+    except Exception as e:
+        print(f"[migration] 추세 알림 컬럼: {e}")
+
     # 스크리너 스냅샷 다음 실적일 (2026-12, AI 봇 Phase 2 실적 블랙아웃). 없을 때만 추가 — PostgreSQL · SQLite 공통
     #   (SQLite 는 ADD COLUMN IF NOT EXISTS 를 지원하지 않아, 컬럼 목록을 먼저 보고 없을 때만 ALTER 하는 같은 효과의 방식)
     try:
@@ -10032,12 +10044,30 @@ trend_setups.init({
     # sa-v230: 전진 검증 월별 메타(trend_sig_meta:YYYY-MM, use_mem=False) · 지수 일봉(봇 배치 끝 _on_roi_batch 에서만 호출)
     "ai_cache": ai_cache, "fetch_benchmark": _fetch_benchmark_history,
 })
+# 추세 셋업 장 마감 알림 (sa-v272): 신규 진입 적기 요약 · 보유/관심종목 꺾임 · 이탈 경고 (DB 만, 외부 시세 호출 0)
+import services.trend_alerts as trend_alerts
+trend_alerts.init({
+    "app": app, "db": db, "ai_cache": ai_cache, "UserSignalSubscription": UserSignalSubscription, "Notification": Notification,
+    "StockAlertLog": StockAlertLog, "Holding": Holding, "PaperHolding": PaperHolding, "WatchlistItem": WatchlistItem,
+    "TrendSetup": TrendSetup, "webpush": webpush, "stock_alerts": stock_alerts, "regime_of": trend_setups.regime_of,
+    "context_enrich": trend_setups._context, "market_today": trend_setups.market_today,
+})
 
 
 def _on_batch_features(market, feats, data):
-    """장 마감 배치 → 스크리너 기술 지표 + 추세 셋업 확정 (같은 일봉 재사용, 추가 다운로드 없음)."""
+    """장 마감 배치 → 스크리너 기술 지표 + 추세 셋업 확정 (같은 일봉 재사용, 추가 다운로드 없음) → 추세 알림.
+    봇 _RUN_LOCK 안이라 여기서는 배지 비교 · 스냅샷 저장까지만 하고 발송은 _BG_EXEC 로 넘긴다 (sa-v272)."""
     screener.upsert_technicals(market, feats, data)
-    trend_setups.on_batch(market, data)
+    n = trend_setups.on_batch(market, data)
+    if n > 0:
+        try:
+            with app.app_context():
+                rows = TrendSetup.query.filter_by(market=market).all()
+                events = trend_alerts.prepare_events(market, rows, max((r.base_date for r in rows if r.base_date), default=None))
+            if events:
+                _BG_EXEC.submit(trend_alerts.dispatch_events, events)
+        except Exception as e:
+            app.logger.warning(f"[TREND-ALERT] {market} 알림 준비 실패: {e}")
 
 
 def _on_sector_rows(market, rows):
@@ -10431,8 +10461,10 @@ def _strategies_public():
 def signal_subscription_get():
     sub = UserSignalSubscription.query.filter_by(user_id=current_user.id).first()
     cfg = ({"enabled": bool(sub.enabled), "strategies": [k for k in (sub.strategy_keys or "").split(",") if k],
-            "scope": sub.scope, "min_confidence": sub.min_confidence, "disclosure_alerts": bool(sub.disclosure_alerts)}
-           if sub else {"enabled": False, "strategies": [], "scope": "all", "min_confidence": 70, "disclosure_alerts": False})
+            "scope": sub.scope, "min_confidence": sub.min_confidence, "disclosure_alerts": bool(sub.disclosure_alerts),
+            "trend_entry_alerts": bool(sub.trend_entry_alerts), "trend_exit_alerts": bool(sub.trend_exit_alerts)}
+           if sub else {"enabled": False, "strategies": [], "scope": "all", "min_confidence": 70, "disclosure_alerts": False,
+                        "trend_entry_alerts": False, "trend_exit_alerts": False})
     return jsonify({"subscription": cfg, "strategies": _strategies_public(),
                     "scopes": [{"key": "all", "label": "전체 종목"}, {"key": "portfolio", "label": "보유 종목 (실제 + 모의투자)"},
                                {"key": "watchlist", "label": "관심종목"}]})
@@ -10457,10 +10489,15 @@ def signal_subscription_put():
     sub.strategy_keys, sub.scope, sub.min_confidence, sub.enabled = ",".join(keys), scope, min_conf, enabled
     if "disclosure_alerts" in body:              # 보유·관심종목 핵심 공시 알림 (봇 신호 알림과 따로)
         sub.disclosure_alerts = bool(body.get("disclosure_alerts"))
+    for k in ("trend_entry_alerts", "trend_exit_alerts"):      # 추세 셋업 장 마감 알림 (sa-v272, 봇 신호 알림과 따로)
+        if k in body:
+            setattr(sub, k, bool(body.get(k)))
     sub.updated_at = datetime.utcnow()
     db.session.commit()
     return jsonify({"ok": True, "subscription": {"enabled": enabled, "strategies": keys, "scope": scope,
-                                                 "min_confidence": min_conf, "disclosure_alerts": bool(sub.disclosure_alerts)}})
+                                                 "min_confidence": min_conf, "disclosure_alerts": bool(sub.disclosure_alerts),
+                                                 "trend_entry_alerts": bool(sub.trend_entry_alerts),
+                                                 "trend_exit_alerts": bool(sub.trend_exit_alerts)}})
 
 
 # ── 공시·수주 레이더 ─────────────────────────────────────────────────────────────
@@ -11629,6 +11666,7 @@ def alert_rule_one(ticker):
 @login_required
 def alert_logs():
     rows = (StockAlertLog.query.filter_by(user_id=current_user.id)
+            .filter(~StockAlertLog.rule_type.like("trend_%"))        # 추세 알림(trend_alerts)은 종목 규칙 기록이 아님 (요약의 ticker 는 시장)
             .order_by(StockAlertLog.fired_at.desc(), StockAlertLog.id.desc()).limit(20).all())
     return jsonify({"logs": [stock_alerts.log_dict(g) for g in rows]})
 
