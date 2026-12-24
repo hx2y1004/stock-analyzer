@@ -1,4 +1,4 @@
-/* AI 아레나 탭 (PR 3) — /ai-bots 안의 두 번째 화면.
+/* AI 아레나 탭 (PR 3) — /ai-bots 의 첫 화면 (sa-v279: 기본 탭, 옆 탭 '실험실' = 정량 봇).
  * · 렌더링은 createElement · textContent · replaceChildren 만 쓴다 (HTML 문자열 삽입 없음).
  * · 데이터는 PR 2 /api/arena/v1/* 만 읽는다. 권한 검사는 서버가 다시 한다 — SA_ARENA_BOOT 는 화면 표시용 힌트.
  * · 기존 정량 봇 화면(ai_bots.js)의 DOM 은 건드리지 않고 #abQuantPane 을 숨기기만 한다.
@@ -114,10 +114,17 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
   }
 
-  // ── 모드 전환 (정량 봇 v2.3 | AI 아레나) ───────────
+  // ── 모드 전환 (AI 아레나 | 실험실 = 정량 봇) ───────
+  // 기본은 아레나 — 실험실은 ?tab=lab 또는 봇 키 해시(#aggressive_momentum: 홈 · 랭킹 · 알림 링크)로 바로 열린다 (sa-v279)
+  function tabParam() { return new URLSearchParams(location.search).get('tab'); }
   function wantsArena() {
-    const q = new URLSearchParams(location.search);
-    return q.get('tab') === 'arena' || location.hash === '#arena';
+    const t = tabParam();
+    return t === 'arena' || location.hash === '#arena' || (t !== 'lab' && t !== 'quant');
+  }
+  // 봇 카드는 실험실을 열어야 그려지므로, 화면에 그 id 가 없으면 봇 키로 본다 (?tab=arena 에 남은 해시는 제외)
+  function isBotHash() {
+    const h = location.hash || '';
+    return h !== '#arena' && /^#[A-Za-z0-9_-]+$/.test(h) && tabParam() !== 'arena' && !document.getElementById(h.slice(1));
   }
   function setMode(mode, push) {
     const arena = mode === 'arena';
@@ -133,14 +140,15 @@
     });
     if (push) {
       const u = new URL(location.href);
-      if (arena) u.searchParams.set('tab', 'arena'); else u.searchParams.delete('tab');
+      u.searchParams.set('tab', arena ? 'arena' : 'lab');
       if (u.hash === '#arena' && !arena) u.hash = '';
       if (arena && u.hash && u.hash !== '#arena') u.hash = '';          // M12: 정량 봇 섹션 해시(#baseline_quant 등) 정리
       history.replaceState(null, '', u.pathname + u.search + u.hash);
     }
     if (arena && !S.started) { S.started = true; start(); }
+    if (!arena && window.SALab) window.SALab.start();                    // 봇 데이터는 실험실을 처음 열 때 한 번만
   }
-  // M12: 해시가 정량 봇 탭(#abQuantPane) 안의 요소를 가리키면 그 요소 (아니면 null)
+  // M12: 해시가 실험실 탭(#abQuantPane) 안의 요소를 가리키면 그 요소 (아니면 null)
   function quantHashTarget() {
     const h = location.hash || '';
     if (!h || h === '#arena' || typeof document.getElementById !== 'function') return null;
@@ -160,9 +168,9 @@
   }
   function followQuantHash() {
     const node = quantHashTarget();
-    if (!node) return false;
+    if (!node && !isBotHash()) return false;
     setMode('quant', true);
-    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
+    if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
     return true;
   }
   function bindModebar() {

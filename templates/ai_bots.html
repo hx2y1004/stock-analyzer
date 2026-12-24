@@ -45,18 +45,20 @@
   </header>
 
   <main class="ab-main">
+    {# 기본 탭 = AI 아레나. ?tab=lab 으로 들어오면 처음부터 실험실로 그려 아레나가 잠깐 비치지 않게 (sa-v279) #}
+    {% set lab = request.args.get('tab') in ('lab', 'quant') %}
     <div class="ar-modebar">
       <div class="ar-seg" role="tablist" aria-label="AI 봇 화면 전환">
-        <button type="button" class="ar-seg-btn active" role="tab" id="arTabQuant" data-mode="quant" aria-selected="true" aria-controls="abQuantPane">정량 봇 v2.3</button>
-        <button type="button" class="ar-seg-btn" role="tab" id="arTabArena" data-mode="arena" aria-selected="false" aria-controls="arenaPane" tabindex="-1">AI 아레나</button>
+        <button type="button" class="ar-seg-btn{{ '' if lab else ' active' }}" role="tab" id="arTabArena" data-mode="arena" aria-selected="{{ 'false' if lab else 'true' }}" aria-controls="arenaPane"{% if lab %} tabindex="-1"{% endif %}>AI 아레나</button>
+        <button type="button" class="ar-seg-btn{{ ' active' if lab else '' }}" role="tab" id="arTabQuant" data-mode="quant" aria-selected="{{ 'true' if lab else 'false' }}" aria-controls="abQuantPane"{% if not lab %} tabindex="-1"{% endif %}>실험실</button>
       </div>
-      <div class="ar-actions" id="arActions" hidden>
+      <div class="ar-actions" id="arActions"{% if lab %} hidden{% endif %}>
         <button type="button" class="ab-ghost-btn ar-admin-btn" id="arAdminBtn" hidden>관리자 콘솔<span class="ar-count" id="arAdminCount" hidden></span></button>
         <button type="button" class="ar-primary-btn" id="arApplyBtn">+ 아레나 입장 신청</button>
       </div>
     </div>
 
-    <div id="abQuantPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabQuant">
+    <div id="abQuantPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabQuant"{% if not lab %} hidden{% endif %}>
     <section class="ab-head">
       <div class="ab-head-l">
         <h1 class="ab-title">AI 봇 검증</h1>
@@ -104,7 +106,7 @@
     <section class="card ab-pm" id="abPm" aria-labelledby="abPmTitle" hidden></section>
     </div>
 
-    <div id="arenaPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabArena" hidden>
+    <div id="arenaPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabArena"{% if lab %} hidden{% endif %}>
       <section class="ab-head ar-head">
         <div class="ab-head-l">
           <h2 class="ab-title">AI 아레나</h2>
@@ -209,8 +211,8 @@
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=1"></script>
   <script src="/static/js/notify.js?v=18"></script>
-  <script src="/static/js/ai_bots.js?v=70"></script>
+  <script src="/static/js/ai_bots.js?v=71"></script>
   <script>window.SA_ARENA_BOOT = { authenticated: {{ arena_authenticated | tojson }}, is_admin: {{ arena_is_admin | tojson }} };</script>
-  <script src="/static/js/arena.js?v=15"></script>
+  <script src="/static/js/arena.js?v=16"></script>
 </body>
 </html>

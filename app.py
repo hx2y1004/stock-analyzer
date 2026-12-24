@@ -9850,7 +9850,7 @@ def _alert_owner(title, body, tag):
     """소유자(TOSS_OWNER_*) 웹 푸시 · 인앱 알림 — 봇 리스크(시세 장애 · MDD 킬 스위치)."""
     for uid in _owner_user_ids():
         try:
-            notifier.notify_user(uid, "bot_risk", title, body, "/ai-bots", tag=tag)
+            notifier.notify_user(uid, "bot_risk", title, body, "/ai-bots?tab=lab", tag=tag)
         except Exception as e:
             app.logger.warning(f"[BOT] 소유자 알림 실패: {e}")
 
@@ -10888,7 +10888,9 @@ def notifications_list():
     unread = q.filter_by(is_read=False).count()
     rows = q.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(limit).all() if limit else []
     return jsonify({"unread": unread, "items": [
-        {"id": n.id, "kind": n.kind, "title": n.title, "body": n.body, "link": n.link, "signal_id": n.signal_id,
+        {"id": n.id, "kind": n.kind, "title": n.title, "body": n.body, "signal_id": n.signal_id,
+         # 예전에 저장된 봇 알림 링크(탭 없음) → 실험실 탭 (sa-v279: /ai-bots 기본 탭은 AI 아레나)
+         "link": "/ai-bots?tab=lab" if n.link == "/ai-bots" else n.link,
          "read": bool(n.is_read), "created_at": n.created_at.isoformat() + "Z" if n.created_at else None}
         for n in rows]})
 
