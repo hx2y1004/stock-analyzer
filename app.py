@@ -2891,6 +2891,17 @@ def _kr_regular_df(ticker, interval, min_bars):
     return toss_api.resample_days(df, interval)
 
 
+def _us_regular_df(ticker, interval, min_bars):
+    """토스 미국 일봉은 정규장 값이지만, 개장 전 장외 체결만으로 다음 거래일 봉을 미리 붙인다.
+    아직 시작하지 않은 정규장의 봉은 뺀다 (장외 가격은 화면이 '장외' 점선으로 따로 그림)."""
+    df = toss_api.get_candles_df(ticker, interval="1d", min_bars=toss_api.daily_bars_for(interval, min_bars))
+    if df is None:
+        return None
+    idx = df.index if df.index.tz is None else df.index.tz_convert("America/New_York").tz_localize(None)
+    keep = idx.normalize() <= pd.Timestamp(market_hours.last_started_day("US"))
+    return toss_api.resample_days(df if keep.all() or not keep.any() else df[keep], interval)
+
+
 def _get_price_df(ticker, interval, min_bars, yf_period="max"):
     """가격 DataFrame (OHLCV) 반환. 토스 우선, yfinance 폴백.
     Returns: (df, source)  — source ∈ {"toss", "yfinance"}, 실패 시 (None, None)
@@ -2901,7 +2912,7 @@ def _get_price_df(ticker, interval, min_bars, yf_period="max"):
             if ticker.upper().endswith((".KS", ".KQ")):
                 tdf = _kr_regular_df(ticker, interval, min_bars)
             else:
-                tdf = toss_api.get_candles_df(ticker, interval=interval, min_bars=min_bars)
+                tdf = _us_regular_df(ticker, interval, min_bars)
             # 지표 계산에 충분한 최소량 확보됐을 때만 채택
             if tdf is not None and len(tdf) >= max(20, int(min_bars * 0.4)):
                 return tdf, "toss"
@@ -3850,17 +3861,11 @@ def extended_hours_flag(current_price, regular_close, live, market_open, is_kore
 
 
 def last_regular_session_date(is_korean, now=None):
-    """가장 최근에 '끝난' 정규장 날짜 (시장 현지). 주말은 건너뛰고 공휴일은 모른다
-    (공휴일엔 그날 봉이 없으니 아래 비교에서 문제되지 않는다)."""
-    tz = "Asia/Seoul" if is_korean else "America/New_York"
-    now = now if now is not None else pd.Timestamp.now(tz=tz)
-    close_t = pd.Timestamp("15:30").time() if is_korean else pd.Timestamp("16:00").time()
-    if now.weekday() < 5 and now.time() >= close_t:
-        return now.date()
-    d = now.normalize() - pd.Timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= pd.Timedelta(days=1)
-    return d.date()
+    """가장 최근에 '끝난' 정규장 날짜 (시장 현지). 휴장일 · 미국 조기 폐장(13:00 ET)을 반영한다."""
+    m = "KR" if is_korean else "US"
+    now = market_hours._local(m, now)
+    w = market_hours.session_window(m, now.date())
+    return market_hours.prev_trading_day(m, now.date(), include=w is not None and (now.hour, now.minute) >= w[1])
 
 
 def regular_session_close(df, is_korean, market_open, now=None):
@@ -5320,7 +5325,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v18"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v19"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6332,6 +6337,11 @@ def analyze():
                 regular_change = round(regular_close - regular_prev, 4)
                 regular_change_pct = round(regular_change / regular_prev * 100, 2)
             ext_quote = _ext_quote(ticker, regular_close=regular_close)
+            if cur_session == "overnight" and is_extended_hours_price:
+                # 자정 전 야간장: 마지막 봉이 '오늘'이라 위에서 하루 전 종가와 비교된다 → 방금 끝난 정규장 종가 대비
+                prev_close = regular_close
+                price_change     = round(current_price - prev_close, 2) if (current_price and prev_close) else None
+                price_change_pct = round((price_change / prev_close) * 100, 2) if (price_change and prev_close) else None
         if is_korean and current_price:
             try:
                 kref = krx_ref.refs([ticker]).get(ticker)

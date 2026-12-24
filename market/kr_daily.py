@@ -3,7 +3,7 @@
 토스 일봉은 대체거래소(NXT) · 시간외 체결까지 합친 값이다: 시가 · 거래량이 거래소와 다르고, 종가는 그날 마지막 장외 체결가다.
 (2026-12-23 SK하이닉스 — 정규장 1,177,000원 · 토스 봉 1,187,000원 → 다음 날 상단 +0.08% 인데 차트는 -0.76%)
   ① 지난 봉   : 야후 일봉(정규장만, 최근 YEARS 년)으로 시 · 고 · 저 · 종 · 거래량을 바꾼다. 그보다 오래된 봉은 토스 그대로
-  ② 마지막 봉 : 장중은 네이버 거래소 시세, 마감 뒤는 확정 종가(app._kr_regular_close)
+  ② 마지막 봉 : 장중은 네이버 거래소 시세, 마감 뒤는 확정 종가(app._kr_regular_close). 거래량은 네이버 거래소 값
   ③ 개장 전 프리마켓만으로 생긴 오늘 봉은 뺀다 (장외 가격은 화면이 점선으로 따로 그림)
 거래소 체결은 합산 봉에도 들어 있으므로 정규장 고 · 저가는 토스 고 · 저가 안에 있어야 한다. 벗어나면 액면분할 등으로
 값의 기준이 다른 것 → 그 봉은 토스 값을 그대로 둔다. 자료를 못 받으면 그 부분만 토스 값으로 남는다.
@@ -100,10 +100,8 @@ def regularize(df, hist=None, quote=None, confirmed=None, now=None):
     """토스 일봉 → 정규장 기준 일봉 (새 표).
     hist: history() · quote: 네이버 실시간(fetch_naver_realtime_price) · confirmed: 확정 종가 {close, prev, date} (장 마감 때만)."""
     now = market_hours._local("KR", now)
-    today, w = now.date(), market_hours.session_window("KR", now.date())
-    started = w is not None and (now.hour, now.minute) >= w[0]
     is_open = market_hours.is_market_open("KR", now)
-    sess = today if started else market_hours.prev_trading_day("KR", today)       # 마지막으로 시작한 정규장
+    sess = market_hours.last_started_day("KR", now)
     days = _days(df.index)
     keep = days <= pd.Timestamp(sess)
     out, days = df[keep].copy(), days[keep]
@@ -127,19 +125,20 @@ def regularize(df, hist=None, quote=None, confirmed=None, now=None):
     has_last = days[-1] == pd.Timestamp(sess)
     close = (confirmed or {}).get("close")
     if has_last:
-        bar, vol = None, None
+        bar, vol, q = None, None, _quote_bar(quote, sess)
         final = (not is_open and ok is not None and bool(ok.iloc[-1]) and sess <= _settled_day(now)
                  and (not close or abs(y["Close"].iloc[-1] / close - 1) <= 0.0005))
         if final:
             bar, vol = y.loc[at, OHLC].tolist(), y.loc[at, "Volume"]
         else:
-            q = _quote_bar(quote, sess)
             last = quote.get("current_price") if (q and is_open) else close
             if q and last:
                 bar = q + [last]
-                if ok is not None and ok.iloc[-21:-1].mean() >= 0.8:              # 지난 봉 거래량도 거래소 기준일 때만
-                    vol = quote.get("volume")
         if bar:
+            # 거래량은 네이버 거래소 값이 먼저 — 야후 당일 값은 다음 날에야 거래소와 같아진다 (12/24 최대 +11.7%).
+            # 지난 봉 거래량도 거래소 기준일 때만 (합산 값과 섞이지 않게)
+            if q and ok is not None and ok.iloc[-21:-1].mean() >= 0.8:
+                vol = quote.get("volume") or vol
             out.loc[at, OHLC] = [bar[0], max(bar), min(bar), close or bar[3]]
             if vol:
                 out.loc[at, "Volume"] = float(vol)
