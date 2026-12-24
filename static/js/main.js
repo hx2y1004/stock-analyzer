@@ -2033,7 +2033,8 @@ async function _silentRefreshAnalysis() {
     _silentLater(Math.min(600, 60 * Math.pow(2, _silentFailCount - 1)) * 1000);
   };
   try {
-    const url = `/api/analyze?ticker=${encodeURIComponent(PAGE_TICKER)}&period=max&interval=${encodeURIComponent(_analyzeInterval())}`;
+    const iv = _analyzeInterval();
+    const url = `/api/analyze?ticker=${encodeURIComponent(PAGE_TICKER)}&period=max&interval=${encodeURIComponent(iv)}`;
     const r = await fetch(url, { signal: ctrl.signal });
     if (r.status === 429) {
       const j = await r.json().catch(() => ({}));
@@ -2060,6 +2061,7 @@ async function _silentRefreshAnalysis() {
     renderStockInfo(data.stock);
     renderVerdict(data.analysis, data.stock);
     renderPositionCard(data.position || null, data.stock);
+    _syncChartAfterSilent(data.chart, iv);
   } catch (e) {
     backoff();                                       // 네트워크 오류 · 90초 타임아웃
   } finally {
@@ -2139,6 +2141,42 @@ function _freshnessHtml(stock) {
     if (!stock.is_market_open && kms) meta.push(`<span class="fx-rate">${_rateTxt(kms)}</span>`);
   }
   return badge + (meta.length ? `<span class="fx-meta">${meta.join(SEP)}</span>` : '');
+}
+
+// ── 차트 마지막 봉 실시간 반영 (sa-v273) — 위 현재가 폴링 값을 그대로 쓴다 (차트용 요청 추가 없음) ──
+let _chartQuietAt = 0, _chartQuietWait = 60000, _chartQuietBusy = false;
+function _liveChartTick(stock, price, serverDate) {
+  const c = window.SAChart;
+  if (!c || !c.liveTick || !['toss', 'naver'].includes(stock.realtime_source)) return;   // Yahoo 15~20분 지연 시세로는 움직이지 않음
+  const srv = Date.parse(serverDate || '');                    // 봉 시각은 서버 시각 기준 (PC 시계가 틀려도 안전)
+  const st = c.liveTick(price, Math.floor((isNaN(srv) ? Date.now() : srv) / 1000));
+  if (st === 'ok') _chartQuietWait = 60000;
+  else if (st === 'stale') _quietReloadChart();                // 앱 전환 · 절전으로 끊겼거나 오늘 봉이 아직 없음
+}
+// 화면을 가리지 않고 차트만 한 번 다시 받는다 (최소 1분 간격, 계속 필요하면 2배씩 최대 10분)
+async function _quietReloadChart() {
+  const c = window.SAChart, now = Date.now(), iv = currentInterval, seq = _chartReqSeq;
+  if (!PAGE_TICKER || !c || !c.reload || _chartQuietBusy || document.hidden || c.state.interval !== iv) return;
+  if (now - _chartQuietAt < _chartQuietWait) return;
+  _chartQuietWait = _chartQuietAt && now - _chartQuietAt < 2 * _chartQuietWait ? Math.min(600000, _chartQuietWait * 2) : 60000;
+  _chartQuietAt = now;
+  _chartQuietBusy = true;
+  try {
+    const r = await fetch(`/api/chart?ticker=${encodeURIComponent(PAGE_TICKER)}&interval=${iv}`);
+    if (!r.ok) return;
+    const data = await r.json();
+    if (seq !== _chartReqSeq || iv !== currentInterval || !data.chart) return;   // 그사이 다른 봉을 눌렀음
+    chartData = data.chart;
+    c.reload(data.chart);
+  } catch (e) { /* 다음 기회에 */ } finally { _chartQuietBusy = false; }
+}
+// 조용한 재분석(장 시작 · 마감, 오래 비운 탭 복귀) 뒤 차트도 맞춘다: 일·주·월봉은 같이 받은 자료, 분봉은 차트만 1번
+function _syncChartAfterSilent(chart, iv) {
+  const c = window.SAChart;
+  if (!c || !c.reload || !c.state.data) return;
+  if (_isIntradayInterval(currentInterval)) { _quietReloadChart(); return; }
+  if (!chart || !chart.dates || !chart.dates.length || iv !== currentInterval || c.state.interval !== iv) return;
+  try { c.reload(chart); chartData = chart; } catch (e) { /* 차트 오류가 재분석 재시도로 번지지 않게 */ }
 }
 
 function startStockPricePolling(stock) {
@@ -2228,6 +2266,7 @@ function startStockPricePolling(stock) {
         }
       }
       if (window._lastStock) window._lastStock.current_price = d.price;  // 모의매수 모달 초기값에 반영
+      if (wasOpen && d.market_open === true) _liveChartTick(stock, d.price, r.headers.get('Date'));   // 정규장만 (시간외 가격은 봉에 섞지 않음)
     } catch (e) { /* 무시 */ }
   };
   apply();
