@@ -2125,8 +2125,13 @@ function _extTimeKst(iso) {
     return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(t));
   } catch (e) { return ''; }
 }
-// 시안 D: '● 애프터마켓 175,900원 전일 대비 +100원 (+0.06%) · 19:00' 한 줄 (aria-live 없음, 점은 장식)
+// 차트의 장외 가격 점선 (sa-v278) — 아래 장외 줄과 같은 값, 줄이 없으면 점선도 없음
+function _syncExtLine(price) {
+  if (window.SAChart && SAChart.setExt) SAChart.setExt(price);
+}
+// 시안 D: '● 애프터마켓 175,900원 정규장 대비 +100원 (+0.06%) · 19:00' 한 줄 (aria-live 없음, 점은 장식)
 function _renderExtRow(stock, opts) {
+  _syncExtLine(_hasExtRow(stock) ? stock.ext_market.price : null);
   const el = document.getElementById('extPriceRow');
   if (!el) return;
   if (!_hasExtRow(stock)) {
@@ -2157,14 +2162,13 @@ function _renderExtRow(stock, opts) {
 }
 // 폴링 응답(ext_*) → 서버 build_ext_market 과 같은 모양
 function _extFromPoll(stock, d) {
-  const krw = _isKrw(stock);
-  const base = d.ext_base_price != null ? Number(d.ext_base_price) : (krw ? stock.regular_prev : stock.regular_close);
+  const base = stock.regular_close;                 // 등락 기준은 한 · 미 모두 상단의 정규장 종가 (sa-v278)
   const price = Number(d.ext_price);
   const ch = (base && isFinite(price)) ? price - base : null;
   return {
     session: d.ext_session, label: _EXT_SES_LABEL[d.ext_session] || '장외', is_live: true,
     price, change: ch, change_pct: (ch != null && base) ? Math.round(ch / base * 10000) / 100 : null,
-    base_price: base, base_label: krw ? '전일 대비' : '정규장 대비', as_of: d.ext_as_of || null, source: d.ext_source || null,
+    base_price: base, base_label: '정규장 대비', as_of: d.ext_as_of || null, source: d.ext_source || null,
   };
 }
 function _refreshFreshness(stock) {
@@ -2355,7 +2359,9 @@ function _syncChartAfterSilent(chart, iv) {
   if (!c || !c.reload || !c.state.data) return;
   if (_isIntradayInterval(currentInterval)) { _quietReloadChart(); return; }
   if (!chart || !chart.dates || !chart.dates.length || iv !== currentInterval || c.state.interval !== iv) return;
-  try { c.reload(chart); chartData = chart; } catch (e) { /* 차트 오류가 재분석 재시도로 번지지 않게 */ }
+  // 한국 확정 종가를 받았으면 서버 봉이 정규장 최종값 → 장중에 본 고가 · 저가(토스 합산)를 남기지 않는다
+  const st = window._lastStock || {}, final = _isKrw(st) && !st.is_market_open && st.regular_close_exact === true;
+  try { c.reload(chart, final); chartData = chart; } catch (e) { /* 차트 오류가 재분석 재시도로 번지지 않게 */ }
 }
 
 function startStockPricePolling(stock) {
@@ -2375,7 +2381,7 @@ function startStockPricePolling(stock) {
     if (ms > 1000 && document.hidden) return;   // 장외 저주기: 탭이 안 보이면 요청 생략 (1GB VM 부하 방지)
     try {
       let url = `/api/realtime-price?ticker=${encodeURIComponent(stock.ticker)}`;
-      if (!wasOpen && !krw && stock.regular_close != null) url += `&ref=${encodeURIComponent(stock.regular_close)}`;
+      if (!wasOpen && stock.regular_close != null) url += `&ref=${encodeURIComponent(stock.regular_close)}`;
       const r = await fetch(url);
       if (r.status === 401) { stopStockPricePolling(); return; }   // 비로그인 · 세션 만료: 반복 401 방지
       const d = await r.json();

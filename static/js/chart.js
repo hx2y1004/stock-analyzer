@@ -28,6 +28,7 @@
   const ORB_MIN = 15;                 // v2 A1: 개장 15분 ORB
   // 정규장 (거래소 현지 분, 봉 시작 시각 기준). 한국 15:30 은 장 마감 동시호가 체결 봉까지 포함
   const REG_SESSION = { 'Asia/Seoul': [540, 930], 'America/New_York': [570, 959] };
+  const EXT_COLOR = '#cbd5e1';        // 장외 가격 점선 (sa-v278)
   const VWAP_COLOR = '#14b8a6', ORB_COLOR = 'rgba(245, 158, 11, 0.55)', HOD_COLOR = 'rgba(240, 68, 82, 0.6)';
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
@@ -56,6 +57,7 @@
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
     data: null, charts: [], main: null, fs: false, mainFit: 0,
     candle: null, vol: null, hod: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
+    ext: null, extLine: null,    // 장외 가격 · 점선 (sa-v278)
     // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
   const savedSubs = store.get('chartSubs', null);
@@ -179,7 +181,7 @@
     S.charts.forEach((c) => { try { c.ro && c.ro.disconnect(); c.chart.remove(); } catch (e) {} });
     S.charts = [];
     S.main = null;
-    S.candle = S.vol = S.hod = S.hoverI = null;
+    S.candle = S.vol = S.hod = S.hoverI = S.extLine = null;
   }
 
   // 모든 날짜 칸을 가진 시리즈 데이터 (값이 없으면 빈 칸) → 세 차트의 봉 번호가 같아진다
@@ -265,6 +267,8 @@
 
     S.candle = main;
     S.vol = vol;
+    main.applyOptions({ autoscaleInfoProvider: extScale });
+    paintExt();
 
     if (S.ind.ichimoku && data.senkou_a && data.senkou_a.length) {
       const pts = dates.map((_, i) => (data.senkou_a[i] != null && data.senkou_b[i] != null ? { a: data.senkou_a[i], b: data.senkou_b[i] } : null));
@@ -821,6 +825,33 @@
     return 'ok';
   }
 
+  // ── 장외 가격 점선 (sa-v278) ─────────────────────────────────────────────
+  // 봉은 정규장 기준으로 두고, 프리 · 애프터 · 야간 체결가는 가로 점선 1개로 따로 보여 준다.
+  // main.js 의 장외 가격 폴링(한국 30초 · 미국 10초)이 부른다 — 추가 요청 없음. price 가 없으면 지운다
+  function setExt(price) {
+    const p = Number(price);
+    S.ext = price != null && isFinite(p) && p > 0 ? p : null;
+    paintExt();
+  }
+  function paintExt() {
+    if (!S.candle) return;                         // 차트보다 먼저 온 값은 S.ext 에 두었다가 render 때 그린다
+    if (S.ext == null) {
+      if (S.extLine) S.candle.removePriceLine(S.extLine);
+      S.extLine = null;
+    } else if (S.extLine) S.extLine.applyOptions({ price: S.ext });
+    else S.extLine = S.candle.createPriceLine({ price: S.ext, color: EXT_COLOR, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: '장외' });
+  }
+  // 마지막 봉이 보이는 동안은 점선이 화면 밖으로 나가지 않게 가격 범위에 넣는다
+  function extScale(original) {
+    const res = original();
+    const r = S.ext != null && res && res.priceRange && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
+    if (r && r.to >= lastIndex()) {
+      res.priceRange.minValue = Math.min(res.priceRange.minValue, S.ext);
+      res.priceRange.maxValue = Math.max(res.priceRange.maxValue, S.ext);
+    }
+    return res;
+  }
+
   // 분·시간봉이 다음 칸으로 넘어갔을 때 빈 봉 1개를 끝에 붙인다 (지표 · 거래량은 비움)
   function pushLiveBar(unix, open) {
     const d = S.data, n = d.dates.length, seen = new Set();
@@ -843,8 +874,8 @@
     });
   }
 
-  // 같은 종목 · 같은 봉의 새 자료로 교체. 보던 위치(확대 · 이동)는 유지
-  function reload(data) {
+  // 같은 종목 · 같은 봉의 새 자료로 교체. 보던 위치(확대 · 이동)는 유지. final: 마지막 봉이 확정값 → 화면에서 본 고가 · 저가를 합치지 않음
+  function reload(data, final) {
     const old = S.data, iv = S.interval, key = S.range;
     const r = old && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
     fresh();
@@ -852,7 +883,7 @@
     const n0 = old.dates.length, last0 = old.dates[n0 - 1], i0 = lastIndex();
     const bar = i0 >= 0 ? { h: old.high[i0], l: old.low[i0], t: old.dates[i0] } : null;
     const di = data.dates.length - 1, dt = data.intraday ? tzShift(data.dates[di], DISPLAY_TZ) : data.dates[di];
-    if (bar && dt === bar.t) {                                                        // 서버 캐시가 조금 전 자료여도 이미 본 고가 · 저가는 줄이지 않음
+    if (bar && dt === bar.t && !final) {                                              // 서버 캐시가 조금 전 자료여도 이미 본 고가 · 저가는 줄이지 않음
       data.high[di] = Math.max(data.high[di], bar.h); data.low[di] = Math.min(data.low[di], bar.l);
     }
     render(data, true);
@@ -866,6 +897,6 @@
   // ── main.js 가 부르는 전역 함수 ───────────────────────────────────────────
   window.renderCharts = function (data) { bindToolbar(); fresh(); render(data, false); };
   window.setChartType = function (type) { S.type = type; if (S.data) render(S.data, true); };
-  window.SAChart = { state: S, scalpLevels: (d) => scalpLevels(d || S.data), applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload };
+  window.SAChart = { state: S, scalpLevels: (d) => scalpLevels(d || S.data), applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload, setExt };
   if (document.readyState !== 'loading') bindToolbar(); else document.addEventListener('DOMContentLoaded', bindToolbar);
 })();

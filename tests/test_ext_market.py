@@ -214,8 +214,7 @@ def test_ext_quote_kr_nxt_and_krx(monkeypatch):
     now = kst("2026-12-14 19:00:55")
     cur["nv"] = _nv(over_market=_om_dict())
     q = A._ext_quote("005930.KS", now=now)
-    assert q == {"price": 176400.0, "base_price": 175900.0, "as_of": "2026-12-14T19:00:40+09:00",
-                 "source": "naver_nxt", "session": "afterhours"}
+    assert q == {"price": 176400.0, "as_of": "2026-12-14T19:00:40+09:00", "source": "naver_nxt", "session": "afterhours"}
     # 전날 체결 · 파싱 실패 traded_at → NXT 차단 (KRX 시간외도 전날 체결이면 차단)
     cur["nv"] = _nv(over_market=_om_dict(at="2026-12-11T19:59:00+09:00"), local_traded_at="2026-12-11T18:00:00+09:00")
     assert A._ext_quote("005930.KS", now=now) is None
@@ -228,7 +227,7 @@ def test_ext_quote_kr_nxt_and_krx(monkeypatch):
     assert A._ext_quote("035720.KS", now=kst("2026-12-14 15:45")) is None
     cur["nv"] = _nv(local_traded_at="2026-12-14T16:04:00+09:00")
     q = A._ext_quote("035720.KS", now=kst("2026-12-14 16:05"))
-    assert q["source"] == "naver_krx" and q["price"] == 176000.0 and q["base_price"] == 175900.0
+    assert q["source"] == "naver_krx" and q["price"] == 176000.0
     cur["nv"] = _nv(local_traded_at="2026-12-14T16:04:00+09:00", market_session_type="regularMarket")
     assert A._ext_quote("035720.KS", now=kst("2026-12-14 16:05")) is None
     # 프리마켓 NXT
@@ -251,7 +250,7 @@ def test_ext_quote_us(monkeypatch):
     assert A._ext_quote("NVDA", now=now) is None                       # ref · timestamp 둘 다 없음
     assert A._ext_quote("NVDA", now=now, regular_close=101.02) is None  # 0.05% 미만
     q = A._ext_quote("NVDA", now=now, regular_close=100.0)
-    assert q["price"] == 101.0 and q["source"] == "toss" and q["session"] == "afterhours" and q["base_price"] is None
+    assert q["price"] == 101.0 and q["source"] == "toss" and q["session"] == "afterhours"
     px.update(timestamp="2026-12-14T15:59:00-05:00")
     assert A._ext_quote("NVDA", now=now, regular_close=100.0) is None   # 세션 시작 전 체결
     px.update(timestamp="2026-12-14T16:30:00-05:00")
@@ -265,24 +264,26 @@ def test_ext_quote_us(monkeypatch):
 
 
 def test_build_ext_market():
-    q = {"price": 176400.0, "base_price": 175900.0, "as_of": "x", "source": "naver_nxt", "session": "afterhours"}
-    m = A.build_ext_market(True, False, "afterhours", q, 175500.0, 175900.0, 176400.0, True)
-    assert m["is_live"] and m["label"] == "애프터마켓" and m["base_label"] == "전일 대비" and m["base_price"] == 175900.0
-    assert m["change"] == 500 and m["change_pct"] == round(500 / 175900 * 100, 2) and m["source"] == "naver_nxt"
-    assert A.build_ext_market(True, True, "afterhours", q, 1, 1, 1, True) is None            # 정규장
-    assert A.build_ext_market(True, False, "afterhours", None, 175500.0, 175900.0, 175500.0, False) is None
-    # 미국: 정규장 대비 (base = regular_close)
-    uq = {"price": 101.0, "base_price": None, "as_of": None, "source": "toss", "session": "overnight"}
-    m = A.build_ext_market(False, False, "overnight", uq, 100.0, 99.0, 101.0, True)
+    # 한국 · 미국 모두 정규장 대비 (base = regular_close, sa-v278)
+    q = {"price": 176400.0, "as_of": "x", "source": "naver_nxt", "session": "afterhours"}
+    m = A.build_ext_market(True, False, "afterhours", q, 175500.0, 176400.0, True)
+    assert m["is_live"] and m["label"] == "애프터마켓" and m["base_label"] == "정규장 대비" and m["base_price"] == 175500.0
+    assert m["change"] == 900 and m["change_pct"] == round(900 / 175500 * 100, 2) and m["source"] == "naver_nxt"
+    m = A.build_ext_market(True, False, "afterhours", dict(q, price=175500.0), 175500.0, 175500.0, True)
+    assert m["change"] == 0 and m["change_pct"] == 0                                          # 정규장 종가와 같은 체결가
+    assert A.build_ext_market(True, True, "afterhours", q, 1, 1, True) is None            # 정규장
+    assert A.build_ext_market(True, False, "afterhours", None, 175500.0, 175500.0, False) is None
+    uq = {"price": 101.0, "as_of": None, "source": "toss", "session": "overnight"}
+    m = A.build_ext_market(False, False, "overnight", uq, 100.0, 101.0, True)
     assert m["label"] == "야간장" and m["base_label"] == "정규장 대비" and m["base_price"] == 100.0 and m["change_pct"] == 1.0
     # 마감(closed) · 점검: 시간외 체결가가 남아 있을 때만 '시간외 마감'
-    m = A.build_ext_market(True, False, "closed", None, 175500.0, 175900.0, 176400.0, True)
-    assert m["label"] == "시간외 마감" and not m["is_live"] and m["base_label"] == "전일 대비" and m["base_price"] == 175900.0
-    m = A.build_ext_market(False, False, "maintenance", None, 100.0, 99.0, 100.5, True)
+    m = A.build_ext_market(True, False, "closed", None, 175500.0, 176400.0, True)
+    assert m["label"] == "시간외 마감" and not m["is_live"] and m["base_label"] == "정규장 대비" and m["base_price"] == 175500.0
+    m = A.build_ext_market(False, False, "maintenance", None, 100.0, 100.5, True)
     assert m["label"] == "시간외 마감" and m["base_label"] == "정규장 대비" and m["base_price"] == 100.0
-    assert A.build_ext_market(True, False, "closed", None, 175500.0, 175900.0, 176400.0, False) is None
-    assert A.build_ext_market(True, False, "closed", None, 175500.0, 175900.0, 175500.0, True) is None
-    assert A.build_ext_market(False, False, "closed", None, 100.0, 99.0, 100.004, True) is None   # 0.05% 미만
+    assert A.build_ext_market(True, False, "closed", None, 175500.0, 176400.0, False) is None
+    assert A.build_ext_market(True, False, "closed", None, 175500.0, 175500.0, True) is None
+    assert A.build_ext_market(False, False, "closed", None, 100.0, 100.004, True) is None   # 0.05% 미만
 
 
 # ── 4) 확정 정규장 종가 ────────────────────────────────────────────────────────
@@ -442,7 +443,7 @@ def test_analyze_cache_session_invalidation(monkeypatch):
     assert got is not None and got[1].startswith("{") and got[2]["current_price"] == 1.0
     assert A._analyze_body_ttl({"is_market_open": False, "regular_close_exact": False}) == 60
     assert A._analyze_body_ttl({"is_market_open": True, "regular_close_exact": False}) == A._ANALYZE_TTL
-    assert A._ANALYZE_VER == "v17"
+    assert A._ANALYZE_VER == "v18"
 
 
 def test_analyze_route_uses_or_skips_cache(monkeypatch):
@@ -489,7 +490,7 @@ def test_realtime_price_ext_fields(monkeypatch):
 
     def fake_ext(t, now=None, regular_close=None):
         seen.append(regular_close)
-        return {"price": 101.5, "base_price": None, "as_of": "2026-12-14T17:00:00-05:00", "source": "toss", "session": "afterhours"}
+        return {"price": 101.5, "as_of": "2026-12-14T17:00:00-05:00", "source": "toss", "session": "afterhours"}
 
     monkeypatch.setattr(A, "_ext_quote", fake_ext)
     for ref, want in (("inf", None), ("-5", None), ("nan", None), ("abc", None), ("0", None), ("100", 100.0)):
@@ -501,11 +502,11 @@ def test_realtime_price_ext_fields(monkeypatch):
     for k in ("kr_session", "next_session_at", "next_session_in", "us_session"):
         assert k in j, k
     assert j["kr_session"] is None
-    # 한국: base 는 ext 의 base_price (없으면 None — ref 를 원화 기준가로 쓰지 않음)
+    # 한국도 같은 기준 (화면이 가진 정규장 종가 ref, sa-v278)
     monkeypatch.setattr(A, "_ext_quote", lambda t, now=None, regular_close=None: {
-        "price": 176400.0, "base_price": 175900.0, "as_of": "a", "source": "naver_nxt", "session": "afterhours"})
-    j = c.get("/api/realtime-price?ticker=005930.KS").get_json()
-    assert j["ext_base_price"] == 175900.0 and j["currency"] == "KRW" and j["us_session"] is None
+        "price": 176400.0, "as_of": "a", "source": "naver_nxt", "session": "afterhours"})
+    j = c.get("/api/realtime-price?ticker=005930.KS&ref=175500").get_json()
+    assert j["ext_base_price"] == 175500.0 and j["currency"] == "KRW" and j["us_session"] is None
     # 정규장이면 장외 조회 안 함
     monkeypatch.setattr(A, "_is_market_open", lambda t: True)
     monkeypatch.setattr(A, "_ext_quote", lambda *a, **k: (_ for _ in ()).throw(AssertionError("호출 금지")))
@@ -547,7 +548,7 @@ def test_session_badge_not_duplicated_sa236():
     if not node:
         pytest.skip("node 없음")
     js = open(os.path.join(ROOT, "static/js/main.js"), encoding="utf-8").read()
-    names = ["_hasExtRow", "_stockPollMs", "_rateTxt", "_freshnessHtml", "_extTimeKst", "_renderExtRow", "_esc", "fmt", "_formatBarTimestamp"]
+    names = ["_isKrw", "_syncExtLine", "_extFromPoll", "_hasExtRow", "_stockPollMs", "_rateTxt", "_freshnessHtml", "_extTimeKst", "_renderExtRow", "_esc", "fmt", "_formatBarTimestamp"]
     parts = []
     for n in names:
         i = js.index(f"function {n}(")
@@ -562,6 +563,7 @@ def test_session_badge_not_duplicated_sa236():
     consts = [ln for ln in js.splitlines() if ln.startswith(("const _US_EXT_SESSIONS", "const _KR_EXT_SESSIONS", "const _EXT_SES_LABEL", "const _US_SESSION_LABEL"))]
     harness = "\n".join(consts + parts) + r"""
 const row = { hidden: true, innerHTML: '' };
+global.window = {};
 global.document = { getElementById: () => row };
 const ext = { session: 'premarket', label: '프리마켓', is_live: true, price: 101.5, change: 1.5, change_pct: 1.5,
               base_price: 100, base_label: '정규장 대비', as_of: '2026-12-14T08:30:00-05:00' };

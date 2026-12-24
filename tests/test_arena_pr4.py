@@ -961,7 +961,7 @@ def test_nickname_check_button_nowrap_css_and_versions():
     assert "gradient" not in css[i:]
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=255" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v277'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v278'" in _read("static/service-worker.js")
     js = _read("static/js/arena.js")
     assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=15" in _read("templates/ai_bots.html")
 
