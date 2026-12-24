@@ -1917,6 +1917,20 @@ def market_sectormap():
     return jsonify(out)
 
 
+@app.route("/api/market/sectormap-live")
+def market_sectormap_live():
+    """sa-v275 홈 섹터맵 '오늘' 보기 1분 갱신. 스냅샷에 덧씌울 값만 준다 (외부 호출은 뒤에서 — 응답은 기다리지 않음)."""
+    market = "KR" if (request.args.get("market") or "US").upper() == "KR" else "US"
+    try:
+        out = sector_live.payload(market)
+    except Exception as e:
+        app.logger.warning(f"[sectormap-live] {market} {e}")
+        out = {"market": market, "live": None, "refreshing": False}
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 def _sectormap_safe(fn, fallback, what):
     try:
         return fn()
@@ -8099,6 +8113,64 @@ def _fetch_current_price(ticker):
     return price
 
 
+def _toss_batch_prices(tickers):
+    """토스 묶음 조회(200종목에 1번) → {ticker: price}. 종목 코드 하나 때문에 묶음이 통째로 거절되면(400 · 404 · 422)
+    반으로 나눠 다시 묻는다(추가 최대 8번). 한도 초과 · 장애 · 시간 초과면 더 묻지 않는다."""
+    out, todo, extra = {}, [tickers[i:i + 200] for i in range(0, len(tickers), 200)], 8
+    while todo:
+        part = todo.pop(0)
+        got = toss_api.get_prices_cached(part, ttl=_CURRENT_PRICE_TTL)
+        out.update({t: float(v["price"]) for t, v in got.items() if v.get("price")})
+        if not got and len(part) > 1 and extra >= 2 and toss_api.last_price_error() in (400, 404, 422):
+            extra -= 2
+            todo += [part[:len(part) // 2], part[len(part) // 2:]]
+    return out
+
+
+def _fallback_price(ticker):
+    """토스에 없는 종목 현재가: 네이버(한국) → yfinance. _fetch_current_price_uncached 의 2 · 3순위와 같다."""
+    if ticker.upper().endswith((".KS", ".KQ")):
+        try:
+            nv = fetch_naver_realtime_price(ticker.split(".")[0])
+            if nv and nv.get("current_price"):
+                return float(nv["current_price"])
+        except Exception:
+            pass
+    try:
+        fi = yf.Ticker(ticker).fast_info
+        p = getattr(fi, "last_price", None) or getattr(fi, "regular_market_price", None)
+        return float(p) if p else None
+    except Exception:
+        return None
+
+
+def _fetch_current_prices(tickers):
+    """여러 종목 현재가 {ticker: price | None} — _fetch_current_price 를 종목 수만큼 부르는 대신 토스를 묶음으로 1번 묻는다.
+    (잔고 20종목이면 토스 20번 → 1번. 초당 15번 한도 초과 방지, sa-v275) 3초 캐시는 같이 쓴다."""
+    now, out = time.time(), {}
+    for t in dict.fromkeys(tickers):
+        hit = _CURRENT_PRICE_CACHE.get(t)
+        out[t] = hit[1] if hit and now - hit[0] < _CURRENT_PRICE_TTL else None
+    miss = [t for t, p in out.items() if not p]
+    if miss and toss_api.is_enabled():
+        # 한국 · 미국 종목만 (도쿄 · 홍콩 등 다른 거래소는 토스에 없음)
+        ask = [t for t in miss if toss_api.is_eligible(t) and ("." not in t or t.upper().endswith((".KS", ".KQ")))]
+        try:
+            out.update(_toss_batch_prices(ask))
+        except Exception as e:
+            app.logger.warning(f"[PRICE] 토스 묶음 조회 실패: {e}")
+    rest = [t for t in miss if not out[t]]
+    if rest:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            out.update(zip(rest, ex.map(_fallback_price, rest)))
+    now = time.time()
+    for t in miss:
+        if out[t]:
+            _CURRENT_PRICE_CACHE[t] = (now, out[t])
+    return out
+
+
 def _fetch_current_price_uncached(ticker):
     """종목 실시간 현재가 (캐시 없음). 토스 → 네이버(한국) → yfinance 순."""
     # 1순위: 토스
@@ -8430,9 +8502,7 @@ def trading_dashboard():
 
     if holdings:
         tickers = list({h.ticker for h in holdings})
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            prices = dict(ex.map(lambda t: (t, _fetch_current_price(t)), tickers))
+        prices = _fetch_current_prices(tickers)
 
         # 종목별 최근 포지션 노트 (최신 거래 메모 1개)
         latest_notes = {}
@@ -9172,9 +9242,7 @@ def portfolio_review():
     # 현재가 + 평가액 계산
     fx = _get_usd_krw_rate()
     tickers = list({h.ticker for h in holdings})
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        prices = dict(ex.map(lambda t: (t, _fetch_current_price(t)), tickers))
+    prices = _fetch_current_prices(tickers)
 
     rows = []
     for h in holdings:
@@ -9351,13 +9419,11 @@ def _realtime_total_map(users):
     user_ids = [u.id for u in users]
     holdings = PaperHolding.query.filter(PaperHolding.user_id.in_(user_ids)).all() if user_ids else []
 
-    # 고유 티커만 병렬 시세 조회 (dashboard와 동일 패턴, _fetch_current_price는 3초 캐시)
+    # 고유 티커만 묶음 시세 조회 (dashboard와 동일)
     tickers = list({h.ticker for h in holdings})
     prices = {}
     if tickers:
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            prices = dict(ex.map(lambda t: (t, _fetch_current_price(t)), tickers))
+        prices = _fetch_current_prices(tickers)
 
     pos_value = {}
     holders = set()
@@ -9606,6 +9672,7 @@ def debug_toss():
     except Exception:
         out["toss_fx_usdkrw"] = None
     out["price_cache"] = toss_api.price_cache_stats()       # 공용 실시간 시세 캐시 (적중·호출·크기)
+    out["sector_live"] = sector_live.status()               # 홈 섹터맵 1분 시세 (마지막 시각 · 쉬는 이유)
     return jsonify(out)
 
 # ── AI 매매 신호 봇 (Step 1: 신호 생성 파이프라인, Step 2: 관심종목·구독·알림) ──────────
@@ -10206,6 +10273,8 @@ market_breadth.init({"app": app, "db": db, "MarketBreadthDaily": MarketBreadthDa
 # 주도 섹터 Top 2 · 강세장 Risk-Off 완화 (AI 봇 · 종목 상세 공용, 새 스레드 · 외부 호출 0)
 market_regime.init({"app": app, "db": db, "Snapshot": ScreenerSnapshot,
                     "index_trend": _index_trend, "vix": _cached_vix})
+import market.sector_live as sector_live          # 홈 섹터맵 1분 시세 (화면 전용 — 봇이 읽는 스냅샷 · 공용 캐시는 그대로)
+sector_live.init({"submit": _BG_EXEC.submit})
 sector_map.start()
 screener.start()
 
