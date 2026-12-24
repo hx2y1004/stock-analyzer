@@ -54,7 +54,9 @@
     color: store.get('chartColor', 'auto'),   // 'auto' | 'kr' | 'us'
     ov: !!store.get(OV_KEY, false) || new URLSearchParams(location.search).get('overlay') === 'scalp',   // VWAP · ORB (기본 꺼짐)
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
-    data: null, charts: [], main: null, fs: false, mainFit: 0,   // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
+    data: null, charts: [], main: null, fs: false, mainFit: 0,
+    candle: null, vol: null, hod: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
+    // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
   const savedSubs = store.get('chartSubs', null);
   S.subs = savedSubs || (isMobile() ? { rsi: false, macd: false } : { rsi: true, macd: true });
@@ -177,6 +179,7 @@
     S.charts.forEach((c) => { try { c.ro && c.ro.disconnect(); c.chart.remove(); } catch (e) {} });
     S.charts = [];
     S.main = null;
+    S.candle = S.vol = S.hod = S.hoverI = null;
   }
 
   // 모든 날짜 칸을 가진 시리즈 데이터 (값이 없으면 빈 칸) → 세 차트의 봉 번호가 같아진다
@@ -259,6 +262,9 @@
     const upA = hexA(pal.up, 0.45), dnA = hexA(pal.down, 0.45);
     vol.setData(dates.map((d, i) => (data.volume && data.volume[i] != null
       ? { time: d, value: data.volume[i], color: (data.close[i] ?? 0) >= (data.open[i] ?? 0) ? upA : dnA } : { time: d })));
+
+    S.candle = main;
+    S.vol = vol;
 
     if (S.ind.ichimoku && data.senkou_a && data.senkou_a.length) {
       const pts = dates.map((_, i) => (data.senkou_a[i] != null && data.senkou_b[i] != null ? { a: data.senkou_a[i], b: data.senkou_b[i] } : null));
@@ -350,8 +356,8 @@
       });
     }
     if (lv.hod != null && lv.orb && lv.orb.done) {   // A5: 당일 고점(HOD) — ORB 형성 뒤에만
-      chart.addLineSeries({ ...base, color: HOD_COLOR, lineWidth: 1, lineStyle: 2, title: 'HOD' })
-        .setData(lv.times.map((time) => ({ time, value: lv.hod })));
+      S.hod = chart.addLineSeries({ ...base, color: HOD_COLOR, lineWidth: 1, lineStyle: 2, title: 'HOD' });
+      S.hod.setData(lv.times.map((time) => ({ time, value: lv.hod })));
     }
     if (lv.vwap.length) chart.addLineSeries({ ...base, color: VWAP_COLOR, lineWidth: 2, title: 'VWAP' }).setData(lv.vwap);
   }
@@ -411,7 +417,7 @@
   }
 
   function showLegend(i) {
-    const d = S.data, el = $('chartLegend');
+    const d = S.data, el = $('chartLegend'), auto = i == null;
     if (!el || i == null || i < 0 || i >= d.dates.length || d.close[i] == null) i = lastIndex();
     if (i < 0) { if (el) el.innerHTML = ''; return; }
     let pi = i - 1;
@@ -426,7 +432,12 @@
       + `<span class="ol-kv" style="color:${col}">${chg == null ? '—' : (chg > 0 ? '+' : '') + chg.toFixed(2) + '%'}</span>`
       + `<span class="ol-kv"><i>거래량</i>${fmtVol(d.volume && d.volume[i])}</span>`;
     el.classList.toggle('is-hover', !isLast);
-    S.charts.forEach((r) => { if (r.legend && r.label) r.legend.innerHTML = r.label(i); });
+    S.charts.forEach((r) => {
+      if (!r.legend || !r.label) return;
+      let k = i;                       // 실시간으로 새로 생긴 봉은 지표가 아직 없음 → 마우스가 없을 때는 마지막으로 계산된 값
+      if (auto) while (k > 0 && seriesValue(r, k) == null) k--;
+      r.legend.innerHTML = r.label(k);
+    });
   }
 
   function indexOfTime(t) {
@@ -464,6 +475,7 @@
           else t.chart.setCrosshairPosition(v, p.time, t.series);
         });
         syncing = false;
+        S.hoverI = i;
         showLegend(i);
       });
     });
@@ -757,9 +769,103 @@
     });
   }
 
+  // ── 마지막 봉 실시간 반영 (sa-v273) ──────────────────────────────────────
+  // main.js 의 현재가 폴링(정규장 1초)이 부른다 — 이 기능을 위한 추가 요청 없음. 고가 · 저가 · 종가만 움직이고
+  // 거래량 · 이동평균 · RSI · MACD 는 서버 계산값이라 다음에 차트를 받을 때 바뀐다.
+  const LIVE_STEP = { '5m': 300, '10m': 600, '1h': 3600 };
+  const LIVE_GAP_MS = 90000;           // 이보다 오래 끊기면(앱 전환 · 절전) 그사이 봉 · 고저가를 모르므로 다시 받아야 함
+  const mondayOf = (iso) => { const t = Date.parse(iso + 'T00:00:00Z') / 86400000; return t - ((t + 3) % 7); };
+
+  // price: 정규장 현재가, nowSec: 서버 시각(Unix 초) → 'ok' 반영(변화 없음 포함) | 'skip' 대상 아님 | 'stale' 차트를 다시 받아야 함
+  function liveTick(price, nowSec) {
+    const d = S.data, p = Number(price);
+    if (!d || !S.candle || !isFinite(p) || p <= 0 || !isFinite(nowSec) || !(isKRW() || isUSD())) return 'skip';
+    const i = lastIndex(), tz = isKRW() ? 'Asia/Seoul' : 'America/New_York', now = Date.now();
+    if (i < 0) return 'skip';
+    const today = isoOf(tzShift(nowSec, tz)).slice(0, 10);
+    if (S.intra) {
+      const step = LIVE_STEP[S.interval], off = (REG_SESSION[tz][0] * 60) % step;     // 미국 1시간봉은 09:30 · 10:30 … 기준
+      const slot = Math.floor((nowSec - off) / step) * step + off, last = d._unix[i];
+      if (slot < last) return 'skip';
+      if (now - S.liveAt > LIVE_GAP_MS) return 'stale';
+      if (slot > last) {
+        if (S.source === 'yfinance' && slot - last > step) return 'skip';             // 분봉 자체가 지연 자료 → 빈 구간을 두고 잇지 않음
+        S.liveAt = now;
+        if (!S.liveOpen || S.liveOpen.slot !== slot) S.liveOpen = { slot, px: p };
+        if (p === d.close[i]) return 'ok';                                            // 새 체결인지 알 수 없음 → 값이 바뀔 때 봉을 만든다
+        pushLiveBar(slot, S.liveOpen.px);
+        return liveTick(p, nowSec);
+      }
+    } else {
+      const lastD = d.dates[i];
+      const same = S.interval === '1wk' ? mondayOf(lastD) === mondayOf(today)         // 주봉 날짜: 토스 금요일 · Yahoo 월요일
+        : S.interval === '1mo' ? lastD.slice(0, 7) === today.slice(0, 7) : lastD === today;
+      if (!same) return lastD < today ? 'stale' : 'skip';                             // 오늘 봉이 아직 없음 (시가를 지어내지 않음)
+    }
+    S.liveAt = now;
+    const hi = Math.max(d.high[i], p), lo = Math.min(d.low[i], p);
+    if (p === d.close[i] && hi === d.high[i] && lo === d.low[i]) return 'ok';
+    const wasUp = d.close[i] >= d.open[i], time = d.dates[i];
+    d.close[i] = p; d.high[i] = hi; d.low[i] = lo;
+    S.candle.update(S.type === 'candlestick' ? { time, open: d.open[i], high: hi, low: lo, close: p } : { time, value: p });
+    const isUp = p >= d.open[i];
+    if (S.vol && isUp !== wasUp && d.volume && d.volume[i] != null) {
+      const pal = palette();
+      S.vol.update({ time, value: d.volume[i], color: hexA(isUp ? pal.up : pal.down, 0.45) });
+    }
+    if (S.hod && S.lv && S.lv.day === today && p > S.lv.hod) {
+      S.lv.hod = p;
+      S.hod.setData(S.lv.times.map((t) => ({ time: t, value: p })));
+    }
+    if (S.hoverI == null || S.hoverI === i) showLegend(S.hoverI);
+    return 'ok';
+  }
+
+  // 분·시간봉이 다음 칸으로 넘어갔을 때 빈 봉 1개를 끝에 붙인다 (지표 · 거래량은 비움)
+  function pushLiveBar(unix, open) {
+    const d = S.data, n = d.dates.length, seen = new Set();
+    const t = tzShift(unix, DISPLAY_TZ), ex = tzShift(unix, S.tz || DISPLAY_TZ);
+    const val = { dates: t, _exDates: ex, _unix: unix, open, high: open, low: open, close: open };
+    Object.keys(d).forEach((k) => {
+      const a = d[k];
+      if (!Array.isArray(a) || a.length !== n || seen.has(a)) return;                 // 한국은 dates 와 _exDates 가 같은 배열
+      seen.add(a);
+      a.push(k in val ? val[k] : null);
+    });
+    S.idx.set(t, n);
+    S._quietUntil = performance.now() + 400;                                          // 새 봉으로 화면이 한 칸 밀리는 것은 사용자 조작이 아님
+    S.candle.update(S.type === 'candlestick' ? { time: t, open, high: open, low: open, close: open } : { time: t, value: open });
+    S.charts.forEach((r) => { if (r !== S.main && r.series) r.series.update({ time: t }); });   // 보조 차트도 칸 수를 같게
+    requestAnimationFrame(() => {
+      const r = S.main && S.main.chart.timeScale().getVisibleLogicalRange();
+      if (r && S._setRange) S._setRange = { from: r.from, to: r.to };
+      syncPriceScaleWidths();
+    });
+  }
+
+  // 같은 종목 · 같은 봉의 새 자료로 교체. 보던 위치(확대 · 이동)는 유지
+  function reload(data) {
+    const old = S.data, iv = S.interval, key = S.range;
+    const r = old && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
+    fresh();
+    if (!r) { render(data, false); return; }
+    const n0 = old.dates.length, last0 = old.dates[n0 - 1], i0 = lastIndex();
+    const bar = i0 >= 0 ? { h: old.high[i0], l: old.low[i0], t: old.dates[i0] } : null;
+    const di = data.dates.length - 1, dt = data.intraday ? tzShift(data.dates[di], DISPLAY_TZ) : data.dates[di];
+    if (bar && dt === bar.t) {                                                        // 서버 캐시가 조금 전 자료여도 이미 본 고가 · 저가는 줄이지 않음
+      data.high[di] = Math.max(data.high[di], bar.h); data.low[di] = Math.min(data.low[di], bar.l);
+    }
+    render(data, true);
+    if (S.interval !== iv) { applyRange(defaultRange()); return; }
+    const n1 = S.data.dates.length, at = S.idx.get(last0);
+    const shift = r.to >= n0 - 1 || at == null ? n1 - n0 : at - (n0 - 1);             // 오른쪽 끝을 보고 있었으면 끝에 맞춤, 아니면 보던 날짜 그대로
+    if (shift) { setRange({ from: r.from + shift, to: r.to + shift }); markRange(key); }
+  }
+  const fresh = () => { S.liveAt = Date.now(); S.liveOpen = null; };
+
   // ── main.js 가 부르는 전역 함수 ───────────────────────────────────────────
-  window.renderCharts = function (data) { bindToolbar(); render(data, false); };
+  window.renderCharts = function (data) { bindToolbar(); fresh(); render(data, false); };
   window.setChartType = function (type) { S.type = type; if (S.data) render(S.data, true); };
-  window.SAChart = { state: S, scalpLevels: (d) => scalpLevels(d || S.data), applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true) };
+  window.SAChart = { state: S, scalpLevels: (d) => scalpLevels(d || S.data), applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload };
   if (document.readyState !== 'loading') bindToolbar(); else document.addEventListener('DOMContentLoaded', bindToolbar);
 })();

@@ -105,8 +105,8 @@ def test_css_and_versions():
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
         assert "style.css?v=254" in _read(f"templates/{t}.html"), t
-    assert "main.js?v=171" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v272'" in _read("static/service-worker.js")
+    assert "main.js?v=172" in _read("templates/index.html")
+    assert "CACHE_VERSION = 'sa-v273'" in _read("static/service-worker.js")
 
 
 def test_change_label_unified_sa250():
@@ -146,4 +146,4 @@ def test_chart_toolbar_ab1_sa250():
     for sel in (".ct-head {", ".ct-tf-row {", ".ct-drawer {", ".ct-mini-tag {", ".ct-head .ct-set-btn.open {"):
         assert 0 <= css.index(sel) < pr3, sel
     assert re.search(r"\.ct-drawer \{[^}]*background: var\(--bg3\);[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 12px;", css)
-    assert "chart.js?v=11" in html
+    assert "chart.js?v=12" in html
