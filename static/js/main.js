@@ -2517,23 +2517,46 @@ function _setVerdictPaperBuy(analysis, stock) {
   a.classList.remove('hidden');
 }
 
-// 종합 판단 근거 1줄: 기술 N점 (강세/중립/약세) · 펀더멘털 N점 (등급)
+// 종합 점수 근거 1줄: 기술 63 · 재무 52 · 매크로 +2 (비중 · 뜻은 title, 등급은 '상세 산출 근거')
 function _renderScoreBreakdown(analysis) {
   const el = document.getElementById('scoreBreakdown');
   if (!el) return;
   const b = analysis && analysis.score_breakdown;
   if (!b || !b.tech) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  const t = b.tech, f = b.fund, m = b.macro;
-  const fBand = f ? (f.score >= 70 ? 'bull' : f.score >= 45 ? 'mid' : 'bear') : 'na';
-  const w = b.weights || {};
-  el.innerHTML = `
-    <div class="sb-item sb-${t.tone}" title="하단 기술적 분석 게이지와 같은 값 · 비중 ${Math.round((w.tech || 0) * 100)}%">
-      <span class="sb-k">기술</span><b>${t.score}점</b><span class="sb-tag">${t.label}</span></div>
-    <div class="sb-item sb-${fBand}" title="Quality·Value·Growth 평균 (Momentum 은 기술 점수와 겹쳐 종합에서 제외) · 비중 ${Math.round((w.fund || 0) * 100)}%">
-      <span class="sb-k">펀더멘탈</span>${f ? `<b>${f.score}점</b><span class="sb-tag">${f.grade || '—'}</span>` : '<b class="sb-na">자료 없음</b>'}</div>
-    <div class="sb-item sb-macro sb-${m ? (m.score > 0 ? 'bull' : m.score < 0 ? 'bear' : 'neu') : 'neu'}${m && m.bull_override && m.regime === 'risk_off' ? ' sb-macro-relief' : ''}" title="${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함${m && m.raw_score != null ? ` · 지수 강세로 감점 ${m.raw_score}→${m.score} 절반 완화` : ''})">
-      <span class="sb-k">매크로</span><b>${m ? (m.score > 0 ? '+' : m.score < 0 ? '' : '±') + m.score : '±0'}</b><span class="sb-tag">${m ? _esc(m.label || '중립') : '없음'}</span></div>`;
+  const t = b.tech, f = b.fund, m = b.macro, w = b.weights || {};
+  const bit = (k, v, title) => `<span title="${title}">${k} <b>${v}</b></span>`;
+  el.innerHTML = [
+    bit('기술', t.score, `하단 기술적 분석 게이지와 같은 값 · 비중 ${Math.round((w.tech || 0) * 100)}%`),
+    bit('재무', f ? f.score : '—', f ? `Quality·Value·Growth 평균 (Momentum 은 기술 점수와 겹쳐 종합에서 제외) · 비중 ${Math.round((w.fund || 0) * 100)}%` : '펀더멘털 자료 없음'),
+    bit('매크로', m ? (m.score > 0 ? '+' : m.score < 0 ? '' : '±') + m.score : '±0',
+      `${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함${m && m.raw_score != null ? ` · 지수 강세로 감점 ${m.raw_score}→${m.score} 절반 완화` : ''})`),
+  ].join(' · ');
   el.classList.remove('hidden');
+}
+
+// 5단계 막대: 경계는 서버 판정(ai_analysis verdict — 50 · 20 · -20 · -50)과 같아 판단 글자와 늘 같은 쪽을 가리킨다
+const _VC_STAGE = ['매우 약세', '약세', '중립', '강세', '매우 강세'];
+function _renderMeter(score) {
+  const s = Number(score);
+  const n = score == null || !isFinite(s) ? -1 : s >= 50 ? 4 : s >= 20 ? 3 : s >= -20 ? 2 : s >= -50 ? 1 : 0;
+  document.querySelectorAll('#scoreBar i').forEach((c, i) => {
+    c.className = i !== n ? '' : n > 2 ? 'on up' : n < 2 ? 'on down' : 'on';
+  });
+  document.getElementById('scoreMarker').textContent = n < 0 ? '' : `종합 점수 5단계 중 ${n + 1}단계 · ${_VC_STAGE[n]}`;
+}
+
+// 카드 공용: 상태 한 줄 · 등락률 칸 · '이름 — 값' 행
+const _vcSign = (p) => (p == null || Math.abs(p) < 0.05 ? '' : p > 0 ? ' up' : ' down');
+function _vcStatus(el, cls, label, sub) {
+  el.className = `trade-rec-banner ${cls}`;
+  el.innerHTML = `<b>${_esc(label)}</b>${sub ? ` · ${_esc(sub)}` : ''}`;
+}
+const _vcRows = (rows) => rows.filter(Boolean).map(([k, v]) => `<div><dt>${_esc(k)}</dt><dd>${_esc(v)}</dd></div>`).join('');
+// 점수 구성 행 (화면 위쪽 숫자의 뜻): 기술 강세 · 재무 B등급 · 매크로 중립
+function _vcScoreRow(analysis) {
+  const b = analysis && analysis.score_breakdown;
+  if (!b || !b.tech) return null;
+  return ['점수 구성', `기술 ${b.tech.label} · 재무 ${b.fund ? `${b.fund.grade || '—'} 등급` : '자료 없음'} · 매크로 ${b.macro ? b.macro.label || '중립' : '자료 없음'}`];
 }
 
 // ── 종합 분석 판단: '단기 스윙' | '중장기 추세' 모드 (보는 사람 브라우저에만 기억) ──
@@ -2574,6 +2597,9 @@ function _bindPlanMode() {
     const on = tabs.querySelector('.pm-btn.active');
     if (on) on.focus();
   });
+  // '상세 산출 근거' 를 펼친 채 탭을 바꿔도 그대로 펼쳐 둔다
+  const ds = [...document.querySelectorAll('.verdict-card .vc-details')];
+  ds.forEach((d) => d.addEventListener('toggle', () => ds.forEach((o) => { if (o.open !== d.open) o.open = d.open; })));
 }
 
 // 펀더멘털 안전망 (📈 중장기 추세 봇 · 스크리너 '55일 돌파'와 같은 45점 기준) 표시 값
@@ -2606,76 +2632,64 @@ function _renderTrendPlan(analysis, stock) {
   tabs.hidden = !tl;
   if (!tl) { _planMode = 'swing'; _applyPlanMode(); return; }
   const cur = stock.currency, v = _tlV2(tl, cur), p1 = v.p1;
-  const ic = {
-    up: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 14l5-5 3 3 6-6M12 6h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    wait: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
-    warn: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="13.9" r="0.95" fill="currentColor"/></svg>',
-  };
-  const st = tl.v2_state;
-  const ma20Txt = tl.ma20 ? `20일선 ${p1(tl.dist_ma20_pct)}` : '20일선 자료 없음';
-  const h20Txt = tl.high20 ? `20일 고가까지 ${p1(tl.dist_high20_pct)}` : '20일 고가 자료 없음';
-  let cls, icon, label, desc;
+  const st = tl.v2_state, up20 = tl.ma20 ? '20일선 위' : '';
+  // 상태 한 줄 + 접어 둔 '진입 기준' · '보유 기준' 문구
+  const rule = `RS 6위 안 또는 20일 고가 돌파 (RS 상위 15%)`;
+  let cls, label, sub, entry = rule, hold = '종가 20일선 위 · RS 15위 안';
   if (st === 'regime_off') {
-    cls = 'avoid'; icon = ic.warn; label = `${v.idxName} 120일선 하회 · 신규 진입 보류`;
-    desc = `국면 필터 — 지수가 120일선 위로 돌아올 때까지 신규 진입 없음 · 보유분은 20일선 · 트레일링 기준 유지`;
+    cls = 'is-down'; label = '신규 진입 보류'; sub = `${v.idxName} 120일선 아래`;
+    entry = `${v.idxName} 120일선 회복 뒤 다시 확인`;
   } else if (st === 'below_ma20') {
-    cls = 'avoid'; icon = ic.warn; label = '20일선 이탈 · 추세 청산 구간';
-    desc = `종가가 20일선 아래 (${ma20Txt}) — 보유분은 청산 · 신규는 20일선 회복 후 재검토`;
+    cls = 'is-down'; label = '추세 청산 구간'; sub = '20일선 이탈';
+    entry = '20일선 회복 뒤 다시 확인'; hold = '20일선 아래 · 청산';
   } else if (st === 'b2_top') {
-    cls = 'strong'; icon = ic.up; label = `주도주 Top 6 (#${v.rk}) · B2 진입 구간`;
-    desc = `${v.rsTxt} · ${ma20Txt} · ${v.regime}`;
+    cls = 'is-up'; label = '신규 진입 구간'; sub = `주도주 ${v.rk}위`;
   } else if (st === 'b2_buffer') {
-    cls = 'neutral'; icon = ic.wait; label = `주도주 유지 (#${v.rk}) · 15위 버퍼 내`;
-    desc = `신규 진입은 Top 6 · 보유는 15위 밖으로 밀리면 정리 · ${ma20Txt}`;
+    cls = 'is-wait'; label = '보유 유지 구간'; sub = `주도주 ${v.rk}위 · 신규는 6위 안`;
   } else if (st === 'b4') {
-    cls = 'strong'; icon = ic.up; label = `20일 고가 돌파 · RS ${v.pctTxt} (B4)`;
-    desc = `${v.rsTxt} · ${ma20Txt} · ${v.regime}`;
+    cls = 'is-up'; label = '신규 진입 구간'; sub = `20일 고가 돌파 · RS ${v.pctTxt}`;
   } else if (st === 'near') {
-    cls = 'neutral'; icon = ic.wait; label = `${h20Txt} · 돌파 대기`;
-    desc = `RS 상위 15% 이내에서 20일 고가 종가 돌파 시 B4 진입 · 현재 RS ${v.pctTxt}`;
+    cls = 'is-wait'; label = '돌파 대기'; sub = '20일 고가 근접';
   } else {
-    cls = 'neutral'; icon = ic.wait; label = '20일선 위 · 주도주 조건 대기';
-    desc = `${h20Txt} · RS ${v.rk != null ? `#${v.rk}` : v.pctTxt} — Top 6 또는 20일 고가 돌파(RS 상위 15%) 시 진입`;
+    cls = 'is-wait'; label = '주도주 조건 대기'; sub = up20;
   }
-  const bn = document.getElementById('tlBanner');
-  bn.className = `trade-rec-banner ${cls}`;
-  bn.innerHTML = `<div class="rec-icon">${icon}</div><div class="rec-body"><div class="rec-label">${_esc(label)}</div><div class="rec-desc">${_esc(desc)}</div></div>`;
-  const setCell = (id, val, did, dtxt) => {
+  _vcStatus(document.getElementById('tlBanner'), cls, label, sub);
+  const setCell = (id, val, did, dist) => {
     document.getElementById(id).textContent = val;
     const d = document.getElementById(did);
-    d.textContent = dtxt; d.title = '현재가 대비';
+    d.textContent = dist == null ? '' : p1(dist);
+    d.className = `target-dist${_vcSign(dist)}`; d.title = '현재가 대비';
   };
-  setCell('tlHigh', tl.high20 ? fmt(tl.high20, cur) : '—', 'tlHighDist', tl.high20 ? p1(tl.dist_high20_pct) : '');
-  setCell('tlLow', tl.ma20 ? fmt(tl.ma20, cur) : '—', 'tlLowDist', tl.ma20 ? p1(tl.dist_ma20_pct) : '');
-  const rsEl = document.getElementById('tlStop'), rsSub = document.getElementById('tlStopDist');
-  rsEl.textContent = v.rk != null ? `RS #${v.rk}` : v.pctTxt;
-  rsEl.className = `target-value tl-rs${v.rk != null && v.rk <= 6 ? ' rs-top' : ''}`;
-  rsSub.className = 'target-dist tl-rs-sub';
-  // 좁은 화면에서는 ' 트레일' 을 숨겨 한 줄 유지 (칸 높이 불변, 전체 문구는 title)
-  rsSub.innerHTML = `+${v.trig}% 후 -${v.trail}%${v.rk != null ? '<span class="tl-rs-w"> 트레일</span>' : ''}`;
+  setCell('tlHigh', tl.high20 ? fmt(tl.high20, cur) : '—', 'tlHighDist', tl.high20 ? tl.dist_high20_pct : null);
+  setCell('tlLow', tl.ma20 ? fmt(tl.ma20, cur) : '—', 'tlLowDist', tl.ma20 ? tl.dist_ma20_pct : null);
+  document.getElementById('tlStop').textContent = v.rk != null ? `${v.rk}위` : v.pct != null ? v.pctTxt : '—';
+  const rsSub = document.getElementById('tlStopDist');
+  rsSub.textContent = `+${v.trig}% 후 -${v.trail}%`;
   rsSub.title = `진입가 대비 +${v.trig}% 도달 뒤 고점 대비 -${v.trail}% 종가 이탈 시 청산`;
   const fu = _tlFund(tl);
-  const fTag = fu.ok === false ? 'tl-fund-warn' : fu.ok ? 'tl-fund-ok' : 'tl-fund-na';
-  const rets = (tl.ret60 != null || tl.ret20 != null) ? ` <small>(60일 ${p1(tl.ret60)} · 20일 ${p1(tl.ret20)})</small>` : '';
-  const regTag = tl.index_above_ma120 === false ? 'tl-fund-warn' : tl.index_above_ma120 ? 'tl-fund-ok' : 'tl-fund-na';
-  document.getElementById('tlMeta').innerHTML = `<strong>${_esc(v.rsTxt)}</strong>${rets}`
-    + ` · <span class="${regTag}">${_esc(v.regime)}</span>`
-    + ` · <span class="${fTag}">펀더멘털 <strong>${_esc(fu.txt)}</strong></span>`;
+  // 재무 점수는 카드 위쪽에 이미 있으므로 안전망(45점)에 못 미칠 때만 덧붙인다
+  document.getElementById('tlMeta').innerHTML = `<span><b>${_esc(v.rsTxt)}</b></span>`
+    + `<span>${_esc(v.regime)}${fu.ok === false ? ` · <b>재무 ${fu.min}점 미만</b>` : ''}</span>`;
+  document.getElementById('tlBasis').innerHTML = _vcRows([
+    _vcScoreRow(analysis),
+    ['진입 기준', entry],
+    ['보유 기준', hold],
+    ['청산 기준', '종가 20일선 이탈'],
+    ['트레일링', `+${v.trig}% 도달 뒤 고점 대비 -${v.trail}% 종가 이탈`],
+    v.rk != null && v.pct != null ? ['RS 순위', `${v.rk}위 (${v.pctTxt})`] : null,
+    tl.ret60 != null || tl.ret20 != null ? ['수익률', `60일 ${p1(tl.ret60)} · 20일 ${p1(tl.ret20)}`] : null,
+    ['재무 안전망', fu.ok == null ? '자료 없음' : `${fu.txt} (${fu.min}점 ${fu.ok ? '이상 통과' : '미만 주의'})`],
+  ]);
 }
 
 function renderVerdict(analysis, stock) {
   _planLast = { analysis, stock };
   _bindPlanMode();
   _renderTrendPlan(analysis, stock);
-  const badge = document.getElementById('verdictBadge');
-  badge.textContent = analysis.verdict;
-  badge.className = `verdict-badge ${analysis.verdict_color}`;
+  document.getElementById('verdictBadge').textContent = String(analysis.verdict || '').replace(' / ', ' · ');
   const fm = document.getElementById('fundMissing');       // sa-v274: 야후가 막혀 재무 자료를 못 받은 결과
   if (fm) fm.hidden = !(stock.fund_missing && stock.fund_missing.length);
-
-  // 점수 마커 위치 (score: -100~+100 → 0~100%)
-  const pct = (analysis.score + 100) / 2;
-  document.getElementById('scoreMarker').style.left = `${pct}%`;
+  _renderMeter(analysis.score);
 
   const cur = stock.currency;
   const _noEntry = analysis.trade_recommendation === 'avoid';
@@ -2691,121 +2705,84 @@ function renderVerdict(analysis, stock) {
   const _ref = _entry > 0 ? _entry : _cp;
   const _refName = _entry > 0 ? '진입 추천가 대비' : '현재가 대비';
   const _pctStr = (p) => `${p >= 0 ? '+' : ''}${p.toFixed(1)}%`;
-  const _dist = (v) => (v != null && _ref > 0 ? _pctStr((v / _ref - 1) * 100) : '');
-  const _sd = document.getElementById('stopDist'), _td = document.getElementById('targetDist');
-  if (_sd) { _sd.textContent = _dist(analysis.stop_loss); _sd.title = _refName; }
-  if (_td) { _td.textContent = analysis.target_price != null ? _dist(analysis.target_price) : ''; _td.title = _refName; }
-  // 진입 추천가 아래: 현재가 대비 (= -diff_pct). 서버 값 우선, 없으면 같은 식으로 계산
+  const _pct = (v) => (v != null && _ref > 0 ? (v / _ref - 1) * 100 : null);
+  const _setDist = (id, p) => {
+    const d = document.getElementById(id);
+    d.textContent = p == null ? '' : _pctStr(p);
+    d.className = `target-dist${_vcSign(p)}`; d.title = _refName;
+  };
+  _setDist('stopDist', _pct(analysis.stop_loss));
+  _setDist('targetDist', _pct(analysis.target_price));
+  // 진입 추천가: 현재가 대비 (= -diff_pct). 서버 값 우선, 없으면 같은 식으로 계산. 나머지 두 줄과 기준이 달라 이름 옆에 적는다
   const _diff = analysis.diff_pct != null ? Number(analysis.diff_pct)
     : (_entry > 0 && _cp > 0 ? (_cp - _entry) / _cp * 100 : null);
+  const _same = _diff != null && Math.abs(_diff) < 0.05;
   const _ed = document.getElementById('entryDist');
-  if (_ed) {
-    _ed.innerHTML = (_diff != null && Math.abs(_diff) >= 0.05)
-      ? `<span class="ed-k">현재가 대비</span> <b>${_pctStr(-_diff)}</b>` : (_diff != null ? '현재가 수준' : '');
-    _ed.title = '(진입 추천가 − 현재가) / 현재가';
-  }
+  _ed.textContent = _diff == null ? '' : _same ? '0.0%' : _pctStr(-_diff);
+  _ed.title = '(진입 추천가 − 현재가) / 현재가';
+  document.getElementById('entryBasis').textContent = _diff == null ? '' : _same ? '현재가 수준' : '현재가 대비';
   _renderScoreBreakdown(analysis);
-  _applyPlanMode();                       // 모드 반영 + 모의 매수 링크(중장기 추세면 손절 -7% 만)
+  _applyPlanMode();                       // 모드 반영 + 모의 매수 링크(중장기 추세면 20일선 · 없으면 -7% 손절만)
 
-  // ── Plan D: 추천 등급 + R:R 정보 표시 ──
+  // ── 상태 한 줄 · 손익비 한 줄 · 접어 둔 산출 근거 ──
   const banner = document.getElementById('tradeRecBanner');
   const meta   = document.getElementById('tradeMetaRow');
   const rec    = analysis.trade_recommendation;
   const ts     = analysis.trend_score;
   const rr     = analysis.risk_reward_ratio;
   const sdp    = analysis.stop_distance_pct;
+  const conf   = analysis.entry_confidence;      // immediate / wait / patient
+  const basis  = analysis.target_price != null ? analysis.target_basis : null;
+  const volatile = sdp != null && sdp > 15;
 
   if (rec) {
-    // 진입 신뢰도 기반 동적 설명
-    const conf = analysis.entry_confidence; // immediate / wait / patient
-    const diff = _diff != null ? _diff : 0;   // (현재가 - 진입 추천가) / 현재가 × 100 — 예전엔 없는 stock.price 를 읽어 항상 0.0%
-    const confMap = {
-      immediate: { txt: '즉시 진입 가능' },
-      wait:      { txt: `약 ${diff.toFixed(1)}% 풀백까지 limit 주문` },
-      patient:   { txt: `약 ${diff.toFixed(1)}% 풀백 대기 (시간 필요)` },
-    };
-    const cInfo = confMap[conf] || null;
-
-    let strongDesc = '추세 강세';
-    if (cInfo) strongDesc = cInfo.txt;
-
-    let neutralDesc = 'MA50 또는 풀백까지 대기';
-    if (conf === 'patient') neutralDesc = `풀백 대기 필요 (${diff.toFixed(1)}%)`;
-    else if (conf === 'wait') neutralDesc = `${diff.toFixed(1)}% 풀백까지 limit`;
-    else if (conf === 'immediate') neutralDesc = '현재 가격대 매수 가능';
-
-    // 아이콘: 컬러 이모지 대신 currentColor SVG
-    const _ic = {
-      up:   '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 14l5-5 3 3 6-6M12 6h5v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-      wait: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6v4l2.5 2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
-      warn: '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M10 3l7.5 13h-15z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="13.9" r="0.95" fill="currentColor"/></svg>',
-    };
-    const recMap = {
-      strong:  { cls: 'strong',  icon: _ic.up,   label: '강한 매수 신호', desc: strongDesc },
-      neutral: { cls: 'neutral', icon: _ic.wait, label: '풀백 대기 권장', desc: neutralDesc },
-      avoid:   { cls: 'avoid',   icon: _ic.warn, label: '진입 비추천',
-                 desc: analysis.rr_avoid && rr != null
-                   ? `손익비 1:${rr.toFixed(2)} (1.5 미만) — ${analysis.target_basis ? _esc(analysis.target_basis) + '까지 ' : ''}여유 부족, 관망 권장`
-                   : '추세가 약하거나 손익비 부족 — 관망 권장' },
-    };
-    // 상단이 매수인데 손익비만 부족한 avoid → 빨간 '진입 비추천' 대신 노란 '눌림목 대기' (서버 avoid_kind, 예전 캐시는 같은 조건으로 계산)
+    // 상단이 매수인데 손익비만 부족한 avoid → '진입 비추천' 대신 '눌림목 대기' (서버 avoid_kind, 예전 캐시는 같은 조건으로 계산)
     const _buyVerdict = analysis.verdict === '매수' || analysis.verdict === '강한 매수';
     const _kind = analysis.avoid_kind !== undefined ? analysis.avoid_kind
       : (rec === 'avoid' ? ((analysis.rr_avoid && ts != null && ts >= 30 && _buyVerdict) ? 'pullback' : 'avoid') : null);
-    if (rec === 'avoid' && _kind === 'pullback') {
-      recMap.avoid = { cls: 'neutral pullback', icon: _ic.wait, label: '눌림목 대기 (손익비 부족)',
-        desc: `손익비 1:${rr != null ? rr.toFixed(2) : '—'} (1.5 미만) — ${analysis.target_basis ? _esc(analysis.target_basis) + '까지 ' : ''}여유 부족, 눌림목 대기 권장` };
+    let cls, label, why = '';
+    if (rec === 'strong') {
+      cls = 'is-up'; label = '강한 매수 신호';
+      why = conf === 'immediate' ? '즉시 진입 가능' : conf ? '풀백 지정가' : '';
+    } else if (rec === 'avoid') {
+      cls = _kind === 'pullback' ? 'is-wait' : 'is-down';
+      label = _kind === 'pullback' ? '눌림목 대기' : '진입 비추천';
+      why = analysis.rr_avoid ? '손익비 부족' : '';
+    } else {                                   // 진입 추천가가 이미 현재가 수준이면 '대기' 라고 쓰지 않는다
+      cls = 'is-wait'; label = conf === 'immediate' ? '현재 가격대 매수 가능' : '풀백 대기 권장';
     }
-    const r = recMap[rec] || recMap.neutral;
-    banner.className = `trade-rec-banner ${r.cls}`;
-    banner.innerHTML = `
-      <div class="rec-icon">${r.icon}</div>
-      <div class="rec-body">
-        <div class="rec-label">${r.label}</div>
-        <div class="rec-desc">${r.desc}${ts != null ? ` · 추세점수 ${ts}/100` : ''}</div>
-      </div>`;
-    banner.classList.remove('hidden');
+    _vcStatus(banner, cls, label, [why, ts != null ? `추세 ${ts}/100${rec === 'avoid' && !analysis.rr_avoid ? ' (약함)' : ''}` : ''].filter(Boolean).join(' · '));
   } else {
     banner.classList.add('hidden');
   }
 
-  // R:R 비율 + 손절거리 메타
-  const metaItems = [];
-  if (rr != null)  metaItems.push(`R:R <strong>1:${rr.toFixed(2)}</strong>`);
-  if (sdp != null) metaItems.push(`손절 거리 <strong>${sdp}%</strong>`);
-  if (analysis.target_basis && analysis.target_price != null) metaItems.push(`목표 근거 <strong>${_esc(analysis.target_basis)}</strong>`);
-  if (_entry > 0 && (rr != null || sdp != null)) metaItems.push(`<span class="meta-ref">진입 추천가 기준</span>`);
-  if (sdp != null && sdp > 15) metaItems.push(`<span class="meta-warn">변동성 큼</span>`);
-  if (metaItems.length) {
-    meta.innerHTML = metaItems.join(' · ');
-    meta.classList.remove('hidden');
-  } else {
-    meta.classList.add('hidden');
-  }
+  // 왼쪽 손익비 · 오른쪽 목표 근거 (괄호 설명은 접어 둔 곳에)
+  const short = basis ? String(basis).replace(/\s*\(.*\)$/, '') : '';
+  const right = [short && (short.includes('목표') ? short : `목표 ${short}`), volatile && '변동성 큼'].filter(Boolean);
+  meta.innerHTML = (rr != null ? `<span>손익비 <b>1:${rr.toFixed(2)}</b></span>` : '')
+    + (right.length ? `<span>${_esc(right.join(' · '))}</span>` : '');
+  meta.classList.toggle('hidden', !meta.innerHTML);
+  const how = { immediate: '현재 가격대', wait: '지정가 주문 (풀백 대기)', patient: '지정가 주문 (시간 여유 필요)' }[conf];
+  document.getElementById('tradeBasis').innerHTML = _vcRows([
+    _vcScoreRow(analysis),
+    how && rec !== 'avoid' ? ['진입 방식', how] : null,
+    basis ? ['목표 근거', basis] : null,
+    rr != null ? ['손익비 기준', analysis.rr_avoid ? `1.5 이상 필요 · ${basis ? `${basis}까지 ` : ''}여유 부족` : '1.5 이상 충족'] : null,
+    volatile ? ['변동성', '손절 폭 15% 초과'] : null,
+    analysis.stop_loss != null ? [_entry > 0 ? '목표 · 손절 %' : '손절 %', _refName] : null,
+  ]);
 
-  // 20일선 추세 보유 기준 1줄 (서버 ma20_guide — 균형형 AI 봇 20일선 청산과 같은 기준, 화면 상단 현재가로 계산)
+  // 20일선 청산 기준(서버 ma20_guide — 화면 상단 현재가로 계산) + 단기 모멘텀 체크(표시 전용, 최대 5거래일)
   const tg = document.getElementById('trendGuide'), g = analysis.ma20_guide;
-  if (tg) {
-    // A5 + A1 단기 모멘텀 체크 (v2 · 표시 전용): 갭 +3%↑ 개장 15분 ORB 상단 돌파(A1) · 오후 당일 고점 재돌파(A5)
-    // · 최대 5거래일 보유 + 트레일링. 예전 45분 시간 손절 · 당일 강제 청산 안내는 쓰지 않음
-    const a51 = '<span class="tg-a"><b>단기 모멘텀 체크</b> · A1 갭 +3%↑ 개장 15분 ORB 상단 돌파 · A5 오후 당일 고점(HOD) 재돌파 · 최대 5거래일 보유 + 트레일링</span>';
-    if (g && g.text) {
-      tg.className = `trend-guide ${g.above ? 'tg-hold' : 'tg-below'}`;
-      tg.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1.5 11.5l4-4 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${_esc(g.text)}${a51}</span>`;
-    } else {
-      tg.className = 'trend-guide hidden';
-      tg.innerHTML = '';
-    }
-  }
+  tg.classList.toggle('hidden', !g);
+  tg.innerHTML = !g ? '' : _vcRows([
+    [g.above ? '20일선 청산' : '20일선 회복', `${fmt(g.ma20, cur)} (${g.above ? '-' : '+'}${Number(g.gap_pct).toFixed(1)}%) 종가 ${g.above ? '이탈' : '회복'} 시`],
+    ['단기 모멘텀', '갭 +3%↑ 15분 돌파 · 오후 고점 재돌파'],
+    ['단기 보유', '최대 5거래일 · 트레일링'],
+  ]);
 
   // 진입가 없을 때 (avoid) 회색 처리
-  if (rec === 'avoid') {
-    document.getElementById('entryPrice').classList.add('disabled');
-    document.getElementById('targetPrice').classList.add('disabled');
-  } else {
-    document.getElementById('entryPrice').classList.remove('disabled');
-    document.getElementById('targetPrice').classList.remove('disabled');
-  }
+  ['entryPrice', 'targetPrice'].forEach((id) => document.getElementById(id).classList.toggle('disabled', rec === 'avoid'));
 }
 
 function renderDrawdowns(stock) {
@@ -3622,7 +3599,7 @@ function renderFundamental(details, stock) {
   // ── 3. 세부 지표 · 항목별 판단 (기본 접힘) ─────────────────────
   const detailHTML = _scDetailHTML(sc, stock);
   const more = detailHTML ? `
-    <details class="vl-more" open>
+    <details class="vl-more">
       <summary>팩터별 세부 지표</summary>
       ${detailHTML}
     </details>` : '';
