@@ -17,6 +17,7 @@ import market.market_hours as market_hours
 import services.portfolio_analytics as portfolio_analytics
 import services.toss_api as toss_api
 import services.ai_cache as ai_cache
+import services.analyze_data as analyze_data        # sa-v274 종목 상세 외부 자료: 동시에 받기 · 재무 보관 · 야후 차단 대응
 try:
     from deep_translator import GoogleTranslator as _GTrans
     from concurrent.futures import ThreadPoolExecutor as _TPE
@@ -790,6 +791,23 @@ def _naver_over_market(om, _n):
     }
 
 
+def _share_krx_ref(krx_code, d, close, diff, ts, num):
+    """방금 받은 네이버 실시간 응답을 krx_ref(KRX 기준가 1분 캐시)에도 넣는다 — 같은 주소를 두 번 부르지 않게 (sa-v274).
+    값은 krx_ref.refs 와 같은 식 · 같은 필드로 만든다 (tests/test_analyze_speed_sa274.py 가 두 결과를 대조)."""
+    if not close or diff is None or d.get("itemCode") != krx_code:
+        return
+    try:
+        day = datetime.fromisoformat(str(d.get("localTradedAt"))).astimezone(KST).date()
+    except (TypeError, ValueError):
+        day = None
+    ref = {"close": close, "prev": close - diff, "date": day, "status": d.get("marketStatus"),
+           "change_pct": num(d.get("fluctuationsRatio")),
+           "volume": num(d.get("accumulatedTradingVolumeRaw") or d.get("accumulatedTradingVolume"))}
+    with krx_ref._LOCK:
+        for t in (krx_code + ".KS", krx_code + ".KQ"):
+            krx_ref._CACHE[t] = (ts, ref)
+
+
 def fetch_naver_realtime_price(krx_code: str):
     """네이버 금융 폴링 API → 한국 주식 실시간 시세 (~1분 지연).
 
@@ -837,6 +855,7 @@ def fetch_naver_realtime_price(krx_code: str):
             session_type = d.get("marketSessionType")
             local_at     = d.get("localTradedAt")
             over_market  = _naver_over_market(d.get("overMarketPriceInfo"), _n)
+            _share_krx_ref(krx_code, d, current, diff, now_ts, _n)
         else:
             areas = (data.get("result") or {}).get("areas") or []
             datas = (areas[0].get("datas") or []) if areas else []
@@ -893,6 +912,9 @@ def _ttl_cached(cache: dict, key, ttl_ok: int, ttl_empty: int, is_empty, fetch, 
 
 
 _TTL_CACHE_LOCK = threading.Lock()
+_KR_ANNUAL_CACHE = {}              # 네이버 연간 재무 (sa-v274, integration 과 같은 10분 · 빈 결과 2분)
+_DART_YEAR_CACHE = {}              # (종목코드, 연도) → 그 해 분기 원자료 (sa-v274)
+_SUMMARY_KO_CACHE = {}             # 회사 소개 번역 (sa-v274)
 _KR_QUARTERLY_CACHE = {}
 _KR_QUARTERLY_TTL = 6 * 3600       # 분기 실적: 자주 바뀌지 않음
 _KR_ANALYST_CACHE = {}
@@ -2530,6 +2552,12 @@ def kr_per_basis(krx_code):
 
 
 def fetch_naver_fundamentals(krx_code):
+    """_fetch_naver_fundamentals_uncached 의 캐시 래퍼 (10분, 빈 결과 2분 — fetch_naver_integration 과 같음)."""
+    return _ttl_cached(_KR_ANNUAL_CACHE, krx_code, 600, 120, is_empty=lambda d: not d,
+                       fetch=lambda: _fetch_naver_fundamentals_uncached(krx_code), max_entries=200)
+
+
+def _fetch_naver_fundamentals_uncached(krx_code):
     """
     네이버 금융 API로 한국 주식 EPS/BPS를 가져옵니다.
     가장 최근 확정(non-consensus) 연간 실적 기준.
@@ -3385,69 +3413,11 @@ def fetch_dart_quarterly(krx_code: str) -> dict:
         return {"rev_act": {}, "oi_act": {}}
     app.logger.debug(f"[DART] {krx_code}: corp_code={corp_code}")
 
-    rev_raw = {}   # (year, qtr_idx) → (thstrm_amount, thstrm_add_amount)
-    oi_raw  = {}
-
-    # 분기 보고서 코드
-    quarters = [(1, "11013", "03"), (2, "11012", "06"),
-                (3, "11014", "09"), (4, "11011", "12")]
-
-    today = datetime.now()
-    cur_year = today.year
-    # CFS 우선, 실패 시 OFS 도 시도
-    for y in (cur_year - 1, cur_year):
-        for qi, reprt, month in quarters:
-            found = False
-            for fs_div in ("CFS", "OFS"):
-                try:
-                    resp = requests.get(
-                        "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json",
-                        params={
-                            "crtfc_key": api_key,
-                            "corp_code": corp_code,
-                            "bsns_year": str(y),
-                            "reprt_code": reprt,
-                            "fs_div":     fs_div,
-                        },
-                        timeout=12,
-                    )
-                    d = resp.json()
-                    status = d.get("status", "?")
-                    msg    = d.get("message", "")
-                    if status != "000":
-                        app.logger.debug(
-                            f"[DART] {krx_code} {y}Q{qi} {fs_div}: status={status} msg={msg}"
-                        )
-                        continue
-                    rev_found, oi_found = False, False
-                    for item in d.get("list", []):
-                        nm = item.get("account_nm", "")
-                        amt = _dart_parse_amount(item.get("thstrm_amount", ""))
-                        if amt is None:
-                            continue
-                        add = _dart_parse_amount(item.get("thstrm_add_amount", ""))
-                        if nm in ("매출액", "수익(매출액)", "영업수익", "매출") and (y, qi) not in rev_raw:
-                            rev_raw[(y, qi)] = (amt, add)
-                            rev_found = True
-                        elif nm in ("영업이익", "영업이익(손실)") and (y, qi) not in oi_raw:
-                            oi_raw[(y, qi)] = (amt, add)
-                            oi_found = True
-                    if rev_found or oi_found:
-                        app.logger.debug(
-                            f"[DART] {krx_code} {y}Q{qi} {fs_div}: "
-                            f"rev={'✓' if rev_found else '✗'} "
-                            f"oi={'✓' if oi_found else '✗'}"
-                        )
-                        found = True
-                        break    # 이 분기 데이터 잡았으면 다음 fs_div 시도 안 함
-                except Exception as e:
-                    app.logger.warning(f"[DART] {krx_code} {y}Q{qi} {fs_div} error: {e}")
-            if not found:
-                # 발표 안 된 분기 (정상). 단, Q1 of current year missing 일 수 있어 로그
-                if y == cur_year and qi == 1 and today.month >= 5:
-                    app.logger.warning(
-                        f"[DART] {krx_code} {y}Q1 데이터 없음 (5월인데도 미공시?)"
-                    )
+    rev_raw, oi_raw = {}, {}
+    for y in dart_years():
+        yr = _dart_year(krx_code, corp_code, y, api_key)
+        rev_raw.update(yr["rev"])
+        oi_raw.update(yr["oi"])
 
     result = {
         "rev_act": dart_single_quarters(rev_raw),
@@ -3458,6 +3428,96 @@ def fetch_dart_quarterly(krx_code: str) -> dict:
         f"oi_periods={sorted(result['oi_act'].keys())[-4:]}"
     )
     return result
+
+
+def dart_years():
+    cur_year = datetime.now().year
+    return (cur_year - 1, cur_year)
+
+
+def prefetch_dart_year(krx_code, y):
+    """한 해 치만 먼저 받아 캐시에 넣는다 (종목 상세가 두 해를 동시에 받을 때)."""
+    api_key = os.environ.get("DART_API_KEY", "").strip()
+    corp_code = _load_dart_corp_codes().get(krx_code) if api_key else None
+    if corp_code:
+        _dart_year(krx_code, corp_code, y, api_key)
+
+
+def _dart_year(krx_code, corp_code, y, api_key):
+    """한 해 분기 원자료 {"rev": {(연, 분기): (당기, 누적)}, "oi": …, "err": 오류 여부}. 6시간 캐시 (오류 · 빈 결과 10분, sa-v274)."""
+    return _ttl_cached(_DART_YEAR_CACHE, (krx_code, y), _KR_QUARTERLY_TTL, _KR_EMPTY_TTL,
+                       is_empty=lambda d: d["err"] or not (d["rev"] or d["oi"]),
+                       fetch=lambda: _fetch_dart_year(krx_code, corp_code, y, api_key), max_entries=400)
+
+
+def _fetch_dart_year(krx_code, corp_code, y, api_key):
+    rev_raw = {}   # (year, qtr_idx) → (thstrm_amount, thstrm_add_amount)
+    oi_raw  = {}
+    err = False
+
+    # 분기 보고서 코드
+    quarters = [(1, "11013", "03"), (2, "11012", "06"),
+                (3, "11014", "09"), (4, "11011", "12")]
+
+    today = datetime.now()
+    cur_year = today.year
+    # CFS 우선, 실패 시 OFS 도 시도
+    for qi, reprt, month in quarters:
+        found = False
+        for fs_div in ("CFS", "OFS"):
+            try:
+                resp = requests.get(
+                    "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json",
+                    params={
+                        "crtfc_key": api_key,
+                        "corp_code": corp_code,
+                        "bsns_year": str(y),
+                        "reprt_code": reprt,
+                        "fs_div":     fs_div,
+                    },
+                    timeout=12,
+                )
+                d = resp.json()
+                status = d.get("status", "?")
+                msg    = d.get("message", "")
+                if status != "000":
+                    err = err or status != "013"      # 013 = 조회된 데이터 없음(정상), 그 외는 한도 초과 · 점검 등
+                    app.logger.debug(
+                        f"[DART] {krx_code} {y}Q{qi} {fs_div}: status={status} msg={msg}"
+                    )
+                    continue
+                rev_found, oi_found = False, False
+                for item in d.get("list", []):
+                    nm = item.get("account_nm", "")
+                    amt = _dart_parse_amount(item.get("thstrm_amount", ""))
+                    if amt is None:
+                        continue
+                    add = _dart_parse_amount(item.get("thstrm_add_amount", ""))
+                    if nm in ("매출액", "수익(매출액)", "영업수익", "매출") and (y, qi) not in rev_raw:
+                        rev_raw[(y, qi)] = (amt, add)
+                        rev_found = True
+                    elif nm in ("영업이익", "영업이익(손실)") and (y, qi) not in oi_raw:
+                        oi_raw[(y, qi)] = (amt, add)
+                        oi_found = True
+                if rev_found or oi_found:
+                    app.logger.debug(
+                        f"[DART] {krx_code} {y}Q{qi} {fs_div}: "
+                        f"rev={'✓' if rev_found else '✗'} "
+                        f"oi={'✓' if oi_found else '✗'}"
+                    )
+                    found = True
+                    break    # 이 분기 데이터 잡았으면 다음 fs_div 시도 안 함
+            except Exception as e:
+                err = True
+                app.logger.warning(f"[DART] {krx_code} {y}Q{qi} {fs_div} error: {e}")
+        if not found:
+            # 발표 안 된 분기 (정상). 단, Q1 of current year missing 일 수 있어 로그
+            if y == cur_year and qi == 1 and today.month >= 5:
+                app.logger.warning(
+                    f"[DART] {krx_code} {y}Q1 데이터 없음 (5월인데도 미공시?)"
+                )
+
+    return {"rev": rev_raw, "oi": oi_raw, "err": err}
 
 
 def fetch_kr_analysts(code):
@@ -4173,47 +4233,25 @@ def fetch_news(stock):
 
 
 
-# ── DCF 재무제표 캐시 ──────────────────────────────────────
-# 재무제표는 분기당 1회만 갱신되므로 길게 캐시. DCF 계산 자체는 순수 수학이라
+# ── DCF 입력 ──────────────────────────────────────────────
+# 재무제표 6시간 보관은 services/analyze_data.py (stock = StockData) 가 맡는다. DCF 계산 자체는 순수 수학이라
 # 매 요청마다 실시간 가격으로 재계산한다(역산 성장률이 현재가를 반영해야 함).
-_FIN_CACHE = {}                   # ticker → (timestamp, income_stmt, cashflow, balance_sheet)
-_FIN_TTL   = 60 * 60 * 6          # 6시간
-
-def _get_financials(ticker, stock):
-    """연간 재무제표 3종 (6시간 캐시). Returns (income_stmt, cashflow, balance_sheet)."""
-    now = time.time()
-    c = _FIN_CACHE.get(ticker)
-    if c and (now - c[0]) < _FIN_TTL:
-        return c[1], c[2], c[3]
-    inc = cf = bs = None
-    try:
-        inc = stock.income_stmt
-    except Exception:
-        pass
-    try:
-        cf = stock.cashflow
-    except Exception:
-        pass
-    try:
-        bs = stock.balance_sheet
-    except Exception:
-        pass
-    _FIN_CACHE[ticker] = (now, inc, cf, bs)
-    return inc, cf, bs
+def _get_financials(stock):
+    """연간 재무제표 3종 → (income_stmt, cashflow, balance_sheet). 받지 못한 것은 None."""
+    out = []
+    for name in ("income_stmt", "cashflow", "balance_sheet"):
+        try:
+            out.append(getattr(stock, name))
+        except Exception:
+            out.append(None)
+    return tuple(out)
 
 
-_CONS_G_CACHE = {}
-
-
-def _get_consensus_rev_growth(ticker, stock):
-    """애널리스트 '내년(+1y)' 매출 성장률 컨센서스(소수, 6시간 캐시). 없으면 None.
+def _get_consensus_rev_growth(stock):
+    """애널리스트 '내년(+1y)' 매출 성장률 컨센서스(소수). 없으면 None.
 
     info.revenueGrowth 는 최근 분기 실적의 전년 대비 성장률이라 컨센서스가 아니다.
     """
-    now = time.time()
-    c = _CONS_G_CACHE.get(ticker)
-    if c and (now - c[0]) < _FIN_TTL:
-        return c[1]
     g = None
     try:
         re_df = stock.revenue_estimate
@@ -4225,7 +4263,6 @@ def _get_consensus_rev_growth(ticker, stock):
                         break
     except Exception:
         g = None
-    _CONS_G_CACHE[ticker] = (now, g)
     return g
 
 
@@ -4722,14 +4759,17 @@ def _ai_json(system_msg, user_msg, max_tokens, label, ticker=None, temperature=0
 _PROFILE_TTL = 30 * 24 * 3600     # 기업 소개는 자주 안 바뀐다 → 30일 (DB 영구 캐시)
 
 
-def fetch_company_overview(ticker, name, info, revenue_quarters, currency):
-    """기업 소개·주요 사업·분석 (AI). DB 캐시 30일 + 같은 종목 동시 생성 1회로 제한."""
+def fetch_company_overview(ticker, name, info, revenue_quarters, currency, cached_only=False):
+    """기업 소개·주요 사업·분석 (AI). DB 캐시 30일 + 같은 종목 동시 생성 1회로 제한.
+    cached_only: 회사 정보를 받지 못한 상태 → 빈 자료로 만든 소개가 30일 남지 않게 새로 만들지 않는다 (sa-v274)."""
     key = f"company_profile:{ticker}"
     t0 = time.time()
     hit = ai_cache.get(key)
     if hit:
         _ai_log(ticker, "company_profile", True, "cache", hit[1], (time.time() - t0) * 1000, "ok")
         return hit[0]
+    if cached_only:
+        return None
 
     def _make():
         again = ai_cache.get(key)               # 기다리는 사이 다른 요청이 만들었으면 그대로
@@ -5250,6 +5290,8 @@ _ANALYZE_UNSURE_TTL = 60          # 장외인데 확정 정규장 종가를 못 
 
 def _analyze_body_ttl(stock_data):
     sd = stock_data or {}
+    if sd.get("fund_missing"):            # 재무 자료를 받지 못한 결과도 60초만 (sa-v274)
+        return _ANALYZE_UNSURE_TTL
     return _ANALYZE_UNSURE_TTL if (not sd.get("is_market_open") and sd.get("regular_close_exact") is False) else _ANALYZE_TTL
 
 
@@ -5674,19 +5716,22 @@ def analyze_extra():
 
     # ① 외부 데이터: 분석 맥락과 무관하게 바로 시작
     f_news = _BG_EXEC.submit(_timed, "news", lambda: fetch_kr_news(code) if is_kr else fetch_news(stock))
-    ctx_holder = {}
+    # 방금 끝난 분석의 회사 정보를 그대로 쓴다 (먼저 넣어 두지 않으면 아래 작업이 야후에 회사 정보를 또 요청했다, sa-v274)
+    mem = _analyze_cache_get((ticker, interval)) or _analyze_cache_get((ticker, "1d"))
+    ctx_holder = {"ctx": mem[2] if mem else None}
 
     def _analysts():
         if is_kr:
             return fetch_kr_analysts(code)
-        info = (ctx_holder.get("ctx") or {}).get("info") or (stock.info or {})
+        info = (ctx_holder.get("ctx") or {}).get("info")
+        if not info:
+            info = {} if analyze_data.GUARD.blocked() else (stock.info or {})
         return fetch_analysts(stock, info)
     f_an = _BG_EXEC.submit(_timed, "analysts", _analysts)
 
     # ② 분석 맥락: 메모리(같은 프로세스) → DB(다른 프로세스·재시작 후) → 백그라운드 재분석(8초까지만 대기)
     ctx = None
     try:
-        mem = _analyze_cache_get((ticker, interval)) or _analyze_cache_get((ticker, "1d"))
         if mem:
             ctx = mem[2]
         else:
@@ -5738,7 +5783,8 @@ def analyze_extra():
         ai_result = ctx.get("ai_result") or {}
         name = stock_data.get("name") or ticker
         f_ov = _BG_EXEC.submit(_timed, "overview", fetch_company_overview, ticker, name, info,
-                               stock_data.get("revenue_quarters", []), stock_data.get("currency", "USD"))
+                               stock_data.get("revenue_quarters", []), stock_data.get("currency", "USD"),
+                               bool(stock_data.get("fund_missing")))
         disc7 = _recent_disclosures(ticker, 7, 3)      # 요청 스레드에서 DB 조회 (백그라운드 스레드엔 앱 맥락이 없음)
         f_ins = _BG_EXEC.submit(_timed, "insight", get_stock_insight, ticker, name, stock_data, ai_result,
                                 news_list, is_kr, disc7)
@@ -5790,6 +5836,104 @@ def analyze_extra():
             for k, _ in sorted(list(_EXTRA_CACHE.items()), key=lambda kv: kv[1][0])[:50]:
                 _EXTRA_CACHE.pop(k, None)
     return jsonify(out)
+
+
+def _month_no(period):
+    """'YYYY-MM' → 달 번호 (연 × 12 + 월)."""
+    return int(period[:4]) * 12 + int(period[5:7])
+
+
+def _near_period_exists(period, d):
+    """period 와 한 달 이내(= 예전 '1일 기준 ±45일' 과 같은 판정)인 키가 d 에 있으면 True."""
+    if period in d:
+        return True
+    try:
+        n = _month_no(period)
+        return any(abs(_month_no(p) - n) <= 1 for p in d)
+    except (TypeError, ValueError):
+        return False
+
+
+def _match_estimate(period, est_dict):
+    """period 에 맞는 추정치: 같은 달 → 없으면 한 달 이내의 첫 값."""
+    v = est_dict.get(period)
+    if v is not None:
+        return v
+    for p, e in est_dict.items():
+        try:
+            if abs(_month_no(p) - _month_no(period)) <= 1:
+                return e
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def _summary_ko(text):
+    """회사 소개 번역. 번역에 성공한 문장만 메모리에 보관해 다시 열 때 번역을 또 요청하지 않는다 (sa-v274)."""
+    key = hash(text or "")
+    hit = _SUMMARY_KO_CACHE.get(key)
+    if hit and hit[0] == text:
+        return hit[1]
+    out = _translate_ko(text, max_chars=1500)
+    if out and out != text:
+        if len(_SUMMARY_KO_CACHE) >= 200:
+            _SUMMARY_KO_CACHE.clear()
+        _SUMMARY_KO_CACHE[key] = (text, out)
+    return out
+
+
+def _with_app_context(fn):
+    with app.app_context():
+        return fn()
+
+
+def _prefetch_analysis(ticker, interval, df_min_bars, period):
+    """분석에 쓸 외부 자료를 한꺼번에 받아 둔다 (종목당 4건 · 서버 전체 8건까지 동시, services/analyze_data.py).
+    여기서 부르는 함수는 모두 아래 analyze() 가 차례로 부르던 것과 같고, 결과는 StockData 나 각 함수의 캐시에 담긴다."""
+    is_kr = ticker.endswith((".KS", ".KQ"))
+    code = ticker.split(".")[0]
+    data = analyze_data.StockData(ticker, lambda: yf.Ticker(ticker))
+    use_toss = toss_api.is_enabled() and toss_api.is_eligible(ticker)
+
+    def price():
+        return _get_price_df(ticker, interval, df_min_bars, yf_period=period)
+
+    def week():
+        return _get_price_df(ticker, "1wk", 104, yf_period="2y")
+
+    first = [("price", price)]
+    if ticker not in _stock_db_symbol_set():       # 처음 보는 종목: 시세가 있는지 먼저 확인 (없는 종목이면 1건으로 끝)
+        res = price()
+        if res[0] is None or res[0].empty:
+            return data, res
+        first = [("price", lambda: res)]
+    if use_toss:                                   # 토스 주봉은 일봉 캐시로 만든다 → 일봉 다음에 받아야 두 번 받지 않음
+        inner = first[0][1]
+
+        def price_then_week():
+            res = inner()
+            data.put_extra("week", week())
+            return res
+        first = [("price", price_then_week)]
+    else:
+        first.append(("week", week))
+
+    extra = [("market", lambda: fetch_market_context(is_kr)), ("macro", lambda: get_macro_snapshot(is_kr))]
+    if is_kr:
+        def naver_rt():
+            fetch_naver_realtime_price(code)       # krx_ref 기준가도 이 응답으로 채워진다 (_share_krx_ref)
+            if not _is_market_open(ticker):
+                _kr_regular_close(ticker)
+        extra += [("naver_rt", naver_rt),
+                  ("naver_annual", lambda: fetch_naver_fundamentals(code)),
+                  ("naver_integ", lambda: fetch_naver_integration(code)),
+                  ("naver_quarter", lambda: fetch_kr_quarterly_data(code)),
+                  ("summary", lambda: _summary_ko(data.info.get("longBusinessSummary", "")))]
+        extra += [(f"dart_{y}", lambda y=y: prefetch_dart_year(code, y)) for y in dart_years()]
+    elif not use_toss:
+        extra.append(("last_price", lambda: safe_float(getattr(data.fast_info, "last_price", None))))
+    data.prefetch(first=first, extra=extra, wrap=_with_app_context)
+    return data, data.take("price", price)
 
 
 def _record_verdict_view(ticker, name, ai_result, price):
@@ -5874,16 +6018,16 @@ def analyze():
         return _analyze_response(cached[1], pos, ticker)
 
     try:
-        stock = yf.Ticker(ticker)
         # 가격 df: 토스 우선, yfinance 폴백 (펀더멘털용 stock 객체는 yfinance 유지)
         # 지표(MA120 등) 계산 위해 chart_bars + 버퍼만큼 확보
         df_min_bars = max(chart_bars + 130, 260) if chart_bars < 99999 else 800
-        df, price_source = _get_price_df(ticker, interval, df_min_bars, yf_period=period)
+        # sa-v274: 아래에서 쓸 외부 자료를 먼저 동시에 받아 둔다. stock 은 yf.Ticker 처럼 읽히는 StockData
+        stock, (df, price_source) = _prefetch_analysis(ticker, interval, df_min_bars, period)
 
         if df is None or df.empty:
             return jsonify({"error": f"'{ticker}' 데이터를 찾을 수 없습니다. 티커를 확인해주세요."}), 404
 
-        info = stock.info
+        info = stock.info_at(safe_float(df["Close"].dropna().iloc[-1]) if df["Close"].notna().any() else None)
 
         # ── 한국 주식 재무 데이터 보완 (네이버 금융) ────────────────
         is_korean = ticker.upper().endswith(".KS") or ticker.upper().endswith(".KQ")
@@ -5934,7 +6078,7 @@ def analyze():
         # ── 주봉 데이터 (추세 보조 지표용) ──────────────────────────────
         df_weekly = None
         try:
-            df_w_raw, _wsrc = _get_price_df(ticker, "1wk", 104, yf_period="2y")
+            df_w_raw, _wsrc = stock.take("week", lambda: _get_price_df(ticker, "1wk", 104, yf_period="2y"))
             if df_w_raw is not None:
                 df_w_raw = df_w_raw.dropna(subset=["Close", "Open", "High", "Low"])
                 if not df_w_raw.empty:
@@ -6067,8 +6211,8 @@ def analyze():
         # 3) 폴백: yfinance fast_info.last_price (previous_close는 신뢰 안함)
         if not realtime_price:
             try:
-                fi = stock.fast_info
-                realtime_price = safe_float(getattr(fi, "last_price", None))
+                realtime_price = stock.take(
+                    "last_price", lambda: safe_float(getattr(stock.fast_info, "last_price", None)))
                 if realtime_price:
                     realtime_source = "yfinance"
             except Exception:
@@ -6263,19 +6407,6 @@ def analyze():
                 t = pd.Timestamp(ts)
                 return (t - pd.Timedelta(days=30)).strftime('%Y-%m')
 
-            def _near_period_exists(period, d, days=45):
-                """period와 ±days 이내의 키가 dict d에 있으면 True"""
-                if period in d:
-                    return True
-                try:
-                    p_dt = pd.to_datetime(period + '-01')
-                    for p in d:
-                        if abs((pd.to_datetime(p + '-01') - p_dt).days) <= days:
-                            return True
-                except Exception:
-                    pass
-                return False
-
             # --- 소스 1: get_earnings_dates (Yahoo Finance 컨센서스) ---
             try:
                 try:
@@ -6323,21 +6454,6 @@ def analyze():
             app.logger.debug(f"[EPS est] {ticker}: act={list(eps_act_by_period.keys())[:6]} est={list(eps_est_by_period.keys())[:6]}")
 
             # 4. 매출 리스트 (추정치 매칭, 최신순)
-            def _match_estimate(period, est_dict):
-                """period에 가장 가까운 추정치 반환 (±45일 허용)."""
-                v = est_dict.get(period)
-                if v is not None:
-                    return v
-                for p, e in est_dict.items():
-                    try:
-                        diff = abs((pd.to_datetime(p + '-01') -
-                                    pd.to_datetime(period + '-01')).days)
-                        if diff <= 45:
-                            return e
-                    except Exception:
-                        pass
-                return None
-
             for period, actual in sorted(rev_by_period.items(), reverse=True)[:5]:
                 revenue_quarters.append({
                     "period":   period,
@@ -6537,7 +6653,7 @@ def analyze():
             "exchange": info.get("exchange"),
             "business_summary": (
                 # 한국 종목인데 영문 summary 만 있으면 자동 번역
-                _translate_ko(info.get("longBusinessSummary", ""), max_chars=1500)
+                _summary_ko(info.get("longBusinessSummary", ""))
                 if (ticker.endswith(".KS") or ticker.endswith(".KQ"))
                 else info.get("longBusinessSummary", "")
             ),
@@ -6545,6 +6661,10 @@ def analyze():
             "eps_quarters":     eps_quarters,
             "oi_quarters":      oi_quarters,
         }
+        # sa-v274: 야후가 막혀 받지 못했고 보관분도 없는 재무 자료 → 화면 '재무 자료 일부 누락', 본문 60초만 보관
+        stock_data["fund_missing"] = fund_missing = stock.missing
+        if fund_missing:
+            app.logger.warning(f"[analyze] ticker={ticker} 재무 자료 누락: {','.join(fund_missing)}")
         try:                                   # 주도 섹터 Top 2 소속이면 헤더 배지 (AI 봇과 같은 market_regime 기준)
             stock_data["leading_sector"] = market_regime.leading_for(ticker)
         except Exception:
@@ -6607,10 +6727,10 @@ def analyze():
         try:
             stock_data["dcf"] = compute_dcf(
                 ticker, info,
-                *_get_financials(ticker, stock),
+                *_get_financials(stock),
                 current_price, stock_data.get("currency", "USD"),
                 risk_free_rate=_get_risk_free_rate(stock_data.get("currency")),
-                consensus_growth=_get_consensus_rev_growth(ticker, stock),
+                consensus_growth=_get_consensus_rev_growth(stock),
                 # 최근 4개 분기 확정 실적(위에서 모은 분기 매출·영업이익)이 다 있으면 TTM 으로 출발
                 ttm=ttm_from_quarters(revenue_quarters, oi_quarters),
             )
@@ -6665,11 +6785,13 @@ def analyze():
         )
         _ctx = {"stock_data": stock_data, "info": info, "current_price": current_price, "ai_result": ai_result}
         _analyze_cache_put((ticker, interval), base_body, _ctx, ses=cur_session, open_=is_market_open_now)
-        if interval == "1d":                   # sa-v232 S1: 일봉 종합 판정 전진 기록 (종목당 하루 1건, 백그라운드 · 외부 호출 0)
+        if interval == "1d" and not fund_missing:      # 자료가 빠진 점수는 성과 기록에 섞지 않는다. sa-v232 S1: 일봉 종합 판정 전진 기록 (종목당 하루 1건, 백그라운드 · 외부 호출 0)
             try:
                 _BG_EXEC.submit(_record_verdict_view, ticker, stock_data.get("name"), ai_result, current_price)
             except Exception as e:
                 app.logger.warning(f"[verdict_fwd] {ticker} 기록 예약 실패: {e}")
+        if fund_missing:                       # 부실한 결과는 DB 에 남기지 않는다 (메모리 60초만)
+            return _analyze_response(base_body, position_data, ticker)
         try:
             # numpy 값 등을 JSON 으로 정리해 DB 에 1시간 보관 (가벼운 맥락만, 차트 제외)
             _ctx_json = json.loads(json.dumps(_ctx, cls=NumpyEncoder, ensure_ascii=False))

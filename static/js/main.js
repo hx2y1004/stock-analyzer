@@ -2485,6 +2485,8 @@ function renderVerdict(analysis, stock) {
   const badge = document.getElementById('verdictBadge');
   badge.textContent = analysis.verdict;
   badge.className = `verdict-badge ${analysis.verdict_color}`;
+  const fm = document.getElementById('fundMissing');       // sa-v274: 야후가 막혀 재무 자료를 못 받은 결과
+  if (fm) fm.hidden = !(stock.fund_missing && stock.fund_missing.length);
 
   // 점수 마커 위치 (score: -100~+100 → 0~100%)
   const pct = (analysis.score + 100) / 2;
