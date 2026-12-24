@@ -44,7 +44,8 @@ global.window = global;
 global.addEventListener = () => {}; global.matchMedia = () => ({ matches: false }); global.innerWidth = 1400; global.innerHeight = 900;
 const mkSeries = (kind) => ({ kind, data: [], setData(a) { this.data = a.slice(); }, update(b) { calls.push([kind, b]); const l = this.data[this.data.length - 1];
     if (l && l.time === b.time) this.data[this.data.length - 1] = b; else this.data.push(b); },
-  applyOptions() {}, createPriceLine() {}, attachPrimitive() {}, priceScale: () => ({ applyOptions() {} }) });
+  applyOptions(o) { Object.assign(this.opt = this.opt || {}, o); }, lines: [], createPriceLine(o) { const l = { o, applyOptions(p) { Object.assign(l.o, p); } }; this.lines.push(l); return l; },
+  removePriceLine(l) { this.lines = this.lines.filter((x) => x !== l); }, attachPrimitive() {}, priceScale: () => ({ applyOptions() {} }) });
 global.LightweightCharts = { CrosshairMode: { Normal: 0 }, TrackingModeExitMode: { OnTouchEnd: 0 }, createChart() {
   let vr = { from: 0, to: 10 };
   const ts = { getVisibleLogicalRange: () => vr, setVisibleLogicalRange: (r) => { vr = { from: r.from, to: r.to }; }, subscribeVisibleLogicalRangeChange() {}, applyOptions() {} };
@@ -182,7 +183,7 @@ MAIN_RUN = r"""
 
 def test_main_js_glue(node):
     js = _read("static", "js", "main.js")
-    fns = "\n".join([_fn(js, "_liveChartTick"), "async " + _fn(js, "_quietReloadChart"), _fn(js, "_syncChartAfterSilent")])
+    fns = "\n".join([_fn(js, "_isKrw"), _fn(js, "_liveChartTick"), "async " + _fn(js, "_quietReloadChart"), _fn(js, "_syncChartAfterSilent")])
     o = _run(node, MAIN + fns + MAIN_RUN)
     assert o["srv"] == [10, 1798081200] and o["pc"] is True               # 서버 Date 헤더 우선, 없으면 PC 시계
     assert o["delayed"] == 2                                              # Yahoo 지연 시세는 봉에 쓰지 않음
@@ -201,5 +202,5 @@ def test_wiring_and_versions():
     assert poll.index("d.market_open === false") < poll.index("_liveChartTick(")                                        # 마감 전환이 먼저
     assert "_syncChartAfterSilent(data.chart, iv);" in _fn(js, "_silentRefreshAnalysis")
     html = _read("templates", "index.html")
-    assert "chart.js?v=12" in html and "main.js?v=176" in html
-    assert "CACHE_VERSION = 'sa-v277'" in _read("static", "service-worker.js")
+    assert "chart.js?v=13" in html and "main.js?v=177" in html
+    assert "CACHE_VERSION = 'sa-v278'" in _read("static", "service-worker.js")

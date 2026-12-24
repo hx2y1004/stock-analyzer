@@ -18,6 +18,7 @@ import services.portfolio_analytics as portfolio_analytics
 import services.toss_api as toss_api
 import services.ai_cache as ai_cache
 import services.analyze_data as analyze_data        # sa-v274 종목 상세 외부 자료: 동시에 받기 · 재무 보관 · 야후 차단 대응
+import market.kr_daily as kr_daily                  # sa-v278 한국 일봉을 거래소 정규장 기준으로 맞춤
 try:
     from deep_translator import GoogleTranslator as _GTrans
     from concurrent.futures import ThreadPoolExecutor as _TPE
@@ -814,8 +815,8 @@ def fetch_naver_realtime_price(krx_code: str):
     yfinance(15~20분 지연)보다 훨씬 빠름. 장중 한국 종목에 우선 사용.
 
     Returns:
-        dict {current_price, previous_close, market_status, source,
-              market_session_type, local_traded_at, over_market(sa-v235)} 또는 None
+        dict {current_price, previous_close, market_status, source, market_session_type, local_traded_at,
+              over_market(sa-v235), open, high, low, volume(sa-v278, 거래소 정규장)} 또는 None
     """
     if not krx_code:
         return None
@@ -856,6 +857,8 @@ def fetch_naver_realtime_price(krx_code: str):
             local_at     = d.get("localTradedAt")
             over_market  = _naver_over_market(d.get("overMarketPriceInfo"), _n)
             _share_krx_ref(krx_code, d, current, diff, now_ts, _n)
+            day_bar = {k: _n(d.get(src)) for k, src in (("open", "openPrice"), ("high", "highPrice"), ("low", "lowPrice"),
+                                                       ("volume", "accumulatedTradingVolume"))}
         else:
             areas = (data.get("result") or {}).get("areas") or []
             datas = (areas[0].get("datas") or []) if areas else []
@@ -866,6 +869,7 @@ def fetch_naver_realtime_price(krx_code: str):
             prev    = safe_float(d.get("pcv"))   # 전일 종가
             status  = d.get("ms")
             session_type = local_at = over_market = None
+            day_bar = {}
         if not current:
             return None
         result = {
@@ -876,6 +880,7 @@ def fetch_naver_realtime_price(krx_code: str):
             "market_session_type": session_type,   # "regularMarket" | "afterMarket" | … (구형 응답은 None)
             "local_traded_at":     local_at,       # 체결 시각 ISO (KST)
             "over_market":         over_market,    # NXT 프리 · 애프터 시세 dict | None
+            **day_bar,
         }
         _NAVER_RT_CACHE[krx_code] = (now_ts, result)
         return result
@@ -2851,6 +2856,41 @@ def portfolio_page():
     return render_template("portfolio.html")
 
 
+_KR_REFS = {}            # 티커 → (받은 시각, 결과). 일봉 · 주봉이 이어서 쓰므로 10초만 — 네이버가 멈춘 때도 두 번 기다리지 않음
+
+
+def _kr_quote_refs(ticker):
+    """(네이버 거래소 시세, 장 마감 때 확정 종가). 여러 작업이 동시에 부르면 한 번만 조회한다."""
+    def run():
+        hit = _KR_REFS.get(ticker)
+        if hit and time.time() - hit[0] < 10:
+            return hit[1]
+        nv = fetch_naver_realtime_price(ticker.split(".")[0])          # krx_ref 기준가도 이 응답으로 채워진다 (_share_krx_ref)
+        out = (nv, None if _is_market_open(ticker) else _kr_regular_close(ticker))
+        if len(_KR_REFS) >= 200:
+            _KR_REFS.clear()
+        _KR_REFS[ticker] = (time.time(), out)
+        return out
+    return ai_cache.single_flight(f"kr_refs:{ticker}", run, 6) or (None, None)
+
+
+def _kr_day_history(ticker):
+    return ai_cache.single_flight(f"kr_day:{ticker}", lambda: kr_daily.history(ticker), 5)
+
+
+def _kr_regular_df(ticker, interval, min_bars):
+    """토스 일봉(장외 합산)을 정규장 기준으로 맞춘 뒤 주봉 · 월봉으로 묶는다 (sa-v278). 맞추지 못하면 토스 봉 그대로."""
+    df = toss_api.get_candles_df(ticker, interval="1d", min_bars=toss_api.daily_bars_for(interval, min_bars))
+    if df is None:
+        return None
+    try:
+        quote, confirmed = _kr_quote_refs(ticker)
+        df = kr_daily.regularize(df, _kr_day_history(ticker), quote, confirmed)
+    except Exception as e:
+        app.logger.warning(f"[price_df] {ticker} 정규장 일봉 맞춤 실패: {e}")
+    return toss_api.resample_days(df, interval)
+
+
 def _get_price_df(ticker, interval, min_bars, yf_period="max"):
     """가격 DataFrame (OHLCV) 반환. 토스 우선, yfinance 폴백.
     Returns: (df, source)  — source ∈ {"toss", "yfinance"}, 실패 시 (None, None)
@@ -2858,7 +2898,10 @@ def _get_price_df(ticker, interval, min_bars, yf_period="max"):
     # 1순위: 토스증권 캔들
     if toss_api.is_enabled() and toss_api.is_eligible(ticker):
         try:
-            tdf = toss_api.get_candles_df(ticker, interval=interval, min_bars=min_bars)
+            if ticker.upper().endswith((".KS", ".KQ")):
+                tdf = _kr_regular_df(ticker, interval, min_bars)
+            else:
+                tdf = toss_api.get_candles_df(ticker, interval=interval, min_bars=min_bars)
             # 지표 계산에 충분한 최소량 확보됐을 때만 채택
             if tdf is not None and len(tdf) >= max(20, int(min_bars * 0.4)):
                 return tdf, "toss"
@@ -5078,7 +5121,7 @@ _US_EXT_ACTIVE = ("overnight", "premarket", "afterhours")
 
 
 def _ext_quote(ticker, now=None, regular_close=None):
-    """지금 진행 중인 장외 세션의 '실제 체결' 시세 → {price, base_price, as_of, source, session} | None.
+    """지금 진행 중인 장외 세션의 '실제 체결' 시세 → {price, as_of, source, session} | None.
     체결 시각이 이번 세션 시작 이후인 것만 인정한다 (전날 체결 · 파싱 실패는 버림).
     한국: NXT(네이버 overMarketPriceInfo) → KRX 시간외 단일가(16:00↑, 수능일 17:00↑). 미국: 토스 시세 timestamp ≥ 세션 시작
     (timestamp 가 없으면 정규장 종가 regular_close 와 0.05% 이상 다를 때만)."""
@@ -5094,8 +5137,7 @@ def _ext_quote(ticker, now=None, regular_close=None):
             if om and om.get("status") == "OPEN" and om.get("price") and start is not None:
                 traded_dt = _parse_ts(om.get("traded_at"), KST)
                 if traded_dt is not None and traded_dt >= start:
-                    return {"price": om["price"], "base_price": om.get("base_price"), "as_of": om.get("traded_at"),
-                            "source": "naver_nxt", "session": kr_ses}
+                    return {"price": om["price"], "as_of": om.get("traded_at"), "source": "naver_nxt", "session": kr_ses}
             if kr_ses == "afterhours":
                 krx_start = market_hours.kr_krx_after_start_dt(now)
                 now_kst = market_hours._local("KR", now)
@@ -5103,8 +5145,8 @@ def _ext_quote(ticker, now=None, regular_close=None):
                         and nv.get("market_status") == "OPEN" and nv.get("current_price")):
                     traded_dt = _parse_ts(nv.get("local_traded_at"), KST)
                     if traded_dt is not None and traded_dt >= krx_start:
-                        return {"price": nv["current_price"], "base_price": nv.get("previous_close"),
-                                "as_of": nv.get("local_traded_at"), "source": "naver_krx", "session": "afterhours"}
+                        return {"price": nv["current_price"], "as_of": nv.get("local_traded_at"),
+                                "source": "naver_krx", "session": "afterhours"}
             return None
         us_ses = market_hours.us_session(now)
         if us_ses not in _US_EXT_ACTIVE:
@@ -5123,7 +5165,7 @@ def _ext_quote(ticker, now=None, regular_close=None):
             rc = safe_float(regular_close)
             if not (rc and rc > 0 and abs(price - rc) / rc >= 0.0005):
                 return None
-        return {"price": price, "base_price": None, "as_of": as_of, "source": "toss", "session": us_ses}
+        return {"price": price, "as_of": as_of, "source": "toss", "session": us_ses}
     except Exception as e:
         app.logger.debug(f"[ext_quote] {ticker}: {e}")
         return None
@@ -5133,14 +5175,17 @@ _EXT_LABEL_KR = {"premarket": "프리마켓", "afterhours": "애프터마켓"}
 _EXT_LABEL_US = {"overnight": "야간장", "premarket": "프리마켓", "afterhours": "애프터마켓"}
 
 
-def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_close, regular_prev,
+_EXT_BASE_LABEL = "정규장 대비"
+
+
+def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_close,
                      fallback_price, is_extended_hours_price):
     """종목 상세 '장외 시세 1줄'(시안 D) 데이터 — 순수 함수. 정규장 중이면 None.
+    등락은 한 · 미 모두 마지막 정규장 종가(상단 큰 가격) 대비 (sa-v278 — 한국도 전일 대비 → 정규장 대비).
     활성 장외 세션 + 체결 근거(ext_quote) → is_live True. 비활성(마감 · 점검)인데 상단 가격이 시간외 체결가면 '시간외 마감'."""
     if is_market_open:
         return None
     labels = _EXT_LABEL_KR if is_korean else _EXT_LABEL_US
-    base_label = "전일 대비" if is_korean else "정규장 대비"
 
     def _chg(price, base):
         if price is None or not base:
@@ -5153,10 +5198,10 @@ def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_clos
         price = safe_float(q.get("price"))
         if not price or price <= 0:
             return None
-        base = safe_float(q.get("base_price")) or (safe_float(regular_prev) if is_korean else safe_float(regular_close))
+        base = safe_float(regular_close)
         ch, pct = _chg(price, base)
         return {"session": session, "label": labels[session], "is_live": True, "price": price,
-                "change": ch, "change_pct": pct, "base_price": base, "base_label": base_label,
+                "change": ch, "change_pct": pct, "base_price": base, "base_label": _EXT_BASE_LABEL,
                 "as_of": q.get("as_of"), "source": q.get("source")}
     price, rc = safe_float(fallback_price), safe_float(regular_close)
     if not (is_extended_hours_price and price and rc):
@@ -5164,10 +5209,9 @@ def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_clos
     unit = 1.0 if is_korean else 0.01
     if abs(price - rc) < unit - 1e-9 or abs(price - rc) / rc * 100 < 0.05:
         return None
-    base = safe_float(regular_prev) if is_korean else rc
-    ch, pct = _chg(price, base)
+    ch, pct = _chg(price, rc)
     return {"session": session, "label": "시간외 마감", "is_live": False, "price": price,
-            "change": ch, "change_pct": pct, "base_price": base, "base_label": base_label,
+            "change": ch, "change_pct": pct, "base_price": rc, "base_label": _EXT_BASE_LABEL,
             "as_of": None, "source": None}
 
 
@@ -5276,7 +5320,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v17"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v18"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -5931,17 +5975,16 @@ def _prefetch_analysis(ticker, interval, df_min_bars, period):
             data.put_extra("week", week())
             return res
         first = [("price", price_then_week)]
+        if is_kr:                                  # 정규장 일봉에 필요한 자료 → 토스 일봉과 동시에 받는다
+            first += [("kr_day", lambda: _kr_day_history(ticker)), ("naver_rt", lambda: _kr_quote_refs(ticker))]
     else:
         first.append(("week", week))
 
     extra = [("market", lambda: fetch_market_context(is_kr)), ("macro", lambda: get_macro_snapshot(is_kr))]
     if is_kr:
-        def naver_rt():
-            fetch_naver_realtime_price(code)       # krx_ref 기준가도 이 응답으로 채워진다 (_share_krx_ref)
-            if not _is_market_open(ticker):
-                _kr_regular_close(ticker)
-        extra += [("naver_rt", naver_rt),
-                  ("naver_annual", lambda: fetch_naver_fundamentals(code)),
+        if not use_toss:
+            extra.append(("naver_rt", lambda: _kr_quote_refs(ticker)))
+        extra += [("naver_annual", lambda: fetch_naver_fundamentals(code)),
                   ("naver_integ", lambda: fetch_naver_integration(code)),
                   ("naver_quarter", lambda: fetch_kr_quarterly_data(code)),
                   ("summary", lambda: _summary_ko(data.info.get("longBusinessSummary", "")))]
@@ -6337,7 +6380,7 @@ def analyze():
         if not is_market_open_now and (regular_close_exact or not is_korean):
             try:
                 ext_market = build_ext_market(is_korean, is_market_open_now, cur_session, ext_quote, regular_close,
-                                              regular_prev, current_price, is_extended_hours_price)
+                                              current_price, is_extended_hours_price)
             except Exception as _e:
                 app.logger.debug(f"[analyze] ext_market {ticker}: {_e}")
                 ext_market = None
@@ -8624,9 +8667,6 @@ def realtime_price():
     if not (ref is not None and math.isfinite(ref) and ref > 0):
         ref = None
     ext = None if market_open else _ext_quote(ticker, regular_close=ref)
-    ext_base = None
-    if ext:
-        ext_base = safe_float(ext.get("base_price")) or (None if currency == "KRW" else ref)
     return jsonify({
         "ticker": ticker,
         "price": round(float(price), 6) if price else None,
@@ -8635,7 +8675,7 @@ def realtime_price():
         "us_session": _us_session_fields(ticker)["us_session"],   # 미국 23시간 세션 (한국 종목은 None)
         "kr_session": _kr_session_fields(ticker)["kr_session"],   # 한국 장외 세션 (미국 종목은 None)
         "ext_price": round(float(ext["price"]), 6) if ext else None,
-        "ext_base_price": ext_base,
+        "ext_base_price": ref if ext else None,       # 등락 기준 = 마지막 정규장 종가 (한 · 미 공통, sa-v278)
         "ext_session": ext.get("session") if ext else None,
         "ext_source": ext.get("source") if ext else None,
         "ext_as_of": ext.get("as_of") if ext else None,

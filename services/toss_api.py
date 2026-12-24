@@ -508,6 +508,18 @@ def _get_daily_df(symbol, min_bars):
     return df
 
 
+def daily_bars_for(interval, min_bars):
+    """주봉 · 월봉 min_bars 개를 만드는 데 필요한 일봉 수."""
+    return max(min_bars * 6, 260) if interval == "1wk" else max(min_bars * 23, 520) if interval == "1mo" else min_bars
+
+
+def resample_days(df, interval):
+    """일봉 → 주봉(금요일 라벨) · 월봉(월말 라벨). 일봉이면 그대로."""
+    if interval not in ("1wk", "1mo"):
+        return df
+    return df.resample("W-FRI" if interval == "1wk" else "ME").agg(_AGG).dropna(subset=["Close"])
+
+
 def get_candles_df(ticker, interval="1d", min_bars=260, adjusted=True):
     """yfinance 호환 가격 DataFrame 반환 (토스 캔들 기반).
     interval: 1d / 1wk / 1mo  (주/월봉은 일봉 리샘플)
@@ -517,24 +529,10 @@ def get_candles_df(ticker, interval="1d", min_bars=260, adjusted=True):
         return None
     sym = to_toss_symbol(ticker)
 
-    # 주/월봉이면 리샘플 위해 더 많은 일봉 필요
-    if interval == "1wk":
-        need = max(min_bars * 6, 260)
-    elif interval == "1mo":
-        need = max(min_bars * 23, 520)
-    else:
-        need = min_bars
-
-    df = _get_daily_df(sym, need)
+    df = _get_daily_df(sym, daily_bars_for(interval, min_bars))
     if df is None or df.empty:
         return None
-
-    if interval in ("1wk", "1mo"):
-        rule = "W-FRI" if interval == "1wk" else "ME"
-        agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
-        df = df.resample(rule).agg(agg).dropna(subset=["Close"])
-
-    return df
+    return resample_days(df, interval)
 
 
 # ── 분봉 · 시간봉 (토스 1분봉 → 10분·1시간 리샘플) ─────────────────────────────
