@@ -8,6 +8,7 @@
   실패하면 60초(연속이면 최대 5분) 쉰다. 야후 · 네이버로 대신 받지 않는다(기존 값 유지).
 · 섹터를 눌러 연 창만 약 3초마다(sa-v277, ?sector=): 최근 8초 안에 본 섹터들을 한 작업으로 모아 받는다 —
   몇 명이 보든 호출은 초당 1번 이하, 받은 값은 _SEC 에만 둔다. 지도(1분)와 쉬는 시간(_WAIT)은 같이 쓴다.
+· 개장 직후 오늘 첫 스냅샷(7분)이 나오기 전에는 직전 거래일 '마감' 스냅샷의 종가를 전일 종가로 써서 바로 덧씌운다(_base_of).
 """
 import logging
 import threading
@@ -35,6 +36,7 @@ SEC_WATCH = 8            # 이 안에 물어본 섹터만 받는다 (창을 닫�
 SEC_FRESH = 4
 SEC_FAIL = 15
 SEC_BAD_WAIT = 60
+OPEN_RATIO = {"KR": (0.69, 1.31), "US": (0.6, 1.6)}   # 개장 직후 전일 종가 대비가 이 밖이면 액면분할 등으로 기준이 다른 것 → 등락률을 비움
 
 D = {}                   # submit: _BG_EXEC.submit
 _LIVE = {}               # market → {"ts": 받은 시각, "day": 현지 날짜, "prices": {ticker: 가격}}
@@ -132,6 +134,22 @@ def _kick(market, snap):
 
 
 # ── 덧씌우기 ───────────────────────────────────────────────────────────────────
+def _base_of(market, snap, is_open):
+    """덧씌울 기준 → 'today' 오늘 스냅샷 · 'prev' 개장 뒤 오늘 첫 스냅샷이 나오기 전, 직전 거래일의 마감 종가 스냅샷 · None 기준 없음.
+    장중 스냅샷이나 마감 전에 만든 것은 종가가 아니라서 'prev' 로 쓰지 않는다."""
+    if not snap:
+        return None
+    today = sector_map._today(market)
+    if snap.get("data_date") == str(today):
+        return "today"
+    prev = market_hours.prev_trading_day(market, today)
+    if not is_open or snap.get("reason") != "close" or snap.get("data_date") != str(prev):
+        return None
+    ch, cm = market_hours.session_window(market, prev)[1]
+    closed = datetime(prev.year, prev.month, prev.day, ch, cm, tzinfo=sector_map._tz(market))
+    return "prev" if _epoch(snap["updated_at"]) >= closed.timestamp() else None
+
+
 def _prev_close(m, today, prev_day):
     """전일 종가 — sector_map.fetch_toss 와 같은 순서(오늘 봉의 prev_close → 역산 → 직전 거래일 봉의 가격). 모르면 None."""
     px, d = m.get("price"), m.get("date")
@@ -144,16 +162,24 @@ def _prev_close(m, today, prev_day):
     return px if d == prev_day else None
 
 
-def overlay(market, snap, live):
+def overlay(market, snap, live, base="today"):
     """스냅샷 + 1분 가격 → 화면에 필요한 값만. 스냅샷은 고치지 않는다.
-    집계는 15분 갱신과 같은 sector_map.aggregate(시총도 가격만큼 조정) — 칸 크기는 화면이 스냅샷 시총을 그대로 쓴다."""
+    집계는 15분 갱신과 같은 sector_map.aggregate(시총도 가격만큼 조정) — 칸 크기는 화면이 스냅샷 시총을 그대로 쓴다.
+    base='prev' 면 스냅샷의 등락률은 어제 것이라, 오늘 등락률을 모르는 종목은 집계에서 빼고 등락률을 비운다(화면 '—').
+    어느 섹터든 절반 넘게 모르면 None (어제 값과 오늘 값이 섞여 보이지 않게)."""
     today = live["day"]
     prev_day = str(market_hours.prev_trading_day(market, datetime.strptime(today, "%Y-%m-%d").date()))
+    lo, hi = OPEN_RATIO[market]
     rows, members = [], {}
     for g in snap["groups"]:
+        unknown = 0
         for m in g["members"]:
             r = dict(m)
             p, prev = live["prices"].get(m["ticker"]), _prev_close(m, today, prev_day)
+            if base == "prev" and not (p and prev and lo <= p / prev <= hi):
+                members[m["ticker"]] = [m["price"], None]
+                unknown += 1
+                continue
             if p and prev:
                 r["price"] = round(p, 2) if market == "US" else p
                 r["change_pct"] = round((p / prev - 1) * 100, 2)
@@ -161,6 +187,8 @@ def overlay(market, snap, live):
                     r["market_cap"] = m["market_cap"] * p / m["price"]
                 members[m["ticker"]] = [r["price"], r["change_pct"]]
             rows.append(r)
+        if unknown * 2 > len(g["members"]):
+            return None
     groups = sector_map.aggregate(rows, sector_map.universe()["sectors"][market])
     cnt = lambda k: sum(g[k] for g in groups)
     return {"updated_at": _iso(live["ts"]),
@@ -172,21 +200,22 @@ def overlay(market, snap, live):
 
 def payload(market):
     """→ {market, market_open, snap_updated_at, refreshing, live}. 외부 호출을 기다리지 않는다.
-    live 는 오늘 받은 값이 스냅샷보다 새것일 때만. 오늘 첫 스냅샷이 나오기 전(개장 직후 몇 분)에는 전일 종가 기준이 없어 비운다."""
+    live 는 오늘 받은 값이 스냅샷보다 새것일 때만."""
     snap = sector_map.get(market)
     is_open = market_hours.is_market_open(market)
+    base = _base_of(market, snap, is_open)
     out = {"market": market, "market_open": is_open, "snap_updated_at": (snap or {}).get("updated_at"),
            "refreshing": False, "live": None}
-    if not snap or snap.get("data_date") != _today(market):
+    if not base:
         return out
     if is_open:
         out["refreshing"] = _kick(market, snap)
     live = _LIVE.get(market)
-    if live and live["day"] == snap["data_date"] and live["ts"] > _epoch(snap["updated_at"]):
+    if live and live["day"] == _today(market) and live["ts"] > _epoch(snap["updated_at"]):
         key = (snap["updated_at"], live["ts"])
         hit = _BODY.get(market)
         if not hit or hit[0] != key:
-            hit = _BODY[market] = (key, overlay(market, snap, live))
+            hit = _BODY[market] = (key, overlay(market, snap, live, base))
         out["live"] = hit[1]
     return out
 
@@ -268,20 +297,21 @@ def sector_payload(market, key, at=None):
     snap, is_open = sector_map.get(market), market_hours.is_market_open(market)
     out = {"market": market, "sector": key, "market_open": is_open, "refreshing": False, "live": None}
     g = next((x for x in (snap or {}).get("groups") or [] if x["key"] == key), None)
-    if not g or snap.get("data_date") != _today(market):
+    base = _base_of(market, snap, is_open)
+    if not g or not base:
         return out
     mine = _SEC.get((market, key))
     if is_open:
         _SEEN[(market, key)] = time.time()
         out["refreshing"] = _sector_kick(market, bool(mine and time.time() - mine["ts"] < SEC_FRESH))
-    whole, mine = (x if x and x["day"] == snap["data_date"] and x["ts"] > _epoch(snap["updated_at"]) else None
+    whole, mine = (x if x and x["day"] == _today(market) and x["ts"] > _epoch(snap["updated_at"]) else None
                    for x in (_LIVE.get(market), mine))
     if mine and whole:
         mine = whole if whole["ts"] > mine["ts"] else {**mine, "prices": {**whole["prices"], **mine["prices"]}}
     live = mine or whole
     if live and _iso(live["ts"]) != at:
-        o = overlay(market, {"groups": [g]}, live)
-        out["live"] = {"updated_at": o["updated_at"], "group": o["groups"][key], "members": o["members"]}
+        o = overlay(market, {"groups": [g]}, live, base)
+        out["live"] = o and {"updated_at": o["updated_at"], "group": o["groups"][key], "members": o["members"]}
     return out
 
 
