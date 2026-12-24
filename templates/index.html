@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=255" />
+  <link rel="stylesheet" href="/static/css/style.css?v=256" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -288,41 +288,50 @@
 
         <section class="card verdict-card">
           <div class="vc-head">
-            <h3 class="card-title">종합 분석 판단</h3>
-            <div id="verdictBadge" class="verdict-badge"></div>
+            <div>
+              <h3 class="vc-title">종합 판단</h3>
+              <div id="verdictBadge" class="verdict-badge"></div>
+            </div>
+            <div id="scoreBreakdown" class="score-breakdown hidden"></div>
           </div>
           <!-- sa-v274: 재무 자료를 받지 못했을 때만 보임 -->
           <div id="fundMissing" class="fund-missing" hidden><b>재무 자료 일부 누락</b><span>점수가 평소와 다를 수 있습니다. 잠시 뒤 다시 열어 주세요.</span></div>
-          <div class="score-bar-wrap">
-            <div class="score-bar-label"><span>매도</span><span>중립</span><span>매수</span></div>
-            <div class="score-bar-bg">
-              <div id="scoreBar" class="score-bar-fill"></div>
-              <div id="scoreMarker" class="score-marker"></div>
-            </div>
+          <!-- 5단계 막대: 지금 단계 한 칸만 색 (main.js _renderMeter) · scoreMarker 는 화면 낭독기용 문장 -->
+          <div class="vc-meter">
+            <div id="scoreBar" class="vc-meter-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="vc-meter-ends" aria-hidden="true"><span>매우 약세</span><span>매우 강세</span></div>
+            <span id="scoreMarker" class="sr-only"></span>
           </div>
-          <div id="scoreBreakdown" class="score-breakdown hidden"></div>
           <div id="planModeTabs" class="plan-mode" role="tablist" aria-label="매매 계획 보기">
             <button type="button" role="tab" class="pm-btn active" id="pmSwing" data-mode="swing" aria-selected="true" aria-controls="swingPlan">단기 스윙</button>
             <button type="button" role="tab" class="pm-btn" id="pmTrend" data-mode="trend" aria-selected="false" aria-controls="trendPlan">중장기 추세</button>
           </div>
           <div id="swingPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmSwing">
-          <div id="tradeRecBanner" class="trade-rec-banner hidden"></div>
-          <div class="price-targets">
-            <div class="target-item"><div class="target-label">진입 추천가</div><div id="entryPrice" class="target-value entry"></div><div id="entryDist" class="entry-dist"></div></div>
-            <div class="target-item"><div class="target-label">목표가</div><div id="targetPrice" class="target-value target"></div><div id="targetDist" class="target-dist up"></div></div>
-            <div class="target-item"><div class="target-label">손절가</div><div id="stopLoss" class="target-value stop"></div><div id="stopDist" class="target-dist down"></div></div>
-          </div>
-          <div id="tradeMetaRow" class="trade-meta-row hidden"></div>
-          <div id="trendGuide" class="trend-guide hidden" role="note"></div>
+            <div id="tradeRecBanner" class="trade-rec-banner hidden"></div>
+            <div class="price-targets">
+              <div class="target-item"><div class="target-label">진입 추천가<small id="entryBasis"></small></div><div id="entryPrice" class="target-value"></div><div id="entryDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">목표가</div><div id="targetPrice" class="target-value"></div><div id="targetDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">손절가</div><div id="stopLoss" class="target-value"></div><div id="stopDist" class="target-dist"></div></div>
+            </div>
+            <div id="tradeMetaRow" class="trade-meta-row hidden"></div>
+            <details class="vc-details">
+              <summary>상세 산출 근거 · 청산 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+              <dl id="tradeBasis" class="vc-rows"></dl>
+              <dl id="trendGuide" class="vc-rows hidden"></dl>
+            </details>
           </div>
           <div id="trendPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmTrend" hidden>
             <div id="tlBanner" class="trade-rec-banner"></div>
-            <div class="price-targets tl-targets">
-              <div class="target-item"><div class="target-label">돌파 기준가 (20일 고가)</div><div id="tlHigh" class="target-value tl-break"></div><div id="tlHighDist" class="target-dist up"></div></div>
-              <div class="target-item"><div class="target-label">추세 청산선 (20일선)</div><div id="tlLow" class="target-value tl-exit"></div><div id="tlLowDist" class="target-dist down"></div></div>
-              <div class="target-item"><div class="target-label">RS 순위 · 트레일링</div><div id="tlStop" class="target-value tl-rs"></div><div id="tlStopDist" class="target-dist"></div></div>
+            <div class="price-targets">
+              <div class="target-item"><div class="target-label">돌파 기준가 (20일 고가)</div><div id="tlHigh" class="target-value"></div><div id="tlHighDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">추세 청산선 (20일선)</div><div id="tlLow" class="target-value"></div><div id="tlLowDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">RS 순위 · 트레일링</div><div id="tlStop" class="target-value"></div><div id="tlStopDist" class="target-dist"></div></div>
             </div>
             <div id="tlMeta" class="trade-meta-row"></div>
+            <details class="vc-details">
+              <summary>상세 산출 근거 · 청산 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+              <dl id="tlBasis" class="vc-rows"></dl>
+            </details>
           </div>
           <a id="verdictPaperBuy" class="verdict-buy-btn hidden" href="/trading">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 17l6-6 4 4 8-8M15 7h6v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -543,6 +552,6 @@
   <script src="/static/js/notify.js?v=18"></script>
   <script src="/static/js/alerts.js?v=2"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/main.js?v=177"></script>
+  <script src="/static/js/main.js?v=178"></script>
 </body>
 </html>

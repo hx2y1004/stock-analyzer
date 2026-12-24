@@ -137,9 +137,9 @@ def test_css_container_queries():
 # ── 5) 에셋 버전 ─────────────────────────────────────────────────────────────
 def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
-        assert "style.css?v=255" in _read("templates", f"{t}.html"), t
-    assert "main.js?v=177" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v279'" in _read("static", "service-worker.js")
+        assert "style.css?v=256" in _read("templates", f"{t}.html"), t
+    assert "main.js?v=178" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v280'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":

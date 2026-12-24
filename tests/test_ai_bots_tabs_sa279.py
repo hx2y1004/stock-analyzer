@@ -147,7 +147,7 @@ def test_bot_links_open_lab():
 def test_versions():
     html = _read("templates", "ai_bots.html")
     assert "arena.js?v=16" in html and "ai_bots.js?v=71" in html
-    assert "CACHE_VERSION = 'sa-v279'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v280'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
