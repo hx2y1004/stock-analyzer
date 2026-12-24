@@ -1028,7 +1028,7 @@ def _push_owner(pm, week):
     sent = 0
     for uid in _owner_ids():
         try:
-            sent += int(bool(D["notify_user"](uid, "bot_weekly", title, body, "/ai-bots", tag=f"bot-weekly-{week}")))
+            sent += int(bool(D["notify_user"](uid, "bot_weekly", title, body, "/ai-bots?tab=lab", tag=f"bot-weekly-{week}")))
         except Exception as e:
             D["db"].session.rollback()
             log(f"주간 오답노트 알림 실패 user={uid}: {e}")

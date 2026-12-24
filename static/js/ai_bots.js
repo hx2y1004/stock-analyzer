@@ -1,4 +1,4 @@
-/* /ai-bots — AI 봇 검증 대시보드 */
+/* /ai-bots '실험실' 탭 — AI 봇 검증 대시보드 */
 (function () {
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -1671,10 +1671,19 @@ async function openWhy(id) {
     logBox.hidden = !open;
     logBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
-  loadOverview().then(() => {
-    const k = decodeURIComponent(location.hash.slice(1));
-    const key = (k && OV.bots.some((b) => b.key === k)) ? k : (OV.bots[0] && OV.bots[0].key);
-    if (key) openDetail(key, false);
-  }).catch(() => { $('#abCards').innerHTML = '<div class="card ab-skel">불러오지 못했습니다. 새로고침해 주세요.</div>'; });
-  loadChart('ALL').catch(() => { $('#abChartNote').textContent = '차트를 불러오지 못했습니다.'; });
+  // 기본 탭이 AI 아레나라 실험실을 처음 열 때 한 번만 불러온다 (arena.js setMode → SALab.start, sa-v279)
+  let started = false;
+  function startLab() {
+    if (started) return;
+    started = true;
+    loadOverview().then(() => {
+      const k = decodeURIComponent(location.hash.slice(1));
+      const key = (k && OV.bots.some((b) => b.key === k)) ? k : (OV.bots[0] && OV.bots[0].key);
+      if (key) openDetail(key, false);
+    }).catch(() => { $('#abCards').innerHTML = '<div class="card ab-skel">불러오지 못했습니다. 새로고침해 주세요.</div>'; });
+    loadChart('ALL').catch(() => { $('#abChartNote').textContent = '차트를 불러오지 못했습니다.'; });
+  }
+  window.SALab = { start: startLab };
+  const labPane = $('#abQuantPane');
+  if (!labPane || !labPane.hidden) startLab();
 })();

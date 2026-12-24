@@ -148,9 +148,9 @@ def push_payload(sig, kind, bot_name):
         pnl = f"{sig.pnl_pct:+.2f}%" if sig.pnl_pct is not None else "-"
         return {"title": f"[{label}] {STATUS_KO.get(sig.status, sig.status)} · {who}",
                 "body": f"청산 {_fmt_px(sig.exit_price, sig.market)} · 수익률 {pnl} (수수료 반영) · 보유 {sig.holding_days or 0}일",
-                "url": f"/ai-bots#{sig.strategy_key}", "tag": f"sig-{sig.id}-exit"}
+                "url": f"/ai-bots?tab=lab#{sig.strategy_key}", "tag": f"sig-{sig.id}-exit"}
     return {"title": f"[{label}] 신호 취소 · {who}", "body": (sig.status_reason or "다음 장 시가가 계획 조건을 벗어남")[:180],
-            "url": f"/ai-bots#{sig.strategy_key}", "tag": f"sig-{sig.id}-cancel"}
+            "url": f"/ai-bots?tab=lab#{sig.strategy_key}", "tag": f"sig-{sig.id}-cancel"}
 
 
 def bundle_pushes(items):
@@ -161,7 +161,7 @@ def bundle_pushes(items):
     n_other = len(items) - n_new
     title = f"AI 봇 새 신호 {n_new}건 도착 — 탭해서 확인하기" if n_new else f"AI 봇 알림 {len(items)}건 — 탭해서 확인하기"
     body = " · ".join(x for x in (f"새 매수 신호 {n_new}건" if n_new else "", f"청산·취소 {n_other}건" if n_other else "") if x)
-    return [{"kind": "bundle", "payload": {"title": title, "body": body, "url": "/ai-bots", "tag": "ai-bots-batch"}}]
+    return [{"kind": "bundle", "payload": {"title": title, "body": body, "url": "/ai-bots?tab=lab", "tag": "ai-bots-batch"}}]
 
 
 def _dispatch(new_signals, closed_signals):
