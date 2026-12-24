@@ -544,9 +544,22 @@ function _sectorHint(d) {
   // 장 마감 스냅샷은 서버 갱신 시각 대신 실제 시세 날짜(data_date)로: '12/2 장 마감 기준'
   const dd = !d._liveAt && d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
   const basis = dd && dd.length === 3 ? `${+dd[1]}/${+dd[2]} 장 마감 기준` : `${today ? '' : md}${hm} 기준${kind ? ` (${kind})` : ''}`;
-  hint.innerHTML = _hmScale() + `주요 <b>${d.covered_count}</b>종목 시총가중 · ${basis}`
+  hint.innerHTML = _hmScale() + `<span data-drop="2">주요 <b>${d.covered_count}</b>종목 시총가중 · </span>${basis}`
     + ` · 상승 <span class="up">${d.advancing_count}</span> · 하락 <span class="down">${d.declining_count}</span>`
-    + `<span class="md-hint-sub"> · 색 = 등락률, 크기 = 섹터 시가총액 비중, 클릭하면 구성 종목</span>`;
+    + '<span class="md-hint-sub" data-drop="1"> · 색 = 등락률, 크기 = 섹터 시가총액 비중, 클릭하면 구성 종목</span>';
+  hint.title = `주요 ${d.covered_count}종목 시총가중 · 색 = 등락률, 크기 = 섹터 시가총액 비중, 클릭하면 구성 종목`;
+  _fitHint(hint);
+}
+// sa-v276: 지도 아래 문구는 항상 한 줄 — 안 들어가면 덜 중요한 것(data-drop 1 → 5)부터 뺀다. 뺀 설명은 title 에 있다.
+function _fitHint(hint) {
+  if (!hint.clientWidth) return;
+  const r = document.createRange();
+  r.selectNodeContents(hint);
+  hint.style.whiteSpace = 'nowrap';
+  for (let i = 1; i <= 5 && r.getBoundingClientRect().width > hint.clientWidth - 1; i++) {
+    hint.querySelectorAll(`[data-drop="${i}"]`).forEach((x) => { x.hidden = true; });
+  }
+  hint.style.whiteSpace = '';
 }
 
 async function _fetchSectorMap(mkt) {
@@ -673,7 +686,7 @@ function _hmSetMkt(d) {
 // 상승 · 하락 색 범례 (하락 강 → 약 · 보합 · 약 → 강 상승) — 시장 전환 때 같이 다시 그린다
 function _hmScale() {
   const sw = (c) => `<i class="hm-sw ${c}"></i>`;
-  return `<span class="hm-scale" aria-hidden="true"><span>하락</span>${['hm-dn3', 'hm-dn2', 'hm-dn1', 'hm-flat', 'hm-up1', 'hm-up2', 'hm-up3'].map(sw).join('')}<span>상승</span></span>`;
+  return `<span class="hm-scale" aria-hidden="true"><span data-drop="3">하락</span>${['hm-dn3', 'hm-dn2', 'hm-dn1', 'hm-flat', 'hm-up1', 'hm-up2', 'hm-up3'].map(sw).join('')}<span data-drop="3">상승</span></span>`;
 }
 
 function renderSectorMap(d) {
@@ -801,9 +814,11 @@ function _themeHint(d) {
     + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
   // 20일 주도 Top 2 골드 링 범례 (종목 상세 '20일 주도' 배지와 같은 기준) — 있을 때만
   const lead = (d.leading_themes || []).length ? ' · <span class="hm-lead-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
-    + '<circle cx="5" cy="5" r="4.2" fill="none" stroke="#fbbf24" stroke-width="1.4"/><circle cx="5" cy="5" r="2.2" fill="#fbbf24"/></svg>20일 주도 Top 2</span>' : '';
-  hint.innerHTML = _hmScale() + `세부 테마 <b>${th.length}</b>개 · 상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span>${hot}${lead}`
-    + '<span class="md-hint-sub"> · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
+    + '<circle cx="5" cy="5" r="4.2" fill="none" stroke="#fbbf24" stroke-width="1.4"/><circle cx="5" cy="5" r="2.2" fill="#fbbf24"/></svg>20일 주도<span data-drop="4"> Top 2</span></span>' : '';
+  hint.innerHTML = _hmScale() + `<span data-drop="2">세부 테마 <b>${th.length}</b>개 · </span><span data-drop="5">상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span></span>${hot}${lead}`
+    + '<span class="md-hint-sub" data-drop="1"> · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
+  hint.title = `세부 테마 ${th.length}개 · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목`;
+  _fitHint(hint);
 }
 
 function renderThemeBubbles(d, el, W, H) {
