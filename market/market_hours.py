@@ -210,6 +210,13 @@ def session_window(market, d):
     return REGULAR["KR"]
 
 
+def last_started_day(market, now=None):
+    """마지막으로 시작한 정규장 날짜 (오늘 정규장이 열리기 전 · 휴장일이면 직전 거래일)."""
+    now = _local(market, now)
+    w = session_window(market, now.date())
+    return prev_trading_day(market, now.date(), include=w is not None and (now.hour, now.minute) >= w[0])
+
+
 def _local(market, now):
     tz = TZ[_market(market)]
     if now is None:

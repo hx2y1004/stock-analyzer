@@ -57,7 +57,9 @@ def test_evening_uses_regular_bars_everywhere():
     src = toss(TOSS)
     keep = src.copy()
     out = K.regularize(src, yh(YH), NAVER, CONF, EVENING)
-    assert out[C].values.tolist() == [list(map(float, r[1:])) for r in YH]
+    want = [list(map(float, r[1:])) for r in YH]
+    want[-1][-1] = 780.0                                                  # 당일 거래량만 네이버 거래소 값
+    assert out[C].values.tolist() == want
     pd.testing.assert_frame_equal(src, keep)                              # 토스 60초 캐시 원본은 그대로
     assert out.index.equals(src.index)
 
@@ -91,7 +93,7 @@ def test_premarket_bar_is_dropped():
     """08:00~09:00 프리마켓만으로 생긴 오늘 봉은 빼고 어제 정규장 봉이 마지막."""
     now = kst("2026-12-24 08:30")
     conf = {"close": 110.0, "prev": 104.0, "date": "2026-12-23"}
-    out = K.regularize(toss(TOSS), yh(YH[:3]), dict(NAVER, local_traded_at="2026-12-23T18:00:00+09:00"), conf, now)
+    out = K.regularize(toss(TOSS), yh(YH[:3]), dict(NAVER, volume=900.0, local_traded_at="2026-12-23T18:00:00+09:00"), conf, now)
     assert str(out.index[-1].date()) == "2026-12-23" and vals(out) == [105, 111, 104, 110, 900]
     assert out["Close"].iloc[-2] == 104
     # 수능일은 10시 개장 → 09:30 도 개장 전
@@ -100,7 +102,18 @@ def test_premarket_bar_is_dropped():
     assert len(K.regularize(toss(day), None, None, None, kst("2026-11-19 10:01"))) == 2
     # 휴장일(성탄절)에는 전날 봉이 마지막
     out = K.regularize(toss(TOSS), yh(YH), NAVER, CONF, kst("2026-12-25 12:00"))
-    assert vals(out) == [111, 115, 109, 112, 800]
+    assert vals(out) == [111, 115, 109, 112, 780]
+
+
+def test_last_volume_prefers_exchange_quote():
+    """야후 당일 거래량은 다음 날에야 거래소와 같아진다 → 네이버 거래소 값이 먼저, 없으면 야후."""
+    last = lambda q, t=TOSS, y=YH: vals(K.regularize(toss(t), yh(y), q, CONF, EVENING))
+    assert last(NAVER) == [111, 115, 109, 112, 780]
+    for q in (None, dict(NAVER, volume=None), dict(NAVER, volume=0), dict(NAVER, local_traded_at="2026-12-23T17:20:00+09:00")):
+        assert last(q) == [111, 115, 109, 112, 800], q
+    # 지난 봉을 거래소 값으로 바꾸지 못한 종목(값 기준이 다름)은 거래량 기준도 섞지 않음
+    off = [(d, o / 2, h / 2, lo / 2, c / 2, v) for d, o, h, lo, c, v in YH[:3]] + [YH[3]]
+    assert last(NAVER, y=off) == [111, 115, 109, 112, 800]
 
 
 def test_yahoo_failure_still_matches_header_change():
@@ -198,7 +211,7 @@ def test_price_df_daily_weekly_monthly(monkeypatch, clean):
     assert mo["High"].iloc[-1] == 108 and mo.index[-1].day == 31
     assert n["nv"] == 1                                                     # 일 · 주 · 월봉이 이어서 불러도 네이버 1번 (실패해도)
     assert set(daily["Close"]) == {105.0}
-    # 미국 종목은 토스 봉 그대로
+    # 미국 종목은 값을 바꾸지 않음 (토스 미국 일봉은 정규장 값)
     us, _ = A._get_price_df("NVDA", "1d", 300)
     assert set(us["Close"]) == {105.0} and n["nv"] == 1
     # 맞추는 중 오류가 나도 차트는 뜬다
