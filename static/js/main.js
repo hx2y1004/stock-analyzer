@@ -100,6 +100,7 @@ async function initDashboard() {
     loadMarketOverview();                    // 탭 복귀 즉시 1회
     if (_lastOverview && (_lastOverview.kr_open || _lastOverview.us_open)) refreshLiveIndices();
     refreshSectorLive();
+    _smTick();                               // sa-v277: 열려 있는 섹터 창
   });
 }
 
@@ -934,6 +935,7 @@ document.addEventListener('keydown', (e) => {
 
 // 버블 클릭 → 같은 구성 종목 모달 (대표주, 응답에 이미 포함 · 추가 요청 없음)
 function openThemeDrill(id) {
+  _smStop();
   if (!_sectorMapData) return;
   const x = (_sectorMapData.themes || []).find((t) => t.id === id);
   const title = document.getElementById('sectorModalTitle');
@@ -983,8 +985,107 @@ window.addEventListener('resize', () => {
   _smResize = setTimeout(() => { if (_sectorMapData && !_sectorMapData.warming) renderSectorMap(_sectorMapData); }, 200);
 });
 
-// 타일 클릭 → 구성 종목 모달 (스냅샷에 이미 포함돼 있어 추가 요청 없음)
+// ── sa-v277 섹터 창 3초 갱신 ──
+// 창이 열려 있는 동안만 그 섹터 값을 약 3초마다 받아 숫자만 바꾼다 — 줄 순서 · 스크롤은 그대로, 순서는 정렬 버튼을 누를 때만.
+// 숨은 탭 · 장 마감이면 멈추고, 5분 동안 만지지 않으면 쉬었다가 다시 만지면 이어간다. 닫을 때 지도의 그 칸도 같은 값으로 맞춘다.
+// 서버는 물으면 뒤에서 받기 시작하므로: 묻기 → 1초 뒤 새 값 → 2초 쉼 (합쳐서 약 3초)
+const SM_SOON = 1000, SM_REST = 2000, SM_SLOW = 10000, SM_IDLE_MS = 300000;
+let _sm = null;                    // 열린 섹터 창 {mkt, key, g, live, asof, touch, soon, dry, timer, busy, paused, closed}
+
+function _smStop() {
+  const s = _sm;
+  _sm = null;
+  if (!s) return;
+  clearTimeout(s.timer);
+  const d = _sectorMapCache[s.mkt], g = d && (d.groups || []).find((x) => x.key === s.key);
+  if (!g || !s.live || !(new Date(s.live.updated_at) > new Date(d._liveAt || d.updated_at))) return;   // 지도가 더 새것이면 그대로
+  _smApply(g, s.live);
+  ['advancing_count', 'declining_count', 'unchanged_count'].forEach((k) => { d[k] = d.groups.reduce((n, x) => n + x[k], 0); });
+  if (s.mkt === _dashMarket && _hmMode === 'today') _repaintSectorMap(d);
+}
+
+function _smApply(g, live) {
+  [g.change_pct, g.advancing_count, g.declining_count, g.unchanged_count] = live.group;
+  g.members.forEach((m) => { const x = live.members[m.ticker]; if (x) [m.price, m.change_pct] = x; });
+}
+
+async function _smTick() {
+  const s = _sm;
+  if (!s || s.busy || s.closed || document.hidden) return;
+  clearTimeout(s.timer);
+  if (Date.now() - s.touch > SM_IDLE_MS) {
+    s.paused = true;
+    _smAsof('갱신 쉬는 중 · 누르면 이어짐');
+    return;
+  }
+  s.busy = true;
+  let wait = SM_SLOW;
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 6000);
+  try {
+    const at = s.live ? `&at=${encodeURIComponent(s.live.updated_at)}` : '';
+    const r = await fetch(`/api/market/sectormap-live?market=${s.mkt}&sector=${encodeURIComponent(s.key)}${at}`, { signal: ac.signal, cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (_sm !== s) return;
+    const d = _sectorMapCache[s.mkt];
+    if (j.live && new Date(j.live.updated_at) > new Date((s.live || {}).updated_at || (d && d._liveAt) || (d && d.updated_at) || 0)) {
+      s.live = j.live; s.dry = 0;
+      _smApply(s.g, j.live);
+      _smPaint(s);
+    }
+    s.closed = j.market_open === false;
+    if (j.refreshing && s.soon++ < 4) wait = SM_SOON;
+    else if (s.dry++ < 3) { wait = SM_REST; s.soon = 0; }        // 새 값이 계속 없으면(서버가 쉬는 중) 10초마다
+  } catch (e) {
+    /* 시간 초과 · 네트워크 실패: 10초 뒤 다시 */
+  } finally {
+    clearTimeout(timer);
+    s.busy = false;
+    if (_sm === s && !s.closed && !document.hidden) s.timer = setTimeout(_smTick, wait);
+  }
+}
+['pointerdown', 'pointermove', 'wheel', 'keydown'].forEach((ev) => document.addEventListener(ev, () => {
+  if (!_sm) return;
+  _sm.touch = Date.now();
+  if (_sm.paused) { _sm.paused = false; _smAsof(_sm.asof); _smTick(); }
+}, { passive: true }));
+
+const _smTime = (at) => new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' 기준';
+function _smAsof(txt) {
+  const el = document.getElementById('smAsof');
+  if (el) el.textContent = txt;
+}
+function _smPx(m, mkt) {
+  return m.price == null ? '—' : mkt === 'KR'
+    ? Math.round(m.price).toLocaleString('ko-KR') + '원'
+    : '$' + Number(m.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+const _smCls = (c) => (c > 0 ? 'up' : c < 0 ? 'down' : '');
+function _smSet(el, txt, cls) {                        // 바뀐 것만
+  if (el.textContent !== txt) el.textContent = txt;
+  if (cls != null && el.className !== cls) el.className = cls;
+}
+function _smPaint(s) {
+  const desc = document.getElementById('sectorModalDesc'), g = s.g, n = g.total_count || 1;
+  const cnt = [g.advancing_count, g.unchanged_count, g.declining_count];
+  _smSet(desc.querySelector('.sm-chg'), fmtPct(g.change_pct), `sm-chg ${_smCls(g.change_pct)}`);
+  const bar = desc.querySelector('.sm-bar');
+  bar.setAttribute('aria-label', `상승 ${cnt[0]}, 보합 ${cnt[1]}, 하락 ${cnt[2]}`);
+  [...bar.children].forEach((x, i) => x.setAttribute('style', `width:${cnt[i] / n * 100}%`));
+  desc.querySelectorAll('[data-sm-cnt]').forEach((x, i) => _smSet(x, `${['상승', '보합', '하락'][i]} ${cnt[i]}`));
+  _smAsof(s.asof = _smTime(s.live.updated_at));
+  const by = new Map(g.members.map((m) => [m.ticker, m]));
+  [...document.getElementById('sectorModalList').children].forEach((row) => {
+    const m = by.get(row.dataset.t);
+    if (!m) return;
+    _smSet(row.querySelector('.smi-price'), _smPx(m, s.mkt));
+    _smSet(row.querySelector('.smi-chg'), fmtPct(m.change_pct), `smi-chg ${_smCls(m.change_pct)}`);
+  });
+}
+
+// 타일 클릭 → 구성 종목 모달 (열 때는 지도에 있는 값 그대로, 장중이면 이어서 3초 갱신)
 function toggleSectorDrill(key) {
+  _smStop();
   if (!_sectorMapData) return;
   const g = (_sectorMapData.groups || []).find(x => x.key === key);
   if (!g) return;
@@ -1004,7 +1105,7 @@ function toggleSectorDrill(key) {
     <div class="sm-bar" role="img" aria-label="상승 ${g.advancing_count}, 보합 ${g.unchanged_count}, 하락 ${g.declining_count}">
       <i class="sm-adv" style="width:${pa}%"></i><i class="sm-unch" style="width:${pu}%"></i><i class="sm-dec" style="width:${pd}%"></i>
     </div>
-    <div class="sm-bar-legend"><span class="up">상승 ${g.advancing_count}</span><span>보합 ${g.unchanged_count}</span><span class="down">하락 ${g.declining_count}</span></div>
+    <div class="sm-bar-legend"><span class="up" data-sm-cnt>상승 ${g.advancing_count}</span><span data-sm-cnt>보합 ${g.unchanged_count}</span><span class="down" data-sm-cnt>하락 ${g.declining_count}</span><span class="sm-sort-hint" id="smAsof"></span></div>
     <div class="sm-sort" role="group" aria-label="정렬">
       ${[['cap', '시총순'], ['up', '상승순'], ['down', '하락순']].map(([k, l]) =>
         `<button type="button" class="sm-sort-btn${_sectorSort === k ? ' active' : ''}" data-sort="${k}" aria-pressed="${_sectorSort === k}">${l}</button>`).join('')}
@@ -1018,6 +1119,11 @@ function toggleSectorDrill(key) {
   _renderSectorMembers(g, mkt);
   _smSetMkt(mkt);
   document.getElementById('sectorModal').classList.remove('hidden');
+  const d = _sectorMapData, day = !d._liveAt && d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
+  const asof = day ? `${+day[1]}/${+day[2]} 장 마감 기준` : _smTime(d._liveAt || d.updated_at);
+  _smAsof(asof);
+  _sm = { mkt, key, g, live: null, asof, touch: Date.now(), soon: 0, dry: 0 };
+  _smTick();
 }
 // 구성 종목 모달도 지금 열린 지도와 같은 시장 색 (KR 빨강↑ 파랑↓ / US 초록↑ 빨강↓) — CSS #sectorModal[data-mkt]
 function _smSetMkt(mkt) {
@@ -1033,14 +1139,10 @@ function _renderSectorMembers(g, mkt) {
   else if (_sectorSort === 'down') rows.sort((a, b) => cv(a, Infinity) - cv(b, Infinity));
   else rows.sort((a, b) => (b.market_cap || 0) - (a.market_cap || 0));
   list.innerHTML = rows.map(m => {
-    const cls = m.change_pct > 0 ? 'up' : m.change_pct < 0 ? 'down' : '';
-    const cur = m.price == null ? '—' : mkt === 'KR'
-      ? Math.round(m.price).toLocaleString('ko-KR') + '원'
-      : '$' + Number(m.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return `<button class="sector-modal-item" onclick="gotoStock('${m.ticker}')">
+    return `<button class="sector-modal-item" data-t="${m.ticker}" onclick="gotoStock('${m.ticker}')">
         <span class="smi-name"><span class="smi-nm">${escapeHtmlMain(m.name)}</span><span class="smi-cap">${_fmtCap(m.market_cap, mkt)}</span></span>
-        <span class="smi-price">${cur}</span>
-        <span class="smi-chg ${cls}">${m.change_pct == null ? '—' : fmtPct(m.change_pct)}</span>
+        <span class="smi-price">${_smPx(m, mkt)}</span>
+        <span class="smi-chg ${_smCls(m.change_pct)}">${fmtPct(m.change_pct)}</span>
       </button>`;
   }).join('');
   list.scrollTop = 0;
@@ -1049,11 +1151,12 @@ function _renderSectorMembers(g, mkt) {
 function closeSectorModal(event) {
   if (!event || event.target === document.getElementById('sectorModal')) {
     document.getElementById('sectorModal').classList.add('hidden');
+    _smStop();
   }
 }
 document.addEventListener('keydown', (e) => {
   const m = document.getElementById('sectorModal');
-  if (e.key === 'Escape' && m && !m.classList.contains('hidden')) m.classList.add('hidden');
+  if (e.key === 'Escape' && m && !m.classList.contains('hidden')) closeSectorModal();
 });
 
 async function loadMovers() {

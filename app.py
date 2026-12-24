@@ -1919,10 +1919,12 @@ def market_sectormap():
 
 @app.route("/api/market/sectormap-live")
 def market_sectormap_live():
-    """sa-v275 홈 섹터맵 '오늘' 보기 1분 갱신. 스냅샷에 덧씌울 값만 준다 (외부 호출은 뒤에서 — 응답은 기다리지 않음)."""
+    """sa-v275 홈 섹터맵 '오늘' 보기 1분 갱신. 스냅샷에 덧씌울 값만 준다 (외부 호출은 뒤에서 — 응답은 기다리지 않음).
+    sa-v277: ?sector= 가 있으면 섹터 창 하나의 3초 시세."""
     market = "KR" if (request.args.get("market") or "US").upper() == "KR" else "US"
+    sector = request.args.get("sector")
     try:
-        out = sector_live.payload(market)
+        out = sector_live.sector_payload(market, sector, request.args.get("at")) if sector else sector_live.payload(market)
     except Exception as e:
         app.logger.warning(f"[sectormap-live] {market} {e}")
         out = {"market": market, "live": None, "refreshing": False}
