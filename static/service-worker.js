@@ -4,7 +4,7 @@
  *
  * 캐시 버전을 올리면 사용자는 다음 방문 시 새 자산을 받습니다.
  */
-const CACHE_VERSION = 'sa-v274';
+const CACHE_VERSION = 'sa-v275';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const RUNTIME_MAX   = 50;    // 런타임 캐시 최대 항목 수 (넘으면 오래된 것부터 삭제)
@@ -103,8 +103,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 폴링용 엔드포인트: 절대 캐싱 안 함 (실시간 진행률 · sa-v246 홈 주요 지수 15초 갱신)
-  if (url.pathname === '/api/trends/status' || url.pathname === '/api/market/indices-live') {
+  // 폴링용 엔드포인트: 절대 캐싱 안 함 (실시간 진행률 · sa-v246 홈 주요 지수 15초 · sa-v275 섹터맵 1분 갱신)
+  if (url.pathname === '/api/trends/status' || url.pathname === '/api/market/indices-live'
+      || url.pathname === '/api/market/sectormap-live') {
     event.respondWith(fetch(req));
     return;
   }

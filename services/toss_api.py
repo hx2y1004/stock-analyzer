@@ -12,6 +12,7 @@ import os
 import time
 import threading
 import logging
+from collections import deque
 
 import requests
 import pandas as pd
@@ -188,11 +189,30 @@ def is_eligible(ticker):
 
 
 # ── 시세 ───────────────────────────────────────────────────
-def get_prices(tickers):
+# 현재가 호출 기록 (초당 15번 한도 · 화면용 갱신이 봇에 양보할 때 본다) 과 마지막 실패의 HTTP 코드 (스레드별)
+_PX_CALLS = deque(maxlen=64)
+_PX_CALLS_LOCK = threading.Lock()
+_PX_ERR = threading.local()
+
+
+def recent_price_calls(window=1.0):
+    """최근 window 초 동안 보낸 현재가 호출 수 (최대 64)."""
+    since = time.time() - window
+    with _PX_CALLS_LOCK:
+        return sum(1 for x in _PX_CALLS if x >= since)
+
+
+def last_price_error():
+    """이 스레드의 마지막 get_prices 실패 HTTP 코드. 성공했거나 응답이 없었으면(시간 초과 · 연결 오류) None."""
+    return getattr(_PX_ERR, "code", None)
+
+
+def get_prices(tickers, timeout=None):
     """여러 종목 실시간 시세.
-    tickers: yfinance 티커 리스트
+    tickers: yfinance 티커 리스트 · timeout: 요청 1번의 제한 시간 (기본 _TIMEOUT)
     Returns: { yfinance_ticker: {"price": float, "currency": str, "timestamp": str} }
     """
+    _PX_ERR.code = None
     h = _headers()
     if not h or not tickers:
         return {}
@@ -208,12 +228,14 @@ def get_prices(tickers):
     # 최대 200개씩
     for i in range(0, len(syms), 200):
         batch = syms[i:i + 200]
+        with _PX_CALLS_LOCK:
+            _PX_CALLS.append(time.time())
         try:
             r = _req(
                 "GET",
                 f"{_BASE}/api/v1/prices",
                 params={"symbols": ",".join(batch)},
-                headers=h, timeout=_TIMEOUT,
+                headers=h, timeout=_TIMEOUT if timeout is None else timeout,
             )
             r.raise_for_status()
             for p in _extract_list(r.json()):
@@ -236,6 +258,7 @@ def get_prices(tickers):
                     "volume": _first_num(p, ("accumulatedVolume", "accumulatedTradingVolume", "volume", "tradingVolume")),
                 }
         except Exception as e:
+            _PX_ERR.code = getattr(getattr(e, "response", None), "status_code", None)
             log.warning(f"[toss] get_prices failed: {e}")
     return out
 

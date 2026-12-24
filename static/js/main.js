@@ -94,10 +94,12 @@ async function initDashboard() {
   loadMovers();
   setInterval(() => { if (!document.hidden) loadMarketOverview(); }, 60000);   // 지수 · 거시 1분 갱신 (숨은 탭은 쉼)
   setInterval(refreshLiveIndices, 15000);    // sa-v246: 열린 장의 지수만 15초 경량 갱신
+  setInterval(refreshSectorLive, HM_LIVE_MS);   // sa-v275: 섹터맵 '오늘' 보기 1분 갱신 (장중 · 보이는 탭만)
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     loadMarketOverview();                    // 탭 복귀 즉시 1회
     if (_lastOverview && (_lastOverview.kr_open || _lastOverview.us_open)) refreshLiveIndices();
+    refreshSectorLive();
   });
 }
 
@@ -533,13 +535,14 @@ function _sectorHint(d) {
   const hint = document.getElementById('mdHeatmapHint');
   if (!hint) return;
   if (!d || d.warming) { hint.textContent = '섹터맵을 처음 집계하고 있어요 (1~2분). 잠시 후 자동으로 표시됩니다.'; return; }
-  const t = d.updated_at ? new Date(d.updated_at) : null;
+  const at = d._liveAt || d.updated_at;                      // sa-v275: 1분 시세를 덧씌웠으면 그 시각
+  const t = at ? new Date(at) : null;
   const hm = t ? t.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
   const md = t ? `${t.getMonth() + 1}/${t.getDate()} ` : '';
   const today = t && t.toDateString() === new Date().toDateString();
-  const kind = d.reason === 'close' ? '장 마감' : d.reason === 'intraday' ? '장중' : '';
+  const kind = d._liveAt ? '장중' : d.reason === 'close' ? '장 마감' : d.reason === 'intraday' ? '장중' : '';
   // 장 마감 스냅샷은 서버 갱신 시각 대신 실제 시세 날짜(data_date)로: '12/2 장 마감 기준'
-  const dd = d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
+  const dd = !d._liveAt && d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
   const basis = dd && dd.length === 3 ? `${+dd[1]}/${+dd[2]} 장 마감 기준` : `${today ? '' : md}${hm} 기준${kind ? ` (${kind})` : ''}`;
   hint.innerHTML = _hmScale() + `주요 <b>${d.covered_count}</b>종목 시총가중 · ${basis}`
     + ` · 상승 <span class="up">${d.advancing_count}</span> · 하락 <span class="down">${d.declining_count}</span>`
@@ -550,8 +553,64 @@ async function _fetchSectorMap(mkt) {
   const r = await fetch(`/api/market/sectormap?market=${mkt}`);
   if (!r.ok) throw 0;
   const d = await r.json();
-  if (!d.warming) _sectorMapCache[mkt] = d;
+  if (!d.warming) { _applySectorLive(d, _hmLive[mkt]); _sectorMapCache[mkt] = d; }
   return d;
+}
+
+// ── sa-v275 섹터맵 '오늘' 보기 1분 갱신 ──
+// 서버가 스냅샷(15분) 위에 덧씌울 등락률만 준다. 칸 크기 · 위치는 스냅샷 시총 그대로라 움직이지 않고 색 · 숫자만 바뀐다.
+// 서버는 기다리지 않고 지금 값을 주고 뒤에서 새로 받으므로, refreshing 이면 4초 뒤 한 번 더 묻는다(최대 3번).
+const HM_LIVE_MS = 60000, HM_LIVE_AGAIN = 4000, HM_LIVE_TRIES = 3;
+const _hmLive = {};                // 시장 → 마지막 live 응답 (스냅샷을 다시 받아도 이어서 덧씌운다)
+let _hmLiveBusy = false, _hmLiveTimer = null;
+
+function _applySectorLive(d, live) {
+  if (!live || !live.groups || !(new Date(live.updated_at) > new Date(d.updated_at))) return false;   // 스냅샷이 더 새것이면 그대로
+  (d.groups || []).forEach((g) => {
+    const v = live.groups[g.key];
+    if (v) [g.change_pct, g.advancing_count, g.declining_count, g.unchanged_count] = v;
+    (g.members || []).forEach((m) => { const x = live.members[m.ticker]; if (x) [m.price, m.change_pct] = x; });
+  });
+  ['advancing_count', 'declining_count', 'unchanged_count'].forEach((k) => { d[k] = live[k]; });
+  d._liveAt = live.updated_at;
+  return true;
+}
+
+async function refreshSectorLive(tries = 0) {
+  const el = document.getElementById('mdHeatmap'), mkt = _dashMarket, d = _sectorMapCache[mkt];
+  if (!el || !d || _hmMode !== 'today' || document.hidden || el.offsetParent === null) return;
+  // 장중이거나, 장이 끝났는데 아직 장중 스냅샷이면(마감 스냅샷이 나올 때까지) 묻는다
+  const open = _lastOverview ? (mkt === 'KR' ? _lastOverview.kr_open : _lastOverview.us_open) : true;
+  if ((!open && d.reason !== 'intraday') || _hmLiveBusy) return;
+  _hmLiveBusy = true;
+  clearTimeout(_hmLiveTimer);
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000);
+  try {
+    const r = await fetch(`/api/market/sectormap-live?market=${mkt}`, { signal: ac.signal, cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    let cur = _sectorMapCache[mkt], changed = false;
+    if (j.live) _hmLive[mkt] = j.live;
+    if (j.snap_updated_at && j.snap_updated_at !== cur.updated_at) {   // 15분 스냅샷이 새로 나옴 → 전체를 다시 받는다
+      cur = await _fetchSectorMap(mkt);
+      changed = !cur.warming;
+    } else if (j.live && j.live.updated_at !== cur._liveAt) changed = _applySectorLive(cur, j.live);
+    if (changed && mkt === _dashMarket && _hmMode === 'today') _repaintSectorMap(cur);
+    if (j.refreshing && tries < HM_LIVE_TRIES) _hmLiveTimer = setTimeout(() => refreshSectorLive(tries + 1), HM_LIVE_AGAIN);
+  } catch (e) {
+    /* 시간 초과 · 네트워크 실패: 다음 1분에 다시 */
+  } finally {
+    clearTimeout(timer);
+    _hmLiveBusy = false;
+    if (mkt !== _dashMarket) refreshSectorLive();                      // 받는 사이 한국 ↔ 미국을 바꿨으면 바꾼 시장도
+  }
+}
+
+// 다시 그려도 키보드로 고른 칸이 풀리지 않게
+function _repaintSectorMap(d) {
+  const a = document.activeElement, key = a && a.classList.contains('hm-tile') ? a.dataset.key : null;
+  renderSectorMap(d);
+  if (key) { const b = document.querySelector(`#mdHeatmap .hm-tile[data-key="${CSS.escape(key)}"]`); if (b) b.focus({ preventScroll: true }); }
 }
 
 let _sectorRetry = null;
@@ -572,6 +631,7 @@ async function loadSectorMap() {
       return;
     }
     renderSectorMap(d);
+    refreshSectorLive();
     const other = mkt === 'KR' ? 'US' : 'KR';                       // 다른 시장도 미리 받아 둠
     if (!_sectorMapCache[other]) _fetchSectorMap(other).catch(() => {});
   } catch (e) {
@@ -595,6 +655,7 @@ document.addEventListener('click', (e) => {
   try { localStorage.setItem('hmMode', _hmMode); } catch (err) { /* 무시 */ }
   _paintHmMode();
   if (_sectorMapData && !_sectorMapData.warming) renderSectorMap(_sectorMapData);
+  refreshSectorLive();
 });
 
 // UI 통일 3차: 섹터맵 · 테마 버블맵만 시장별 색 — 한국(KR) 상승 빨강 · 하락 파랑 / 미국(US) 상승 초록 · 하락 빨강.
@@ -661,7 +722,7 @@ function renderSectorMap(d) {
       ? `${g.name} ${(r20 && r20.basis) || '20일'} ${cTxt}${r20 ? ` · 상승 ${r20.adv_count}/${r20.total_count}종목` : ''} · 시총 비중 ${g.cap_share}%`
       : `${g.name} ${cTxt} · 상승 ${g.advancing_count} 하락 ${g.declining_count} 보합 ${g.unchanged_count} · 시총 비중 ${g.cap_share}%`;
     return `<button type="button" class="hm-tile hm-abs ${M20 ? colorCls20(c) : colorCls(c)}${big ? ' hm-big' : ''}${tiny ? ' hm-tiny' : ''}${narrow ? ' hm-narrow' : ''}"
-        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"
+        style="left:${x}px;top:${y}px;width:${w}px;height:${h}px" data-key="${g.key}"
         onclick="toggleSectorDrill('${g.key}')" title="${escapeHtmlMain(label)}" aria-label="${escapeHtmlMain(label)}">
         <span class="hm-in">${tiny ? '' : `<span class="hm-name">${escapeHtmlMain(g.name)}</span><span class="hm-chg">${cTxt}</span>`}${breadth}${preview}</span>
       </button>`;
