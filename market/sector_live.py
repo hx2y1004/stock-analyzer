@@ -6,6 +6,8 @@
   요청은 기다리지 않고 지금 가진 값을 바로 돌려준다. 보는 사람이 없으면 토스 호출 0.
 · 토스 호출은 한 번에 200종목(한국 2번 · 미국 3번)씩 1초 간격. 최근 1초 호출이 많으면 봇 · 종목 상세에 양보하고,
   실패하면 60초(연속이면 최대 5분) 쉰다. 야후 · 네이버로 대신 받지 않는다(기존 값 유지).
+· 섹터를 눌러 연 창만 약 3초마다(sa-v277, ?sector=): 최근 8초 안에 본 섹터들을 한 작업으로 모아 받는다 —
+  몇 명이 보든 호출은 초당 1번 이하, 받은 값은 _SEC 에만 둔다. 지도(1분)와 쉬는 시간(_WAIT)은 같이 쓴다.
 """
 import logging
 import threading
@@ -28,12 +30,21 @@ YIELD_SEC = 20
 FAIL_BASE, FAIL_MAX = 60, 300
 MIN_COVER = 0.5
 BAD_REQUEST = (400, 404, 422)   # 묶음 안의 종목 코드 문제 → 그 묶음만 건너뜀
+SEC_EVERY = 2.7          # 섹터 창: 화면은 '묻기 → 1초 뒤 새 값 가져가기 → 2초 쉼' 으로 약 3초마다 → 매번 새로 받게 조금 짧게
+SEC_WATCH = 8            # 이 안에 물어본 섹터만 받는다 (창을 닫으면 저절로 멈춤)
+SEC_FRESH = 4
+SEC_FAIL = 15
+SEC_BAD_WAIT = 60
 
 D = {}                   # submit: _BG_EXEC.submit
 _LIVE = {}               # market → {"ts": 받은 시각, "day": 현지 날짜, "prices": {ticker: 가격}}
 _BODY = {}               # market → ((스냅샷 updated_at, live ts), 화면용 dict)
 _JOB = threading.Lock()  # 한 번에 하나만 받는다
 _WAIT = {"until": 0.0, "fails": 0, "why": None}
+_SEEN = {}               # (market, 섹터) → 창에서 마지막으로 물어본 시각 (섹터 수만큼만 생김)
+_SEC = {}                # (market, 섹터) → _LIVE 와 같은 모양, 그 섹터 종목만
+_SEC_JOB = threading.Lock()
+_SEC_NEXT = {"at": 0.0}
 
 
 def init(deps):
@@ -180,8 +191,104 @@ def payload(market):
     return out
 
 
+# ── 섹터 창 3초 시세 (sa-v277) ────────────────────────────────────────────────────
+def _watched(market, snap):
+    now = time.time()
+    return [g for g in snap["groups"] if now - _SEEN.get((market, g["key"]), 0) < SEC_WATCH]
+
+
+def _pack(groups):
+    """섹터를 쪼개지 않고 200종목 이하 묶음으로 → [[섹터, …], …]"""
+    out = []
+    for g in sorted(groups, key=lambda g: -len(g["members"])):
+        n = len(g["members"])
+        box = next((b for b in out if b[0] + n <= BATCH), None)
+        if box:
+            box[0] += n
+            box[1].append(g)
+        else:
+            out.append([n, [g]])
+    return [b[1] for b in out]
+
+
+def _sector_job(market, day):
+    try:
+        snap = sector_map.get(market)
+        packs = _pack(_watched(market, snap))          # 실행 순간 보고 있는 섹터 (그사이 모두 닫았으면 호출 0)
+        _SEC_NEXT["at"] = time.time() + max(SEC_EVERY, len(packs) * BATCH_GAP)
+        got_any = False
+        for i, pack in enumerate(packs):
+            if i:
+                time.sleep(BATCH_GAP)
+            if toss_api.recent_price_calls(1.0) >= BUSY_CALLS:
+                return                                 # 봇 · 종목 상세에 양보, 다음 차례에 다시
+            got = toss_api.get_prices([m["ticker"] for g in pack for m in g["members"]], timeout=CALL_TIMEOUT)
+            if not got and toss_api.last_price_error() not in BAD_REQUEST:
+                return _hold(SEC_FAIL, f"섹터 창: 토스 응답 없음 ({toss_api.last_price_error() or '시간 초과 · 연결 오류'})")
+            now = time.time()
+            for g in pack:
+                prices = {m["ticker"]: float(got[m["ticker"]]["price"]) for m in g["members"]
+                          if (got.get(m["ticker"]) or {}).get("price")}
+                if prices:
+                    got_any = True
+                    _SEC[(market, g["key"])] = {"ts": now, "day": day, "prices": prices}
+        if packs and not got_any:                      # 종목 코드 거절 등 → 창만 1분 쉰다 (지도 1분 갱신은 그대로)
+            _SEC_NEXT["at"] = time.time() + SEC_BAD_WAIT
+        elif packs and time.time() >= _WAIT["until"]:  # 그사이 지도 쪽이 쉬기 시작했으면 풀지 않는다
+            _WAIT.update(until=0.0, fails=0, why=None)
+    except Exception as e:
+        _hold(SEC_FAIL, f"섹터 창: 오류 {type(e).__name__}")
+    finally:
+        _SEC_JOB.release()
+
+
+def _sector_kick(market, fresh):
+    """차례가 됐으면 뒤에서 받기 시작. → 1초쯤 뒤 새 값이 있을 것 같으면 True (쉬는 중 · 토스 꺼짐이면 False)"""
+    if time.time() < _WAIT["until"] or not toss_api.is_enabled():
+        return False
+    wait = _SEC_NEXT["at"] - time.time()
+    if _SEC_JOB.locked():
+        return True
+    if wait > 0:                                       # 방금 받음: 이 섹터 값이 있으면 됐고, 막 연 섹터면 다음 차례를 기다린다
+        return not fresh and wait < 5
+    if _SEC_JOB.acquire(blocking=False):
+        try:
+            D["submit"](_sector_job, market, _today(market))
+        except Exception as e:
+            _SEC_JOB.release()
+            log.warning("[sector_live] 섹터 창 시작 실패: %s", e)
+            return False
+    return True
+
+
+def sector_payload(market, key, at=None):
+    """섹터 창 하나 → {market, sector, market_open, refreshing, live: {updated_at, group, members}}. 외부 호출을 기다리지 않는다.
+    refreshing = 곧 새 값이 나온다(화면이 1초 뒤 다시 묻는다). 3초 값과 1분 값 중 새것을 쓰고 빠진 종목은 1분 값으로 채운다.
+    at = 화면이 이미 가진 값의 시각 — 그대로면 live 를 비워 응답을 줄인다."""
+    snap, is_open = sector_map.get(market), market_hours.is_market_open(market)
+    out = {"market": market, "sector": key, "market_open": is_open, "refreshing": False, "live": None}
+    g = next((x for x in (snap or {}).get("groups") or [] if x["key"] == key), None)
+    if not g or snap.get("data_date") != _today(market):
+        return out
+    mine = _SEC.get((market, key))
+    if is_open:
+        _SEEN[(market, key)] = time.time()
+        out["refreshing"] = _sector_kick(market, bool(mine and time.time() - mine["ts"] < SEC_FRESH))
+    whole, mine = (x if x and x["day"] == snap["data_date"] and x["ts"] > _epoch(snap["updated_at"]) else None
+                   for x in (_LIVE.get(market), mine))
+    if mine and whole:
+        mine = whole if whole["ts"] > mine["ts"] else {**mine, "prices": {**whole["prices"], **mine["prices"]}}
+    live = mine or whole
+    if live and _iso(live["ts"]) != at:
+        o = overlay(market, {"groups": [g]}, live)
+        out["live"] = {"updated_at": o["updated_at"], "group": o["groups"][key], "members": o["members"]}
+    return out
+
+
 def status():
     """/api/debug/toss 진단용."""
     left = round(_WAIT["until"] - time.time())
-    return {"live": {m: {"updated_at": _iso(v["ts"]), "count": len(v["prices"])} for m, v in _LIVE.items()},
+    now = time.time()
+    return {"popup": [f"{m}:{k}" for (m, k), at in list(_SEEN.items()) if now - at < SEC_WATCH],
+            "live": {m: {"updated_at": _iso(v["ts"]), "count": len(v["prices"])} for m, v in _LIVE.items()},
             "wait_sec": max(0, left), "fails": _WAIT["fails"], "why": _WAIT["why"]}
