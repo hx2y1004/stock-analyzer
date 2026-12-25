@@ -28,6 +28,7 @@
     tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
   const TABS = ['trends', 'screen', 'disclosures', 'theme-news', 'compare'];
+  const OLD_BREAKOUT = 'trend_long';               // 없앤 '20일 돌파 + RS' 프리셋 (sa-v287) — 예전 링크는 추세 셋업 탭으로 연다
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
   // ── URL ────────────────────────────────────────────────────────────────
@@ -35,6 +36,7 @@
     const q = new URLSearchParams(location.search);
     const bt = document.body.dataset.tab;           // 서버가 ?tab= 으로 미리 정한 첫 탭 (새로고침 깜빡임 방지)
     S.tab = TABS.includes(bt) ? bt : TABS.includes(q.get('tab')) ? q.get('tab') : q.get('preset') ? 'screen' : 'trends';   // tab 없는 예전 프리셋 링크는 스크리너
+    if (S.tab === 'screen' && q.get('preset') === OLD_BREAKOUT) S.tab = 'trends';
     const qm = (q.get('market') || '').toUpperCase();
     if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else if (S.tab === 'theme-news') S.nMarket = qm; else S.market = qm; }
     if (S.tab === 'theme-news' && ['ratio', 'count', 'sector'].includes(q.get('sort'))) S.nSort = q.get('sort');
@@ -50,7 +52,7 @@
     const st = TR_OLD[q.get('state')] || q.get('state');
     if (S.tab === 'trends' && TR_STATES.includes(st)) S.tState = st;
     if (S.tab === 'trends' && ['rs', 'score', 'early', 'risk', 'return'].includes(q.get('sort'))) S.tSort = q.get('sort');
-    if (q.get('preset')) S.preset = q.get('preset');
+    if (q.get('preset') && q.get('preset') !== OLD_BREAKOUT) S.preset = q.get('preset');
     const t = (q.get('tickers') || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
     if (t.length) S.cmp = [...new Set(t)].slice(0, 3);
   }
@@ -168,7 +170,7 @@
     $$('.sc-preset').forEach((b) => b.addEventListener('click', () => {
       S.preset = S.preset === b.dataset.p ? '' : b.dataset.p;
       const pd = S.meta.presets.find((x) => x.key === S.preset);
-      if (pd && pd.market && S.market !== pd.market) { S.marketBefore = S.market; setMarket(pd.market); }   // 외인·기관 쌍끌이 → 한국
+      if (pd && pd.market && S.market !== pd.market) { S.marketBefore = S.marketBefore || S.market; setMarket(pd.market); }   // 외인·기관 쌍끌이 → 한국 · 당일 모멘텀 등 → 미국
       else if ((!pd || !pd.market) && S.marketBefore) { setMarket(S.marketBefore); }                        // 빠져나오면 원래 시장으로
       if (!pd || !pd.market) S.marketBefore = null;
       paintPresets();
@@ -182,6 +184,17 @@
     }));
     $('#fSort').innerHTML = '<option value="">프리셋 기본</option>' + S.meta.sorts.map((s) => `<option value="${s.key}">${esc(s.name)}</option>`).join('');
     fillSectors();
+    paintMarketPresets();
+  }
+  // 고른 시장에서 쓰지 않는 프리셋(서버 PRESETS 의 hide)은 버튼을 숨기고, 켜져 있었으면 푼다
+  function paintMarketPresets() {
+    if (!S.meta) return;
+    S.meta.presets.forEach((p) => {
+      const off = (p.hide || []).includes(S.market);
+      const b = $(`.sc-preset[data-p="${p.key}"]`);
+      if (b) b.hidden = off;
+      if (off && S.preset === p.key) S.preset = '';
+    });
   }
   function fillSectors() {
     const sel = $('#fSector'); const cur = sel.value;
@@ -194,17 +207,20 @@
     S.market = m;
     $$('#scMarket button').forEach((x) => { const on = x.dataset.m === m; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on); });
     fillSectors();
+    paintMarketPresets();
   }
   $$('#scMarket button').forEach((b) => b.addEventListener('click', () => {
     const pd = S.meta && S.meta.presets.find((x) => x.key === S.preset);
-    if (pd && pd.market && b.dataset.m !== pd.market) S.preset = '';          // 한국 전용 프리셋에서 다른 시장을 고르면 프리셋 해제
+    if (pd && pd.market && b.dataset.m !== pd.market) S.preset = '';          // 한 시장 전용 프리셋에서 다른 시장을 고르면 프리셋 해제
     S.marketBefore = null;
     setMarket(b.dataset.m); runQuery();
   }));
   $('#fApply').addEventListener('click', () => runQuery());
   $('#fReset').addEventListener('click', () => {
     ['fSector', 'fFund', 'fRsiMin', 'fRsiMax', 'fPer', 'fUpside', 'fSort'].forEach((id) => { $('#' + id).value = ''; });
-    $('#fOrder').value = 'desc'; S.preset = ''; runQuery();
+    $('#fOrder').value = 'desc'; S.preset = '';
+    if (S.marketBefore) setMarket(S.marketBefore);           // 프리셋 때문에 바뀐 시장도 되돌린다
+    S.marketBefore = null; runQuery();
   });
   $$('.sc-filter-grid input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') runQuery(); }));
 
@@ -265,11 +281,6 @@
       if (r.pullback) b.push(B('20일선 눌림목', 'hot'));
       else if (r.ma20_gap != null) b.push(B(`20일선 ${pct(r.ma20_gap, 1)}`));
       if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
-    } else if (kind === 'trend') {                     // 📈 20일 돌파 + RS (v2 B4 기준 · 마지막 장 마감 배치)
-      const c = r.rs20 || {};
-      b.push(B(c.dist_high20_pct != null ? `20일 돌파 ${pct(c.dist_high20_pct, 1)}` : '20일 돌파', 'good'));
-      if (c.rs_pct != null) b.push(B(`RS 상위 ${Number(c.rs_pct).toFixed(c.rs_pct < 10 ? 1 : 0)}%`, c.rs_pct <= 5 ? 'hot' : 'good'));
-      if (c.rs_rank != null) b.push(B(`RS ${c.rs_rank}위`));
     } else if (kind === 'short') {
       if (isKR(r.ticker)) {
         if (g.short_bal_pct != null) b.push(B(`잔고 ${g.short_bal_pct.toFixed(2)}%`, g.short_bal_pct >= 2 ? 'hot' : ''));
@@ -299,8 +310,8 @@
   function renderResults(d) {
     const c = d.meta || {};
     const sigKind = d.preset && d.preset.signal;
-    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 20일 돌파 + RS
-    if (d.market && d.market !== S.market) { setMarket(d.market); writeUrl(); }    // 서버가 한국 전용 프리셋으로 시장을 맞춘 경우
+    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 주도 섹터
+    if (d.market && d.market !== S.market) { setMarket(d.market); writeUrl(); }    // 서버가 한 시장 전용 프리셋으로 시장을 맞춘 경우
     const cov = sigKind ? sigCoverage(d) : null;
     $('#scAsof').textContent = coverageNote(c) + (cov && cov.need && cov.have < cov.need ? ` · 선행지표 수집 중 ${cov.have}/${cov.need}` : '');
     $('#scCount').textContent = `${d.total.toLocaleString('ko-KR')}종목`;
@@ -310,16 +321,13 @@
       list.innerHTML = '<p class="ab-empty">아직 첫 집계 전입니다. 서버가 시세를 모으는 중이에요 (몇 분 걸려요). 잠시 후 새로고침해 주세요.</p>';
       return;
     }
-    const pk = d.preset && d.preset.key;
-    if (!d.items.length && (pk === 'trend_long' || pk === 'leading_sector')) {
-      // 60일선은 서버가 일봉을 받아 채운다 — 비어 있으면 '수집 중'으로 안내 / 20일 돌파 + RS 는 장 마감 RS 순위가 없으면 안내
+    if (!d.items.length && d.preset && d.preset.key === 'leading_sector') {
+      // 60일선은 서버가 일봉을 받아 채운다 — 비어 있으면 '수집 중'으로 안내
       const have = c.with_ma60 || 0, need = c.with_price || 0;
       const label = '60일선 지표';
       let msg = '지금은 조건에 맞는 종목이 없어요. 시장을 바꾸거나 다른 프리셋을 눌러 보세요.';
-      if (pk === 'trend_long') {
-        if (!((d.rs_meta || {}).ranked)) msg = 'RS 순위가 아직 없어요. 장 마감 배치가 추세 셋업 RS 순위를 확정하면 채워집니다.';
-      } else if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
-      else if (pk === 'leading_sector' && !(d.leading || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
+      if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
+      else if (!(d.leading || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
       list.innerHTML = `<p class="ab-empty">${msg}</p>`;
       return;
     }

@@ -104,9 +104,9 @@ def test_css_and_versions():
     rm = css.index(".sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }")
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read(f"templates/{t}.html"), t
-    assert "main.js?v=183" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static/service-worker.js")
+        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
+    assert "main.js?v=184" in _read("templates/index.html")
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
 
 
 def test_change_label_unified_sa250():
@@ -125,7 +125,7 @@ def test_chart_toolbar_ab1_sa250():
     for needle in ('id="chartSettingsBtn"', 'aria-controls="chartSettingsDrawer"', 'id="chartSettingsCount"',
                    'id="chartSummaryTags"', 'id="chartSettingsDrawer" hidden', 'id="chartSettingsCloseBtn"',
                    'id="chartFsBtn"', 'id="chartResetBtn"', 'id="chartColorBtn"', 'id="chartRanges"',
-                   'id="chartScalpBtn"', 'id="chartBreakoutBtn"', 'data-sub="rsi"', 'data-sub="macd"',
+                   'data-sub="rsi"', 'data-sub="macd"',
                    'data-ctype="line"', 'id="chartDelay"', '>차트 <span'):
         assert needle in tb, needle
     head = tb[:tb.index('id="chartSettingsDrawer"')]
@@ -146,4 +146,4 @@ def test_chart_toolbar_ab1_sa250():
     for sel in (".ct-head {", ".ct-tf-row {", ".ct-drawer {", ".ct-mini-tag {", ".ct-head .ct-set-btn.open {"):
         assert 0 <= css.index(sel) < pr3, sel
     assert re.search(r"\.ct-drawer \{[^}]*background: var\(--bg3\);[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 12px;", css)
-    assert "chart.js?v=13" in html
+    assert "chart.js?v=14" in html

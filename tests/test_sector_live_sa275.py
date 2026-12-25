@@ -416,7 +416,7 @@ def test_frontend_flow():
 def test_static_files_and_frozen_boundary():
     js, sw = _read("static", "js", "main.js"), _read("static", "service-worker.js")
     assert "setInterval(refreshSectorLive, HM_LIVE_MS)" in js and "HM_LIVE_MS = 60000" in js
-    assert "main.js?v=183" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v286'" in sw
+    assert "main.js?v=184" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v287'" in sw
     net = re.search(r"if \(([^{]*)\) \{\s*event\.respondWith\(fetch\(req\)\);\s*return;\s*\}\s*// API 경로", sw).group(1)
     assert "/api/market/sectormap-live" in net and "/api/market/indices-live" in net
     src = _read("market", "sector_live.py")

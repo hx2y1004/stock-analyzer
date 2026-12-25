@@ -1326,8 +1326,6 @@ body {
 }
 .ind-chip:hover { border-color: var(--accent); color: var(--text); }
 .ind-chip[hidden], .ct-sep[hidden] { display: none; }
-.ind-chip.ct-scalp { white-space: nowrap; }
-.ind-chip.ct-scalp.active, .ind-chip.ct-scalp[aria-pressed="true"] { background: rgba(20,184,166,.16); border-color: #14b8a6; color: #2dd4bf; }
 /* checked 상태 */
 .indicator-toggles input[type=checkbox]:checked + .ind-chip {
   background: rgba(88,166,255,0.15);
@@ -6160,7 +6158,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .fj-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-items: end; }
 .fj-bar { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
 .fj-bv { font-size: 10.5px; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fj-bw { width: 100%; max-width: 34px; height: 64px; display: flex; align-items: flex-end; }
+.fj-bw { width: 100%; max-width: 34px; }
 .fj-bw i { display: block; width: 100%; border-radius: 3px 3px 0 0; background: #6e7681; }
 .fj-bar:last-child .fj-bw i { background: #c9d1d9; }
 .fj-bw i.neg { background: rgba(210,102,95,.6); }
@@ -6172,6 +6170,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .vl-more > summary::-webkit-details-marker { display: none; }
 .vl-more[open] { padding-bottom: 14px; }
 .vl-more .sc-metrics { margin-top: 0; }
+.vl-more > .vl-scen, .vl-more > .dcf-warnings:not(:empty), .vl-more > .dcf-comment { margin-bottom: 12px; }
 
 /* 밸류에이션 */
 #valuationPanel:not(.hidden) { display: flex; flex-direction: column; gap: 12px; }
@@ -6205,8 +6204,8 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .vl-sc-k { font-size: 12px; color: var(--text2); }
 .vl-sc b { font-size: 18px; color: var(--text); font-variant-numeric: tabular-nums; }
 .vl-sc-u { font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.vl-sc-u.up { color: #7cc48a; }
-.vl-sc-u.dn { color: #e08a84; }
+.vl-sc-u.up { color: var(--up); }
+.vl-sc-u.dn { color: var(--down); }
 .vl-sc small { font-size: 11px; color: var(--text2); }
 .vl-warn { margin: 0 0 6px; padding: 8px 12px; border-left: 2px solid #6e7681; background: var(--bg2); font-size: 12px; color: var(--text2); line-height: 1.6; }
 .dcf-comment { border: 1px solid var(--border) !important; background: var(--bg2) !important; border-radius: 12px; }
@@ -6241,13 +6240,15 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 }
 .fj-wrap { display: flex; flex-direction: column; gap: 14px; }
 .fj-wrap > .fj-grid { margin-bottom: 0; }
-.fj-wrap > .company-overview-card { margin: 0; }
+#companyIntro > .company-overview-card { margin: 0 0 14px; }
 
 /* ── 시맨틱 컬러 (PR #74): 외곽은 무채색, 숫자·배지만 색 ───────────────── */
 :root { --sem-up: #34d399; --sem-down: #f87171; --sem-mid: #60a5fa; }
 .sc-metric-row > span:last-child { font-family: inherit; font-variant-numeric: tabular-nums; }
 .sc-metric-row > span.good, .sc-metric-row > span:last-child.good, .sc-metric-row b.good { color: var(--sem-up); }
 .sc-metric-row > span.bad,  .sc-metric-row > span:last-child.bad,  .sc-metric-row b.bad  { color: var(--sem-down); }
+.sc-metric-row b.ret-up, .sc-metric-row > span.ret-up:last-child { color: var(--up); }
+.sc-metric-row b.ret-dn, .sc-metric-row > span.ret-dn:last-child { color: var(--down); }
 .sc-metric-row b { font-weight: 600; }
 .sc-metric-row small { font-family: inherit; }
 .sc-metrics { gap: 12px; }
@@ -6335,8 +6336,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .vl-sc-k { font-size: 13px; color: var(--text2); font-weight: 600; }
 .vl-sc b { font-size: 20px; font-weight: 700; }
 .vl-sc-u { font-size: 14px; font-weight: 700; }
-.vl-sc-u.up { color: var(--sem-up); }
-.vl-sc-u.dn { color: var(--sem-down); }
 .vl-sc small { font-size: 12px; }
 .vl-warn { font-size: 13px; background: var(--sub-bg); border-radius: 0 10px 10px 0; }
 .vl-sens { font-size: 13px; }

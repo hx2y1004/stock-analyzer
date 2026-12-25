@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=262" />
+  <link rel="stylesheet" href="/static/css/style.css?v=263" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -263,8 +263,6 @@
                   <button type="button" class="ind-chip" data-ind="ma" aria-pressed="true">MA</button>
                   <button type="button" class="ind-chip" data-ind="bb" aria-pressed="false">BB</button>
                   <button type="button" class="ind-chip" data-ind="ichimoku" aria-pressed="false">일목</button>
-                  <button type="button" class="ind-chip ct-scalp" id="chartScalpBtn" data-ov="scalp" aria-pressed="false" hidden title="개장 15분 ORB (A1) · 당일 고점 HOD (A5)">VWAP · ORB</button>
-                  <button type="button" class="ind-chip" id="chartBreakoutBtn" data-ind="donchian" aria-pressed="false" hidden title="20일 고가(돌파) · 20일선">20일 돌파</button>
                   <button type="button" class="ind-chip" data-sub="rsi" aria-pressed="false">RSI</button>
                   <button type="button" class="ind-chip" data-sub="macd" aria-pressed="false">MACD</button>
                 </div>
@@ -431,6 +429,7 @@
       <div id="strategyPanel" class="hidden"></div>
 
       <div id="fundamentalContainer" class="hidden">
+        <div id="companyIntro"></div>
         <div id="scorecardPanel" class="scorecard-panel hidden"></div>
         <div id="fundamentalList" class="fj-wrap"></div>
       </div>
@@ -441,11 +440,11 @@
       <p id="dcfEmpty" class="no-data dcf-empty hidden"></p>
       <div class="dcf-card hidden" id="dcfCard">
         <div id="vlImplied" class="vl-implied"></div>
-        <div id="vlScen" class="vl-scen"></div>
-        <div id="dcfWarnings" class="dcf-warnings"></div>
-        <div id="dcfComment" class="dcf-comment hidden"></div>
         <details class="vl-more">
-          <summary>5×5 민감도 표 및 DCF 가정 보기<svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <summary>DCF 시나리오와 가정 보기<svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div id="vlScen" class="vl-scen"></div>
+          <div id="dcfWarnings" class="dcf-warnings"></div>
+          <div id="dcfComment" class="dcf-comment hidden"></div>
           <div id="dcfSens"></div>
           <div id="dcfAssumptions" class="dcf-assume-grid"></div>
           <p class="dcf-disclaimer">DCF는 과거 재무와 가정에 기반한 이론값입니다. 신사업·플랫폼 전환 같은 미래 옵션가치는 반영되지 않으니 참고 지표로만 쓰세요. 투자 권유가 아닙니다.</p>
@@ -545,12 +544,12 @@
 
   {% include "_footer.html" %}
   <script src="/static/js/ui.js?v=3"></script>
-  <script src="/static/js/chart.js?v=13"></script>
+  <script src="/static/js/chart.js?v=14"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=19"></script>
   <script src="/static/js/alerts.js?v=2"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/main.js?v=183"></script>
+  <script src="/static/js/main.js?v=184"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 
   1) 순수 함수: 점수 출처(배치 펀더멘탈 → 스냅샷) · 45점 판정(None 통과) · 우선순위 정렬 · 종목 상세 tl_fund_ok / entry_ready
   2) (v2 PR 3 에서 제거 — 봇은 중장기 주도주 B2 로 교체)
-  3) 스크리너 trend_long 프리셋 (sa-v192 부터 '20일 돌파 + RS'): TrendSetup 종가 > 20일 고가 · rs_pct ≤ 15 · rs_score 순
+  3) (sa-v287 에서 제거 — 스크리너 '20일 돌파 + RS' 프리셋은 추세 셋업 탭으로 합침)
   5) v1 주간 오답노트 캐시 1회 정리(bot_v2_clean_postmortem) 멱등
   4) 종목 상세 trend_long_plan 재무 주의 분기
 로컬 DB 에 'ZZF' 시험 신호 · 스냅샷을 넣으면 끝나고 지운다.
@@ -88,52 +88,7 @@ check(all(k in SC.tech_fields({"close": 125.0}, dfi) for k in ("dc55_high", "dc2
 
 # (2) 봇 배치 검사는 v2 PR 3 에서 trend_long 봇이 '중장기 주도주'(B2, RS 순위)로 바뀌어 제거 — tests/test_bot_v2_pr3.py
 
-# ── 3) 스크리너 trend_long 프리셋 → v2 '20일 돌파 + RS' (sa-v192) ─────────────────────────
-M, T = A.ScreenerSnapshot, A.TrendSetup
-#        ticker   close  high20  rs_pct rs_rank rs_score → 기대
-ROWS = [("ZZFS1", 106.0, 100.0, 3.0, 2, 40.0),     # 돌파 · 상위 3% · 점수 40
-        ("ZZFS2", 104.0, 100.0, 15.0, 9, 25.0),    # 돌파 · 상위 15% (경계 포함) · 25
-        ("ZZFS3", 99.0, 100.0, 2.0, 1, 50.0),      # 20일 고가 미돌파 → 제외
-        ("ZZFS4", 110.0, 100.0, 16.0, 10, 22.0),   # 돌파지만 RS 16% → 제외
-        ("ZZFS5", 101.0, 100.0, 8.0, 5, 33.0),     # 돌파 · 8% · 33
-        ("ZZFS6", 120.0, 100.0, None, None, None),  # RS 없음 → 제외
-        ("ZZFS7", 100.0, 100.0, 1.0, 1, 60.0)]     # 종가 = 고가 (초과 아님) → 제외
-with A.app.app_context():
-    for X in (M, T):
-        X.query.filter(X.ticker.like("ZZFS%")).delete(synchronize_session=False)
-    A.db.session.commit()
-    try:
-        for t, c, h, pc, rk, sc in ROWS:
-            A.db.session.add(M(ticker=t, name=t, market="US", price=c, change_pct=0.5, market_cap=1e9, volume_ratio=1.0,
-                               fundamental_score=50.0, dc55_high=200.0, updated_at=datetime.utcnow()))
-            A.db.session.add(T(ticker=t, name=t, market="US", price=c, high20=h, rs_pct=pc, rs_rank=rk, rs_score=sc,
-                               computed_at=datetime.utcnow()))
-        A.db.session.commit()
-        rmap = SC.rs20_map("US")
-        check({k for k in rmap if k.startswith("ZZFS")} == {"ZZFS1", "ZZFS2", "ZZFS5"},
-              f"rs20_map: 종가 > 20일 고가 · rs_pct ≤ 15 만 → {sorted(k for k in rmap if k.startswith('ZZFS'))}")
-        out = SC.query({"preset": "trend_long", "market": "US", "limit": 200})
-        items = [x for x in out["items"] if x["ticker"].startswith("ZZFS")]
-        got = [x["ticker"] for x in items]
-        check(got == ["ZZFS1", "ZZFS5", "ZZFS2"], f"포함 · rs_score 내림차순 (40 > 33 > 25) → {got}")
-        r1 = items[0]["rs20"]
-        check(r1["rs_pct"] == 3.0 and r1["rs_rank"] == 2 and r1["dist_high20_pct"] == 6.0,
-              f"근거 배지 값: 20일 돌파 +6% · RS 상위 3% · 2위 {r1}")
-        check(out["preset"]["badges"] == "trend" and out["preset"]["name"] == "20일 돌파 + RS" and out["preset"]["emoji"] == "📈",
-              "프리셋 메타: 📈 20일 돌파 + RS · 근거 배지 종류 trend")
-        check((out.get("rs_meta") or {}).get("rs_pct_max") == 15 and out["rs_meta"]["ranked"] >= 5, f"rs_meta {out.get('rs_meta')}")
-        check(SC.query({"preset": "earnings_beat", "market": "US", "limit": 5}).get("rs_meta") is None, "다른 프리셋은 rs_meta 없음")
-        with A.app.test_client() as cl:
-            meta = cl.get("/api/screener/meta").get_json()
-            j = cl.get("/api/screener?preset=trend_long&market=US&limit=200").get_json()
-        check(len(meta["presets"]) >= 9 and meta["presets"][8]["key"] == "trend_long" and meta["presets"][8]["name"] == "20일 돌파 + RS",
-              f"9번째 프리셋 20일 돌파 + RS (키 trend_long 유지, 전체 {len(meta['presets'])}개)")
-        check([x["ticker"] for x in j["items"] if x["ticker"].startswith("ZZFS")] == got, "/api/screener 같은 결과")
-    finally:
-        A.db.session.rollback()
-        for X in (M, T):
-            X.query.filter(X.ticker.like("ZZFS%")).delete(synchronize_session=False)
-        A.db.session.commit()
+# (3) 스크리너 trend_long('20일 돌파 + RS') 프리셋은 sa-v287 에서 추세 셋업 탭으로 합쳐 제거 — tests/test_cleanup_sa287.py
 
 # ── 5) v1 주간 오답노트 캐시 1회 정리 (bot_v2_clean_postmortem, sa-v192) ─────────────────
 import bots.bot_report as BR

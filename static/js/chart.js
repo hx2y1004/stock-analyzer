@@ -6,11 +6,6 @@
  * - 상단 고정 범례 바: 크로스헤어가 가리키는 봉(없으면 마지막 봉)의 날짜 · 시고저종 · 등락률 · 거래량
  * - 설정(지표 on/off, 보조 차트, 색상, 기간)은 localStorage 에 저장
  *
- * - 분봉(5·10분) 'VWAP · ORB' 오버레이: 이미 받은 분봉 OHLCV 로 브라우저에서 계산 (추가 API 호출 0)
- *   당일(마지막 정규장 봉이 있는 날) 정규장 VWAP + 개장 15분 ORB 상단 · 하단(A1, 10분봉은 첫 2봉) + 당일 고점 HOD(A5).
- *   켜기/끄기는 localStorage sa_chart_scalp_ov,
- *   URL ?overlay=scalp 면 이번 화면에서 켠 상태로 시작
- *
  * main.js 가 renderCharts(data) · setChartType · setChartInterval 을 부른다. data 는 /api/chart 의 chart 객체.
  */
 (function () {
@@ -22,14 +17,8 @@
   const RANGE_KEYS = { '5m': ['1D', '3D', '5D', 'ALL'], '10m': ['1D', '3D', '5D', '1M', 'ALL'], '1h': ['5D', '1M', '3M', 'ALL'], day: ['1M', '3M', '6M', '1Y', 'ALL'] };
   const DEFAULT_RANGE = { '5m': 'BARS', '10m': 'BARS', '1h': 'BARS', '1d': '6M', '1wk': '1Y', '1mo': 'ALL' };
   const INTRA_IVS = ['5m', '10m', '1h'];
-  // VWAP · ORB 오버레이: 개장 15분 레인지를 봉으로 나눌 수 있는 분봉만 (5분봉 정확 · 10분봉은 첫 2봉 근사, 1시간봉 · 일봉 이상 제외)
-  const OV_IVS = ['5m', '10m', '1h'];   // 1시간봉은 VWAP 만 (ORB · HOD 는 15분 구간이라 1시간 봉으로는 계산 불가)
-  const OV_KEY = 'sa_chart_scalp_ov';
-  const ORB_MIN = 15;                 // v2 A1: 개장 15분 ORB
-  // 정규장 (거래소 현지 분, 봉 시작 시각 기준). 한국 15:30 은 장 마감 동시호가 체결 봉까지 포함
-  const REG_SESSION = { 'Asia/Seoul': [540, 930], 'America/New_York': [570, 959] };
+  const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570 };   // 정규장 시작 (거래소 현지 분)
   const EXT_COLOR = '#cbd5e1';        // 장외 가격 점선 (sa-v278)
-  const VWAP_COLOR = '#14b8a6', ORB_COLOR = 'rgba(245, 158, 11, 0.55)', HOD_COLOR = 'rgba(240, 68, 82, 0.6)';
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
@@ -50,16 +39,18 @@
   // ── 상태 ────────────────────────────────────────────────────────────────
   const S = {
     type: 'candlestick',
-    ind: Object.assign({ ma: true, bb: false, ichimoku: false, donchian: false }, store.get('chartInd', {})),
+    ind: Object.assign({ ma: true, bb: false, ichimoku: false }, store.get('chartInd', {})),
     subs: null,                  // { rsi, macd } — 저장값 없으면 폭에 따라 기본값
     color: store.get('chartColor', 'auto'),   // 'auto' | 'kr' | 'us'
-    ov: !!store.get(OV_KEY, false) || new URLSearchParams(location.search).get('overlay') === 'scalp',   // VWAP · ORB (기본 꺼짐)
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
     data: null, charts: [], main: null, fs: false, mainFit: 0,
-    candle: null, vol: null, hod: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
+    candle: null, vol: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
     ext: null, extLine: null,    // 장외 가격 · 점선 (sa-v278)
     // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
+  // 없앤 겹쳐 보기(20일 돌파 · VWAP·ORB)의 예전 저장값 정리 (sa-v287)
+  delete S.ind.donchian;
+  try { localStorage.removeItem('sa_chart_scalp_ov'); } catch (e) {}
   const savedSubs = store.get('chartSubs', null);
   S.subs = savedSubs || (isMobile() ? { rsi: false, macd: false } : { rsi: true, macd: true });
 
@@ -181,7 +172,7 @@
     S.charts.forEach((c) => { try { c.ro && c.ro.disconnect(); c.chart.remove(); } catch (e) {} });
     S.charts = [];
     S.main = null;
-    S.candle = S.vol = S.hod = S.hoverI = S.extLine = null;
+    S.candle = S.vol = S.hoverI = S.extLine = null;
   }
 
   // 모든 날짜 칸을 가진 시리즈 데이터 (값이 없으면 빈 칸) → 세 차트의 봉 번호가 같아진다
@@ -283,87 +274,14 @@
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.4)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_mid));
       chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_lower));
     }
-    if (brkOn() && data.high && data.high.length > 20) {   // 일봉에서만 (분봉 · 주봉 · 월봉엔 20봉 고가가 '20일'이 아님)
-      // v2 추세 기준선: 직전 20봉 고가(오늘 제외) = 돌파선(계단형), 20일선 = 추세 청산선. 받은 봉으로 계산 (추가 호출 0)
-      const h20 = data.high.map((_, i) => {
-        if (i < 20) return null;
-        let m = -Infinity;
-        for (let k = i - 20; k < i; k++) if (data.high[k] != null && data.high[k] > m) m = data.high[k];
-        return isFinite(m) ? m : null;
-      });
-      chart.addLineSeries({ ...ind, color: '#22d3ee', lineWidth: 2, lineType: 1, title: '20일 고가' }).setData(withGaps(dates, h20));
-      if (data.ma20 && data.ma20.length) {
-        chart.addLineSeries({ ...ind, color: '#f59e0b', lineWidth: 2, lineStyle: 2, title: '20일선' }).setData(withGaps(dates, data.ma20));
-      }
-    }
     if (S.ind.ma) {
       [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
         chart.addLineSeries({ ...ind, color: c, lineWidth: 1 }).setData(withGaps(dates, data[k]));
       });
     }
-    S.lv = null;
-    if (ovOn()) {
-      S.lv = scalpLevels(data);
-      if (S.lv) drawScalp(chart, S.lv);
-    }
     rec.series = main;
     S.main = rec;
     return rec;
-  }
-
-  // ── VWAP · ORB (장중 단타 오버레이) ─────────────────────────────────────
-  const ovAvail = () => !!S.intra && OV_IVS.includes(S.interval) && !!REG_SESSION[S.tz];
-  const ovOn = () => S.ov && ovAvail();
-  const brkAvail = () => !S.intra && S.interval === '1d';   // 20일 돌파 오버레이: 일봉 전용
-  const brkOn = () => !!S.ind.donchian && brkAvail();
-  const wallMin = (t) => { const x = new Date(t * 1000); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
-
-  // 판정은 거래소 현지 벽시계(ex = _exDates), 그리는 time 은 화면용 d.dates(KST). 마지막 정규장 봉이 있는 날 = '당일' (장 전 · 휴장일엔 직전 거래일)
-  function scalpLevels(d) {
-    const reg = REG_SESSION[S.tz];
-    if (!reg || !d || !d.dates || !d.dates.length) return null;
-    const ex = d._exDates || d.dates;
-    const inReg = (i) => { const m = wallMin(ex[i]); return m >= reg[0] && m <= reg[1] && d.close[i] != null; };
-    const dayOf = (i) => isoOf(ex[i]).slice(0, 10);
-    let last = -1;
-    for (let i = d.dates.length - 1; i >= 0; i--) if (inReg(i)) { last = i; break; }
-    if (last < 0) return null;
-    const day = dayOf(last);
-    const idx = [];
-    for (let i = last; i >= 0 && dayOf(i) === day; i--) if (inReg(i)) idx.unshift(i);
-    let pv = 0, vv = 0, hi = -Infinity, lo = Infinity, orbN = 0, done = false, hod = -Infinity;
-    const vwap = [];
-    idx.forEach((i) => {
-      const h = d.high[i], l = d.low[i], c = d.close[i], v = d.volume ? d.volume[i] : null;
-      if (v != null && v > 0 && h != null && l != null) { pv += ((h + l + c) / 3) * v; vv += v; }
-      if (vv > 0) vwap.push({ time: d.dates[i], value: pv / vv });
-      if (h != null && h > hod) hod = h;
-      if (wallMin(ex[i]) < reg[0] + ORB_MIN) {
-        if (h != null) hi = Math.max(hi, h);
-        if (l != null) lo = Math.min(lo, l);
-        orbN++;
-      } else done = true;
-    });
-    const orb = S.interval !== '1h' && orbN && isFinite(hi) && isFinite(lo) ? { high: hi, low: lo, done } : null;
-    return { day, from: idx[0], to: idx[idx.length - 1], times: idx.map((i) => d.dates[i]), vwap, orb,
-      hod: isFinite(hod) ? hod : null,
-      vwapLast: vwap.length ? vwap[vwap.length - 1].value : null };
-  }
-
-  function drawScalp(chart, lv) {
-    const base = { priceLineVisible: false, crosshairMarkerVisible: false, lastValueVisible: true, priceFormat: priceFormat() };
-    if (lv.orb) {
-      const tag = lv.orb.done ? '' : ' (형성 중)';
-      [['high', 'ORB 상단'], ['low', 'ORB 하단']].forEach(([k, t]) => {
-        chart.addLineSeries({ ...base, color: ORB_COLOR, lineWidth: 1, lineStyle: 1, title: t + tag })
-          .setData(lv.times.map((time) => ({ time, value: lv.orb[k] })));
-      });
-    }
-    if (lv.hod != null && lv.orb && lv.orb.done) {   // A5: 당일 고점(HOD) — ORB 형성 뒤에만
-      S.hod = chart.addLineSeries({ ...base, color: HOD_COLOR, lineWidth: 1, lineStyle: 2, title: 'HOD' });
-      S.hod.setData(lv.times.map((time) => ({ time, value: lv.hod })));
-    }
-    if (lv.vwap.length) chart.addLineSeries({ ...base, color: VWAP_COLOR, lineWidth: 2, title: 'VWAP' }).setData(lv.vwap);
   }
 
   function renderRSI(data, h, last) {
@@ -554,8 +472,7 @@
     });
     applyRange(defaultRange());
   }
-  // 오버레이가 켜진 5분봉은 당일 세션이 한눈에 보이도록 1D
-  const defaultRange = () => (ovOn() && S.interval === '5m' ? '1D' : DEFAULT_RANGE[S.interval] || '6M');
+  const defaultRange = () => DEFAULT_RANGE[S.interval] || '6M';
 
   // 봉 단위에 맞는 기간 버튼 (10분: 1D·3D·5D·1M·전체 / 1시간: 5D·1M·3M·전체 / 일·주·월: 1M·3M·6M·1Y·전체)
   function paintRangeButtons() {
@@ -631,28 +548,7 @@
     const press = (el, on) => { if (!el) return; el.classList.toggle('active', on); el.setAttribute('aria-pressed', on ? 'true' : 'false'); };
     document.querySelectorAll('[data-ctype]').forEach((b) => press(b, b.dataset.ctype === S.type));
     ['ma', 'bb', 'ichimoku'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
-    // 전략 오버레이 자리: 분봉 = VWAP · ORB, 일봉 = 20일 돌파, 주봉 · 월봉 = 없음 (둘 다 숨으면 앞 구분선도 숨김)
-    const bb = $('chartBreakoutBtn');
-    const bav = brkAvail();
-    if (bb) { bb.hidden = !bav; press(bb, bav && !!S.ind.donchian); }
-    const ssep = $('chartStratSep');
-    if (ssep) ssep.hidden = !(ovAvail() || (bb && bav));
     ['rsi', 'macd'].forEach((k) => press(document.querySelector(`[data-sub="${k}"]`), !!S.subs[k]));
-    const ob = $('chartScalpBtn');
-    if (ob) {
-      const av = ovAvail();
-      ob.hidden = !av;
-      press(ob, av && S.ov);
-      // 켜진 채 들어오면(레이더 링크 등) 가로 스크롤 줄에서 토글이 보이게 한 번만 옮긴다 (세로 스크롤 없음)
-      const row = ob.closest('.ct-scroll');
-      if (av && S.ov && !S._ovShown && row && row.scrollWidth > row.clientWidth) {
-        S._ovShown = true;
-        requestAnimationFrame(() => {
-          const over = ob.getBoundingClientRect().right + 8 - row.getBoundingClientRect().right;
-          if (over > 0) row.scrollLeft += over;
-        });
-      }
-    }
     const cb = $('chartColorBtn');
     if (cb) {
       const sc = scheme();
@@ -674,8 +570,6 @@
     if (S.ind.ma) ind.push('MA');
     if (S.ind.bb) ind.push('BB');
     if (S.ind.ichimoku) ind.push('일목');
-    if (brkOn()) ind.push('20일돌파');
-    if (ovAvail() && S.ov) ind.push('VWAP·ORB');
     if (S.subs.rsi) ind.push('RSI');
     if (S.subs.macd) ind.push('MACD');
     if (S.type === 'line') ind.push('라인');
@@ -746,12 +640,6 @@
       else if (b.dataset.range) applyRange(b.dataset.range);
       else if (b.id === 'chartResetBtn') resetView();
       else if (b.id === 'chartFsBtn') setFullscreen(!S.fs);
-      else if (b.dataset.ov === 'scalp') {
-        const keep = S.range !== defaultRange();        // 기본 기간 그대로였다면 켠/끈 상태의 기본 기간으로 맞춘다
-        S.ov = !S.ov; store.set(OV_KEY, S.ov);
-        render(S.data, true);
-        if (!keep) applyRange(defaultRange());
-      }
       else if (b.id === 'chartColorBtn') { S.color = scheme() === 'kr' ? 'us' : 'kr'; store.set('chartColor', S.color); render(S.data, true); }
     });
     document.addEventListener('keydown', (e) => {
@@ -788,7 +676,7 @@
     if (i < 0) return 'skip';
     const today = isoOf(tzShift(nowSec, tz)).slice(0, 10);
     if (S.intra) {
-      const step = LIVE_STEP[S.interval], off = (REG_SESSION[tz][0] * 60) % step;     // 미국 1시간봉은 09:30 · 10:30 … 기준
+      const step = LIVE_STEP[S.interval], off = (REG_OPEN[tz] * 60) % step;     // 미국 1시간봉은 09:30 · 10:30 … 기준
       const slot = Math.floor((nowSec - off) / step) * step + off, last = d._unix[i];
       if (slot < last) return 'skip';
       if (now - S.liveAt > LIVE_GAP_MS) return 'stale';
@@ -816,10 +704,6 @@
     if (S.vol && isUp !== wasUp && d.volume && d.volume[i] != null) {
       const pal = palette();
       S.vol.update({ time, value: d.volume[i], color: hexA(isUp ? pal.up : pal.down, 0.45) });
-    }
-    if (S.hod && S.lv && S.lv.day === today && p > S.lv.hod) {
-      S.lv.hod = p;
-      S.hod.setData(S.lv.times.map((t) => ({ time: t, value: p })));
     }
     if (S.hoverI == null || S.hoverI === i) showLegend(S.hoverI);
     return 'ok';
@@ -897,6 +781,6 @@
   // ── main.js 가 부르는 전역 함수 ───────────────────────────────────────────
   window.renderCharts = function (data) { bindToolbar(); fresh(); render(data, false); };
   window.setChartType = function (type) { S.type = type; if (S.data) render(S.data, true); };
-  window.SAChart = { state: S, scalpLevels: (d) => scalpLevels(d || S.data), applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload, setExt };
+  window.SAChart = { state: S, applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload, setExt };
   if (document.readyState !== 'loading') bindToolbar(); else document.addEventListener('DOMContentLoaded', bindToolbar);
 })();

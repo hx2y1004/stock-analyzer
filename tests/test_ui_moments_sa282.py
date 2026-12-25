@@ -106,7 +106,7 @@ def test_accordions():
         assert re.search(r"^" + s + r" \{[^}]*transition: transform 200ms var\(--ease-ui\)", CSS, re.M), s
     # 화살표는 모두 SVG (글자 ▾ · ▸ 와 CSS 로 그린 꺾쇠 없음)
     index = _read("templates", "index.html")
-    assert "DCF 가정 보기<svg class=\"fold-chev\"" in index and "팩터별 세부 지표<svg class=\"fold-chev\"" in MAIN
+    assert "DCF 시나리오와 가정 보기<svg class=\"fold-chev\"" in index and "팩터별 세부 지표<svg class=\"fold-chev\"" in MAIN
     assert BOTS.count("${CHEV}</summary>") == 3 and "▾</span></summary>" not in BOTS and "실행 로그 · 규칙<svg class=\"fold-chev\"" in _read("templates", "ai_bots.html")
     assert ".vl-more > summary::before" not in CSS and ".ab-wf > summary::before" not in CSS
     # 버튼으로 여닫는 두 패널(실행 로그 · 규칙 / 전략 규칙)
@@ -256,8 +256,8 @@ def test_versions():
         names = [n for n, _ in order]
         assert names.count("ui.js") == 1 and names.index("ui.js") < names.index(js), page
         vers.add((re.search(r"style\.css\?v=(\d+)", h).group(1), dict(order)["ui.js"]))
-    assert vers == {("262", "3")}
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
+    assert vers == {("263", "3")}
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js")
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

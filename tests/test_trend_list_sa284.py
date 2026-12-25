@@ -139,7 +139,7 @@ def _page(q=""):
 
 def test_first_tab_is_trends():
     for q, want in {"": "trends", "?tab=trends": "trends", "?tab=screen": "screen", "?tab=disclosures": "disclosures", "?tab=theme-news": "theme-news",
-                    "?tab=compare": "compare", "?tab=zzz": "trends", "?market=KR": "trends", "?preset=trend_long": "screen", "?tab=trends&preset=x": "trends"}.items():
+                    "?tab=compare": "compare", "?tab=zzz": "trends", "?market=KR": "trends", "?preset=value": "screen", "?preset=trend_long": "trends", "?tab=screen&preset=trend_long": "trends", "?tab=trends&preset=x": "trends"}.items():
         h = _page(q)
         assert f'<body data-tab="{want}">' in h, q
         assert re.findall(r'class="sc-tab active" id="scTab-([\w-]+)"', h) == [want], q
@@ -184,7 +184,7 @@ console.log(JSON.stringify([
   run('', 'trends'), run('?tab=trends&pick=all&sort=rs', 'trends'), run('?tab=trends&pick=zzz', 'trends'),
   run('?tab=trends&market=US&pattern=b2', 'trends'), run('?tab=trends&pattern=b2', 'trends'),
   run('?tab=trends&market=US&pattern=b2', 'trends', (S, fix) => { S.tMarket = 'KR'; fix(); }),
-  run('?preset=trend_long&market=KR', undefined), run('', undefined), run('?tab=screen', 'screen')]));
+  run('?preset=value&market=KR', undefined), run('', undefined), run('?tab=screen', 'screen')]));
 """
 
 
@@ -197,7 +197,7 @@ def test_url_state():
     assert us_b2[0] == "/screener?tab=trends&market=US&pattern=b2" and us_b2[4] == "b2" and us_b2[7] is True
     assert all_b2[0] == "/screener?tab=trends" and all_b2[4] == "all" and all_b2[7] is False                   # 전체 시장에서는 숨은 패턴 → 전체로
     assert moved[0] == "/screener?tab=trends&market=KR" and moved[4] == "all"
-    assert preset[0] == "/screener?tab=screen&market=KR&preset=trend_long" and preset[1] == "screen"            # tab 없는 예전 프리셋 링크
+    assert preset[0] == "/screener?tab=screen&market=KR&preset=value" and preset[1] == "screen"            # tab 없는 예전 프리셋 링크
     assert none[1] == "trends" and screen[0] == "/screener?tab=screen"
 
 
@@ -310,8 +310,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=52" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
+        assert "style.css?v=263" in _read("templates", f"{t}.html"), t
+    assert "screener.js?v=53" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js")
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 
