@@ -521,11 +521,11 @@ BUY_VERDICTS = ("강한 매수", "매수")
 
 
 def avoid_kind(trade_recommendation, rr_avoid, trend_score, verdict):
-    """진입 비추천(avoid)의 성격 → 카드 타이밍 배너 톤.
+    """진입 비추천(avoid)의 성격. 화면 문구는 sa-v286 부터 추세 · 변동성으로 바뀌어 응답 값으로만 남는다.
 
     - "pullback": 종합 판정이 매수·강한 매수이고 추세는 살아 있는데(trend_score ≥ 30) 손익비(R:R < 1.5)만 부족
-      → 노란 '눌림목 대기 (손익비 부족)' (상단 '매수' 와 모순돼 보이지 않게)
-    - "avoid": 그 밖의 avoid (추세 약함 · 종합 판정 중립/매도) → 빨간 '진입 비추천'
+      → 눌림목 대기 (손익비 부족)
+    - "avoid": 그 밖의 avoid (추세 약함 · 종합 판정 중립/매도)
     - None: avoid 가 아님"""
     if trade_recommendation != "avoid":
         return None
@@ -546,6 +546,20 @@ def fmt_price(v, currency):
     if currency == "KRW":
         return f"{int(round(v)):,}원"
     return f"${v:,.2f}"
+
+
+def day_range_pct(df):
+    """하루 변동폭 % = ATR(14) ÷ 종가 (일봉). 화면의 '20일 안에 -10%' 구간표가 이 값을 기준으로 센 것이라 같은 식을 쓴다.
+    표시 값과 등급이 어긋나지 않게 소수 1자리로 맞춰 돌려준다. 일봉이 모자라면 None (추정값을 넣지 않는다)."""
+    try:
+        if df is None or len(df) < 15:
+            return None
+        from analysis.indicators import atr_series
+        a = _f((df["ATR"] if "ATR" in df.columns else atr_series(df)).iloc[-1])
+        c = _f(df["Close"].iloc[-1])
+        return round(a / c * 100, 1) if a and c and a > 0 and c > 0 else None
+    except Exception:
+        return None
 
 
 def ma50_of(df):
@@ -1618,6 +1632,7 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None, df_daily=N
         "overheat_reasons": overheat_reasons,
         "strong_up":     bool(strong_up),
         "atr":           round(atr_use, 4),
+        "day_range_pct": day_range_pct(_dd),  # 하루 변동폭 % (늘 일봉 기준) — 화면 변동성 등급 (sa-v286)
         "vol_spike_up":  vol_spike_up,
         "vol_spike_down": vol_spike_down,
         "macd_hist_expanding": hist_expanding,

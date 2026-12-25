@@ -57,11 +57,11 @@ RUN = r"""
 const strip = (h) => h.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 const TL = { price: 100000, high20: 110000, dist_high20_pct: 10, ma20: 97000, ma50: 95000, dist_ma50_pct: -5, rs_score: 12.34, rs_rank: 3, rs_pct: 1.2, ret60: 20, ret20: 5,
   index_name: 'KOSPI', index_above_ma120: true, stop_7pct: 93000, stop_pct: 7, fund_score: 60, fund_ok: true, fund_min: 45, v2_state: 'b2_top' };
-const A = { score: 3, verdict: '중립 / 관망', trade_recommendation: 'neutral', avoid_kind: null, trend_score: 50, risk_reward_ratio: 2.25, stop_distance_pct: 20.6,
+const A = { day_range_pct: 4.2, score: 3, verdict: '중립 / 관망', trade_recommendation: 'neutral', avoid_kind: null, trend_score: 50, risk_reward_ratio: 2.25, stop_distance_pct: 20.6,
   target_basis: 'ATR×3 (신고가 구간)', entry_price: 86500, target_price: 126600, stop_loss: 68700, entry_confidence: 'patient', diff_pct: 13.5, ref_price: 100000,
   score_breakdown: { tech: { score: 63, label: '강세', tone: 'bull' }, fund: { score: 52, grade: 'C+' }, macro: { score: 2, label: '중립', summary: 's' }, weights: { tech: .55, fund: .45 } },
   ma50_guide: { ma50: 95000, above: true, gap_pct: 5 }, trend_long_plan: TL };
-const S = { ticker: '000000.KS', currency: 'KRW', current_price: 100000 };
+const S = { ticker: '000000.KS', currency: 'KRW', current_price: 100000, setup_score: { total: 55 }, profit: true };
 const go = (a, s, mode) => {
   _planMode = mode || 'swing';
   renderVerdict({ ...A, ...a }, { ...S, ...s });
@@ -112,17 +112,14 @@ def test_markup_keeps_ids_and_has_no_nested_boxes():
 def test_swing_plan_text(out):
     n = out["neutral"]
     assert n["verdictBadge"]["t"] == "중립 · 관망" and n["scoreBreakdown"]["t"] == "기술 63 · 재무 52 · 매크로 +2"
-    assert n["tradeRecBanner"]["t"] == "풀백 대기 권장 · 추세 50/100" and "is-wait" in n["tradeRecBanner"]["c"]       # -13.5% 는 진입 추천가 행에만
+    assert (n["tradeRecBanner"]["t"], n["tradeRecBanner"]["c"]) == ("추세 보통 · 변동성 큼", "trade-rec-banner")      # 문구 · 색 조합은 tests/test_detail_redesign_sa286.py
     assert (n["entryPrice"]["t"], n["entryBasis"]["t"], n["entryDist"]["t"], n["entryDist"]["c"]) == ("86,500원", "현재가 대비", "-13.5%", "")
     assert (n["targetDist"]["t"], n["targetDist"]["c"]) == ("+46.4%", "target-dist up")
     assert (n["stopDist"]["t"], n["stopDist"]["c"]) == ("-20.6%", "target-dist down")
-    assert n["tradeMetaRow"]["t"] == "손익비 1:2.25목표 ATR×3 · 변동성 큼"                                       # 손절 거리는 손절가 행과 겹쳐 뺌
+    assert n["tradeMetaRow"]["t"] == "손익비 1:2.25목표 ATR×3 · 손절 폭 큼"                                       # 손절 거리는 손절가 행과 겹쳐 뺌
     assert "ATR×3 (신고가 구간)" in n["tradeBasis"]["t"] and "진입 추천가 대비" in n["tradeBasis"]["t"]
     assert "50일선 95,000원 (-5.0%) 종가 이탈 시 매도" in n["trendGuide"]["t"] and "갭 +3%↑ 15분 돌파 · 오후 고점 재돌파" in n["trendGuide"]["t"]
-    assert out["now"]["tradeRecBanner"]["t"] == "현재 가격대 매수 가능 · 추세 50/100"
     assert (out["now"]["entryBasis"]["t"], out["now"]["entryDist"]["t"]) == ("현재가 수준", "0.0%")
-    s = out["strong"]["tradeRecBanner"]
-    assert s["t"] == "강한 매수 신호 · 즉시 진입 가능 · 추세 75/100" and "is-up" in s["c"]
     assert "<img" not in out["xss"]
 
 
@@ -130,11 +127,9 @@ def test_avoid_states(out):
     a = out["none"]
     assert a["entryPrice"]["t"] == a["targetPrice"]["t"] == "관망" and "disabled" in a["entryPrice"]["c"] and "disabled" in a["targetPrice"]["c"]
     assert a["entryDist"]["t"] == a["targetDist"]["t"] == a["entryBasis"]["t"] == "" and a["stopDist"]["t"] == "-4.0%"
-    assert a["tradeRecBanner"]["t"] == "진입 비추천 · 추세 10/100 (약함)" and "is-down" in a["tradeRecBanner"]["c"]
     assert "hidden" in a["tradeMetaRow"]["c"] and "손절 %현재가 대비" in a["tradeBasis"]["t"] and "50일선 103,300원 (+3.3%) 아래" in a["trendGuide"]["t"]
     assert a["fundMissing"]["h"] is False and out["neutral"]["fundMissing"]["h"] is True
     p = out["pull"]
-    assert p["tradeRecBanner"]["t"] == "눌림목 대기 · 손익비 부족 · 추세 50/100" and "is-wait" in p["tradeRecBanner"]["c"]
     assert "1.5 이상 필요 · 20일 고점까지 여유 부족" in p["tradeBasis"]["t"] and "진입 방식" not in p["tradeBasis"]["t"]
     assert "disabled" in p["entryPrice"]["c"] and "disabled" not in out["neutral"]["entryPrice"]["c"]
 
@@ -148,11 +143,12 @@ def test_meter_uses_same_edges_as_server_verdict(out):
 
 def test_trend_plan_text_has_no_internal_codes(out):
     t = out["trend"]
-    assert {k: (v["tlBanner"]["t"], v["tlBanner"]["c"].split()[-1]) for k, v in t.items()} == {
-        "regime_off": ("신규 진입 보류 · KOSPI 120일선 아래", "is-down"), "below_ma50": ("50일선 아래 · 추세 매도 구간", "is-down"),
-        "b2_top": ("신규 진입 구간 · 주도주 3위", "is-up"), "b2_buffer": ("보유 유지 구간 · 주도주 3위 · 신규는 6위 안", "is-wait"),
-        "b4": ("신규 진입 구간 · 20일 고가 돌파 · RS 상위 1.2%", "is-up"), "near": ("돌파 대기 · 20일 고가 근접", "is-wait"),
-        "none": ("주도주 조건 대기 · 50일선 위", "is-wait")}
+    want = {"regime_off": "KOSPI 120일선 아래", "below_ma50": "50일선 아래", "b2_top": "주도주 3위", "b2_buffer": "주도주 3위 · 신규는 6위 안",
+            "b4": "20일 고가 돌파 · RS 상위 1.2%", "near": "20일 고가 근접", "none": "주도주 조건에 들지 않음"}
+    for k, v in t.items():                                                 # 상태 줄은 추세 · 변동성만, 조건은 접어 둔 근거에
+        assert (v["tlBanner"]["t"], v["tlBanner"]["c"]) == (("손절선 이탈 · 추세 보통 · 변동성 큼", "trade-rec-banner is-down") if k == "below_ma50"
+                                                            else ("추세 보통 · 변동성 큼", "trade-rec-banner")), k
+        assert f"추세 조건{want[k]}진입 기준" in v["tlBasis"]["t"], k
     b = t["b2_top"]
     assert [b[k]["t"] for k in ("tlEntry", "tlEntryBasis", "tlEntryDist", "tlLow", "tlLowDist", "tlMeta")] == [
         "86,500원", "현재가 대비", "-13.5%", "95,000원", "-5.0%", "RS +12.3KOSPI 120일선 위"]
@@ -179,7 +175,7 @@ def test_factor_details_collapsed_by_default():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
-    assert "main.js?v=182" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
+    assert "main.js?v=183" in _read("templates", "index.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=261" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=262" in _read("templates", f"{t}.html"), t

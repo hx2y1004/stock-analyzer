@@ -207,11 +207,11 @@ def test_picking_a_card_moves_everything(ui, results):
 
 def test_below_line_is_marked_and_uses_7pct(ui, results):
     b, tl = ui["below"], results["below"]["trend_long_plan"]
-    assert "50일선 아래" in b["banner"] and "50일선 아래" in b["tags"] and "기본 50일선 아래" in b["cards"][0]["text"]
+    assert "손절선 이탈" in b["banner"] and "손절선 이탈" in b["tags"] and "기본 50일선 아래" in b["cards"][0]["text"]
     assert _q(b["card"]) == {"buy": "T", "stop": f"{tl['stop_7pct']:.2f}", "memo": "[추세 끝까지] 손절 -7% 자동 예약"} == _q(b["link"])
     assert tl["stop_7pct"] == pytest.approx(tl["price"] * 0.93) and b["sub"] == "손절 -7% 자동 채움"
     assert "50일선 아래" in ui["belowSwing"]["cards"][0]["text"]                                                       # 짧게 팔기를 골라도 표시는 남음
-    assert "50일선 아래" not in ui["first"]["tags"] + ui["first"]["banner"]
+    assert "손절선 이탈" not in ui["first"]["tags"] + ui["first"]["banner"]
 
 
 def test_missing_data(ui):
@@ -269,11 +269,11 @@ def test_two_cards_css():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
-    assert "main.js?v=182" in INDEX and "screener.js?v=52" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
+    assert "main.js?v=183" in INDEX and "screener.js?v=52" in _read("templates", "screener.html")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "style.css?v=261" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
+        assert "style.css?v=262" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

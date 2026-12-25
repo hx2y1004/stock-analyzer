@@ -5336,7 +5336,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v20"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v21"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6760,6 +6760,7 @@ def analyze():
         except Exception:
             db.session.rollback()
             stock_data["leading_theme"] = None
+        stock_data.update(_discovery_facts(ticker, stock_data))      # sa-v286: 발굴 기준 배지 · 추세 점수 · 흑자 여부 (DB 만)
         try:                                   # sa-v232 S6: KRX 시장경보 배지 (AiCache 만, 외부 호출 0)
             stock_data["market_warning"] = kr_warnings.get_warning(ticker, ai_cache)
         except Exception:
@@ -6895,6 +6896,38 @@ def analyze():
         import traceback
         app.logger.error(f"[analyze] {ticker if 'ticker' in locals() else '?'} failed: {e}\n{traceback.format_exc()}")
         return jsonify({"error": f"분석 중 오류 발생: {str(e)}"}), 500
+
+
+# ── 종목 상세 발굴 기준 · 추세 점수 (sa-v286) ─────────────────────────────────────
+def _lead_lines(ls, lt):
+    """주도 섹터 · 강세 테마 근거 (이미 구한 market_regime 항목만 사용)."""
+    pc = lambda v: "—" if safe_float(v) is None else f"{float(v):+.1f}%"
+    out = []
+    if ls:
+        out.append(f"{ls.get('name')} 섹터 {ls.get('rank')}위 · {ls.get('basis') or '20일'} {pc(ls.get('ret_pct'))}")
+    if lt:
+        out.append(f"{lt.get('name')} 테마 {lt.get('rank')}위 · 20일 {pc(lt.get('ret20'))} · 오늘 {pc(lt.get('change_pct'))}")
+    return out
+
+
+def _discovery_facts(ticker, sd):
+    """{discovery: [{key, name, lines}], setup_score: {...}|None, profit: True|False|None}.
+    추세 셋업 · 스크리너 저장 표만 읽는다(외부 호출 0). 한쪽이 실패해도 나머지는 보여 준다."""
+    tr, sc = {"score": None, "hit": None}, {"hits": [], "eps": None}
+    try:
+        tr = trend_setups.stock_facts(ticker)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[analyze] {ticker} 추세 점수 조회 실패: {e}")
+    try:
+        sc = screener.stock_facts(ticker)
+    except Exception as e:
+        db.session.rollback()
+        app.logger.warning(f"[analyze] {ticker} 발굴 기준 조회 실패: {e}")
+    lead = _lead_lines(sd.get("leading_sector"), sd.get("leading_theme"))
+    hits = ([tr["hit"]] if tr["hit"] else []) + ([{"key": "leading", "name": "주도 섹터 · 테마", "lines": lead}] if lead else []) + sc["hits"]
+    eps = sc["eps"] if sc["eps"] is not None else safe_float(sd.get("eps"))      # 추세 탭 '흑자' 와 같은 저장 값이 먼저
+    return {"discovery": hits, "setup_score": tr["score"], "profit": None if eps is None else eps > 0}
 
 
 # ── 트렌드 신호 태그 ─────────────────────────────────────────────────────────

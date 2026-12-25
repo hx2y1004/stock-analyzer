@@ -198,7 +198,7 @@ def test_strategy_colours_are_korean_style():
 
 
 def test_regime_off_has_single_120ma_badge():
-    assert "tl.v2_state === 'regime_off' ? '' : v.regime" in _fn(MAIN, "renderStrategy")
+    assert _fn(MAIN, "renderStrategy").count("v.regime") == 1               # sa-v286: 상태 칩은 추세 · 변동성뿐이라 지수 칩 하나만 남음
 
 
 def test_analyst_count_does_not_wrap():
@@ -215,10 +215,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=261" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=182" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
+        assert "style.css?v=262" in h and "logo.js?v=2" in h, p
+    assert "main.js?v=183" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
     assert "ai_bots.js?v=74" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
