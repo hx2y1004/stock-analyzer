@@ -990,7 +990,7 @@ window.addEventListener('resize', () => {
 // 숨은 탭 · 장 마감이면 멈추고, 5분 동안 만지지 않으면 쉬었다가 다시 만지면 이어간다. 닫을 때 지도의 그 칸도 같은 값으로 맞춘다.
 // 서버는 물으면 뒤에서 받기 시작하므로: 묻기 → 1초 뒤 새 값 → 2초 쉼 (합쳐서 약 3초)
 const SM_SOON = 1000, SM_REST = 2000, SM_SLOW = 10000, SM_IDLE_MS = 300000;
-let _sm = null;                    // 열린 섹터 창 {mkt, key, g, live, asof, touch, soon, dry, timer, busy, paused, closed}
+let _sm = null;                    // 열린 섹터 창 {mkt, key, g, px(줄마다 직전 가격), live, asof, touch, soon, dry, timer, busy, paused, closed}
 
 function _smStop() {
   const s = _sm;
@@ -1074,12 +1074,26 @@ function _smPaint(s) {
   [...bar.children].forEach((x, i) => x.setAttribute('style', `width:${cnt[i] / n * 100}%`));
   desc.querySelectorAll('[data-sm-cnt]').forEach((x, i) => _smSet(x, `${['상승', '보합', '하락'][i]} ${cnt[i]}`));
   _smAsof(s.asof = _smTime(s.live.updated_at));
-  const by = new Map(g.members.map((m) => [m.ticker, m]));
+  const by = new Map(g.members.map((m) => [m.ticker, m])), hits = [];
   [...document.getElementById('sectorModalList').children].forEach((row) => {
     const m = by.get(row.dataset.t);
     if (!m) return;
-    _smSet(row.querySelector('.smi-price'), _smPx(m, s.mkt));
+    const el = row.querySelector('.smi-price'), txt = _smPx(m, s.mkt), was = s.px.get(m.ticker);
+    if (was > 0 && m.price > 0 && m.price !== was && el.textContent !== txt) hits.push([el, m.price > was ? 'sm-tick-up' : 'sm-tick-down']);
+    s.px.set(m.ticker, m.price);
+    _smSet(el, txt);
     _smSet(row.querySelector('.smi-chg'), fmtPct(m.change_pct), `smi-chg ${_smCls(m.change_pct)}`);
+  });
+  _smFlash(hits);
+}
+// 갱신으로 가격이 바뀐 줄만 글자 색을 0.65초 (창을 열거나 정렬할 때는 줄을 새로 그리므로 표시 없음)
+function _smFlash(hits) {
+  if (!hits.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  hits.forEach(([el]) => el.classList.remove('sm-tick-up', 'sm-tick-down'));
+  void hits[0][0].offsetWidth;                         // 앞 표시가 남아 있어도 다시 재생 (줄 수와 무관하게 한 번만 계산)
+  hits.forEach(([el, cls]) => {
+    el.classList.add(cls);
+    el.addEventListener('animationend', () => el.classList.remove(cls), { once: true });
   });
 }
 
@@ -1122,7 +1136,7 @@ function toggleSectorDrill(key) {
   const d = _sectorMapData, day = !d._liveAt && d.reason === 'close' && d.data_date ? d.data_date.split('-') : null;
   const asof = day ? `${+day[1]}/${+day[2]} 장 마감 기준` : _smTime(d._liveAt || d.updated_at);
   _smAsof(asof);
-  _sm = { mkt, key, g, live: null, asof, touch: Date.now(), soon: 0, dry: 0 };
+  _sm = { mkt, key, g, px: new Map(g.members.map((m) => [m.ticker, m.price])), live: null, asof, touch: Date.now(), soon: 0, dry: 0 };
   _smTick();
 }
 // 구성 종목 모달도 지금 열린 지도와 같은 시장 색 (KR 빨강↑ 파랑↓ / US 초록↑ 빨강↓) — CSS #sectorModal[data-mkt]
@@ -1692,11 +1706,11 @@ async function setChartInterval(interval) {
   });
 
   const ticker = _inputTicker();
-  if (!ticker || document.getElementById('result').classList.contains('hidden')) return;
+  const card = document.querySelector('.chart-card');
+  if (!ticker || document.getElementById('result').classList.contains('hidden')) { card.removeAttribute('aria-busy'); return; }
 
-  // 차트 영역만 로딩 표시
-  const chartEl = document.getElementById('mainChart');
-  chartEl.style.opacity = '0.4';
+  // 받는 동안: 카드 맨 위 2px 진행 막대 + 차트만 옅게 (style.css .busy-bar)
+  card.setAttribute('aria-busy', 'true');
 
   try {
     const res = await fetch(`/api/chart?ticker=${encodeURIComponent(ticker)}&interval=${interval}`);
@@ -1710,7 +1724,7 @@ async function setChartInterval(interval) {
   } catch (e) {
     showError('차트 로딩 오류: ' + e.message);
   } finally {
-    if (seq === _chartReqSeq) chartEl.style.opacity = '1';
+    if (seq === _chartReqSeq) card.removeAttribute('aria-busy');
   }
 }
 
@@ -3600,7 +3614,7 @@ function renderFundamental(details, stock) {
   const detailHTML = _scDetailHTML(sc, stock);
   const more = detailHTML ? `
     <details class="vl-more">
-      <summary>팩터별 세부 지표</summary>
+      <summary>팩터별 세부 지표<svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
       ${detailHTML}
     </details>` : '';
 
@@ -3724,6 +3738,8 @@ function _siPopOpen(btn) {
   const top = (below + ph <= vh - m || above < m) ? below : above;
   pop.style.left = `${Math.round(left + window.scrollX)}px`;
   pop.style.top = `${Math.round(top + window.scrollY)}px`;
+  pop.style.transformOrigin = `${Math.round(r.left + r.width / 2 - left)}px ${top === below ? 0 : '100%'}`;   // 누른 ⓘ 쪽에서 열린다
+  pop.style.setProperty('--pop-dy', top === below ? '-4px' : '4px');
   pop.querySelector('.si-pop-x').focus({ preventScroll: true });
   pop._btn = btn;
 }
@@ -5235,6 +5251,7 @@ function _placeLeadPop() {
   if (left < 16) left = 16;
   pop.style.left = `${Math.round(left - hr.left)}px`;
   pop.style.top = `${Math.round(br.bottom - hr.top + 6)}px`;
+  pop.style.transformOrigin = `${Math.round(br.left + br.width / 2 - left)}px 0`;
 }
 function _renderLeadBadge(ls, lt) {
   const b = document.getElementById('leadBadge'), pop = document.getElementById('leadPopover');

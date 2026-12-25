@@ -3,6 +3,9 @@
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // 접는 화살표(열리면 180도) · 버튼으로 여닫는 패널 (ui.js SAUi.fold)
+  const CHEV = '<svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const foldPanel = (panel, open) => { if (window.SAUi) window.SAUi.fold(panel, open); else panel.hidden = !open; };
   const pct = (v, d = 2) => v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(d)}%`;
   const dirCls = (v) => v == null ? '' : v > 0 ? 'up' : v < 0 ? 'down' : 'flat';
   function krw(n) {
@@ -415,7 +418,7 @@
         <em>보류 뒤 평균 ${pct(g.avg_after)} · 손실 회피 ${g.avoided}/${g.n}건 (${esc(g.basis || '5거래일 뒤')})</em></div>
         <b>${g.avoided_pct}%</b></div>`);
     } else if (r.gap_guard) pend.push(['시가 갭 가드', g.status || '표본 수집 중']);
-    const fold = pend.length ? `<details class="ab-pending-fold"><summary>표본 수집 중인 지표 ${pend.length}개 <span aria-hidden="true">▾</span></summary>
+    const fold = pend.length ? `<details class="ab-pending-fold"><summary>표본 수집 중인 지표 ${pend.length}개${CHEV}</summary>
       <ul>${pend.map(([k, st]) => `<li><span>${esc(k)}</span><em>${esc(st)}</em></li>`).join('')}</ul>
       <p class="ab-note">표본이 적으면 우연일 수 있어 기준(승인 · 기각 · 갭 가드 ${a.min_n || 5}건, 국면별 ${reg.min_n || 3}건) 전에는 접어 둡니다.</p></details>` : '';
     const none = !hero && !rows.length ? vrEmpty('아직 기준 표본을 채운 지표가 없어요. 장 마감 배치마다 하루 1번 집계됩니다.') : '';
@@ -545,7 +548,7 @@
   }
   function roiExtraHtml(r) {
     if (!r || (!r.mae_mfe && !r.dropped)) return '';
-    const acc = (id, title, body) => `<details class="ab-acc" id="${id}"><summary><span>${title}</span><span aria-hidden="true">▾</span></summary><div class="ab-acc-b">${body}</div></details>`;
+    const acc = (id, title, body) => `<details class="ab-acc" id="${id}"><summary><span>${title}</span>${CHEV}</summary><div class="ab-acc-b">${body}</div></details>`;
     return `<div class="ab-acc-wrap">${r.mae_mfe ? acc('abAccMae', '보유 중 사후 일봉 MAE · MFE · 반납폭 <small>(B4)</small>', maeHtml(r.mae_mfe)) : ''}
       ${r.dropped ? acc('abAccDrop', `버린 신호 사후 추적 <small>(B3 · 최근 ${r.dropped.days || 120}일)</small>`, droppedHtml(r.dropped, r.gap_guard)) : ''}</div>`;
   }
@@ -1183,7 +1186,7 @@
     if (scalp) bindScalp(el);
     el.querySelectorAll('.ab-chipbtn').forEach((c) => c.addEventListener('click', () => openDetail(c.dataset.key, false)));
     const rb = $('#abRulesBtn', el);
-    rb.addEventListener('click', () => { const open = rb.getAttribute('aria-expanded') !== 'true'; rb.setAttribute('aria-expanded', open ? 'true' : 'false'); $('#abRules', el).hidden = !open; });
+    rb.addEventListener('click', () => { const open = rb.getAttribute('aria-expanded') !== 'true'; rb.setAttribute('aria-expanded', open ? 'true' : 'false'); foldPanel($('#abRules', el), open); });
     // 정렬
     const by = {
       ret: (x) => (x.unrealized_pnl_pct ?? x.return_pct ?? x.pnl_pct ?? -Infinity),   // 보유는 화면 % (원화 기준) 순
@@ -1569,7 +1572,7 @@ async function openWhy(id) {
     const li = (a) => a.map((t) => `<li>${esc(t)}</li>`).join('');
     const pos = ai.positives || [], risk = ai.risks || [];
     const fold = (news.length || disc.length || pos.length || risk.length) ? `<details class="ab-wf ab-tl-fold">
-      <summary>참고 뉴스 (${news.length}건) · 공시 (${disc.length}건) · 세부 긍정/위험 보기</summary>
+      <summary>참고 뉴스 (${news.length}건) · 공시 (${disc.length}건) · 세부 긍정/위험 보기${CHEV}</summary>
       <div class="ab-wf-body">
         ${news.length ? `<h4>참고 뉴스</h4><ul class="ab-wf-list">${li(news)}</ul>` : ''}
         ${disc.length ? `<h4>참고 공시</h4><ul class="ab-wf-list">${li(disc)}</ul>` : ''}
@@ -1667,9 +1670,9 @@ async function openWhy(id) {
   // 'ⓘ 실행 로그 · 규칙' 토글
   const logBtn = $('#abLogBtn'), logBox = $('#abLog');
   logBtn.addEventListener('click', () => {
-    const open = logBox.hidden;
-    logBox.hidden = !open;
+    const open = logBtn.getAttribute('aria-expanded') !== 'true';
     logBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    foldPanel(logBox, open);
   });
   // 기본 탭이 AI 아레나라 실험실을 처음 열 때 한 번만 불러온다 (arena.js setMode → SALab.start, sa-v279)
   let started = false;

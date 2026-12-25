@@ -170,11 +170,11 @@ def test_paper_buy_links_unchanged(out):
 
 
 def test_factor_details_collapsed_by_default():
-    assert '<details class="vl-more">\n      <summary>팩터별 세부 지표</summary>' in MAIN and 'class="vl-more" open' not in MAIN
+    assert '<details class="vl-more">\n      <summary>팩터별 세부 지표<svg' in MAIN and 'class="vl-more" open' not in MAIN
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v281'" in _read("static", "service-worker.js")
-    assert "main.js?v=179" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
+    assert "main.js?v=180" in _read("templates", "index.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=257" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=258" in _read("templates", f"{t}.html"), t

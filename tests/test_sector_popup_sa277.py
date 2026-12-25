@@ -202,6 +202,7 @@ const els = { sectorModalTitle: node(), sectorModalDesc: desc, sectorModalList: 
 const document = { hidden: false, getElementById: (i) => els[i], addEventListener: (k, f) => { on[k] = f; } }, window = { addEventListener() {} };
 globalThis.setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; }; globalThis.clearTimeout = (i) => { if (i) timers[i - 1] = [() => {}, 0]; };
 const fetch = async (u) => { urls.push(u); if (!res) throw new Error('net'); return { ok: true, json: async () => JSON.parse(JSON.stringify(res)) }; };
+let reduce = true; const matchMedia = () => ({ matches: reduce });                           // 가격 틱 색은 test_ui_moments_sa282.py 에서
 let _dashMarket = 'KR', _hmMode = 'today', _sectorSort = 'up'; const _sectorMapCache = {}; let _sectorMapData = null;
 const _repaintSectorMap = () => { paints++; }, renderSectorMap = () => {};
 eval((cut('function _fmtCap(', '// 스퀘어리파이드') + cut('function fmtPct(', 'function escapeHtmlMain(') + 'var escapeHtmlMain = (x) => x;'
@@ -273,7 +274,7 @@ def test_frontend_flow():
 
 def test_static_files_and_frozen_boundary():
     js = _read("static", "js", "main.js")
-    assert "main.js?v=179" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v281'" in _read("static", "service-worker.js")
+    assert "main.js?v=180" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
     assert "SM_SOON = 1000, SM_REST = 2000" in js and "SM_IDLE_MS = 300000" in js
     theme = js[js.index("function openThemeDrill("):js.index("let _smResize")]
     assert "_smStop();" in theme and "_smTick" not in theme                # 테마 창은 3초 갱신 없음
