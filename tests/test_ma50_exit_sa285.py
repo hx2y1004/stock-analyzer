@@ -184,9 +184,9 @@ def test_default_is_trend_and_all_places_agree(ui, results):
     assert _q(f["card"]) == {"buy": "T", "stop": f"{ma:.2f}", "memo": "[추세 보유] 50일선 이탈 매도 자동 예약"} and f["sub"] == "손절가 50일선 자동 입력"
     t, s = f["cards"]
     assert (t["mode"], t["on"], t["checked"], t["tab"]) == ("trend", True, "true", "0") and (s["mode"], s["on"], s["checked"], s["tab"]) == ("swing", False, "false", "-1")
-    assert t["text"].startswith("추세 보유 기본 청산 기준 50일선 이탈 시") and "익절가 상단 제한 없음 평균 보유 약 7주 +30% 이상 도달률 6%" in t["text"]
+    assert t["text"].startswith("추세 보유 기본 청산 기준 50일선 이탈 시") and "익절가 상단 제한 없음 평균 보유 약 7주 +30% 이상 수익 비율 6%" in t["text"]
     assert s["text"].startswith("단기 스윙 목표가") and "평균 보유 약 2주 목표 먼저 / 손절 먼저" in s["text"]
-    assert "+30% 이상 도달률 11%" in ui["krw"]["cards"][0]["text"]
+    assert "+30% 이상 수익 비율 11%" in ui["krw"]["cards"][0]["text"]
 
 
 def test_picking_a_card_moves_everything(ui, results):

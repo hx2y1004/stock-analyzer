@@ -3964,7 +3964,7 @@ const _RR_ODDS = {
   USD: [[1.75, 41, 58], [2, 37, 61], [2.5, 33, 64], [3, 29, 67], [4, 23, 70], [Infinity, 17, 77]],
   KRW: [[1.75, 37, 60], [2, 34, 62], [2.5, 30, 65], [3, 23, 70], [4, 20, 75], [Infinity, 14, 80]],
 };
-const _BIG_WIN = { USD: 6, KRW: 11 };      // 추세 보유로 끝까지 들고 갔을 때 +30% 이상 도달률 %
+const _BIG_WIN = { USD: 6, KRW: 11 };      // 추세 보유로 끝까지 들고 갔을 때 +30% 이상 수익 비율 %
 function _rrOdds(rr, cur) {
   const t = _RR_ODDS[cur], i = !t || rr == null || rr < _RR_MIN ? -1 : t.findIndex((r) => rr < r[0]);
   if (i < 0) return null;
@@ -3991,7 +3991,7 @@ function _sellWays(analysis, stock) {
           ['청산 기준', '50일선 이탈 시', tl.ma50 ? f(tl.ma50) : '일봉 50개가 모이면 표시'],
           ['익절가', '상단 제한 없음'],
           ['평균 보유', '약 7주'],
-          ['+30% 이상 도달률', _BIG_WIN[cur] ? `${_BIG_WIN[cur]}%` : '자료 없음'],
+          ['+30% 이상 수익 비율', _BIG_WIN[cur] ? `${_BIG_WIN[cur]}%` : '자료 없음'],
         ], !tl)}${
         card('swing', '', [
           ['목표가', price(analysis.target_price)],
