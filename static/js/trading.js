@@ -85,7 +85,7 @@ function setPosCur(c, btn) { _posCur = c; _pressGroup(btn); if (dashboardData) r
 // ── 하위 탭 (보유 종목 · AI 코치 · 거래 내역 · 배지 · 랭킹): hidden 토글만, 각 카드 DOM · 로직은 그대로 ──
 // 랭킹은 옛 /leaderboard 를 흡수한 탭 — 처음 열 때 leaderboard.js 를 불러오고, 비로그인(td-guest)도 볼 수 있다.
 const TD_TABS = ['holdings', 'coach', 'tx', 'badges', 'ranking'];
-let _tdGuest = false;
+let _tdGuest = document.body.classList.contains('td-guest');   // 서버가 비로그인으로 그린 화면
 let _tdCur = 'holdings';
 let _lbLoaded = false;
 function _loadRanking() {
@@ -167,6 +167,7 @@ async function checkAuthAndLoad() {
     const u = data && data.user;
     if (!u || !u.id) { _enterGuest(); return; }
     currentUser = u;
+    if (_tdGuest) { _tdGuest = false; document.body.classList.remove('td-guest'); setTdTab(_tdCur, false, { save: false, url: false }); }   // 저장된 비로그인 화면이었으면 되돌림
     if (window.SAProfile) document.getElementById('authArea').innerHTML = SAProfile.html(u);
     document.getElementById('loginRequired').classList.add('hidden');
     document.getElementById('tradingDashboard').classList.remove('hidden');
@@ -214,11 +215,18 @@ async function loadDashboard() {
     return true;
   } catch (e) {
     console.error('loadDashboard', e);
+    if (!dashboardData) _summaryFailed();
     return false;
   }
 }
 
 // ── 내 자산 ────────────────────────────────────────────────────────────────
+// 첫 조회가 실패하면 자리 표시 막대를 '—' 로 바꿔 계속 불러오는 것처럼 보이지 않게
+function _summaryFailed() {
+  document.querySelectorAll('#psCard .ps-sk').forEach((e) => { e.className = ''; e.textContent = '—'; });
+  document.getElementById('psCard').removeAttribute('aria-busy');
+  document.getElementById('positionsList').innerHTML = '<div class="empty-state">보유 종목을 불러오지 못했습니다. 위 새로고침 버튼을 눌러 주세요.</div>';
+}
 async function refreshDashboard(btn) {
   if (btn) { btn.classList.add('spinning'); btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   const t0 = Date.now();
@@ -233,10 +241,11 @@ async function refreshDashboard(btn) {
 function renderSummary(d) {
   const ret = d.total_return_pct || 0;
   const retCls = ret > 0 ? 'up' : ret < 0 ? 'down' : 'flat';
-  const retIcon = ret > 0 ? '▲' : ret < 0 ? '▼' : '·';
+  const retTxt = [ret > 0 ? '▲' : ret < 0 ? '▼' : '', `${Math.abs(ret).toFixed(2)}%`].filter(Boolean).join(' ');   // 0% 는 앞 기호 없이
+  document.getElementById('psCard').removeAttribute('aria-busy');
   document.getElementById('psTotal').textContent = fmtKRW(d.total_assets_krw);
   document.getElementById('psReturn').innerHTML = `
-    <span class="ps-return-pct ${retCls}">${retIcon} ${Math.abs(ret).toFixed(2)}%</span>
+    <span class="ps-return-pct ${retCls}">${retTxt}</span>
     <span class="ps-return-amt">${d.total_assets_krw >= d.initial_capital_krw ? '+' : '-'}${fmtKRW(Math.abs(d.total_assets_krw - d.initial_capital_krw))}</span>
     <span class="ps-return-base">초기 ${fmtKRW(d.initial_capital_krw)}</span>`;
   document.getElementById('psCash').textContent = fmtKRW(d.cash_krw);

@@ -174,7 +174,7 @@ def test_factor_details_collapsed_by_default():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v280'" in _read("static", "service-worker.js")
-    assert "main.js?v=178" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v281'" in _read("static", "service-worker.js")
+    assert "main.js?v=179" in _read("templates", "index.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=256" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=257" in _read("templates", f"{t}.html"), t

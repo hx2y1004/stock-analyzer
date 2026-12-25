@@ -2822,9 +2822,9 @@ function _vlFootball(stock) {
   const f = (v) => _stFmt(v, krw);
   const cur = vr.current || stock.current_price;
   const rows = [];
-  if (vr.dcf) rows.push({ k: vr.dcf.label || 'DCF 적정가', lo: vr.dcf.low, mid: vr.dcf.mid, hi: vr.dcf.high, sub: `보수 ${f(vr.dcf.low)} · 기본 ${f(vr.dcf.mid)} · 낙관 ${f(vr.dcf.high)}` });
-  if (vr.analyst) rows.push({ k: '애널리스트 목표', lo: vr.analyst.low, mid: vr.analyst.mid, hi: vr.analyst.high, sub: `${f(vr.analyst.low)} ~ ${f(vr.analyst.high)} · 평균 ${f(vr.analyst.mid)}${vr.analyst.count ? ` · ${vr.analyst.count}명` : ''}` });
-  if (vr.week52) rows.push({ k: '52주 가격 범위', lo: vr.week52.low, mid: null, hi: vr.week52.high, sub: `${f(vr.week52.low)} ~ ${f(vr.week52.high)}` });
+  if (vr.dcf) rows.push({ k: vr.dcf.label || 'DCF 적정가', lo: vr.dcf.low, mid: vr.dcf.mid, hi: vr.dcf.high, sub: [`보수 ${f(vr.dcf.low)}`, `기본 ${f(vr.dcf.mid)}`, `낙관 ${f(vr.dcf.high)}`] });
+  if (vr.analyst) rows.push({ k: '애널리스트 목표', lo: vr.analyst.low, mid: vr.analyst.mid, hi: vr.analyst.high, sub: [`${f(vr.analyst.low)} ~ ${f(vr.analyst.high)}`, `평균 ${f(vr.analyst.mid)}`, vr.analyst.count ? `${vr.analyst.count}명` : ''] });
+  if (vr.week52) rows.push({ k: '52주 가격 범위', lo: vr.week52.low, mid: null, hi: vr.week52.high, sub: [`${f(vr.week52.low)} ~ ${f(vr.week52.high)}`] });
   if (!rows.length || !cur) return '';
   const all = rows.flatMap((r) => [r.lo, r.hi]).concat([cur]).filter((v) => v != null && isFinite(v));
   let lo = Math.min(...all), hi = Math.max(...all);
@@ -2841,7 +2841,7 @@ function _vlFootball(stock) {
         const pos = cur < r.lo ? '현재가가 범위 아래' : cur > r.hi ? '현재가가 범위 위' : '범위 안';
         return `
       <div class="vl-ff-row">
-        <span class="vl-ff-k"><b>${r.k}</b><small>${r.sub}</small></span>
+        <span class="vl-ff-k"><b>${r.k}</b><small>${r.sub.filter(Boolean).map((t) => `<span class="nowrap">${t}</span>`).join(' · ')}</small></span>
         <span class="vl-ff-t" title="${pos}">
           <i class="vl-ff-bar${inRange ? ' in' : ''}" style="left:${x(r.lo)}%;width:${Math.max(0.6, x(r.hi) - x(r.lo)).toFixed(2)}%"></i>
           ${r.mid != null ? `<i class="vl-ff-mid" style="left:${x(r.mid)}%"></i>` : ''}
@@ -4015,7 +4015,7 @@ function _stMap(plan, krw, names) {
     lastX = px;
     const align = px < 12 ? 'l' : px > 88 ? 'r' : 'c';
     return `<div class="st-lab st-lab-${m.k} st-row${row} st-al-${align}" style="left:${px.toFixed(2)}%">
-      <span class="st-lab-n">${m.name}</span><b>${_stFmt(m.v, krw)}</b><span class="st-lab-p">${_stPct(m.pct)}</span></div>`;
+      <span class="st-lab-n">${m.name}</span><b>${_stFmt(m.v, krw)}</b><span class="st-lab-p${_vcSign(m.pct)}">${_stPct(m.pct)}</span></div>`;
   }).join('');
   const two = /st-row1/.test(lab);
   return `
@@ -4100,10 +4100,10 @@ function renderStrategy(analysis, stock) {
   }
 
   const rows = [
-    ['손절 기준', f(plan.stop.price), _stPct(plan.stop.pct), plan.stop.broken ? `기존 ${f(plan.stop.original)} 이탈` : '종가 기준 이탈 시 정리'],
-    ['주요 지지', plan.support.low < plan.support.high ? `${f(plan.support.low)} ~ ${f(plan.support.high)}` : f(plan.support.high), _stPct(plan.support.pct), plan.support.basis],
+    ['손절 기준', f(plan.stop.price), _stPct(plan.stop.pct), plan.stop.broken ? `기존 ${f(plan.stop.original)} 이탈` : '종가 기준 이탈 시 정리', _vcSign(plan.stop.pct)],
+    ['주요 지지', plan.support.low < plan.support.high ? `${f(plan.support.low)} ~ ${f(plan.support.high)}` : f(plan.support.high), _stPct(plan.support.pct), plan.support.basis, _vcSign(plan.support.pct)],
     ['현재가', f(plan.current), '', _TREND_TXT[trend] || ''],
-    [upName, `${f(plan.upper.low)} ~ ${f(plan.upper.high)}`, `${_stPct(plan.upper.pct_low)} ~ ${_stPct(plan.upper.pct_high)}`, isRes ? '반등 때 매물이 나오는 자리' : '분할 익절 구간'],
+    [upName, `${f(plan.upper.low)} ~ ${f(plan.upper.high)}`, `${_stPct(plan.upper.pct_low)} ~ ${_stPct(plan.upper.pct_high)}`, isRes ? '반등 때 매물이 나오는 자리' : '분할 익절 구간', _vcSign(plan.upper.pct_low)],
   ];
   const scen = (title, sub, tone, lines) => `
     <section class="st-card">
@@ -4121,8 +4121,8 @@ function renderStrategy(analysis, stock) {
         이 구간으로 모의 매수<span>${pb.withPlan ? '목표·손절 자동 채움' : '진입 비추천 · 목표·손절 없이 열림'}</span></a>
     </div>
     ${_stMap(plan, krw)}
-    <div class="st-rows">${rows.map(([k, v, p, n], i) => `
-      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${v}</b><span class="st-p ${i === 0 ? 'down' : (i === 3 && !isRes) ? 'up' : ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
+    <div class="st-rows">${rows.map(([k, v, p, n, c], i) => `
+      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${v}</b><span class="st-p${c || ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
     </div>
     <div class="st-scen">
       ${scen(nTitle, '신규 진입자 대응', nTone, nLines)}
@@ -4144,7 +4144,7 @@ function _renderTrendStrategy(el, analysis, stock) {
   const STATE = { regime_off: `${v.idxName} 120일선 하회`, below_ma20: '20일선 이탈', b2_top: `주도주 Top 6 (#${v.rk})`,
     b2_buffer: `주도주 유지 (#${v.rk})`, b4: '20일 고가 돌파 (B4)', near: '20일 고가 근접', none: '주도주 조건 대기' };
   const fu = _tlFund(tl);
-  const tags = [STATE[st] || '—', v.rk != null ? `RS #${v.rk}` : `RS ${v.pctTxt}`, v.regime, `펀더멘털 ${fu.txt}`, '익절 상한 없음'];
+  const tags = [STATE[st] || '—', v.rk != null ? `RS #${v.rk}` : `RS ${v.pctTxt}`, st === 'regime_off' ? '' : v.regime, `펀더멘털 ${fu.txt}`, '익절 상한 없음'].filter(Boolean);   // 국면 차단이면 첫 배지가 이미 120일선 하회
   // 가격 구간 맵: 추세 청산선(20일선) · 돌파 기준가(20일 고가) · 현재가 · 트레일 발동가(+15%)
   const plan = {
     mode: 'target', current: price,
@@ -4188,12 +4188,11 @@ function _renderTrendStrategy(el, analysis, stock) {
     if (v.rk != null && v.rk > 15) hLines.push(`RS 순위가 15위 밖 (#${v.rk}) — 주도주 버퍼를 벗어났어요. 비중 축소를 검토하세요.`);
     else if (st === 'regime_off') hLines.push(`${v.idxName} 120일선 아래 — 신규 추가 매수는 쉬고 보유분만 기준대로 관리해요.`);
   }
-  const sg = (p) => p == null ? '' : (Number(p) >= 0 ? 'up' : 'down');
   const rows = [
-    ['추세 청산선 (20일선)', tl.ma20 ? f(tl.ma20) : '—', tl.ma20 ? _stPct(tl.dist_ma20_pct) : '', '종가 이탈 시 청산', sg(tl.dist_ma20_pct)],
-    ['돌파 기준가 (20일 고가)', tl.high20 ? f(tl.high20) : '—', tl.high20 ? _stPct(tl.dist_high20_pct) : '', 'RS 상위 15% 에서 종가 돌파 시 B4', sg(tl.dist_high20_pct)],
+    ['추세 청산선 (20일선)', tl.ma20 ? f(tl.ma20) : '—', tl.ma20 ? _stPct(tl.dist_ma20_pct) : '', '종가 이탈 시 청산', _vcSign(tl.dist_ma20_pct)],
+    ['돌파 기준가 (20일 고가)', tl.high20 ? f(tl.high20) : '—', tl.high20 ? _stPct(tl.dist_high20_pct) : '', 'RS 상위 15% 에서 종가 돌파 시 B4', _vcSign(tl.dist_high20_pct)],
     ['현재가', f(tl.price), '', STATE[st] || ''],
-    [`트레일링 (+${v.trig}% 후 -${v.trail}%)`, f(trigP), _stPct(v.trig), `발동 뒤 고점 -${v.trail}% 종가 이탈 시 청산`, 'up'],
+    [`트레일링 (+${v.trig}% 후 -${v.trail}%)`, f(trigP), _stPct(v.trig), `발동 뒤 고점 -${v.trail}% 종가 이탈 시 청산`, ' up'],
   ];
   const q = new URLSearchParams({ buy: stock.ticker });
   const byMa = tl.ma20 && Number(tl.ma20) < price;
@@ -4216,7 +4215,7 @@ function _renderTrendStrategy(el, analysis, stock) {
     </div>
     ${map}
     <div class="st-rows">${rows.map(([k, val, p, n, c], i) => `
-      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${val}</b><span class="st-p ${c || ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
+      <div class="st-row${i === 2 ? ' st-row-now' : ''}"><span class="st-k">${k}</span><b class="st-v">${val}</b><span class="st-p${c || ''}">${p}</span><span class="st-n">${n}</span></div>`).join('')}
     </div>
     <div class="st-scen">
       ${scen(nTitle, '신규 진입자 대응', nTone, nLines)}

@@ -104,9 +104,9 @@ def test_css_and_versions():
     rm = css.index(".sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }")
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=256" in _read(f"templates/{t}.html"), t
-    assert "main.js?v=178" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v280'" in _read("static/service-worker.js")
+        assert "style.css?v=257" in _read(f"templates/{t}.html"), t
+    assert "main.js?v=179" in _read("templates/index.html")
+    assert "CACHE_VERSION = 'sa-v281'" in _read("static/service-worker.js")
 
 
 def test_change_label_unified_sa250():
