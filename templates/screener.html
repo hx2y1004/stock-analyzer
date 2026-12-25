@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=259" />
+  <link rel="stylesheet" href="/static/css/style.css?v=260" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -29,7 +29,7 @@
     }
   </script>
 </head>
-{% set _qt = request.args.get('tab') %}{% set init_tab = _qt if _qt in ('trends', 'disclosures', 'theme-news', 'compare') else 'screen' %}
+{% set _qt = request.args.get('tab') %}{% set init_tab = _qt if _qt in ('trends', 'screen', 'disclosures', 'theme-news', 'compare') else ('screen' if request.args.get('preset') else 'trends') %}
 <body data-tab="{{ init_tab }}">
   <header class="header">
     <div class="header-inner">
@@ -47,14 +47,14 @@
 
   <main class="sc-main">
     <div class="sc-tabs" role="tablist" aria-label="발굴">
-      <button type="button" role="tab" class="sc-tab{% if init_tab == 'screen' %} active{% endif %}" id="scTab-screen" data-tab="screen" aria-controls="scPanel-screen" aria-selected="{{ 'true' if init_tab == 'screen' else 'false' }}" tabindex="{{ 0 if init_tab == 'screen' else -1 }}"><span class="sc-tab-l">종목 스크리너</span><span class="sc-tab-s">스크리너</span></button>
       <button type="button" role="tab" class="sc-tab{% if init_tab == 'trends' %} active{% endif %}" id="scTab-trends" data-tab="trends" aria-controls="scPanel-trends" aria-selected="{{ 'true' if init_tab == 'trends' else 'false' }}" tabindex="{{ 0 if init_tab == 'trends' else -1 }}"><span class="sc-tab-l">추세 셋업</span><span class="sc-tab-s">추세</span></button>
+      <button type="button" role="tab" class="sc-tab{% if init_tab == 'screen' %} active{% endif %}" id="scTab-screen" data-tab="screen" aria-controls="scPanel-screen" aria-selected="{{ 'true' if init_tab == 'screen' else 'false' }}" tabindex="{{ 0 if init_tab == 'screen' else -1 }}"><span class="sc-tab-l">종목 스크리너</span><span class="sc-tab-s">스크리너</span></button>
       <button type="button" role="tab" class="sc-tab{% if init_tab == 'disclosures' %} active{% endif %}" id="scTab-disclosures" data-tab="disclosures" aria-controls="scPanel-disclosures" aria-selected="{{ 'true' if init_tab == 'disclosures' else 'false' }}" tabindex="{{ 0 if init_tab == 'disclosures' else -1 }}"><span class="sc-tab-l">공시·수주</span><span class="sc-tab-s">공시</span></button>
       <button type="button" role="tab" class="sc-tab{% if init_tab == 'theme-news' %} active{% endif %}" id="scTab-theme-news" data-tab="theme-news" aria-controls="scPanel-theme-news" aria-selected="{{ 'true' if init_tab == 'theme-news' else 'false' }}" tabindex="{{ 0 if init_tab == 'theme-news' else -1 }}"><span class="sc-tab-l">시황 · 뉴스</span><span class="sc-tab-s">뉴스</span></button>
       <button type="button" role="tab" class="sc-tab{% if init_tab == 'compare' %} active{% endif %}" id="scTab-compare" data-tab="compare" aria-controls="scPanel-compare" aria-selected="{{ 'true' if init_tab == 'compare' else 'false' }}" tabindex="{{ 0 if init_tab == 'compare' else -1 }}"><span class="sc-tab-l">종목 비교</span><span class="sc-tab-s">비교</span></button>
     </div>
 
-    <!-- 탭 1: 스크리너 -->
+    <!-- 탭 2: 스크리너 -->
     <section role="tabpanel" id="scPanel-screen" class="sc-panel" aria-labelledby="scTab-screen"{% if init_tab != 'screen' %} hidden{% endif %}>
       <div class="card sc-controls sc-flat">
         <div class="sc-row">
@@ -95,7 +95,7 @@
       </div>
     </section>
 
-    <!-- 탭 2: 추세 셋업 (장 마감 확정 + 장중 돌파) -->
+    <!-- 탭 1 (기본): 추세 셋업 (장 마감 확정 + 장중 돌파) -->
     <section role="tabpanel" id="scPanel-trends" class="sc-panel" aria-labelledby="scTab-trends"{% if init_tab != 'trends' %} hidden{% endif %}>
       <div class="tr-head tr-head--flat">
         <div class="tr-head-top">
@@ -110,13 +110,17 @@
             <button type="button" data-m="US" aria-pressed="false">미국</button>
           </div>
           <label class="tr-ex" title="실적 발표 D-3 ~ D+1 · 장중 +6% 초과 과열 종목을 목록에서 뺍니다"><input type="checkbox" id="trExclude" /> 실적·과열 제외<span class="tr-ex-n" id="trExcludeN"></span></label>
+          <div class="sc-seg" role="group" aria-label="목록 기준" id="trPick">
+            <button type="button" data-pick="strong" class="active" aria-pressed="true">60점↑ 흑자</button>
+            <button type="button" data-pick="all" aria-pressed="false">모두 보기</button>
+          </div>
         </div>
-        <section class="tr-kpi" id="trKpi" aria-label="추세 시작 후 수익률">
+        <section class="tr-kpi" id="trKpi" aria-label="추세 수익률">
           <div class="tr-kpi-top">
-            <p class="tr-kpi-cap" id="trKpiCap" title="진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률">현재 추세 수익률 <span>(익일 시가 기준)</span></p>
+            <p class="tr-kpi-cap" id="trKpiCap">종료 포함 누적 수익률 <span>(비용 차감)</span></p>
             <div class="tr-kpi-mode" id="trKpiMode" role="group" aria-label="수익률 기준">
-              <button type="button" class="active" data-k="live" aria-pressed="true">현재 추세</button>
-              <button type="button" data-k="fwd" aria-pressed="false">종료 포함</button>
+              <button type="button" data-k="live" aria-pressed="false">현재 추세</button>
+              <button type="button" class="active" data-k="fwd" aria-pressed="true">종료 포함</button>
             </div>
           </div>
           <div class="tr-kpi-body">
@@ -141,11 +145,11 @@
           </div>
           <label class="tr-sort"><span class="sr-only">정렬</span>
             <select id="trSort" aria-label="정렬">
+              <option value="score">점수순</option>
               <option value="rs">시장 강세순</option>
               <option value="early">진입 임박순</option>
               <option value="risk">이탈 위험순</option>
               <option value="return">진입 후 수익률순</option>
-              <option value="score">점수순</option>
             </select>
           </label>
         </div>
@@ -156,26 +160,25 @@
             <button type="button" data-p="breakout" aria-pressed="false">장중 돌파</button>
             <button type="button" data-p="stage2" aria-pressed="false">Stage2</button>
             <button type="button" data-p="high52" aria-pressed="false">52주 신고가</button>
-            <button type="button" data-p="b2" aria-pressed="false" title="시장 강세 순위 6위 이내">주도주 Top 6 (B2)</button>
-            <button type="button" data-p="b4" aria-pressed="false" title="현재가가 직전 20일 고가 위 · 시장 강세 상위 15% 이내">20일 돌파 · 강세 15% (B4)</button>
+            <button type="button" data-p="b2" aria-pressed="false" title="미국 시장 강세 순위 6위 이내" hidden>주도주 Top 6</button>
+            <button type="button" data-p="b4" aria-pressed="false" title="현재가가 직전 20일 고가 위 · 시장 강세 상위 15% 이내">20일 돌파 · 강세 15%</button>
           </div>
         </div>
         <div class="tr-panel tr-criteria" id="trCriteria" hidden>
           <dl class="tr-guide">
             <div class="tr-guide-row st-up"><dt>진입 대기</dt>
-              <dd>시장 강세 상위 20%(또는 15위 안) · 종가가 20일선 위 · <strong>직전 20일 고가 -3% 이내</strong>로 다가선 돌파 전 종목. 20일 고가를 넘으면 진입 신호예요.</dd></div>
+              <dd>시장 강세 상위 20%(또는 15위 안)이면서 20일선 위 · <strong>20일 고가까지 3% 이내</strong>로 다가선 돌파 전 종목이에요.</dd></div>
             <div class="tr-guide-row st-on"><dt>추세 진행</dt>
-              <dd>종가가 20일선 위이면서 <strong>강세 Top 6 진입 후 15위까지 유지</strong>, 또는 강세 상위 15% · 최근 20거래일 안 <strong>20일 고가 돌파</strong>. 카드의 수익률은 추세 시작 다음 거래일 시가 기준이에요.</dd></div>
+              <dd>20일선 위에서 <strong>강세 15위 안</strong>을 지키거나, 강세 상위 15%이면서 최근 20거래일 안에 <strong>20일 고가를 돌파</strong>한 종목이에요.</dd></div>
             <div class="tr-guide-row st-down"><dt>이탈 임박</dt>
-              <dd>최근 5거래일 안 추세 진행이었는데 <strong>20일선 이탈</strong>(한국 2일 연속 또는 거래량 1.3배 음봉 · 미국 1일) · <strong>+15% 도달 뒤 고점 -10%</strong> 트레일링 · <strong>강세 15위 밖</strong> 중 하나.</dd></div>
+              <dd>추세 진행이던 종목이 <strong>20일선 이탈</strong>(한국은 2일 연속 또는 거래량 실린 음봉) · <strong>+15% 뒤 고점 대비 -10%</strong> · <strong>강세 15위 밖</strong> 중 하나에 걸린 상태예요.</dd></div>
           </dl>
-          <p><strong>시장 강세 순위</strong> 최근 3개월(60일) 수익률 60% + 1개월(20일) 수익률 40%로 만든 상대강도 점수로, 시장별로 최근 20일 평균 거래대금 하한(국내 30억 · 미국 $5M)을 넘는 종목만 줄 세운 순위 · 상위 %예요.</p>
-          <p><strong>카드 보조 배지</strong> 꺾임 직전 = 매도선(20일선) 여유 2.5% 이하 또는 +15% 뒤 고점 대비 -7% 이상 하락 · 진입 적기 = 추세 시작 D+5 이내 또는 20일선 여유 2.5~5%. 참고용이며 매매 신호는 아니에요.</p>
-          <p><strong>목록 기준</strong> 상태 종목은 거래대금 하한만 통과하면 상태별 상위 40개까지, 상태 없는 종목은 총점 60점↑ · 종가 &gt; 60일선 유효 셋업만 보여요.
-            지수(한국 KOSPI · 미국 S&amp;P 500)가 120일선 아래면 신규 진입 보류 경고를 띄워요 (목록은 그대로). 종료 포함 기록도 같은 청산 기준(종가 &lt; 20일선 · +15% 뒤 고점 -10%)이에요.</p>
+          <p><strong>60점↑ 흑자</strong> 추세 점수(기술 · 모멘텀 · 펀더멘탈, 100점 만점)가 60점 이상이고 최근 4분기 이익이 흑자인 종목만 점수순으로 보여 줘요. 적자이거나 이익 자료가 없는 종목은 모두 보기에서 볼 수 있어요.</p>
+          <p><strong>시장 강세</strong> 최근 3개월 수익률 60% + 1개월 수익률 40%로 시장별 순위를 매겨요. 하루 평균 거래대금이 국내 30억 · 미국 $5M보다 적은 종목은 빼요.</p>
+          <p><strong>수익률</strong> 카드는 추세 시작 다음 거래일 시가 기준이에요. 종료 포함은 목록과 관계없이 모든 신호를 20일선 이탈 또는 +15% 뒤 고점 대비 -10%에서 판 것으로 계산해요. 지수가 120일선 아래면 신규 진입 보류 경고가 떠요.</p>
         </div>
       </div>
-      <div id="trList" class="tr-list" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
+      <div id="trList" class="tr-list busy-bar" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
     </section>
 
     <!-- 탭 3: 공시·수주 레이더 -->
@@ -316,6 +319,6 @@
   <script src="/static/js/notify.js?v=18"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
   <script src="/static/js/ui.js?v=2"></script>
-  <script src="/static/js/screener.js?v=50"></script>
+  <script src="/static/js/screener.js?v=51"></script>
 </body>
 </html>

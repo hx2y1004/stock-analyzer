@@ -43,7 +43,6 @@ MAX_BADGES = 4
 LIST_LIMIT = 40           # 시장별 최대 표시 개수
 REFRESH_MAX = 200         # '현시점 갱신' 대상 상한 (토스 1번 호출 = 200종목)
 REFRESH_COOLDOWN = 15     # 초
-BREAKOUT_PIN_MIN = 25     # ⚡ 장중 돌파를 맨 위로 올리는 최소 총점 (하락 추세 저점수 종목이 돌파만으로 1위가 되지 않게)
 DROP_LIMIT = 10            # 시장별로 목록 뒤에 붙여 보여 줄 장중 급락 종목 수 (경고 배지와 함께)
 INTRADAY_DROP_PCT = -5.0  # 장중 실시간 등락률이 이 이하면 '⚠️ 장중 급락' → 정렬 맨 뒤 그룹 (어제 종가 기준 패턴이 흔들리는 중)
 IN_TREND = ("uptrend", "turning_down")      # 진행 중 추세 (시작일 · 수익률 있음)
@@ -188,6 +187,27 @@ def _prev_ranks(market):
     if not hasattr(M, "rs_rank"):
         return {}
     return {t: rk for t, rk in M.query.with_entities(M.ticker, M.rs_rank).filter(M.market == market).all()}
+
+
+def _prev_ranks_for_rebuild(market, results, frames):
+    """재스캔용 직전 RS 순위 {ticker: rank}. 이미 확정한 날을 다시 확정할 때 저장된 순위는 직전이 아니라 그날 값이라, 그대로 쓰면
+    '강세 15위 밖' 이탈 임박이 지워진다 → 그날 봉을 뺀 일봉으로 시장 순위를 다시 매겨 쓴다. 처음 확정하는 날이면 저장된 순위 그대로."""
+    M = D["Model"]
+    if not hasattr(M, "rs_rank"):
+        return {}
+    rows = M.query.with_entities(M.ticker, M.rs_rank, M.base_date).filter(M.market == market).all()
+    now = {x["ticker"]: x["base_date"] for x in results}
+    again = {t for t, _, d in rows if d and now.get(t) and d >= now[t]}
+    out = {t: rk for t, rk, _ in rows}
+    if not again:
+        return out
+    last, pool = max(now[t] for t in again), []
+    for t, df in frames.items():
+        df = df[OHLCV].dropna()
+        pool.append({"ticker": t, **trends_scanner.defense_fields(df[df.index.date < last])})
+    assign_rs(pool, bot_risk.min_turnover(market))
+    before = {x["ticker"]: x["rs_rank"] for x in pool}
+    return {**out, **{t: before.get(t) for t in again}}
 
 
 def finalize(market, results, frames, prev=None):
@@ -415,6 +435,7 @@ def on_batch(market, data):
             if n:
                 _mark_score_current(market)          # 장 마감 확정도 지금 점수 식 → 다음 시작 때 재확정 불필요
                 _mark_state_filled(market)
+                _mark_view_filled(market)
             fwd = update_signal_logs(market, data, results)
             if market == "KR":                 # sa-v232 D3: Skip-5 RS 섀도우 (순수 계산 · 외부 호출 0, 실패 격리)
                 try:
@@ -445,8 +466,6 @@ def rebuild(market, chunk=40):
         with D["app"].app_context():
             funds = _fund_map(market)
         saved = 0
-        with D["app"].app_context():
-            prev = _prev_ranks(market)
         results, frames = [], {}                        # 2-Pass: 시장 전체 RS 순위가 필요해 끝까지 모은 뒤 한 번에 확정 · 저장
         for i in range(0, len(tickers), chunk):
             while D["bot_lock"]():                     # 봇 배치·장중 체크 중이면 기다림
@@ -462,6 +481,7 @@ def rebuild(market, chunk=40):
             gc.collect()
             time.sleep(1)
         with D["app"].app_context():
+            prev = _prev_ranks_for_rebuild(market, results, frames)
             saved = _save(market, attach_view(market, finalize(market, results, frames, prev), frames))
         del frames
         _STATUS[market].update(state="done", finished_at=time.time(), saved=saved)
@@ -859,15 +879,8 @@ def item_dict(r):
 
 
 def _rank(d):
-    """정렬 그룹: 0) ⚡ 돌파 초입(+1~+6%, 총점 BREAKOUT_PIN_MIN 이상) → 1) 일반 셋업 · 과열 주의 돌파 → 2) ⚠️ 장중 급락.
-    같은 그룹 안에서는 가산 후 총점 · 기술 점수 순."""
-    if d.get("intraday_drop"):
-        group = 2
-    elif d.get("phase") == "early" and (d["total_score"] or 0) >= BREAKOUT_PIN_MIN:
-        group = 0
-    else:
-        group = 1
-    return (group, -(d["total_score"] or 0), -(d["tech_score"] or 0))
+    """점수순: 카드에 보이는 가산 전 점수(score_base) → 가산 후 총점 → 기술 점수. 장중 급락만 맨 뒤 (돌파 여부는 순서에 영향 없음)."""
+    return (bool(d.get("intraday_drop")), -(d.get("score_base") or 0), -(d["total_score"] or 0), -(d["tech_score"] or 0))
 
 
 def _context(market, tickers, today):
@@ -998,7 +1011,7 @@ def state_counts(ds):
 
 
 def sort_key(sort):
-    """score: 기존 순서(돌파 초입 → 총점) · early: 상승 임박 → 추세 경과일 짧은 순 · return: 추세 수익률 높은 순
+    """score: 점수순(_rank) · early: 상승 임박 → 추세 경과일 짧은 순 · return: 추세 수익률 높은 순
     · rs: RS 주도주순(시장별 순위 백분위 낮은 순 — 한국 · 미국을 같이 볼 때도 공정하게, 순위 없음은 뒤)."""
     if sort == "rs":
         return lambda d: (d.get("rs_pct") is None, d.get("rs_pct") if d.get("rs_pct") is not None else 0,
@@ -1673,7 +1686,7 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         "forward_summary": merge_forward([meta[m]["forward_summary"] for m in markets]),
         "state_limit": STATE_LIMIT, "regime": {m: meta[m]["regime"] for m in markets},
         "building": st["state"] == "running", "build": st if st["state"] != "idle" else None,
-        "min_score": VALID_SCORE, "breakout_pin_min": BREAKOUT_PIN_MIN, "bonus": BONUS,
+        "min_score": VALID_SCORE, "bonus": BONUS,
         "cutoff": {"score": VALID_SCORE, "turnover": {"KR": bot_risk.min_turnover("KR"), "US": bot_risk.min_turnover("US")},
                    "above_ma60": True, "perfect_ma20_max": PERFECT_MA20_MAX, "early": [EARLY_MIN, EARLY_MAX]}, "intraday_drop_pct": INTRADAY_DROP_PCT, "refresh_cooldown": REFRESH_COOLDOWN,
     }
@@ -1725,6 +1738,33 @@ def _state_missing(market):
     return M.query.filter(M.market == market, M.trend_state.isnot(None)).count() == 0
 
 
+def _view_key(market):
+    return f"trend_view_v1:{market}"
+
+
+def _mark_view_filled(market):
+    try:
+        if D.get("flag_put"):
+            D["flag_put"](_view_key(market))
+    except Exception as e:
+        log(f"{market} 화면용 추세 채움 표시 저장 실패: {e}")
+
+
+def _view_missing(market):
+    """배포 직후: 50일선 · 화면용 상태를 시장 전체로 채운 적이 없으면 True (ai_cache 표시 없음 + ma50 이 절반 미만).
+    0건만 보지 않는 이유: 재시작 때 스크리너 워밍업(fill_defense)이 일부 종목의 ma50 만 먼저 채울 수 있다."""
+    M = D["Model"]
+    if not hasattr(M, "ma50"):
+        return False
+    try:
+        if D.get("flag_get") and D["flag_get"](_view_key(market)):
+            return False
+    except Exception:
+        return False
+    q = M.query.filter(M.market == market)
+    return q.filter(M.ma50.isnot(None)).count() * 2 < q.count()
+
+
 def _needs_build(market):
     M = D["Model"]
     with D["app"].app_context():
@@ -1735,6 +1775,8 @@ def _needs_build(market):
             return True
         if _state_missing(market):              # 추세 3상태 컬럼 추가 직후 → 1회 전체 재확정으로 채움
             return True
+        if _view_missing(market):               # 50일선 · 화면용 상태 추가 직후 → 1회 전체 재확정으로 채움
+            return True
         return not _score_current(market)       # 점수 식이 바뀐 뒤 처음 시작 → 1회 전체 재확정
 
 
@@ -1743,11 +1785,12 @@ def _warm():
     for m in ("KR", "US"):
         try:
             if _needs_build(m):
-                log(f"{m} 셋업 표가 비었거나 오래됨 · 점수 식 변경(v{trends_scanner.SCORE_VERSION}) · 추세 상태 미채움 → 워밍업")
+                log(f"{m} 셋업 표가 비었거나 오래됨 · 점수 식 변경(v{trends_scanner.SCORE_VERSION}) · 추세 상태/50일선 미채움 → 워밍업")
                 if rebuild(m):
                     with D["app"].app_context():
                         _mark_score_current(m)
                         _mark_state_filled(m)
+                        _mark_view_filled(m)
         except Exception as e:
             log(f"{m} 워밍업 오류: {e}")
 

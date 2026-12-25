@@ -108,7 +108,7 @@ def test_dynamic_groups_bound_after_render():
     # aria 만 쓰던 두 묶음도 켜진 버튼에 .active (표시가 이 class 를 따라간다)
     assert "ab-vtab${k === cur ? ' active' : ''}" in bots and "const on = b.dataset.vtab === k;\n        b.classList.toggle('active', on);" in bots
     assert "const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');" in scr
-    assert '<button type="button" class="active" data-k="live" aria-pressed="true">' in PAGES["screener.html"]
+    assert '<button type="button" class="active" data-k="fwd" aria-pressed="true">' in PAGES["screener.html"]
     # 저장된 섹터맵 보기는 자료를 기다리지 않고 첫 화면에서 맞춘다
     assert re.search(r"function _paintHmMode\(\) \{.*?\n\}\n_paintHmMode\(\);", MAIN, re.S)
     # 시황 브리핑 단계 버튼은 누를 때마다 다시 그려져 대상이 아님
@@ -170,7 +170,7 @@ def test_slide_only_when_user_changes_tab():
 
 
 def test_versions_and_guardrails():
-    assert "main.js?v=181" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"] and "screener.js?v=50" in PAGES["screener.html"]
+    assert "main.js?v=181" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"] and "screener.js?v=51" in PAGES["screener.html"]
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

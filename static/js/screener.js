@@ -23,17 +23,17 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
   const TR_STATES = ['turning_up', 'uptrend', 'turning_down'];
-  const S = { tab: 'screen', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
-    tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'rs', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
+  const S = { tab: 'trends', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
+    tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
-  const TABS = ['screen', 'trends', 'disclosures', 'theme-news', 'compare'];
+  const TABS = ['trends', 'screen', 'disclosures', 'theme-news', 'compare'];
   const D_CATS = ['ALL', 'contract', 'buyback', 'insider_buy', 'insider_sell', 'offering'];
 
   // ── URL ────────────────────────────────────────────────────────────────
   function readUrl() {
     const q = new URLSearchParams(location.search);
     const bt = document.body.dataset.tab;           // 서버가 ?tab= 으로 미리 정한 첫 탭 (새로고침 깜빡임 방지)
-    S.tab = TABS.includes(bt) ? bt : TABS.includes(q.get('tab')) ? q.get('tab') : 'screen';
+    S.tab = TABS.includes(bt) ? bt : TABS.includes(q.get('tab')) ? q.get('tab') : q.get('preset') ? 'screen' : 'trends';   // tab 없는 예전 프리셋 링크는 스크리너
     const qm = (q.get('market') || '').toUpperCase();
     if (['ALL', 'KR', 'US'].includes(qm)) { if (S.tab === 'trends') S.tMarket = qm; else if (S.tab === 'disclosures') S.dMarket = qm; else if (S.tab === 'theme-news') S.nMarket = qm; else S.market = qm; }
     if (S.tab === 'theme-news' && ['ratio', 'count', 'sector'].includes(q.get('sort'))) S.nSort = q.get('sort');
@@ -42,8 +42,10 @@
     if (S.tab === 'disclosures' && D_CATS.includes(q.get('cat'))) S.dCat = q.get('cat');
     if (S.tab === 'disclosures') { S.dQ = (q.get('q') || '').trim().slice(0, 50); S.dMine = q.get('mine') === '1'; }
     if (S.tab === 'trends' && ['all', 'perfect', 'breakout', 'stage2', 'high52', 'b2', 'b4'].includes(q.get('pattern'))) S.tPattern = q.get('pattern');
+    fixPattern();
     S.tMoreOpen = S.tab === 'trends' && S.tPattern !== 'all';   // 세부 패턴이 걸린 링크면 펼친 채로
     if (S.tab === 'trends' && q.get('ex') === '1') S.tExclude = true;
+    if (S.tab === 'trends' && q.get('pick') === 'all') S.tPick = 'all';
     if (S.tab === 'trends' && TR_STATES.includes(q.get('state'))) S.tState = q.get('state');
     if (S.tab === 'trends' && ['rs', 'score', 'early', 'risk', 'return'].includes(q.get('sort'))) S.tSort = q.get('sort');
     if (q.get('preset')) S.preset = q.get('preset');
@@ -58,8 +60,9 @@
     else if (S.tab === 'theme-news') { q.set('tab', 'theme-news');
       if (S.nView !== 'brief') q.set('view', S.nView);
       if (S.nView === 'buzz') { if (S.nMarket !== 'KR') q.set('market', S.nMarket); if (S.nSort !== 'ratio') q.set('sort', S.nSort); } }
-    else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); if (S.tExclude) q.set('ex', '1'); if (S.tState !== 'all') q.set('state', S.tState); if (S.tSort !== 'rs') q.set('sort', S.tSort); }
-    else { if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
+    else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); if (S.tPick !== 'strong') q.set('pick', S.tPick);
+      if (S.tExclude) q.set('ex', '1'); if (S.tState !== 'all') q.set('state', S.tState); if (S.tSort !== 'score') q.set('sort', S.tSort); }
+    else { q.set('tab', 'screen'); if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
     const u = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
     history.replaceState(null, '', u);
   }
@@ -656,9 +659,10 @@
   const PATTERNS = {
     all: () => true, perfect: (i) => i.perfect, breakout: (i) => i.breakout,
     stage2: (i) => i.stage2, high52: (i) => i.new_high,
-    b2: (i) => i.rs_rank != null && i.rs_rank <= 6,                                   // 주도주 Top 6 (B2)
-    b4: (i) => !!i.breakout20 && i.rs_pct != null && i.rs_pct <= 15,                  // 20일 고가 돌파 · RS 상위 15% (B4)
+    b2: (i) => i.rs_rank != null && i.rs_rank <= 6,                                   // 주도주 Top 6 — 미국 시장을 골랐을 때만
+    b4: (i) => !!i.breakout20 && i.rs_pct != null && i.rs_pct <= 15,                  // 20일 고가 돌파 · 강세 상위 15%
   };
+  function fixPattern() { if (S.tPattern === 'b2' && S.tMarket !== 'US') S.tPattern = 'all'; }   // 숨은 패턴이 걸린 채 남지 않게
   const MK = { KR: '한국', US: '미국' };
   const hm = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
   const md = (d) => { const [, m, dd] = d.split('-'); return `${+m}/${+dd}`; };
@@ -676,19 +680,25 @@
   async function loadTrends(opts = {}) {
     if (S.trendsLoading) return;
     S.trendsLoading = true;
+    let pick = S.tPick;                              // 60점↑ 흑자(strong)는 서버가 표시 개수로 자르기 전에 거른다
     try {
-      const r = await fetch(opts.refresh ? '/api/trends/refresh?market=ALL' : '/api/trends/setups?market=ALL',
+      const r = await fetch(`/api/trends/${opts.refresh ? 'refresh' : 'setups'}?market=ALL&pick=${pick}`,
         { method: opts.refresh ? 'POST' : 'GET', cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      S.trends = await r.json();
-      renderTrends();
-      if (opts.refresh) refreshToast(S.trends.refresh || {});
+      const d = await r.json();
+      if (pick === S.tPick) { S.trends = d; renderTrends(); }
+      if (opts.refresh) refreshToast(d.refresh || {});
     } catch (e) {
       if (!S.trends) $('#trList').innerHTML = '<p class="card ab-empty">불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>';
-      else toast('갱신하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      else {
+        toast('갱신하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        if (pick === S.tPick && S.trends.pick !== pick) { S.tPick = pick = S.trends.pick; writeUrl(); renderTrends(); }   // 보이는 목록과 버튼을 맞춤
+      }
     } finally {
       S.trendsLoading = false;
     }
+    if (pick !== S.tPick) return loadTrends();       // 받는 동안 목록 기준을 바꿨으면 그 기준으로 다시
+    $('#trList').removeAttribute('aria-busy');
     scheduleTrends();
   }
 
@@ -745,11 +755,15 @@
     return [base || '장 마감 확정', live].join(' · ');
   }
 
+  function paintPick() {
+    $$('#trPick button').forEach((b) => { const on = b.dataset.pick === S.tPick; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  }
   function renderTrends() {
     const d = S.trends;
     if (!d) return;
     const markets = S.tMarket === 'ALL' ? ['KR', 'US'] : [S.tMarket];
     $$('#trMarket button').forEach((b) => { const on = b.dataset.m === S.tMarket; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    paintPick();
     // '실적 임박·과열 제외': 실적 D-3~D+1 · 장중 +6% 초과 과열 돌파를 목록과 패턴 개수에서 뺀다 (화면에서만)
     const exOk = (i) => !S.tExclude || (i.earnings_dday == null && !i.overheated);
     const inMarket = d.items.filter((i) => markets.includes(i.market) && exOk(i));
@@ -764,6 +778,7 @@
       const n = b.dataset.p === 'all' ? inMarket.length : inMarket.filter(PATTERNS[b.dataset.p]).length;
       b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.dataset.count = n;
+      b.hidden = b.dataset.p === 'b2' && S.tMarket !== 'US';
       let c = b.querySelector('.tr-n');
       if (!c) { c = document.createElement('span'); c.className = 'tr-n'; b.appendChild(c); }
       c.textContent = n;
@@ -772,7 +787,7 @@
     const hits = markets.reduce((a, m) => a + ((d.meta[m] || {}).hits || 0), 0);
     const asof = $('#trAsof');
     asof.textContent = `${trendAsof(d, markets)} · 유효 ${hits.toLocaleString('ko-KR')}개`;
-    asof.title = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개 — 선행지표 가산 후 총점 ${d.min_score}점↑ · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
+    asof.title = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개 — ${d.pick === 'strong' ? `추세 점수 ${d.min_score}점↑ · 최근 4분기 흑자` : `선행지표 가산 후 총점 ${d.min_score}점↑`} · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
     renderTrendState(d, markets);
     renderRegimeChip(d);
     const stOk = (i) => S.tState === 'all' || i.trend_state === S.tState;
@@ -789,7 +804,8 @@
       const msg = S.tPattern === 'breakout'
         ? '지금 돌파 기준가를 넘은 후보가 없습니다. 장중에는 15분마다, 또는 ‘현시점 갱신’으로 확인해요.'
         : S.tState !== 'all' ? `지금 ${TR_STATE_TXT[S.tState]} 상태인 종목이 없습니다.` : '이 조건에 맞는 셋업이 없습니다.';
-      list.innerHTML = `<p class="card ab-empty">${msg}</p>`;
+      const more = S.tPick === 'strong' ? ' ‘모두 보기’로 넓혀 볼 수 있어요.' : '';
+      list.innerHTML = `<p class="card ab-empty">${msg}${more}</p>`;
       return;
     }
     list.innerHTML = items.map((i, k) => trendCard(i, k + 1)).join('');
@@ -841,6 +857,7 @@
       excess_win_rate: g('bm_paired_count') ? (g('excess_wins') / g('bm_paired_count')) * 100 : null,
     };
   }
+  const TR_KPI_MIN = 30;
   function renderTrendState(d, markets) {
     const cnt = { all: 0, turning_up: 0, uptrend: 0, turning_down: 0 };
     markets.forEach((m) => { const c = (d.meta[m] || {}).state_counts || {}; Object.keys(cnt).forEach((k) => { cnt[k] += c[k] || 0; }); });
@@ -853,16 +870,17 @@
     const so = $('#trSort'); if (so) so.value = S.tSort;
     const sign = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
     const setV = (el, v, txt) => { el.textContent = txt; el.className = `tr-kpi-v ${v == null ? '' : sign(v)}`; };
-    // KPI 기준: 현재 추세(추세 시작 후) | 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감). 직접 고르기 전에는 항상 현재 추세
+    // KPI 기준: 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감) | 현재 추세(추세 시작 후).
+    // 직접 고르기 전에는 종료 포함, 고른 시장의 기록이 30건 미만이면 현재 추세
     const fw = trForward(d, markets);
-    const mode = S.tKpi || 'live';
+    const mode = S.tKpi || (fw.total_count >= TR_KPI_MIN ? 'fwd' : 'live');
     $$('#trKpiMode button').forEach((b) => { const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid'), ex = $('#trKpiEx');
     empty.hidden = true; grid.classList.remove('is-empty');
     if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }
     if (mode === 'fwd') {
       cap.innerHTML = '종료 포함 누적 수익률 <span>(비용 차감)</span>';
-      cap.title = `추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
+      cap.title = `목록 기준과 관계없이 모든 추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
       if (!fw.total_count) {
         empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
         empty.hidden = false; grid.classList.add('is-empty');
@@ -882,7 +900,7 @@
       } else {
         ['#trKpiRet', '#trKpiWin', '#trKpiMfe'].forEach((q) => setV($(q), null, '-'));
       }
-      $('#trKpiN').textContent = `진행 ${fw.open_count.toLocaleString('ko-KR')} · 청산 ${fw.closed_count.toLocaleString('ko-KR')}`;
+      $('#trKpiN').innerHTML = `<span class="nowrap">진행 ${fw.open_count.toLocaleString('ko-KR')} ·</span> <span class="nowrap">청산 ${fw.closed_count.toLocaleString('ko-KR')}</span>`;   // 좁으면 '·' 뒤에서 줄바꿈
       return;
     }
     cap.innerHTML = '현재 추세 수익률 <span>(익일 시가 기준)</span>';
@@ -901,7 +919,7 @@
   // 20일선 여유(%) — 장중이면 실시간가 기준, 없으면 서버의 확정 종가 이격(ma20_gap)
   const trMa20 = (i) => (i.ma20 > 0 && i.price > 0 ? (i.price / i.ma20 - 1) * 100 : i.ma20_gap ?? null);
   const nz = (v) => (v == null || !isFinite(v) ? null : v);
-  // 정렬: 점수순 = 서버 순서(돌파 초입 → 총점) 그대로 · 시장 강세순 = 강세 상위 % → 순위(없으면 뒤)
+  // 정렬: 점수순 = 서버 순서(카드에 보이는 점수 높은 순 · 장중 급락만 맨 뒤) 그대로 · 시장 강세순 = 강세 상위 % → 순위(없으면 뒤)
   // · 진입 임박순 = 진입 대기(20일 고가에 가까운 순) → 추세 진행(경과일 짧은 순) · 이탈 위험순 = 이탈 임박 → 추세 진행(20일선 여유 적은 순)
   // · 진입 후 수익률순 = 추세 수익률 높은 순
   function trSort(items) {
@@ -933,29 +951,8 @@
     const dd = s !== 'turning_up' && i.trend_days != null ? ` · D+${i.trend_days}` : '';
     return `<span class="tr-state ${TR_STATE_CLS[s]}"${i.trend_note ? ` title="${esc(trRsWord(i.trend_note))}"` : ''}>${TR_STATE_TXT[s]}${dd}</span>`;
   }
-  // 추세 진행 보조 배지 (프론트 계산): 꺾임 직전(20일선 여유 2.5% 이하 · +15% 뒤 고점 -7% 이상 하락) > 진입 적기(D+5 이내 · 여유 2.5~5%)
-  function trSubBadge(i) {
-    if (i.trend_state !== 'uptrend') return '';
-    const g = nz(trMa20(i)), mfe = nz(i.trend_mfe_pct), ret = nz(i.trend_ret_pct);
-    const dd = mfe != null && ret != null ? ((1 + ret / 100) / (1 + mfe / 100) - 1) * 100 : null;
-    if ((g != null && g <= 2.5) || (mfe != null && mfe >= 15 && dd != null && dd <= -7)) {
-      const why = g != null && g <= 2.5 ? `20일선 여유 ${pct(g, 1)}` : `최고 +${mfe.toFixed(1)}% 뒤 고점 대비 ${pct(dd, 1)}`;
-      return `<span class="tr-sub warn" title="${esc(why)} — 매도선(20일선) 또는 트레일링 이탈에 가까워요">꺾임 직전</span>`;
-    }
-    if ((i.trend_days != null && i.trend_days <= 5) || (g != null && g > 2.5 && g <= 5)) {
-      const why = i.trend_days != null && i.trend_days <= 5 ? `추세 시작 D+${i.trend_days}` : `20일선 여유 ${pct(g, 1)}`;
-      return `<span class="tr-sub good" title="${esc(why)} — 추세 초입이거나 매도선과 거리가 적당해요">진입 적기</span>`;
-    }
-    return '';
-  }
-  // 강세 순위 칩: Top 6 강조 · 7~15위 기본 · 그 외 상위 15% 이내 (티커 옆)
-  function trRsChip(i) {
-    if (i.rs_rank != null && i.rs_rank <= 15) {
-      return `<em class="tr-rs-chip ${i.rs_rank <= 6 ? 'rs-top' : 'rs-buf'}" title="시장 강세 순위 ${i.rs_rank}위${i.rs_pct != null ? ` · 상위 ${i.rs_pct}%` : ''} (최근 3개월 60% + 1개월 40% 수익률)">강세 ${i.rs_rank}위</em>`;
-    }
-    if (i.rs_pct != null && i.rs_pct <= 15) return `<em class="tr-rs-chip rs-pct" title="시장 강세 상위 ${i.rs_pct}% (${i.rs_rank}위)">강세 상위 ${Math.max(1, Math.round(i.rs_pct))}%</em>`;
-    return '';
-  }
+  // 점수 칩 (티커 옆): 선행지표 가산 전 추세 점수 — 60점↑ 흑자 기준 · 점수순 정렬과 같은 값
+  const trScoreChip = (i) => (i.score_base == null ? '' : `<em class="tr-rs-chip" title="추세 점수 (기술 · 모멘텀 · 펀더멘탈, 100점 만점)">${Math.round(i.score_base)}점</em>`);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const trRsMeta = (i) => (i.rs_pct != null ? `강세 상위 ${Math.max(1, Math.round(i.rs_pct))}%` : i.rs_rank != null ? `강세 ${i.rs_rank}위` : '강세 순위 없음');
   // 하단 액션 존: 1줄(핵심 수치) · 기준선 게이지 · 2줄(메타). 상태 없음은 같은 틀(게이지 없음)
@@ -1004,7 +1001,7 @@
     }).join('');
   }
   // 3단 미니멀 카드: ① 종목명 · 티커 | 상태 배지 1개  ② 현재가 · 등락률 | 상태 색 스파크라인  ③ 상태 스트립. 카드 전체가 종목 상세 링크
-  const TR_SPARK_COLOR = { uptrend: '#22c55e', turning_up: '#f59e0b', turning_down: '#f04452' };
+  const TR_SPARK_COLOR = { uptrend: '#f04452', turning_up: '#f59e0b', turning_down: '#3182f6' };   // 한국식: 추세 진행 빨강 · 이탈 임박 파랑
   function trSpark(i, k) {
     const v = i.sparkline;
     if (!v || v.length < 2) return '<span class="tr-spark2 empty" aria-hidden="true"></span>';
@@ -1020,21 +1017,20 @@
   // 상태가 없는 유효 셋업(점수 기준)은 같은 액션 존 틀(중립 톤 · 게이지 없음)에 돌파 · 기준가 정보
   function trNeutralStrip(i) {
     const g = nz(trMa20(i));
-    const score = `점수 ${i.total_score ?? '-'}점`;
     if (i.breakout && i.pivot) {
       return trActZone('st-none', '장중 돌파', `<b>기준가 위 ${pct((i.price / i.pivot - 1) * 100, 1)}</b>`, null,
-        `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, score);
+        `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, trRsMeta(i));
     }
     if (i.pivot) {
       return trActZone('st-none', '돌파 기준가까지', `<b>${pct((i.pivot / i.price - 1) * 100, 1)}</b>`, null,
-        `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, score);
+        `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, trRsMeta(i));
     }
     const sig = (i.signals || []).filter((x) => !/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(x)).slice(0, 2).join(' · ') || '추세 셋업';
-    return trActZone('st-none', `<span class="tr-act-why">${esc(sig)}</span>`, '', null, score, g == null ? '' : `20일선 대비 ${pct(g, 1)}`);
+    return trActZone('st-none', `<span class="tr-act-why">${esc(sig)}</span>`, '', null, trRsMeta(i), g == null ? '' : `20일선 대비 ${pct(g, 1)}`);
   }
   function trTip(i) {
     const w = (i.badges || []).filter((b) => ['drop', 'warn', 'hot'].includes(b.k)).map((b) => b.t.replace(/[\u{1F300}-\u{1FAFF}☀-➿️]/gu, '').trim());
-    const parts = [`점수 ${i.total_score}/100 (기술 ${i.tech_score} · 모멘텀 ${i.momentum_score} · 펀더멘탈 ${i.fund_score}${i.bonus ? ` · 가산 +${i.bonus}` : ''})`];
+    const parts = [`추세 점수 ${i.score_base}/100 (기술 ${i.tech_score} · 모멘텀 ${i.momentum_score} · 펀더멘탈 ${i.fund_score})${i.bonus ? ` · 선행지표 가산 +${i.bonus}` : ''}`];
     if (i.trend_note) parts.push(trRsWord(i.trend_note));
     if (i.rs_score != null) parts.push(`강세 점수 ${i.rs_score > 0 ? '+' : ''}${Number(i.rs_score).toFixed(1)}${i.rs_rank != null ? ` · ${i.rs_rank}위 (상위 ${i.rs_pct}%)` : ''}`);
     if (w.length) parts.push(`주의: ${w.join(' · ')}`);
@@ -1046,8 +1042,8 @@
     const warn = i.intraday_drop || i.earnings_dday != null || i.caution || i.overheated;
     return `<a class="card tr-card2 ${TR_STATE_CLS[s] || 'st-none'}${warn ? ' has-warn' : ''}" href="/stock/${encodeURIComponent(i.ticker)}" title="${esc(trTip(i))}" aria-label="${rank}위 ${esc(i.name || i.ticker)}">
       <div class="tr-r1">
-        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong title="${esc(i.name || i.ticker)}">${esc(i.name || i.ticker)}</strong><span>${esc(tk)}${trRsChip(i)}</span></div></div>
-        <div class="tr-st"><div class="tr-st-row">${trSubBadge(i)}${trStatePill(i)}</div>${i.breakout ? '<span class="tr-brk2">장중 돌파</span>' : ''}</div>
+        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong title="${esc(i.name || i.ticker)}">${esc(i.name || i.ticker)}</strong><span>${esc(tk)}${trScoreChip(i)}</span></div></div>
+        <div class="tr-st">${trStatePill(i)}${i.breakout ? '<span class="tr-brk2">장중 돌파</span>' : ''}</div>
       </div>
       <div class="tr-r2">
         <div class="tr-pr"><strong>${px(i.price, i.ticker)}</strong><span class="${dir(i.change_pct)}">${pct(i.change_pct)}</span></div>
@@ -1069,7 +1065,15 @@
   }));
   S._trOpenMore = () => { if (S.tMoreOpen) trToggle($('#trMoreBtn'), true); };
   $$('#trKpiMode button').forEach((b) => b.addEventListener('click', () => { S.tKpi = b.dataset.k; b.blur(); renderTrends(); }));
-  $$('#trMarket button').forEach((b) => b.addEventListener('click', () => { S.tMarket = b.dataset.m; b.blur(); writeUrl(); renderTrends(); }));
+  $$('#trMarket button').forEach((b) => b.addEventListener('click', () => { S.tMarket = b.dataset.m; fixPattern(); b.blur(); writeUrl(); renderTrends(); }));
+  $$('#trPick button').forEach((b) => b.addEventListener('click', () => {
+    b.blur();
+    if (S.tPick === b.dataset.pick) return;
+    S.tPick = b.dataset.pick; writeUrl();
+    $('#trList').setAttribute('aria-busy', 'true');
+    paintPick();                                      // 버튼은 바로, 목록 · 개수는 새 기준으로 받은 뒤
+    loadTrends();
+  }));
   $$('#trPatterns button').forEach((b) => b.addEventListener('click', () => { S.tPattern = b.dataset.p; b.blur(); writeUrl(); renderTrends(); }));
   $('#trExclude').addEventListener('change', (e) => { S.tExclude = e.target.checked; writeUrl(); renderTrends(); });
   $$('#trStates button').forEach((b) => b.addEventListener('click', () => { S.tState = b.dataset.s; b.blur(); writeUrl(); renderTrends(); }));
@@ -1546,6 +1550,7 @@
   (async function init() {
     readUrl();
     if (S._trOpenMore) S._trOpenMore();
+    paintPick();
     if (S._tnPaint) S._tnPaint();
     paintNewsView();
     if (S.tab === 'trends' || S.tab === 'disclosures' || S.tab === 'theme-news') { selectTab(S.tab); }   // 메타를 기다리지 않고 바로 표시

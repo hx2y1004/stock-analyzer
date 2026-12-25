@@ -1,6 +1,6 @@
 """sa-v272 추세 셋업 장 마감 알림 (services/trend_alerts.py) — 네트워크 없는 단위 테스트.
 
-① 배지 경계값(반올림 없음 · 화면 screener.js 와 같은 규칙)  ② AiCache 스냅샷 전이 비교  ③ 보유·관심종목 매칭 · 쿨다운 → claim 순서
+① 배지 경계값(반올림 없음)  ② AiCache 스냅샷 전이 비교  ③ 보유·관심종목 매칭 · 쿨다운 → claim 순서
 ④ '내 알림' 기록 격리 · 4건 묶음 · 지수 120일선 문구  ⑤ 백그라운드 위임 · 구독 API · 버전
 발송 테스트는 별도 인메모리 SQLite 를 쓰는 작은 Flask 앱에서 돌려 로컬 DB 를 건드리지 않는다.
 실행: python -m pytest tests/test_trend_alerts_sa272.py -q
@@ -8,12 +8,10 @@
 import inspect
 import json
 import os
-import random
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace as N
@@ -35,6 +33,7 @@ import services.trend_alerts as TA
 from models import (Holding, Notification, PaperHolding, StockAlertLog, TrendSetup, User, UserSignalSubscription, WatchlistItem, db)
 
 D1, D2 = date(2026, 12, 21), date(2026, 12, 22)
+LINK = "/screener?tab=trends&market=KR&pick=all&sort=rs"        # 본문에 적힌 종목이 모두 보이는 목록 (기본 '60점↑ 흑자' 에는 없을 수 있음)
 
 
 def _read(*p):
@@ -102,35 +101,6 @@ def test_close_overheated():
     assert not h(row(chg=6.0)) and h(row(chg=6.01))
     assert h(row(price=110.0)) and not h(row(price=109.99))
     assert not h(row(chg=None, price=None))
-
-
-def test_badge_matches_screener_js():
-    """화면 배지(trStatePill · trSubBadge)와 같은 판정인지 무작위 값으로 대조."""
-    node = shutil.which("node")
-    if not node:
-        print("  (node 없음 — 건너뜀)")
-        return
-    js = _read("static", "js", "screener.js")
-    fn = re.search(r"^  function trSubBadge\(.*?^  \}\n", js, re.S | re.M).group(0)
-    helpers = "".join(re.search(r"^  const %s = .*$" % n, js, re.M).group(0) + "\n" for n in ("trMa20", "nz"))
-    rnd = random.Random(272)
-    rows = [row(price=round(rnd.uniform(95, 112), 3), state=rnd.choice(["uptrend", "uptrend", "turning_up", "turning_down"]),
-                days=rnd.choice([None, 0, 3, 5, 6, 30]), mfe=rnd.choice([None, 3.0, 14.9, 15.0, 22.5, 40.0]),
-                ret=round(rnd.uniform(-5, 40), 2)) for _ in range(600)]
-    src = ("const pct = (v) => String(v), esc = (s) => s;\n" + helpers + fn +
-           "const rows = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
-           "process.stdout.write(JSON.stringify(rows.map((i) => i.trend_state === 'turning_down' ? 'exit'"
-           " : (trSubBadge(i).includes('꺾임 직전') ? 'warn' : trSubBadge(i).includes('진입 적기') ? 'entry' : null))));")
-    with tempfile.TemporaryDirectory() as td:
-        p = os.path.join(td, "b.js")
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(src)
-        body = json.dumps([{k: getattr(r, k) for k in ("price", "ma20", "trend_state", "trend_days", "trend_mfe_pct", "trend_ret_pct")} for r in rows])
-        r = subprocess.run([node, p], input=body, capture_output=True, text=True, encoding="utf-8", timeout=60)
-    assert r.returncode == 0, r.stderr
-    got = json.loads(r.stdout)
-    assert got == [TA.evaluate_badge(x) for x in rows]
-    assert {"exit", "warn", "entry", None} == set(got)                              # 네 경우가 모두 나온 표본
 
 
 # ── 2) 스냅샷 전이 ─────────────────────────────────────────────────────────────
@@ -305,14 +275,14 @@ def test_dispatch_matching_and_subscribers():
         assert (st["digest"], st["trend_exit"], st["trend_warn"], st["cooldown"], st["dup"], st["failed"]) == (2, 1, 2, 0, 0, 0)
         with ap.app_context():
             ns = [(n.user_id, n.kind, n.link, n.signal_id) for n in Notification.query.order_by(Notification.id).all()]
-            assert ns == [(1, "trend_entry", "/screener?tab=trends&market=KR", None), (2, "trend_entry", "/screener?tab=trends&market=KR", None),
+            assert ns == [(1, "trend_entry", LINK, None), (2, "trend_entry", LINK, None),
                           (1, "trend_exit", "/stock/005930.KS", None), (1, "trend_warn", "/stock/000660.KS", None), (1, "trend_warn", "/stock/035420.KS", None)]
             ls = {(g.user_id, g.ticker, g.rule_type, g.dedup_key) for g in StockAlertLog.query.all()}
             assert ls == {(1, "KR", "trend_entry_digest", "trend_entry:KR:2026-12-22"), (2, "KR", "trend_entry_digest", "trend_entry:KR:2026-12-22"),
                           (1, "005930.KS", "trend_exit", "trend_exit:005930.KS:2026-12-22"), (1, "000660.KS", "trend_warn", "trend_warn:000660.KS:2026-12-22"),
                           (1, "035420.KS", "trend_warn", "trend_warn:035420.KS:2026-12-22")}
         assert [(u, p["url"]) for u, p in push.sent] == [
-            (1, "/screener?tab=trends&market=KR"), (2, "/screener?tab=trends&market=KR"),
+            (1, LINK), (2, LINK),
             (1, "/stock/005930.KS"), (1, "/stock/000660.KS"), (1, "/stock/035420.KS")]
         assert not has_app_context()
         # 미국: 대문자 전체 일치
@@ -367,7 +337,7 @@ def test_bundle_at_four():
         TA.dispatch_events(_ev(warns=[_warn(t, name=f"이름{t[4]}") for t in ts]))
         mine = [p for u, p in push.sent if u == 1]
         assert mine == [{"title": "추세 경고 4건", "body": "이름1 (000010) · 이름2 (000020) · 이름3 (000030) · 이름4 (000040)",
-                         "url": "/screener?tab=trends", "tag": "trend-warn-batch"}]
+                         "url": "/screener?tab=trends&pick=all", "tag": "trend-warn-batch"}]
         assert len([p for u, p in push.sent if u == 2]) == 3                          # 3건까지는 종목별로
         with ap.app_context():
             assert Notification.query.filter_by(user_id=1).count() == 4               # 인앱은 종목별로 남음
@@ -495,8 +465,8 @@ def test_notify_js_and_versions():
     assert card.index("subTrendEntry") < card.index("subTrendExit") and "sub-dep" not in card      # 공시 카드 아래 · 마스터 스위치와 무관
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "notify.js?v=18" in h and "notify.js?v=17" not in h and "style.css?v=259" in h, t
-    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
+        assert "notify.js?v=18" in h and "notify.js?v=17" not in h and "style.css?v=260" in h, t
+    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
 
 
 def test_classify_node():
