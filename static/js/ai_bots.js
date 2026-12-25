@@ -757,8 +757,8 @@
   }
 
   // ── 봇 상세 ───────────────────────────────────────────────────────────
-  // 초단기 모멘텀 종목은 5분봉 + VWAP · ORB 오버레이가 켜진 종목 상세로 바로 연결
-  const SCALP_Q = '?chart=5m&overlay=scalp';
+  // 초단기 모멘텀 종목은 5분봉 차트로 여는 종목 상세로 바로 연결
+  const SCALP_Q = '?chart=5m';
   const stockHref = (t, scalp) => `/stock/${encodeURIComponent(t)}${scalp ? SCALP_Q : ''}`;
   const logoId = (t, n, extra = '', below = '', href = '', sub = '') => `<div class="lg-id">${window.renderStockLogo ? renderStockLogo(t, n, 'sm') : ''}<div class="lg-id-text">`
     + `<a href="${href || stockHref(t)}" title="${esc(n || t)}">${esc(n || t)}</a><span class="ab-tk">${esc(t)}${extra}</span>${sub ? `<span class="ab-tk">${sub}</span>` : ''}${below ? `<span class="ab-sc-bdg">${below}</span>` : ''}</div></div>`;
@@ -965,7 +965,7 @@
     const w = ss.watchlist || [];
     return `<div class="ab-radar" id="abRadar" ${RADAR_OPEN && w.length ? '' : 'hidden'}>${w.map((x) => {
         const cur = ss.market === 'KR' ? 'KRW' : 'USD';
-        return `<a class="ab-rd" href="${stockHref(x.ticker, true)}" title="${esc((x.why ? x.why + ' · ' : '') + '5분봉 VWAP · ORB 차트로 보기')}">
+        return `<a class="ab-rd" href="${stockHref(x.ticker, true)}" title="${esc((x.why ? x.why + ' · ' : '') + '5분봉 차트로 보기')}">
           <div class="ab-rd-1">${window.renderStockLogo ? renderStockLogo(x.ticker, x.name, 'sm') : ''}<span class="ab-rd-name" title="${esc(x.name || x.ticker)}">${esc(x.name || x.ticker)}</span>
             <b class="${dirCls(x.change_pct)}">${pct(x.change_pct)}</b></div>
           <div class="ab-rd-2"><span class="ab-sc-track">${esc(x.track_label || '—')}</span><span>점수 <b>${x.score != null ? Math.round(x.score) : '—'}</b></span>

@@ -506,15 +506,16 @@ def start():
 
 
 # ── 조회 ───────────────────────────────────────────────────────────────────────
+# market: 그 시장 종목만 거른다 (query 가 시장을 바꿈) · hide: 이 시장을 고르면 버튼을 숨긴다 (screener.js)
 PRESETS = [
     {"key": "quality_oversold", "emoji": "💎", "name": "우량주 과매도",
      "desc": "펀더멘탈 70점 이상인데 RSI 35 이하 또는 볼린저 밴드 하단 25% 이내로 눌린 종목", "sort": "fundamental"},
-    {"key": "breakout_volume", "emoji": "🚀", "name": "추세 돌파 + 수급",
-     "desc": "5·20·60일 이동평균 정배열, 거래량이 평균의 130% 이상, RSI 45~70", "sort": "volume_ratio"},
+    {"key": "breakout_volume", "emoji": "🚀", "name": "추세 돌파 + 수급", "market": "US", "hide": ["KR"],
+     "desc": "미국 종목만: 5·20·60일 이동평균 정배열, 거래량이 평균의 130% 이상, RSI 45~70", "sort": "volume_ratio"},
     {"key": "value", "emoji": "🏷️", "name": "저평가 가치주",
      "desc": "펀더멘탈 75점 이상, PER 0~15배, 목표가까지 상승여력 15% 이상", "sort": "upside_pct"},
-    {"key": "momentum_today", "emoji": "🔥", "name": "당일 모멘텀",
-     "desc": "오늘 3% 이상 오르고 거래량이 평균의 150% 이상", "sort": "change_pct"},
+    {"key": "momentum_today", "emoji": "🔥", "name": "당일 모멘텀", "market": "US", "hide": ["KR"],
+     "desc": "미국 종목만: 오늘 3% 이상 오르고 거래량이 평균의 150% 이상", "sort": "change_pct"},
     {"key": "ai_signals", "emoji": "🤖", "name": "AI 봇 최근 신호",
      "desc": "최근 7일 안에 AI 봇 매수 신호가 나온 종목", "sort": "fundamental"},
     # ── 선행지표 프리셋 (7단계, screener_signals 표만 조인 — 요청 중 외부 호출 없음) ──
@@ -525,10 +526,6 @@ PRESETS = [
     {"key": "short_squeeze", "emoji": "🩳", "name": "공매도 스퀴즈/커버링", "signal": "short",
      "desc": "미국: 공매도 비율 5% 이상 또는 청산 3일 이상 + 상승·거래량 활성 / 한국: 잔고 1% 이상이면서 5일 감소(커버링) 또는 잔고 2% 이상",
      "sort": "squeeze"},
-    # ── 📈 v2 B4 기준 (추세 셋업 TrendSetup: 장 마감 종가 · 직전 20일 고가 · RS 순위, 외부 호출 0). 키는 URL 호환으로 trend_long 유지 ──
-    {"key": "trend_long", "emoji": "📈", "name": "20일 돌파 + RS", "badges": "trend",
-     "desc": "v2 B4 기준: 장 마감 종가가 직전 20거래일 고가를 넘었고(20일 돌파) RS 상위 15%(0.6×60일 + 0.4×20일 수익률, "
-             "거래대금 하한 통과 종목 중)인 종목 · RS 점수 높은 순 · 마지막 장 마감 배치 기준", "sort": "trend_long"},
     # ── 🧭 AI 봇과 같은 주도 섹터 Top 2 (market_regime 30분 캐시 · 스냅샷 DB 만, 외부 호출 0) ──
     {"key": "leading_sector", "emoji": "🧭", "name": "주도 섹터", "badges": "lead",
      "desc": "시장별 20일 수익률 시총가중 상위 2개 섹터(지주·기타 제외) 소속 · 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) "
@@ -537,35 +534,6 @@ PRESETS = [
 LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
 LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
 TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # (v1 돈치안 55/20 — dc 근거 계산 · 종목 상세 호환용으로만 유지)
-RS20_PCT_MAX = 15.0                                   # 📈 20일 돌파 + RS: RS 상위 15% (bot_engine B4_PARAMS entry.rs_pct_max 와 같은 값)
-
-
-def rs20_map(market="ALL"):
-    """📈 20일 돌파 + RS 후보: TrendSetup 에서 장 마감 종가(price) > 직전 20일 고가(high20) · rs_pct ≤ 15 인 종목
-    → {ticker: {rs_rank, rs_pct, rs_score, high20, close, dist_high20_pct}} (DB 1회, 외부 호출 0). TrendSetup 모델이 없으면 {}."""
-    T = D.get("TrendSetup")
-    if T is None:
-        return {}
-    q = T.query.with_entities(T.ticker, T.rs_rank, T.rs_pct, T.rs_score, T.high20, T.price).filter(
-        T.rs_pct.isnot(None), T.rs_pct <= RS20_PCT_MAX, T.high20.isnot(None), T.high20 > 0, T.price.isnot(None), T.price > T.high20)
-    if market in ("KR", "US"):
-        q = q.filter(T.market == market)
-    return {t: {"rs_rank": rk, "rs_pct": pc, "rs_score": sc, "high20": h, "close": c, "dist_high20_pct": round((c / h - 1) * 100, 2)}
-            for t, rk, pc, sc, h, c in q.all()}
-
-
-
-def rs_ranked_count(market="ALL"):
-    """RS 순위가 채워진 추세 셋업 종목 수 (빈 결과 안내용 — 0 이면 아직 장 마감 배치 전)."""
-    T = D.get("TrendSetup")
-    if T is None:
-        return 0
-    q = T.query.filter(T.rs_rank.isnot(None))
-    if market in ("KR", "US"):
-        q = q.filter(T.market == market)
-    return q.count()
-
-
 EARN_MIN_STREAK, EARN_MIN_BEATS = 3, 3
 SQ_US_PCT, SQ_US_DAYS, SQ_KR_COVER, SQ_KR_HIGH = 5.0, 3.0, 1.0, 2.0
 SORTS = {"fundamental": "fundamental_score", "change_pct": "change_pct", "upside_pct": "upside_pct",
@@ -640,7 +608,7 @@ def query(args):
     preset = args.get("preset") or ""
     pdef = next((p for p in PRESETS if p["key"] == preset), None)
     market = (args.get("market") or "ALL").upper()
-    if pdef and pdef.get("market"):                  # 외인·기관 쌍끌이 = 한국 전용
+    if pdef and pdef.get("market"):                  # 한 시장 전용: 외인·기관 쌍끌이 = 한국 · 추세 돌파 + 수급, 당일 모멘텀 = 미국
         market = pdef["market"]
     if market in ("KR", "US"):
         q = q.filter(M.market == market)
@@ -655,9 +623,6 @@ def query(args):
     elif preset == "ai_signals":
         ai_map = _ai_signal_tickers()
         q = q.filter(M.ticker.in_(list(ai_map) or ["__none__"]))
-    elif preset == "trend_long":
-        rs20 = rs20_map(market)
-        q = q.filter(M.ticker.in_(list(rs20) or ["__none__"]))
     elif preset == "leading_sector":
         from sqlalchemy import and_, or_
         lead_map = leading_map(market)
@@ -691,11 +656,6 @@ def query(args):
     sort_key = args.get("sort_by") or (pdef or {}).get("sort") or "market_cap"
     asc = (args.get("order") or "desc").lower() == "asc"
     special = _signal_sort(sort_key, M, S)
-    if sort_key == "trend_long":                     # 📈 20일 돌파 + RS: RS 점수 높은 순 (TrendSetup 값으로 정렬)
-        from sqlalchemy import case
-        rmap = rs20 if preset == "trend_long" else rs20_map(market)
-        order = sorted(rmap, key=lambda t: (-(rmap[t]["rs_score"] or -1e9), t))
-        special = [case(*[(M.ticker == t, i) for i, t in enumerate(order)], else_=len(order))] if order else []
     if sort_key == "leading":
         special = leading_order(M, lead_map if preset == "leading_sector" else leading_map(market))
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
@@ -718,14 +678,9 @@ def query(args):
     if preset == "leading_sector":
         for d, (r, _s) in zip(items, rows):
             d.update(lead_badge(r, lead_map))
-    rs_meta = None
-    if preset == "trend_long":
-        for d in items:
-            d["rs20"] = rs20.get(d["ticker"])
-        rs_meta = {"ranked": rs_ranked_count(market), "rs_pct_max": RS20_PCT_MAX}
     return {"total": total, "items": items,
             "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
-            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta, "rs_meta": rs_meta}
+            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
 
 
 def leading_map(market="ALL"):

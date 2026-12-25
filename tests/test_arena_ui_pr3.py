@@ -2,7 +2,7 @@
 
 ① /ai-bots 200 · 모드 탭 · 아레나 마크업 · arena.js · SA_ARENA_BOOT (비로그인 = 관리자 아님)
 ② arena.js 에 innerHTML 0회 · main.js 무변경 대상 아님(참조 안 함)
-③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=262 · SW sa-v273
+③ style.css 가드레일 (PR 3 이후 gradient 0 · sa-v239 이후 새 width 미디어쿼리 0) · 5개 템플릿 style.css?v=263 · SW sa-v273
 ④ arena.js 가 부르는 /api/arena/v1/* 경로가 services/arena_api.py 에 실제로 있는지 정적 검사
 ⑤ (node 있으면) seriesData 기간 필터 · 정렬 · 중복 시각 제거
 """
@@ -74,8 +74,8 @@ def test_css_guardrails_and_versions():
     arena = CSS[CSS.index("AI 아레나 탭 (/ai-bots · 아레나 PR 3"):]
     assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static/service-worker.js")
+        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -216,9 +216,9 @@ def test_pr5_css_alignment_and_versions():
         assert k in l2, k
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read(f"templates/{t}.html"), t
+        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
     assert "arena.js?v=18" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
 
 
 
@@ -356,8 +356,8 @@ def test_m2_css_guardrails():
     for s in (".ar-conn-tabs", ".ar-conn-tab", ".ar-conn-tab.active", ".ar-conn-steps", ".ar-conn-list", ".ar-conn-item", ".ar-mcp-callout"):
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static/service-worker.js")
+        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -567,8 +567,8 @@ def test_m4_css_tick_and_guardrails():
     assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
     assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=262" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v286'" in _read("static/service-worker.js")
+        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
 
 
 # ── 아레나 PR M12 — B-1 슬림 계좌 패널 · 스택 표 · @container · 해시 · 툴팁 ──
@@ -618,7 +618,7 @@ def test_m12_js_static():
     # 정량 봇 상세는 아레나 탭이 보이는 동안 주소 해시를 쓰지 않음
     ab = _read("static/js/ai_bots.js")
     assert "if (history.replaceState && !(arPane && !arPane.hidden)) history.replaceState(null, '', '#' + key);" in ab
-    assert "ai_bots.js?v=74" in _read("templates/ai_bots.html")
+    assert "ai_bots.js?v=75" in _read("templates/ai_bots.html")
 
 
 def test_m12_views_node():

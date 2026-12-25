@@ -5336,7 +5336,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v21"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v22"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6445,8 +6445,9 @@ def analyze():
             rev_by_period = {}          # "YYYY-MM" → actual_revenue
             if qf is not None and not qf.empty:
                 rev_row = None
-                for key in ["Total Revenue", "Revenue", "TotalRevenue"]:
-                    if key in qf.index:
+                # 야후 분기 자료는 2026-12 현재 'Total Revenue' 없이 'Operating Revenue' 만 준다 (sa-v287)
+                for key in ["Total Revenue", "Revenue", "TotalRevenue", "Operating Revenue", "OperatingRevenue"]:
+                    if key in qf.index and qf.loc[key].notna().any():
                         rev_row = qf.loc[key]
                         break
                 if rev_row is not None:
@@ -10305,7 +10306,6 @@ screener.init({
     "theme_tick": theme_news.tick,
     "app": app, "db": db, "Model": ScreenerSnapshot, "AiSignal": AiSignal, "universe": sector_map.universe,
     "Signal": ScreenerSignal, "signals": screener_signals,
-    "TrendSetup": TrendSetup,                      # 📈 20일 돌파 + RS 프리셋 (v2 B4 기준, DB 만)
     "download_daily": bot_engine.download_daily, "compute_features": bot_engine.compute_features,
     "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
     "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
