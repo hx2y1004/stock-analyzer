@@ -2484,7 +2484,7 @@ function _formatBarTimestamp(iso) {
 }
 
 // 모의 매수 → /trading?buy=티커[&target&stop&memo]. 종합 판단 카드와 매매 전략 탭이 같은 링크를 쓴다.
-// 추세 끝까지: 목표가 없이 손절 칸에 50일선 (이미 50일선 아래이거나 일봉이 모자라면 -7%) · 짧게 팔기: 목표가 · 손절가 (관망이면 비움)
+// 추세 보유: 익절가 없이 손절 칸에 50일선 (이미 50일선 아래이거나 일봉이 모자라면 -7%) · 단기 스윙: 목표가 · 손절가 (관망이면 비움)
 function _paperPlan(analysis, stock) {
   const q = new URLSearchParams({ buy: stock.ticker });
   const krw = stock.currency === 'KRW';
@@ -2498,15 +2498,15 @@ function _paperPlan(analysis, stock) {
     const muted = tl.v2_state === 'regime_off' || tl.v2_state === 'below_ma50';
     if (!(isFinite(sp) && sp > 0)) return done('', '모의 매수 창을 엽니다', muted);
     q.set('stop', r(sp));
-    q.set('memo', `[추세 끝까지] ${byMa ? '50일선 이탈 매도' : '손절 -7%'} 자동 예약`);
-    return done(byMa ? '50일선 매도선 자동 채움' : '손절 -7% 자동 채움', `목표가 없이 손절가(${byMa ? '50일선' : '-7%'})만 채운 모의 매수 창을 엽니다`, muted);
+    q.set('memo', `[추세 보유] ${byMa ? '50일선 이탈 매도' : '손절 -7%'} 자동 예약`);
+    return done(byMa ? '손절가 50일선 자동 입력' : '손절 -7% 자동 입력', `익절가 없이 손절가(${byMa ? '50일선' : '-7%'})만 입력한 모의 매수 창을 엽니다`, muted);
   }
   const t = Number(analysis && analysis.target_price), s = Number(analysis && analysis.stop_loss);
   const avoid = !analysis || analysis.trade_recommendation === 'avoid';
   if (avoid || !(cp > 0 && isFinite(t) && isFinite(s) && t > cp && s > 0 && s < cp)) return done('', '모의 매수 창을 엽니다', avoid);
   q.set('target', r(t)); q.set('stop', r(s));
-  q.set('memo', `[짧게 팔기 · ${analysis.verdict || '종합 분석'}] 목표가·손절가 자동 예약`);
-  return done('목표·손절 자동 채움', '분석의 목표가·손절가를 채운 모의 매수 창을 엽니다', false);
+  q.set('memo', `[단기 스윙 · ${analysis.verdict || '종합 분석'}] 목표가·손절가 자동 예약`);
+  return done('목표·손절 자동 입력', '분석의 목표가·손절가를 입력한 모의 매수 창을 엽니다', false);
 }
 
 function _setVerdictPaperBuy(analysis, stock) {
@@ -2529,7 +2529,7 @@ function _renderScoreBreakdown(analysis) {
   const t = b.tech, f = b.fund, m = b.macro, w = b.weights || {};
   const bit = (k, v, title) => `<span title="${title}">${k} <b>${v}</b></span>`;
   el.innerHTML = [
-    bit('기술', t.score, `하단 기술적 분석 게이지와 같은 값 · 비중 ${Math.round((w.tech || 0) * 100)}%`),
+    bit('기술', t.score, `이동평균 · 거래량 등 차트 지표 6개의 평균 (100점 만점). 상승 추세의 강도를 보는 추세 점수와는 따로 계산 · 비중 ${Math.round((w.tech || 0) * 100)}%`),
     bit('재무', f ? f.score : '—', f ? `Quality·Value·Growth 평균 (Momentum 은 기술 점수와 겹쳐 종합에서 제외) · 비중 ${Math.round((w.fund || 0) * 100)}%` : '펀더멘털 자료 없음'),
     bit('매크로', m ? (m.score > 0 ? '+' : m.score < 0 ? '' : '±') + m.score : '±0',
       `${m ? _esc(m.summary || '') : '매크로 자료 없음'} (종합 점수에 ±6 범위로 더함${m && m.raw_score != null ? ` · 지수 강세로 감점 ${m.raw_score}→${m.score} 절반 완화` : ''})`),
@@ -2593,12 +2593,12 @@ function _tvRow(analysis, stock) {
   return s.length ? ['추세 · 변동성', s.join(' · ')] : null;
 }
 
-// ── 파는 방법: 'trend' 추세 끝까지(기본) | 'swing' 짧게 팔기 ──
+// ── 매도 전략: 'trend' 추세 보유(기본) | 'swing' 단기 스윙 ──
 // 매매 전략 탭의 카드 2장에서 고르고(보는 사람 브라우저에만 기억), 종합 판단 카드 · 가격 구간 맵 · 모의 매수가 모두 따라간다
-const SELL_NAME = { trend: '추세 끝까지', swing: '짧게 팔기' };
+const SELL_NAME = { trend: '추세 보유', swing: '단기 스윙' };
 let _planMode = 'trend', _planLast = null;
 try { if (localStorage.getItem('sellMode') === 'swing') _planMode = 'swing'; } catch (e) { /* 저장소 막힘 → 기본 */ }
-// 실제로 적용되는 방법: 일봉이 모자라 추세 계획이 없으면 짧게 팔기로 보여 준다 (고른 값은 그대로 둠)
+// 실제로 적용되는 방법: 일봉이 모자라 추세 계획이 없으면 단기 스윙로 보여 준다 (고른 값은 그대로 둠)
 const _sellMode = (analysis) => (_planMode === 'trend' && analysis && analysis.trend_long_plan ? 'trend' : 'swing');
 
 function _applyPlanMode() {
@@ -2632,14 +2632,14 @@ function _bindPlanMode() {
     _pickSellMode(_planMode === 'swing' ? 'trend' : 'swing');
     focusOn();
   });
-  // 카드의 '기준: 추세 끝까지 · 변경 →' → 매매 전략 탭의 파는 방법으로
+  // 카드의 '기준: 추세 보유 · 변경 →' → 매매 전략 탭의 매도 전략으로
   if (go) go.addEventListener('click', () => {
     switchDetailTab('strategy');
     const w = document.getElementById('sellWays');
     if (w) w.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
     focusOn();
   });
-  // '상세 산출 근거' 를 펼친 채 파는 방법을 바꿔도 그대로 펼쳐 둔다
+  // '상세 산출 근거' 를 펼친 채 매도 전략을 바꿔도 그대로 펼쳐 둔다
   const ds = [...document.querySelectorAll('.verdict-card .vc-details')];
   ds.forEach((d) => d.addEventListener('toggle', () => ds.forEach((o) => { if (o.open !== d.open) o.open = d.open; })));
 }
@@ -2678,13 +2678,13 @@ function _tlState(tl, v) {
   }
 }
 
-// 추세 끝까지 (서버 trend_long_plan): 진입 추천가 · 목표가 없음 · 매도선 50일선
+// 추세 보유 (서버 trend_long_plan): 진입 추천가 · 익절가 상단 제한 없음 · 청산 기준 50일선
 function _renderTrendPlan(analysis, stock) {
   const tl = analysis && analysis.trend_long_plan;
   if (!tl || !document.getElementById('trendPlan')) return;
   const cur = stock.currency, v = _tlV2(tl, cur), p1 = v.p1, below = tl.v2_state === 'below_ma50';
   _tvStatus('tlBanner', analysis, stock, below);
-  // 진입 추천가는 파는 방법과 관계없이 같은 값. 50일선 아래면 관망
+  // 진입 추천가는 매도 전략과 관계없이 같은 값. 50일선 아래면 관망
   const e = below ? null : _entryView(analysis, stock);
   document.getElementById('tlEntry').textContent = e && e.price ? fmt(e.price, cur) : '관망';
   document.getElementById('tlEntry').classList.toggle('disabled', !(e && e.price) || tl.v2_state === 'regime_off');
@@ -2705,7 +2705,7 @@ function _renderTrendPlan(analysis, stock) {
     ['진입 기준', below ? '50일선 회복 뒤 다시 확인' : tl.v2_state === 'regime_off' ? `${v.idxName} 120일선 회복 뒤 다시 확인`
       : 'RS 6위 안 또는 20일 고가 돌파 (RS 상위 15%)'],
     tl.high20 ? ['20일 고가', `${fmt(tl.high20, cur)} (${p1(tl.dist_high20_pct)})`] : null,
-    ['매도 기준', tl.ma50 ? '종가가 50일선 아래로 내려가면' : '일봉 50개가 모이기 전이라 손절 -7%'],
+    ['청산 기준', tl.ma50 ? '종가 기준 50일선 이탈 시' : '일봉 50개가 모이기 전이라 손절 -7%'],
     v.rk != null && v.pct != null ? ['RS 순위', `${v.rk}위 (${v.pctTxt})`] : null,
     tl.ret60 != null || tl.ret20 != null ? ['수익률', `60일 ${p1(tl.ret60)} · 20일 ${p1(tl.ret20)}`] : null,
     ['재무 안전망', fu.ok == null ? '자료 없음' : `${fu.txt} (${fu.min}점 ${fu.ok ? '이상 통과' : '미만 주의'})`],
@@ -2761,7 +2761,7 @@ function renderVerdict(analysis, stock) {
   _setDist('targetDist', _pct(analysis.target_price));
   _setEntryDist('', _ev);
   _renderScoreBreakdown(analysis);
-  _applyPlanMode();                       // 파는 방법 반영 + 모의 매수 링크 · 매매 전략 탭
+  _applyPlanMode();                       // 매도 전략 반영 + 모의 매수 링크 · 매매 전략 탭
 
   // ── 상태 한 줄 · 손익비 한 줄 · 접어 둔 산출 근거 ──
   const meta   = document.getElementById('tradeMetaRow');
@@ -3228,23 +3228,21 @@ function _taScore(sc, v) {
   return `
       <section class="tg-cell" aria-label="추세 점수">
         <div class="tg-h"><h4>추세 점수</h4>${d ? `<span>${+d[1]}/${+d[2]} 마감 기준</span>` : ''}</div>
-        <div class="tg-big"><b>${v.score}</b><span>/ 100</span><em>${v.trend}</em></div>
+        <div class="tg-big"${sc.perfect ? ' title="핵심 신호가 겹쳐 15% 더한 점수"' : ''}><b>${v.score}</b><span>/ 100</span><em>${v.trend}</em></div>
         ${[['차트', sc.tech, 35], ['모멘텀', sc.momentum, 40], ['재무', sc.fund, 25]].map(bar).join('')}
-        ${sc.perfect ? '<p class="tg-note">핵심 신호가 겹쳐 15% 더한 점수</p>' : ''}
       </section>`;
 }
 
 // 오른쪽 칸: 변동성 등급 · 하루 변동폭 · 20거래일 안에 -10% 까지 내려간 과거 비율
 function _taVol(v, stock) {
-  const cut = _VOL_CUT[stock.currency], row = (k, val) => `<div class="tg-row"><span>${k}</span><b>${val}</b></div>`;
+  const cut = _VOL_CUT[stock.currency], row = (k, val, tip) => `<div class="tg-row"${tip ? ` title="${tip}"` : ''}><span>${k}</span><b>${val}</b></div>`;
   const base = stock.profit == null ? '이익 정보가 없어 흑자 기업 기준' : stock.profit ? '흑자 기업 기준' : '적자 기업 기준';
   return `
       <section class="tg-cell" aria-label="변동성">
         <div class="tg-h"><h4>변동성</h4>${cut ? `<span>${cut[0]}% 미만 작음 · ${cut[1]}% 이상 큼</span>` : ''}</div>
         <div class="tg-big"><b>${v.vol || (v.day == null ? '자료 없음' : '기준 없음')}</b></div>
         ${v.day != null ? row('하루 변동폭', `${v.day.toFixed(1)}%`) : ''}
-        ${v.drop != null ? `${row('20일 안에 -10%', `100번 중 ${v.drop}번`)}
-        <p class="tg-note">과거 같은 변동폭에서 센 비율 · ${base}</p>` : ''}
+        ${v.drop != null ? row('20일 안에 -10%', `100번 중 ${v.drop}번`, `과거 같은 변동폭에서 센 비율 · ${base}`) : ''}
       </section>`;
 }
 
@@ -3900,7 +3898,7 @@ function toggleCoDesc() {
   }
 }
 
-// ── 매매 전략 탭: 가격 구간 맵 · 파는 방법 2장 ─────────────────────────────
+// ── 매매 전략 탭: 가격 구간 맵 · 매도 전략 2장 ─────────────────────────────
 function _stFmt(v, krw) {
   if (v == null || !isFinite(v)) return '—';
   return krw ? Math.round(v).toLocaleString('ko-KR') + '원'
@@ -3938,7 +3936,7 @@ function _stMap(cur, marks, zones, krw, cls) {
     </div>`;
 }
 
-// 짧게 팔기 맵: 손절 · 지지 · 목표가(또는 반등 저항). 목표가 · 손절가 숫자는 종합 판단 카드와 같은 값
+// 단기 스윙 맵: 손절 · 지지 · 목표가(또는 반등 저항). 목표가 · 손절가 숫자는 종합 판단 카드와 같은 값
 function _swingMap(analysis, plan, krw) {
   const c = plan.current, isRes = plan.mode === 'resistance', tp = Number(analysis.target_price);
   const up = !isRes && tp > c ? { v: tp, pct: (tp / c - 1) * 100 } : { v: plan.upper.low, pct: plan.upper.pct_low };
@@ -3950,23 +3948,23 @@ function _swingMap(analysis, plan, krw) {
   [['sup', plan.support.low, plan.support.high], [`up st-${plan.mode}`, Math.min(plan.upper.low, up.v), Math.max(plan.upper.high, up.v)]], krw, `st-m-${plan.mode}`);
 }
 
-// 추세 끝까지 맵: 매도선(50일선) · 돌파 기준가(20일 고가) · 현재가. 목표가가 없으므로 위쪽 구간도 없다
+// 추세 보유 맵: 청산 기준(50일선) · 돌파 기준가(20일 고가) · 현재가. 목표가가 없으므로 위쪽 구간도 없다
 function _trendMap(tl, krw) {
   const c = Number(tl.price);
   return _stMap(c, [
-    tl.ma50 ? { k: 'stop', v: Number(tl.ma50), name: '매도선 (50일선)', pct: tl.dist_ma50_pct }
+    tl.ma50 ? { k: 'stop', v: Number(tl.ma50), name: '청산 기준 (50일선)', pct: tl.dist_ma50_pct }
       : { k: 'stop', v: Number(tl.stop_7pct), name: `손절 -${tl.stop_pct || 7}%`, pct: -Number(tl.stop_pct || 7) },
     tl.high20 ? { k: 'sup', v: Number(tl.high20), name: '20일 고가', pct: tl.dist_high20_pct } : null,
   ].filter(Boolean), [], krw, 'st-tl');
 }
 
-// 짧게 팔기의 과거 비율: 손익비 구간별 [구간 위 끝, 목표가에 먼저 닿은 %, 손절가에 먼저 닿은 %] — 나머지는 기간 안에 둘 다 안 닿음
+// 단기 스윙의 과거 비율: 손익비 구간별 [구간 위 끝, 목표가에 먼저 닿은 %, 손절가에 먼저 닿은 %] — 나머지는 기간 안에 둘 다 안 닿음
 const _RR_MIN = 1.5;
 const _RR_ODDS = {
   USD: [[1.75, 41, 58], [2, 37, 61], [2.5, 33, 64], [3, 29, 67], [4, 23, 70], [Infinity, 17, 77]],
   KRW: [[1.75, 37, 60], [2, 34, 62], [2.5, 30, 65], [3, 23, 70], [4, 20, 75], [Infinity, 14, 80]],
 };
-const _BIG_WIN = { USD: 6, KRW: 11 };      // 추세 끝까지 들고 갔을 때 +30% 넘게 번 비율 %
+const _BIG_WIN = { USD: 6, KRW: 11 };      // 추세 보유로 끝까지 들고 갔을 때 +30% 이상 수익 비율 %
 function _rrOdds(rr, cur) {
   const t = _RR_ODDS[cur], i = !t || rr == null || rr < _RR_MIN ? -1 : t.findIndex((r) => rr < r[0]);
   if (i < 0) return null;
@@ -3974,7 +3972,7 @@ function _rrOdds(rr, cur) {
   return { win: t[i][1], lose: t[i][2], band: hi === Infinity ? `${lo} 이상` : `${lo}~${hi}` };
 }
 
-// 파는 방법 2장 (라디오 묶음 1개). 고르면 _pickSellMode 가 맵 · 종합 판단 카드 · 모의 매수를 같이 바꾼다
+// 매도 전략 2장 (라디오 묶음 1개). 고르면 _pickSellMode 가 맵 · 종합 판단 카드 · 모의 매수를 같이 바꾼다
 function _sellWays(analysis, stock) {
   const cur = stock.currency, f = (v) => _stFmt(v, cur === 'KRW'), mode = _sellMode(analysis);
   const tl = analysis.trend_long_plan, rr = analysis.risk_reward_ratio, od = _rrOdds(rr, cur);
@@ -3987,18 +3985,18 @@ function _sellWays(analysis, stock) {
   const price = (v) => (v != null ? f(v) : '관망');
   return `
     <div id="sellWays" class="sw-wrap">
-      <h3 class="st-title" id="sellWaysT">파는 방법</h3>
+      <h3 class="st-title" id="sellWaysT">매도 전략</h3>
       <div class="sw-ways" role="radiogroup" aria-labelledby="sellWaysT">${
-        card('trend', `<em class="sw-tag">기본</em>${below ? '<em class="sw-tag is-down">50일선 아래</em>' : ''}`, !tl ? [['매도선', '일봉이 모자라 계산할 수 없음']] : [
-          ['매도선', '종가가 50일선 아래', tl.ma50 ? f(tl.ma50) : '일봉 50개가 모이면 표시'],
-          ['목표가', '없음'],
-          ['보통 보유', '약 7주'],
-          ['+30% 넘게 번 비율', _BIG_WIN[cur] ? `${_BIG_WIN[cur]}%` : '자료 없음'],
+        card('trend', `<em class="sw-tag">기본</em>${below ? '<em class="sw-tag is-down">50일선 아래</em>' : ''}`, !tl ? [['청산 기준', '일봉이 모자라 계산할 수 없음']] : [
+          ['청산 기준', '50일선 이탈 시', tl.ma50 ? f(tl.ma50) : '일봉 50개가 모이면 표시'],
+          ['익절가', '상단 제한 없음'],
+          ['평균 보유', '약 7주'],
+          ['+30% 이상 수익 비율', _BIG_WIN[cur] ? `${_BIG_WIN[cur]}%` : '자료 없음'],
         ], !tl)}${
         card('swing', '', [
           ['목표가', price(analysis.target_price)],
           ['손절가', price(analysis.stop_loss)],
-          ['보통 보유', '약 2주'],
+          ['평균 보유', '약 2주'],
           od ? ['목표 먼저 / 손절 먼저', `${od.win}% / ${od.lose}%`, `손익비 ${od.band}`]
             : ['목표 먼저 / 손절 먼저', '자료 없음', rr != null && rr < _RR_MIN ? `손익비 ${rr.toFixed(2)} · ${_RR_MIN} 미만` : ''],
         ])}

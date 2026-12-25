@@ -6011,7 +6011,6 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .tg-num b, .tg-row b { font-weight: 700; color: var(--text); }
 .tg-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .tg-row b { font-size: 14px; white-space: nowrap; }
-.tg-note { margin: 0; font-size: 12px; line-height: 1.45; word-break: keep-all; }
 .tg-warn { grid-column: 1 / -1; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; color: #d9a35c; word-break: keep-all; }
 .tc-stat i { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); display: inline-block; }
 @container tech (max-width: 559px) {
@@ -6401,7 +6400,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .vc-meter-bar i.on.up { background: var(--up); }
 .vc-meter-bar i.on.down { background: var(--down); }
 .vc-meter-ends { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; line-height: 1.4; color: var(--text2); }
-/* 지금 적용 중인 파는 방법 1줄: 누르면 매매 전략 탭 */
+/* 지금 적용 중인 매도 전략 1줄: 누르면 매매 전략 탭 */
 .vc-basis { display: block; width: 100%; min-height: 40px; padding: 0; border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
   background: none; color: var(--text2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 .vc-basis b { font-weight: 700; color: var(--text); }
@@ -6463,7 +6462,7 @@ body.stock-mode .search-section { padding-top: var(--card-gap); padding-bottom: 
 .st-map.st-tl .st-tick-sup { background: #f59e0b; }
 .st-map.st-tl .st-lab-sup .st-lab-n { color: #f59e0b; }
 
-/* 파는 방법 2장 (sa-v285): 고른 카드 = 파란 테두리 + 밝은 바탕. 칸 폭이 560px 보다 좁으면 1열 */
+/* 매도 전략 2장 (sa-v285): 고른 카드 = 파란 테두리 + 밝은 바탕. 칸 폭이 560px 보다 좁으면 1열 */
 .sw-wrap { container-type: inline-size; container-name: sell-ways; display: grid; gap: 10px; scroll-margin: 80px 0; }
 .sw-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @container sell-ways (max-width: 559px) { .sw-ways { grid-template-columns: minmax(0, 1fr); } }

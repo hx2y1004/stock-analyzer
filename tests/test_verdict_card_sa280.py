@@ -1,5 +1,5 @@
 """sa-v280 종목 상세 '종합 판단' 카드 미니멀 리디자인 (시안 A) · 팩터별 세부 지표 기본 접힘 (네트워크 없음).
-파는 방법(추세 끝까지 · 짧게 팔기)은 매매 전략 탭에서 고르고 카드는 따라간다 (sa-v285 — 전환 자체는 tests/test_ma50_exit_sa285.py).
+매도 전략(추세 보유 · 단기 스윙)은 매매 전략 탭에서 고르고 카드는 따라간다 (sa-v285 — 전환 자체는 tests/test_ma50_exit_sa285.py).
 
 main.js 의 카드 함수만 떼어 가짜 화면 위에서 node 로 실행한다.
 실행:  python -m pytest tests/test_verdict_card_sa280.py -q
@@ -98,7 +98,7 @@ def test_markup_keeps_ids_and_has_no_nested_boxes():
     for i in IDS:
         assert h.count(f'id="{i}"') == 1, i
     assert h.count('<details class="vc-details">') == 2 and "<details class=\"vc-details\" open" not in h      # 기본 접힘
-    assert "상세 산출 근거 · 매도 기준" in h and "plan-mode" not in h and "중장기" not in h and h.count("<i></i>") == 5
+    assert "상세 산출 근거 · 청산 기준" in h and "plan-mode" not in h and "중장기" not in h and h.count("<i></i>") == 5
     css = _card_css()
     assert "gradient" not in css and "@media" not in css and "tabular-nums" in css
     for sel in (".target-item", ".trade-rec-banner", ".trade-meta-row", ".score-breakdown", ".vc-rows"):         # 상자(배경 · 네 면 테두리) 없음
@@ -152,7 +152,7 @@ def test_trend_plan_text_has_no_internal_codes(out):
     b = t["b2_top"]
     assert [b[k]["t"] for k in ("tlEntry", "tlEntryBasis", "tlEntryDist", "tlLow", "tlLowDist", "tlMeta")] == [
         "86,500원", "현재가 대비", "-13.5%", "95,000원", "-5.0%", "RS +12.3KOSPI 120일선 위"]
-    assert "매도 기준종가가 50일선 아래로 내려가면" in b["tlBasis"]["t"] and "+15%" not in b["tlBasis"]["t"]
+    assert "청산 기준종가 기준 50일선 이탈 시" in b["tlBasis"]["t"] and "+15%" not in b["tlBasis"]["t"]
     assert t["below_ma50"]["tlEntry"]["t"] == "관망" and t["below_ma50"]["tlEntryDist"]["t"] == "" and "50일선 회복 뒤" in t["below_ma50"]["tlBasis"]["t"]
     assert "disabled" in t["regime_off"]["tlEntry"]["c"] and "disabled" not in b["tlEntry"]["c"]
     x = out["broke"]                                                       # 색은 부호대로 (50일선이 현재가 위 = 빨강)
@@ -165,9 +165,9 @@ def test_trend_plan_text_has_no_internal_codes(out):
 def test_paper_buy_links(out):
     from urllib.parse import parse_qs, urlsplit
     q = lambda c: {k: v[0] for k, v in parse_qs(urlsplit(c["verdictPaperBuy"]["href"]).query).items()}
-    assert q(out["neutral"]) == {"buy": "000000.KS", "target": "126600", "stop": "68700", "memo": "[짧게 팔기 · 중립 / 관망] 목표가·손절가 자동 예약"}
+    assert q(out["neutral"]) == {"buy": "000000.KS", "target": "126600", "stop": "68700", "memo": "[단기 스윙 · 중립 / 관망] 목표가·손절가 자동 예약"}
     assert q(out["none"]) == q(out["pull"]) == {"buy": "000000.KS"} and "muted" in out["none"]["verdictPaperBuy"]["c"]
-    assert q(out["trend"]["b2_top"]) == {"buy": "000000.KS", "stop": "95000", "memo": "[추세 끝까지] 50일선 이탈 매도 자동 예약"}
+    assert q(out["trend"]["b2_top"]) == {"buy": "000000.KS", "stop": "95000", "memo": "[추세 보유] 50일선 이탈 매도 자동 예약"}
 
 
 def test_factor_details_collapsed_by_default():
@@ -175,7 +175,7 @@ def test_factor_details_collapsed_by_default():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js")
-    assert "main.js?v=184" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in _read("templates", "index.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=263" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=264" in _read("templates", f"{t}.html"), t

@@ -960,8 +960,8 @@ def test_nickname_check_button_nowrap_css_and_versions():
     assert rule and "white-space: nowrap" in rule.group(1) and "flex-shrink: 0" in rule.group(1)
     assert "gradient" not in css[i:]
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=263" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v287'" in _read("static/service-worker.js")
+        assert "style.css?v=264" in _read(f"templates/{t}.html"), t
+    assert "CACHE_VERSION = 'sa-v288'" in _read("static/service-worker.js")
     js = _read("static/js/arena.js")
     assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=18" in _read("templates/ai_bots.html")
 
