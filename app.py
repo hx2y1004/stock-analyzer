@@ -5336,7 +5336,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v22"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v23"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6916,7 +6916,7 @@ def _discovery_facts(ticker, sd):
     추세 셋업 · 스크리너 저장 표만 읽는다(외부 호출 0). 한쪽이 실패해도 나머지는 보여 준다."""
     tr, sc = {"score": None, "hit": None}, {"hits": [], "eps": None}
     try:
-        tr = trend_setups.stock_facts(ticker)
+        tr = trend_setups.stock_facts(ticker)          # sa-v288: 배지는 추세 탭 기본 목록(60점 이상 · 흑자)과 같은 조건일 때만
     except Exception as e:
         db.session.rollback()
         app.logger.warning(f"[analyze] {ticker} 추세 점수 조회 실패: {e}")
@@ -6926,7 +6926,8 @@ def _discovery_facts(ticker, sd):
         db.session.rollback()
         app.logger.warning(f"[analyze] {ticker} 발굴 기준 조회 실패: {e}")
     lead = _lead_lines(sd.get("leading_sector"), sd.get("leading_theme"))
-    hits = ([tr["hit"]] if tr["hit"] else []) + ([{"key": "leading", "name": "주도 섹터 · 테마", "lines": lead}] if lead else []) + sc["hits"]
+    strong = trend_setups.is_strong({"score_base": (tr["score"] or {}).get("total"), "profit": sc["eps"] is not None and sc["eps"] > 0})
+    hits = ([tr["hit"]] if tr["hit"] and strong else []) + ([{"key": "leading", "name": "주도 섹터 · 테마", "lines": lead}] if lead else []) + sc["hits"]
     eps = sc["eps"] if sc["eps"] is not None else safe_float(sd.get("eps"))      # 추세 탭 '흑자' 와 같은 저장 값이 먼저
     return {"discovery": hits, "setup_score": tr["score"], "profit": None if eps is None else eps > 0}
 

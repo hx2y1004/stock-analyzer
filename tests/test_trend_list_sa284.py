@@ -310,8 +310,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=263" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=53" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js")
+        assert "style.css?v=264" in _read("templates", f"{t}.html"), t
+    assert "screener.js?v=53" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js")
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 

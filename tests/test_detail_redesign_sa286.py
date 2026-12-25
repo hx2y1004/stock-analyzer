@@ -106,23 +106,35 @@ def test_trend_facts(store):
 
 
 def test_facts_merge_and_isolation(monkeypatch):
-    score, hit = {"total": 71}, {"key": "trend", "name": "추세 셋업", "lines": ["진행 중 · 71점"]}
+    score, hit = {"total": 60}, {"key": "trend", "name": "추세 셋업", "lines": ["진행 중 · 71점"]}
+    eps = 2.0
     beat = {"key": "earnings_beat", "name": "어닝 Beat", "lines": ["x"]}
     monkeypatch.setattr(TS, "stock_facts", lambda t: {"score": score, "hit": hit})
-    monkeypatch.setattr(SC, "stock_facts", lambda t: {"hits": [beat], "eps": -1.0})
+    monkeypatch.setattr(SC, "stock_facts", lambda t: {"hits": [beat], "eps": eps})
     sd = {"eps": 5.0, "leading_sector": {"name": "반도체", "rank": 1, "basis": "20일", "ret_pct": 8.24},
           "leading_theme": {"name": "HBM", "rank": 2, "ret20": 12.0, "change_pct": -0.5}}
     with A.app.app_context():
         r = A._discovery_facts("T", sd)
         assert [h["key"] for h in r["discovery"]] == ["trend", "leading", "earnings_beat"] and r["setup_score"] is score
         assert r["discovery"][1]["lines"] == ["반도체 섹터 1위 · 20일 +8.2%", "HBM 테마 2위 · 20일 +12.0% · 오늘 -0.5%"]
-        assert r["profit"] is False                                        # 저장된 EPS 가 먼저
+        assert r["profit"] is True
+        # sa-v288: 추세 셋업은 추세 탭 기본 목록(60점 이상 · 흑자)과 같은 조건일 때만 — 나머지 기준은 그대로
+        keys = lambda: [h["key"] for h in A._discovery_facts("T", sd)["discovery"]]
+        score["total"] = 59
+        assert keys() == ["leading", "earnings_beat"]
+        score["total"] = 90
+        for eps in (-1.0, 0.0, None):                                      # 적자 · 저장된 이익 자료 없음(추세 탭과 같이 제외)
+            assert keys() == ["leading", "earnings_beat"], eps
+        eps = -1.0
+        assert A._discovery_facts("T", sd)["profit"] is False              # 저장된 EPS 가 먼저
+        eps = 2.0
+        assert keys() == ["trend", "leading", "earnings_beat"]
 
         def boom(t):
             raise RuntimeError("db")
         monkeypatch.setattr(SC, "stock_facts", boom)
         r = A._discovery_facts("T", {"eps": 5.0})
-        assert [h["key"] for h in r["discovery"]] == ["trend"] and r["profit"] is True
+        assert r["discovery"] == [] and r["profit"] is True                # 저장된 이익을 못 읽으면 추세 기준도 확인할 수 없음
         monkeypatch.setattr(TS, "stock_facts", boom)
         assert A._discovery_facts("T", {}) == {"discovery": [], "setup_score": None, "profit": None}
 
@@ -139,6 +151,18 @@ def test_analyze_route_has_facts_without_new_requests(route, fake, monkeypatch, 
     with A.app.app_context():
         A._discovery_facts("ORCL", j["stock"])
     assert fake.count == before and _clean == []                           # 바깥 요청 0
+
+
+def test_trend_badge_equals_default_list(store, monkeypatch):
+    """발굴 기준의 '추세 셋업' = 추세 탭 기본 목록(pick=strong)에서 꺾임을 뺀 종목."""
+    monkeypatch.setitem(TS.D, "Snap", ScreenerSnapshot)
+    from itertools import product
+    for i, (v, m, e) in enumerate(product(("pre", "on", "broken"), (59, 60, 75), (3.0, 0.0, -1.0, None))):
+        db.session.add_all([setup_row(f"{i:06d}.KS", score=m, view=v, momentum_score=m - 35, fund_score=25), _snap(f"{i:06d}.KS", eps=e)])
+    db.session.commit()
+    want = {d["ticker"] for d in TS.payload("KR", pick="strong")["items"] if d["view_state"] in ("pre", "on")}
+    got = {t for t in (f"{i:06d}.KS" for i in range(36)) if any(h["key"] == "trend" for h in A._discovery_facts(t, {})["discovery"])}
+    assert got == want and len(want) == 4                                  # (돌파 전 · 진행 중) × (60 · 75점) × 흑자
 
 
 # ── 2. 하루 변동폭 = 일봉 ATR(14) ÷ 종가 ─────────────────────────────────────────────
@@ -225,16 +249,23 @@ def test_position_card_has_no_recommendation_badge():
 def test_two_cells(ui):
     b = ui["both"]
     assert "추세 점수 12/24 마감 기준 64 / 100 강함 차트 20 / 35 모멘텀 24 / 40 재무 20 / 25" in b["text"]
-    assert "변동성 2% 미만 작음 · 3% 이상 큼 보통 하루 변동폭 2.4% 20일 안에 -10% 100번 중 16번 과거 같은 변동폭에서 센 비율 · 흑자 기업 기준" in b["text"]
+    assert "변동성 2% 미만 작음 · 3% 이상 큼 보통 하루 변동폭 2.4% 20일 안에 -10% 100번 중 16번" in b["text"] and "과거 같은 변동폭" not in b["text"]
+    assert 'title="과거 같은 변동폭에서 센 비율 · 흑자 기업 기준"' in b["html"]                     # 설명 2줄은 툴팁으로 (sa-v288)
     assert re.findall(r'width:([\d.]+)%', b["html"])[:3] == ["57.1", "60.0", "80.0"] and "is-one" not in b["html"] and "단기 과열" not in b["text"]
     o = ui["one"]
-    assert "추세 점수" not in o["text"] and "is-one" in o["html"] and "이익 정보가 없어 흑자 기업 기준" in o["text"]
+    assert "추세 점수" not in o["text"] and "is-one" in o["html"] and "이익 정보가 없어 흑자 기업 기준" in o["html"]
     m = ui["loss"]
-    assert "100번 중 43번" in m["text"] and "적자 기업 기준" in m["text"] and "단기 과열 · RSI 74, &lt;b&gt;x" in m["text"]
-    assert "46 / 40" in m["text"] and re.findall(r'width:([\d.]+)%', m["html"])[1] == "100.0" and "15% 더한 점수" in m["text"]
+    assert "100번 중 43번" in m["text"] and "적자 기업 기준" in m["html"] and "단기 과열 · RSI 74, &lt;b&gt;x" in m["text"]
+    assert "46 / 40" in m["text"] and re.findall(r'width:([\d.]+)%', m["html"])[1] == "100.0" and "15% 더한 점수" in m["html"] and "15% 더한 점수" not in m["text"]
     assert "자료 없음" in ui["empty"]["text"] and "tc-grid" in ui["empty"]["html"]
     for k in ("both", "one", "loss", "empty"):
         assert not re.search(r"NaN|undefined|null|Infinity", ui[k]["html"]), k
+
+
+def test_tech_score_tooltip():
+    f = _fn("_renderScoreBreakdown")
+    assert "게이지" not in f and "차트 지표 6개의 평균" in f and "추세 점수와는 따로 계산" in f
+    assert "tg-note" not in MAIN + CSS
 
 
 def test_badge(ui):
@@ -258,9 +289,9 @@ def test_old_gauge_removed():
 def test_guardrails_and_versions():
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 220 and not re.search(r"transition:\s*all", CSS)
     assert CSS.count("{") == CSS.count("}") and '"arena"' not in MAIN and "'arena'" not in MAIN
-    assert "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js") and "main.js?v=184" in INDEX and A._ANALYZE_VER == "v22"
+    assert "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js") and "main.js?v=185" in INDEX and A._ANALYZE_VER == "v23"
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=263" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=264" in _read("templates", f"{t}.html"), t
 
 
 if __name__ == "__main__":

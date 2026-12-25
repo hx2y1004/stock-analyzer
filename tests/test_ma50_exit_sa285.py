@@ -1,7 +1,7 @@
-"""sa-v285 매도선 50일선 일괄 전환 · 파는 방법 2종 — 네트워크 없는 단위 테스트.
+"""sa-v285 매도선 50일선 일괄 전환 · 매도 전략 2종 — 네트워크 없는 단위 테스트.
 
 같은 일봉 하나로 추세 탭 · 종목 상세 카드 · 매매 전략 탭 · 모의 매수 · 장 마감 알림 · 신호 기록이 모두 같은 50일선으로
-같은 판정(위 / 아래)을 내리는지, 파는 방법을 고르면 맵 · 카드 · 모의 매수가 함께 바뀌는지 확인한다.
+같은 판정(위 / 아래)을 내리는지, 매도 전략을 고르면 맵 · 카드 · 모의 매수가 함께 바뀌는지 확인한다.
 실행: python -m pytest tests/test_ma50_exit_sa285.py -q
 """
 import json
@@ -113,7 +113,7 @@ def test_short_history_has_no_line():
     assert a["trend_long_plan"]["v2_state"] != "below_ma50"
 
 
-# ── 2. 화면: 파는 방법 2장 ↔ 맵 · 종합 판단 카드 · 모의 매수 ────────────────────────────
+# ── 2. 화면: 매도 전략 2장 ↔ 맵 · 종합 판단 카드 · 모의 매수 ────────────────────────────
 JS = r"""
 const mk = (id) => { const c = new Set(), on = {}; return { id, textContent: '', innerHTML: '', title: '', href: '', hidden: false, dataset: {}, on,
   set className(v) { c.clear(); String(v).split(/\s+/).filter(Boolean).forEach((x) => c.add(x)); }, get className() { return [...c].join(' '); },
@@ -177,21 +177,21 @@ def _q(href):
 
 def test_default_is_trend_and_all_places_agree(ui, results):
     f, ma = ui["first"], results["above"]["trend_long_plan"]["ma50"]
-    assert f["basis"] == "추세 끝까지" and f["trend"] and not f["swing"] and f["saved"] is None and f["mode"] == "가격 구간 맵 추세 끝까지"
+    assert f["basis"] == "추세 보유" and f["trend"] and not f["swing"] and f["saved"] is None and f["mode"] == "가격 구간 맵 추세 보유"
     line = f"${ma:,.2f}"
-    assert f["low"] == line.lstrip("$") and ["매도선 (50일선)", line] in f["marks"] and line in f["cards"][0]["text"]            # 카드 · 맵 · 파는 방법 같은 숫자
+    assert f["low"] == line.lstrip("$") and ["청산 기준 (50일선)", line] in f["marks"] and line in f["cards"][0]["text"]            # 카드 · 맵 · 매도 전략 같은 숫자
     assert f["n"] == 1 and f["link"] == f["card"]                                                                    # 모의 매수 링크도 두 곳이 같음
-    assert _q(f["card"]) == {"buy": "T", "stop": f"{ma:.2f}", "memo": "[추세 끝까지] 50일선 이탈 매도 자동 예약"} and f["sub"] == "50일선 매도선 자동 채움"
+    assert _q(f["card"]) == {"buy": "T", "stop": f"{ma:.2f}", "memo": "[추세 보유] 50일선 이탈 매도 자동 예약"} and f["sub"] == "손절가 50일선 자동 입력"
     t, s = f["cards"]
     assert (t["mode"], t["on"], t["checked"], t["tab"]) == ("trend", True, "true", "0") and (s["mode"], s["on"], s["checked"], s["tab"]) == ("swing", False, "false", "-1")
-    assert t["text"].startswith("추세 끝까지 기본 매도선 종가가 50일선 아래") and "목표가 없음 보통 보유 약 7주 +30% 넘게 번 비율 6%" in t["text"]
-    assert s["text"].startswith("짧게 팔기 목표가") and "보통 보유 약 2주 목표 먼저 / 손절 먼저" in s["text"]
-    assert "+30% 넘게 번 비율 11%" in ui["krw"]["cards"][0]["text"]
+    assert t["text"].startswith("추세 보유 기본 청산 기준 50일선 이탈 시") and "익절가 상단 제한 없음 평균 보유 약 7주 +30% 이상 도달률 6%" in t["text"]
+    assert s["text"].startswith("단기 스윙 목표가") and "평균 보유 약 2주 목표 먼저 / 손절 먼저" in s["text"]
+    assert "+30% 이상 도달률 11%" in ui["krw"]["cards"][0]["text"]
 
 
 def test_picking_a_card_moves_everything(ui, results):
     s, a = ui["swing"], results["above"]
-    assert s["basis"] == "짧게 팔기" and s["swing"] and not s["trend"] and s["saved"] == "swing" and s["mode"] == "가격 구간 맵 짧게 팔기"
+    assert s["basis"] == "단기 스윙" and s["swing"] and not s["trend"] and s["saved"] == "swing" and s["mode"] == "가격 구간 맵 단기 스윙"
     assert [c["checked"] for c in s["cards"]] == ["false", "true"] and s["link"] == s["card"] and s["log"] == ["focus"]
     names = [m[0] for m in s["marks"]]
     assert "손절가" in names and not any("50일선" in n for n in names)
@@ -200,27 +200,27 @@ def test_picking_a_card_moves_everything(ui, results):
     same = lambda x: {k: v for k, v in x.items() if k not in ("log", "saved", "stop")}
     assert same(ui["back"]) == same(ui["first"]) and ui["back"]["saved"] == "trend" and same(ui["other"]) == same(ui["back"])
     # 라디오 묶음: 화살표로 바꾸고 초점이 따라간다. 다른 키 · 카드 밖에서는 그대로
-    assert ui["arrow"]["basis"] == "짧게 팔기" and ui["arrow"]["stop"] and ui["arrow"]["log"] == ["focus"] and ui["arrow2"]["basis"] == "추세 끝까지"
-    assert not ui["tabKey"]["stop"] and not ui["outside"]["stop"] and ui["outside"]["basis"] == "추세 끝까지"
+    assert ui["arrow"]["basis"] == "단기 스윙" and ui["arrow"]["stop"] and ui["arrow"]["log"] == ["focus"] and ui["arrow2"]["basis"] == "추세 보유"
+    assert not ui["tabKey"]["stop"] and not ui["outside"]["stop"] and ui["outside"]["basis"] == "추세 보유"
     assert ui["go"] == ["tab:strategy", "scroll", "focus"]                                                            # '변경 →'
 
 
 def test_below_line_is_marked_and_uses_7pct(ui, results):
     b, tl = ui["below"], results["below"]["trend_long_plan"]
     assert "손절선 이탈" in b["banner"] and "손절선 이탈" in b["tags"] and "기본 50일선 아래" in b["cards"][0]["text"]
-    assert _q(b["card"]) == {"buy": "T", "stop": f"{tl['stop_7pct']:.2f}", "memo": "[추세 끝까지] 손절 -7% 자동 예약"} == _q(b["link"])
-    assert tl["stop_7pct"] == pytest.approx(tl["price"] * 0.93) and b["sub"] == "손절 -7% 자동 채움"
-    assert "50일선 아래" in ui["belowSwing"]["cards"][0]["text"]                                                       # 짧게 팔기를 골라도 표시는 남음
+    assert _q(b["card"]) == {"buy": "T", "stop": f"{tl['stop_7pct']:.2f}", "memo": "[추세 보유] 손절 -7% 자동 예약"} == _q(b["link"])
+    assert tl["stop_7pct"] == pytest.approx(tl["price"] * 0.93) and b["sub"] == "손절 -7% 자동 입력"
+    assert "50일선 아래" in ui["belowSwing"]["cards"][0]["text"]                                                       # 단기 스윙를 골라도 표시는 남음
     assert "손절선 이탈" not in ui["first"]["tags"] + ui["first"]["banner"]
 
 
 def test_missing_data(ui):
-    n = ui["noTrend"]                                                     # 일봉이 모자라면 추세 끝까지를 고를 수 없고 짧게 팔기로 보여 준다
-    assert n["basis"] == "짧게 팔기" and n["swing"] and n["cards"][0]["off"] and not n["cards"][1]["off"] and n["cards"][1]["checked"] == "true"
-    assert ui["noTrendPick"]["basis"] == "짧게 팔기" and ui["kept"]["basis"] == "추세 끝까지"                           # 고른 값은 그대로 남음
+    n = ui["noTrend"]                                                     # 일봉이 모자라면 추세 보유를 고를 수 없고 단기 스윙로 보여 준다
+    assert n["basis"] == "단기 스윙" and n["swing"] and n["cards"][0]["off"] and not n["cards"][1]["off"] and n["cards"][1]["checked"] == "true"
+    assert ui["noTrendPick"]["basis"] == "단기 스윙" and ui["kept"]["basis"] == "추세 보유"                           # 고른 값은 그대로 남음
     m = ui["noMa"]
     assert m["low"] == "—" and "일봉 50개가 모이면 표시" in m["cards"][0]["text"] and ["손절 -7%"] == [x[0] for x in m["marks"] if "손절" in x[0]]
-    assert _q(m["card"])["memo"] == "[추세 끝까지] 손절 -7% 자동 예약"
+    assert _q(m["card"])["memo"] == "[추세 보유] 손절 -7% 자동 예약"
     a = ui["avoid"]
     assert _q(a["card"]) == {"buy": "T"} and "목표가 관망" in a["cards"][1]["text"] and "자료 없음" in a["cards"][1]["text"]
     assert "부족합니다" in ui["noPlan"]["text"]
@@ -242,11 +242,18 @@ def test_odds_table_matches_spec(ui):
 def test_card_markup():
     card = INDEX[INDEX.index('<section class="card verdict-card">'):]
     card = card[:card.index("</section>")]
-    assert re.search(r'<button type="button" id="planBasis" class="vc-basis"[^>]*>기준: <b id="planBasisName">추세 끝까지</b> · 변경 <span aria-hidden="true">→</span></button>', card)
+    assert re.search(r'<button type="button" id="planBasis" class="vc-basis"[^>]*>기준: <b id="planBasisName">추세 보유</b> · 변경 <span aria-hidden="true">→</span></button>', card)
     assert "plan-mode" not in INDEX and "planModeTabs" not in INDEX + UI + MAIN and "중장기 추세" not in card and "20일선" not in card
     assert re.search(r'id="swingPlan"[^>]* hidden', card) and not re.search(r'id="trendPlan"[^>]* hidden', card)       # 첫 화면부터 기본값
     for s in (".pm-btn", ".plan-mode", ".st-card", ".st-scen", ".st-rows"):
         assert s not in CSS, s
+
+
+def test_old_wording_is_gone():
+    """sa-v288 문구: 매도 전략 · 추세 보유 · 단기 스윙 · 청산 기준 · 익절가."""
+    for s in ("파는 방법", "추세 끝까지", "짧게 팔기", "매도선", "보통 보유", "넘게 번 비율", "자동 채움", "종가가 50일선 아래", "산출 근거 · 매도 기준"):
+        assert s not in MAIN and s not in INDEX, s
+    assert '<div class="target-label">익절가</div><div class="target-value">상단 제한 없음</div>' in INDEX and "청산 기준 (50일선)" in INDEX
 
 
 def test_no_20day_exit_left_in_screens():
@@ -269,11 +276,11 @@ def test_two_cards_css():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v287'" in _read("static", "service-worker.js")
-    assert "main.js?v=184" in INDEX and "screener.js?v=53" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in INDEX and "screener.js?v=53" in _read("templates", "screener.html")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "style.css?v=263" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
+        assert "style.css?v=264" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 
