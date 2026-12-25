@@ -443,7 +443,7 @@ def test_analyze_cache_session_invalidation(monkeypatch):
     assert got is not None and got[1].startswith("{") and got[2]["current_price"] == 1.0
     assert A._analyze_body_ttl({"is_market_open": False, "regular_close_exact": False}) == 60
     assert A._analyze_body_ttl({"is_market_open": True, "regular_close_exact": False}) == A._ANALYZE_TTL
-    assert A._ANALYZE_VER == "v19"
+    assert A._ANALYZE_VER == "v20"
 
 
 def test_analyze_route_uses_or_skips_cache(monkeypatch):

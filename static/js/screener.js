@@ -22,7 +22,8 @@
   const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
-  const TR_STATES = ['turning_up', 'uptrend', 'turning_down'];
+  const TR_STATES = ['pre', 'new', 'on', 'broken'];
+  const TR_OLD = { turning_up: 'pre', uptrend: 'on', turning_down: 'broken' };      // sa-v285 전 링크의 상태 이름
   const S = { tab: 'trends', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
     tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
@@ -46,7 +47,8 @@
     S.tMoreOpen = S.tab === 'trends' && S.tPattern !== 'all';   // 세부 패턴이 걸린 링크면 펼친 채로
     if (S.tab === 'trends' && q.get('ex') === '1') S.tExclude = true;
     if (S.tab === 'trends' && q.get('pick') === 'all') S.tPick = 'all';
-    if (S.tab === 'trends' && TR_STATES.includes(q.get('state'))) S.tState = q.get('state');
+    const st = TR_OLD[q.get('state')] || q.get('state');
+    if (S.tab === 'trends' && TR_STATES.includes(st)) S.tState = st;
     if (S.tab === 'trends' && ['rs', 'score', 'early', 'risk', 'return'].includes(q.get('sort'))) S.tSort = q.get('sort');
     if (q.get('preset')) S.preset = q.get('preset');
     const t = (q.get('tickers') || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
@@ -790,7 +792,7 @@
     asof.title = `${uni.toLocaleString('ko-KR')}종목 중 유효 셋업 ${hits.toLocaleString('ko-KR')}개 — ${d.pick === 'strong' ? `추세 점수 ${d.min_score}점↑ · 최근 4분기 흑자` : `선행지표 가산 후 총점 ${d.min_score}점↑`} · 최소 거래대금(국내 30억 · 미국 $5M) · 종가 > 60일선만 집계`;
     renderTrendState(d, markets);
     renderRegimeChip(d);
-    const stOk = (i) => S.tState === 'all' || i.trend_state === S.tState;
+    const stOk = (i) => S.tState === 'all' || trTab(i) === S.tState;
     const items = trSort(inMarket.filter(PATTERNS[S.tPattern]).filter(stOk));
     const list = $('#trList');
     const analyzed = markets.reduce((a, m) => a + ((d.meta[m] || {}).analyzed || 0), 0);
@@ -830,9 +832,9 @@
       : `${ix} 종가가 120일 이동평균 아래 — v2 국면 필터상 신규 진입 보류 구간. 목록은 참고용으로 그대로 보여 줍니다`;
   }
 
-  // ── 추세 3상태: 필 바 개수 · 정렬 · 상단 요약 KPI (서버 meta 의 시장별 집계를 합산) ──
-  const TR_STATE_TXT = { turning_up: '진입 대기', uptrend: '추세 진행', turning_down: '이탈 임박' };   // 내부 키 · API 는 그대로
-  const TR_STATE_CLS = { turning_up: 'st-up', uptrend: 'st-on', turning_down: 'st-down' };
+  // ── 추세 상태 4칸(겹치지 않음): 개수 · 정렬 · 상단 요약 KPI (서버 meta 의 시장별 집계를 합산) ──
+  const TR_STATE_TXT = { pre: '돌파 전', new: '막 진입', on: '진행 중', broken: '꺾임' };
+  const trTab = (i) => (i.view_new ? 'new' : TR_STATE_TXT[i.view_state] ? i.view_state : '');
   function trSummary(d, markets) {
     const ps = markets.map((m) => (d.meta[m] || {}).summary).filter(Boolean);
     const n = ps.reduce((a, p) => a + (p.count || 0), 0);
@@ -857,9 +859,8 @@
       excess_win_rate: g('bm_paired_count') ? (g('excess_wins') / g('bm_paired_count')) * 100 : null,
     };
   }
-  const TR_KPI_MIN = 30;
   function renderTrendState(d, markets) {
-    const cnt = { all: 0, turning_up: 0, uptrend: 0, turning_down: 0 };
+    const cnt = { all: 0, pre: 0, new: 0, on: 0, broken: 0 };
     markets.forEach((m) => { const c = (d.meta[m] || {}).state_counts || {}; Object.keys(cnt).forEach((k) => { cnt[k] += c[k] || 0; }); });
     $$('#trStates button').forEach((b) => {
       const on = b.dataset.s === S.tState;
@@ -867,20 +868,25 @@
       b.dataset.count = cnt[b.dataset.s];
       b.querySelector('.tr-n').textContent = cnt[b.dataset.s].toLocaleString('ko-KR');
     });
+    // 좁은 화면(가로 스크롤)에서 고른 칸이 가려져 있으면 보이는 자리로
+    const box = $('#trStates'), cur = box && box.querySelector('.active');
+    if (cur && box.scrollWidth > box.clientWidth) {
+      const l = cur.offsetLeft - box.offsetLeft, over = l + cur.offsetWidth - box.clientWidth;
+      if (l < box.scrollLeft) box.scrollLeft = l; else if (over > box.scrollLeft) box.scrollLeft = over;
+    }
     const so = $('#trSort'); if (so) so.value = S.tSort;
     const sign = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
     const setV = (el, v, txt) => { el.textContent = txt; el.className = `tr-kpi-v ${v == null ? '' : sign(v)}`; };
-    // KPI 기준: 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감) | 현재 추세(추세 시작 후).
-    // 직접 고르기 전에는 종료 포함, 고른 시장의 기록이 30건 미만이면 현재 추세
+    // KPI 기준: 현재 추세(막 진입 · 진행 중, 추세 시작 후 — 직접 고르기 전 기본) | 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감)
     const fw = trForward(d, markets);
-    const mode = S.tKpi || (fw.total_count >= TR_KPI_MIN ? 'fwd' : 'live');
+    const mode = S.tKpi || 'live';
     $$('#trKpiMode button').forEach((b) => { const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid'), ex = $('#trKpiEx');
     empty.hidden = true; grid.classList.remove('is-empty');
     if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }
     if (mode === 'fwd') {
       cap.innerHTML = '종료 포함 누적 수익률 <span>(비용 차감)</span>';
-      cap.title = `목록 기준과 관계없이 모든 추세 셋업 신호(진입 대기 · 추세 진행 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10% 트레일링 청산 (v2, 이전에 끝난 기록은 예전 규칙 그대로)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
+      cap.title = `목록 기준과 관계없이 모든 추세 셋업 신호(돌파 전 · 추세 초입 · 유효 셋업 60점)를 포착 다음 거래일 시가에 산 것으로 보고 매일 장 마감에 기록 — KR 왕복 0.43% · US 0.40% 차감(한국 ETF 0.23%, 2026-12-13 이전 신호는 예전 0.25% · 0.10%), 종가 50일선 이탈 때 청산 (2026-12-26 전에 포착한 신호는 예전 규칙: 20일선 이탈 또는 +15% 도달 뒤 고점 대비 -10%)${fw.since_date ? ` (${fw.since_date}부터)` : ''}`;
       if (!fw.total_count) {
         empty.textContent = `장 마감 배치부터 자동 기록됩니다 (체결 대기 ${fw.pending_count.toLocaleString('ko-KR')}건)`;
         empty.hidden = false; grid.classList.add('is-empty');
@@ -904,7 +910,7 @@
       return;
     }
     cap.innerHTML = '현재 추세 수익률 <span>(익일 시가 기준)</span>';
-    cap.title = '진행 중 추세(추세 진행 · 이탈 임박)의 추세 시작 다음 거래일 시가 대비 수익률';
+    cap.title = '막 진입 · 진행 중 종목의 추세 시작 다음 거래일 시가 대비 수익률 (50일선 아래로 꺾인 종목은 빠짐)';
     const sm = trSummary(d, markets);
     if (sm.count) {
       setV($('#trKpiRet'), sm.avg_ret_pct, pct(sm.avg_ret_pct, 1));
@@ -916,11 +922,11 @@
     }
     $('#trKpiN').textContent = `${(sm.count || 0).toLocaleString('ko-KR')}건`;
   }
-  // 20일선 여유(%) — 장중이면 실시간가 기준, 없으면 서버의 확정 종가 이격(ma20_gap)
-  const trMa20 = (i) => (i.ma20 > 0 && i.price > 0 ? (i.price / i.ma20 - 1) * 100 : i.ma20_gap ?? null);
+  // 매도선(50일선) 여유(%) — 목록의 현재가 기준 (장중이면 실시간가)
+  const trMa50 = (i) => (i.ma50 > 0 && i.price > 0 ? (i.price / i.ma50 - 1) * 100 : i.ma50_gap ?? null);
   const nz = (v) => (v == null || !isFinite(v) ? null : v);
   // 정렬: 점수순 = 서버 순서(카드에 보이는 점수 높은 순 · 장중 급락만 맨 뒤) 그대로 · 시장 강세순 = 강세 상위 % → 순위(없으면 뒤)
-  // · 진입 임박순 = 진입 대기(20일 고가에 가까운 순) → 추세 진행(경과일 짧은 순) · 이탈 위험순 = 이탈 임박 → 추세 진행(20일선 여유 적은 순)
+  // · 진입 임박순 = 돌파 전(20일 고가에 가까운 순) → 진행 중(경과일 짧은 순) · 이탈 위험순 = 꺾임 → 진행 중(50일선 여유 적은 순)
   // · 진입 후 수익률순 = 추세 수익률 높은 순
   function trSort(items) {
     if (S.tSort === 'score') return items;
@@ -930,26 +936,25 @@
     if (S.tSort === 'rs') {
       cmp = (a, b) => ((a.rs_pct == null) - (b.rs_pct == null)) || (a.rs_pct ?? 0) - (b.rs_pct ?? 0) || (a.rs_rank ?? 0) - (b.rs_rank ?? 0) || tot(a) - tot(b);
     } else if (S.tSort === 'early') {
-      const g = (i) => ({ turning_up: 0, uptrend: 1, turning_down: 2 }[i.trend_state] ?? 3);
-      const key = (i) => (i.trend_state === 'turning_up' ? last(nz(i.high20_pct) == null ? null : Math.abs(i.high20_pct))
-        : i.trend_state === 'uptrend' ? last(i.trend_days) : 0);
+      const g = (i) => ({ pre: 0, on: 1, broken: 2 }[i.view_state] ?? 3);
+      const key = (i) => (i.view_state === 'pre' ? last(nz(i.high20_pct) == null ? null : Math.abs(i.high20_pct))
+        : i.view_state === 'on' ? last(i.view_days) : 0);
       cmp = (a, b) => g(a) - g(b) || key(a) - key(b) || tot(a) - tot(b);
     } else if (S.tSort === 'risk') {
-      const g = (i) => ({ turning_down: 0, uptrend: 1, turning_up: 2 }[i.trend_state] ?? 3);
-      const key = (i) => (i.trend_state === 'turning_down' || i.trend_state === 'uptrend' ? last(nz(trMa20(i))) : 0);
+      const g = (i) => ({ broken: 0, on: 1, pre: 2 }[i.view_state] ?? 3);
+      const key = (i) => (i.view_state === 'broken' || i.view_state === 'on' ? last(nz(trMa50(i))) : 0);
       cmp = (a, b) => g(a) - g(b) || key(a) - key(b) || tot(a) - tot(b);
     } else {
-      cmp = (a, b) => ((a.trend_ret_pct == null) - (b.trend_ret_pct == null)) || (b.trend_ret_pct ?? 0) - (a.trend_ret_pct ?? 0) || tot(a) - tot(b);
+      cmp = (a, b) => ((a.view_ret_pct == null) - (b.view_ret_pct == null)) || (b.view_ret_pct ?? 0) - (a.view_ret_pct ?? 0) || tot(a) - tot(b);
     }
     return items.map((i, k) => [i, k]).sort((x, y) => cmp(x[0], y[0]) || x[1] - y[1]).map((x) => x[0]);
   }
   const mmdd = (iso) => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})/); return m ? `${m[1]}.${m[2]}` : ''; };
-  const trRsWord = (t) => String(t || '').replace(/RS\s*#(\d+)/g, '강세 $1위').replace(/#(\d+)/g, '$1위').replace(/RS/g, '강세');
   function trStatePill(i) {
-    const s = i.trend_state;
-    if (!TR_STATE_CLS[s]) return '';
-    const dd = s !== 'turning_up' && i.trend_days != null ? ` · D+${i.trend_days}` : '';
-    return `<span class="tr-state ${TR_STATE_CLS[s]}"${i.trend_note ? ` title="${esc(trRsWord(i.trend_note))}"` : ''}>${TR_STATE_TXT[s]}${dd}</span>`;
+    const s = trTab(i);
+    if (!s) return '';
+    const dd = s !== 'pre' && i.view_days != null ? ` · D+${i.view_days}` : '';
+    return `<span class="tr-state st-${s}">${TR_STATE_TXT[s]}${dd}</span>`;
   }
   // 점수 칩 (티커 옆): 선행지표 가산 전 추세 점수 — 60점↑ 흑자 기준 · 점수순 정렬과 같은 값
   const trScoreChip = (i) => (i.score_base == null ? '' : `<em class="tr-rs-chip" title="추세 점수 (기술 · 모멘텀 · 펀더멘탈, 100점 만점)">${Math.round(i.score_base)}점</em>`);
@@ -964,28 +969,21 @@
     </div>`;
   }
   function trStateStrip(i) {
-    const s = i.trend_state;
-    if (!TR_STATE_CLS[s]) return '';
-    const g = nz(trMa20(i));
+    const s = trTab(i), g = nz(trMa50(i));
     const gTxt = g == null ? '-' : pct(g, 1);
-    const ma20px = i.ma20 ? ` <small>(${px(i.ma20, i.ticker)})</small>` : '';
-    if (s === 'turning_up') {
+    if (s === 'pre') {
       const h = nz(i.high20_pct);
       const w = h == null ? 12 : 12 + ((clamp(h, -4, 0) + 4) / 4) * 84;
-      return trActZone('st-up', '20일 고가 돌파까지',
+      return trActZone('st-pre', '20일 고가 돌파까지',
         `<b>${h == null ? '-' : pct(h, 1)}</b>${i.high20 ? ` <small>(${px(i.high20, i.ticker)})</small>` : ''}`,
-        w, trRsMeta(i), `20일선 대비 ${gTxt}`);
+        w, trRsMeta(i), g == null ? '' : `50일선 대비 ${gTxt}`);
     }
-    const ret = nz(i.trend_ret_pct);
-    const l1 = `${mmdd(i.trend_since) || '-'} 진입 → <b class="${ret == null ? '' : dir(ret)}">${ret == null ? '-' : pct(ret, 1)}</b>`;
-    const r1 = i.trend_mfe_pct != null ? `최고 ${pct(i.trend_mfe_pct, 1)}` : '';
-    if (s === 'uptrend') {
-      const w = g == null ? 15 : 15 + (clamp(g, 0, 12) / 12) * 80;
-      return trActZone('st-on', l1, r1, w, '매도선(20일선) 여유', `<b class="${g != null && g <= 2.5 ? 'warn' : ''}">${gTxt}</b>${ma20px}`);
-    }
-    const w = g != null && g < 0 ? 100 : 90 - (clamp(g ?? 0, 0, 5) / 5) * 20;
-    const why = trRsWord(i.trend_note) || '이탈 조건 충족';
-    return trActZone('st-down', l1, r1, w, `<span class="tr-act-why" title="${esc(why)}">${esc(why)}</span>`, g == null ? '' : `20일선 ${gTxt}`);
+    const ret = nz(i.view_ret_pct);
+    const l1 = `${mmdd(i.view_since) || '-'} 진입 → <b class="${ret == null ? '' : dir(ret)}">${ret == null ? '-' : pct(ret, 1)}</b>`;
+    const r1 = i.view_mfe_pct != null ? `최고 ${pct(i.view_mfe_pct, 1)}` : '';
+    const line = `<b class="${g != null && g <= 2.5 ? 'warn' : ''}">${gTxt}</b>${i.ma50 ? ` <small>(${px(i.ma50, i.ticker)})</small>` : ''}`;
+    if (s === 'broken') return trActZone('st-broken', l1, r1, 100, `${mmdd(i.view_broken_date) || '-'} 매도선(50일선) 이탈`, line);
+    return trActZone(`st-${s}`, l1, r1, g == null ? 15 : 15 + (clamp(g, 0, 20) / 20) * 80, '매도선(50일선) 여유', line);
   }
 
   // 카드 조건 배지 (서버가 우선순위로 최대 4개: 경고 → 돌파 → Perfect → 선행지표 → 패턴 태그)
@@ -1000,14 +998,13 @@
       return `<span class="${c}"${title ? ` title="${esc(title)}"` : ''}>${esc(b.t)}</span>`;
     }).join('');
   }
-  // 3단 미니멀 카드: ① 종목명 · 티커 | 상태 배지 1개  ② 현재가 · 등락률 | 상태 색 스파크라인  ③ 상태 스트립. 카드 전체가 종목 상세 링크
-  const TR_SPARK_COLOR = { uptrend: '#f04452', turning_up: '#f59e0b', turning_down: '#3182f6' };   // 한국식: 추세 진행 빨강 · 이탈 임박 파랑
+  // 3단 미니멀 카드: ① 종목명 · 티커 | 상태 배지 1개  ② 현재가 · 등락률 | 스파크라인  ③ 상태 스트립. 카드 전체가 종목 상세 링크
   function trSpark(i, k) {
     const v = i.sparkline;
     if (!v || v.length < 2) return '<span class="tr-spark2 empty" aria-hidden="true"></span>';
     const w = 120, h = 40, p = 2, st = (w - p * 2) / (v.length - 1);
     const pts = v.map((y, j) => `${(p + j * st).toFixed(1)},${(p + (1 - y) * (h - p * 2)).toFixed(1)}`);
-    const color = TR_SPARK_COLOR[i.trend_state] || (v[v.length - 1] >= v[0] ? '#f04452' : '#3182f6');   // 상태 없음: 한국식 등락색
+    const color = v[v.length - 1] >= v[0] ? '#f04452' : '#3182f6';   // 가격 선은 상태와 관계없이 한국식 등락색
     const id = `trg${k}`;
     return `<svg class="tr-spark2" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
@@ -1016,7 +1013,7 @@
   }
   // 상태가 없는 유효 셋업(점수 기준)은 같은 액션 존 틀(중립 톤 · 게이지 없음)에 돌파 · 기준가 정보
   function trNeutralStrip(i) {
-    const g = nz(trMa20(i));
+    const g = nz(trMa50(i));
     if (i.breakout && i.pivot) {
       return trActZone('st-none', '장중 돌파', `<b>기준가 위 ${pct((i.price / i.pivot - 1) * 100, 1)}</b>`, null,
         `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, trRsMeta(i));
@@ -1026,30 +1023,28 @@
         `${esc(i.pivot_kind || '기준가')} ${px(i.pivot, i.ticker)}`, trRsMeta(i));
     }
     const sig = (i.signals || []).filter((x) => !/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(x)).slice(0, 2).join(' · ') || '추세 셋업';
-    return trActZone('st-none', `<span class="tr-act-why">${esc(sig)}</span>`, '', null, trRsMeta(i), g == null ? '' : `20일선 대비 ${pct(g, 1)}`);
+    return trActZone('st-none', `<span class="tr-act-why">${esc(sig)}</span>`, '', null, trRsMeta(i), g == null ? '' : `50일선 대비 ${pct(g, 1)}`);
   }
   function trTip(i) {
     const w = (i.badges || []).filter((b) => ['drop', 'warn', 'hot'].includes(b.k)).map((b) => b.t.replace(/[\u{1F300}-\u{1FAFF}☀-➿️]/gu, '').trim());
     const parts = [`추세 점수 ${i.score_base}/100 (기술 ${i.tech_score} · 모멘텀 ${i.momentum_score} · 펀더멘탈 ${i.fund_score})${i.bonus ? ` · 선행지표 가산 +${i.bonus}` : ''}`];
-    if (i.trend_note) parts.push(trRsWord(i.trend_note));
     if (i.rs_score != null) parts.push(`강세 점수 ${i.rs_score > 0 ? '+' : ''}${Number(i.rs_score).toFixed(1)}${i.rs_rank != null ? ` · ${i.rs_rank}위 (상위 ${i.rs_pct}%)` : ''}`);
     if (w.length) parts.push(`주의: ${w.join(' · ')}`);
     return parts.join('\n');
   }
   function trendCard(i, rank) {
-    const s = i.trend_state;
-    const tk = i.market === 'KR' ? i.ticker : i.ticker;
+    const s = trTab(i);
     const warn = i.intraday_drop || i.earnings_dday != null || i.caution || i.overheated;
-    return `<a class="card tr-card2 ${TR_STATE_CLS[s] || 'st-none'}${warn ? ' has-warn' : ''}" href="/stock/${encodeURIComponent(i.ticker)}" title="${esc(trTip(i))}" aria-label="${rank}위 ${esc(i.name || i.ticker)}">
+    return `<a class="card tr-card2 st-${s || 'none'}${warn ? ' has-warn' : ''}" href="/stock/${encodeURIComponent(i.ticker)}" title="${esc(trTip(i))}" aria-label="${rank}위 ${esc(i.name || i.ticker)}">
       <div class="tr-r1">
-        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong title="${esc(i.name || i.ticker)}">${esc(i.name || i.ticker)}</strong><span>${esc(tk)}${trScoreChip(i)}</span></div></div>
+        <div class="tr-id2">${window.renderStockLogo ? renderStockLogo(i.ticker, i.name, 'md') : ''}<div class="tr-nm"><strong title="${esc(i.name || i.ticker)}">${esc(i.name || i.ticker)}</strong><span>${esc(i.ticker)}${trScoreChip(i)}</span></div></div>
         <div class="tr-st">${trStatePill(i)}${i.breakout ? '<span class="tr-brk2">장중 돌파</span>' : ''}</div>
       </div>
       <div class="tr-r2">
         <div class="tr-pr"><strong>${px(i.price, i.ticker)}</strong><span class="${dir(i.change_pct)}">${pct(i.change_pct)}</span></div>
         ${trSpark(i, rank)}
       </div>
-      ${TR_STATE_CLS[s] ? trStateStrip(i) : trNeutralStrip(i)}
+      ${s ? trStateStrip(i) : trNeutralStrip(i)}
     </a>`;
   }
 

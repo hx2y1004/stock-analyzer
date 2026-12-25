@@ -16,6 +16,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace as N
 
 import numpy as np
 import pandas as pd
@@ -336,10 +337,11 @@ def test_item_fields_and_profit():
 
 
 def test_view_new_boundary():
-    n = lambda s: TS._is_new("KR", s, BASE)
-    assert [n(date(2026, 12, x)) for x in (24, 23, 22, 21)] == [True] * 4 and not n(date(2026, 12, 18))    # 당일 ~ 3거래일
-    assert TS._is_new("KR", date(2026, 12, 23), date(2026, 12, 29)) and not TS._is_new("KR", date(2026, 12, 23), date(2026, 12, 30))   # 12/25 휴장 제외
-    assert not n(None)
+    new = lambda s, base=BASE, st="on": TS.is_view_new(N(market="KR", view_state=st, view_since=s, base_date=base))
+    assert [new(date(2026, 12, x)) for x in (24, 23, 22, 21)] == [True] * 4 and not new(date(2026, 12, 18))    # 당일 ~ 3거래일
+    assert new(date(2026, 12, 23), date(2026, 12, 29)) and not new(date(2026, 12, 23), date(2026, 12, 30))        # 12/25 휴장 제외
+    assert not new(None) and not new(date(2026, 12, 24), st="broken") and not new(date(2026, 12, 24), st="pre")
+    assert [TS.view_days("KR", date(2026, 12, x), BASE) for x in (24, 23, 18)] == [0, 1, 4] and TS.view_days("KR", None, BASE) is None
 
 
 def test_score_base_is_before_bonus():
@@ -354,7 +356,7 @@ def test_strong_filters_before_slicing():
     with mini():
         for i in range(lim + 15):                                 # 순위가 앞서는 적자 · 자료 없음 · 59점 종목이 40자리를 모두 차지
             t = f"L{i:03d}.KS"
-            db.session.add_all([setup_row(t, score=59 if i % 3 == 0 else 95, rs=1.0 + i / 100, view=None),
+            db.session.add_all([setup_row(t, score=59 if i % 3 == 0 else 95, rs=1.0 + i / 100),
                                 snap(t, {0: 10.0, 1: -10.0, 2: None}[i % 3])])
         good = [f"G{i}.KS" for i in range(8)]
         for i, t in enumerate(good):
@@ -365,7 +367,7 @@ def test_strong_filters_before_slicing():
         db.session.commit()
         base = TS.payload("KR", sort="rs")
         shown = [d["ticker"] for d in base["items"]]
-        assert not set(good[:4]) & set(shown) and "REST.KS" not in shown                # 기본(all)에서는 잘려 안 보임 · 새 종목도 안 섞임
+        assert not set(good[:4]) & set(shown) and "REST.KS" not in shown                # 모두 보기에서는 순위가 앞선 종목에 밀려 안 보임
         pl = TS.payload("KR", sort="rs", pick="strong")
         got = [d["ticker"] for d in pl["items"]]
         assert set(got) == set(good) | {"REST.KS"} and [t for t in got if t in good] == good and pl["pick"] == "strong"

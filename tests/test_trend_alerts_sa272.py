@@ -1,6 +1,6 @@
-"""sa-v272 추세 셋업 장 마감 알림 (services/trend_alerts.py) — 네트워크 없는 단위 테스트.
+"""sa-v272 추세 셋업 장 마감 알림 (services/trend_alerts.py) — 네트워크 없는 단위 테스트. 기준은 sa-v285 부터 추세 탭과 같은 50일선.
 
-① 배지 경계값(반올림 없음)  ② AiCache 스냅샷 전이 비교  ③ 보유·관심종목 매칭 · 쿨다운 → claim 순서
+① 배지 조건  ② AiCache 스냅샷 전이 비교  ③ 보유·관심종목 매칭 · 쿨다운 → claim 순서
 ④ '내 알림' 기록 격리 · 4건 묶음 · 지수 120일선 문구  ⑤ 백그라운드 위임 · 구독 API · 버전
 발송 테스트는 별도 인메모리 SQLite 를 쓰는 작은 Flask 앱에서 돌려 로컬 DB 를 건드리지 않는다.
 실행: python -m pytest tests/test_trend_alerts_sa272.py -q
@@ -33,7 +33,7 @@ import services.trend_alerts as TA
 from models import (Holding, Notification, PaperHolding, StockAlertLog, TrendSetup, User, UserSignalSubscription, WatchlistItem, db)
 
 D1, D2 = date(2026, 12, 21), date(2026, 12, 22)
-LINK = "/screener?tab=trends&market=KR&pick=all&sort=rs"        # 본문에 적힌 종목이 모두 보이는 목록 (기본 '60점↑ 흑자' 에는 없을 수 있음)
+LINK = "/screener?tab=trends&market=KR&state=new&sort=rs"        # 막 진입 칸 (본문 종목은 60점↑ 흑자라 기본 목록에 보임)
 
 
 def _read(*p):
@@ -41,9 +41,13 @@ def _read(*p):
         return f.read()
 
 
-def row(t="005930.KS", price=103.0, ma20=100.0, state="uptrend", days=20, ret=5.0, mfe=6.0, rank=3, chg=1.0, d=D2, name="삼성전자", note=None):
-    return N(ticker=t, name=name, price=price, ma20=ma20, trend_state=state, trend_days=days, trend_ret_pct=ret, trend_mfe_pct=mfe,
-             rs_rank=rank, change_pct=chg, base_date=d, trend_note=note)
+def row(t="005930.KS", price=103.0, ma20=100.0, ma50=95.0, view="on", since=None, score=70, mfe=6.0, rank=3, chg=1.0, d=D2, name="삼성전자", market="KR"):
+    """기본값 = 오늘 막 진입한 60점↑ 종목. 흑자 여부는 wired 의 context_enrich 가 준다."""
+    return N(ticker=t, name=name, market=market, price=price, ma20=ma20, ma50=ma50, view_state=view, view_since=since or d, view_mfe_pct=mfe,
+             total_score=score, rs_rank=rank, change_pct=chg, base_date=d)
+
+
+OLD = dict(since=date(2026, 12, 1))        # 시작한 지 오래된 진행 중 → 배지 없음
 
 
 class FakeCache:
@@ -59,7 +63,7 @@ class FakeCache:
         self.store[key] = json.dumps(payload)
 
     def snap(self, market="KR"):
-        return json.loads(self.store[f"trend_alert_prev:{market}"])
+        return json.loads(self.store[f"trend_alert_ma50:{market}"])
 
 
 @contextmanager
@@ -67,7 +71,7 @@ def wired(**over):
     """trend_alerts 의존성을 가짜로 바꿨다가 되돌린다."""
     saved = dict(TA.D)
     cache = FakeCache()
-    TA.D.update({"ai_cache": cache, "context_enrich": lambda m, ts, today: {"earn": {}, "caution": {}}, "market_today": lambda m: D2,
+    TA.D.update({"ai_cache": cache, "context_enrich": lambda m, ts, today: {"earn": {}, "caution": {}, "profit": dict.fromkeys(ts, True)}, "market_today": lambda m: D2,
                  "regime_of": lambda m: {"above_ma120": True}, "stock_alerts": SA, **over})
     try:
         yield cache
@@ -77,22 +81,23 @@ def wired(**over):
 
 
 # ── 1) 배지 · 과열 경계값 ─────────────────────────────────────────────────────────
-def test_badge_boundaries():
+def test_badge_conditions():
     b = TA.evaluate_badge
-    assert TA.ma20_gap(row(price=102.503)) != 2.5                                  # 반올림하지 않은 값으로 비교
-    assert b(row(price=102.503)) == "entry" and b(row(price=102.5)) == "warn"
-    assert b(row(price=105.0)) == "entry" and b(row(price=105.01)) is None
-    far = dict(price=108.0)                                                        # 20일선에서 멀면 경과일만 본다
-    assert [b(row(days=x, **far)) for x in (0, 5, 6, None)] == ["entry", "entry", None, None]
-    assert b(row(days=2, price=101.0)) == "warn"                                   # 꺾임 직전이 진입 적기보다 먼저
-    # 최고 +15% 이상 뒤 고점 대비 -7% 이상 하락
-    assert b(row(mfe=20.0, ret=11.6, days=2, **far)) == "warn"                     # 정확히 -7%
-    assert b(row(mfe=20.0, ret=11.7, days=2, **far)) == "entry"
-    assert b(row(mfe=14.99, ret=0.0, days=2, **far)) == "entry"                    # 최고 수익률 +15% 미만이면 해당 없음
-    assert b(row(mfe=15.0, ret=6.9, days=2, **far)) == "warn"
-    assert b(row(state="turning_down", price=120.0)) == "exit"
-    assert b(row(state="turning_up", days=1)) is None and b(row(state=None)) is None
-    assert b(row(price=None, days=6)) is None and b(row(ma20=None, days=3)) == "entry" and b(row(ma20=0, days=6)) is None
+    assert b(row(), True) == "entry"                                                # 막 진입 + 60점↑ + 흑자
+    assert b(row(), False) is None and b(row(), None) is None                       # 적자 · 흑자 여부 모름 → 추세 탭 기본 목록과 같이 제외
+    assert b(row(score=60), True) == "entry" and b(row(score=59), True) is None and b(row(score=None), True) is None
+    # 막 진입 = 시작 후 3거래일 이내 (12/22 확정: 12/17 시작 = 3거래일, 12/16 = 4거래일)
+    assert b(row(since=date(2026, 12, 17)), True) == "entry" and b(row(since=date(2026, 12, 16)), True) is None
+    assert b(row(view="broken", **OLD)) == "exit" and b(row(view="broken", score=10), False) == "exit"     # 이탈은 점수 · 흑자와 관계없음
+    assert b(row(view="pre"), True) is None and b(row(view=None), True) is None
+    # 20일선 여유 · 고점 대비 하락은 더 이상 배지를 만들지 않는다 (꺾임 직전 폐지)
+    assert b(row(price=100.5, **OLD), True) is None and b(row(price=99.0, mfe=30.0, **OLD), True) is None
+    for old in ("ma20_gap", "peak_drawdown", "warn_text"):
+        assert not hasattr(TA, old), old
+    # 추세 탭의 '막 진입' · '꺾임' 칸과 늘 같은 판정
+    for r in (row(), row(since=date(2026, 12, 16)), row(view="broken"), row(view="pre"), row(view=None)):
+        tab = TS.view_tab({"view_new": TS.is_view_new(r), "view_state": r.view_state})
+        assert b(r, True) == {"new": "entry", "broken": "exit"}.get(tab)
 
 
 def test_close_overheated():
@@ -104,43 +109,50 @@ def test_close_overheated():
 
 
 # ── 2) 스냅샷 전이 ─────────────────────────────────────────────────────────────
-KEY = "trend_alert_prev:KR"
+KEY = "trend_alert_ma50:KR"
 
 
 def test_first_run_saves_only():
     with wired() as c:
-        assert TA.prepare_events("KR", [row(), row("000660.KS", state="turning_down")], D2) is None
+        assert TA.prepare_events("KR", [row(), row("000660.KS", view="broken")], D2) is None
         assert c.snap() == {"base_date": "2026-12-22", "items": {"005930.KS": "entry", "000660.KS": "exit"}, "entered": {}}
         assert c.calls == [("get", KEY, False), ("put", KEY, False, 30 * 86400, None, "trend_alert_prev")]
 
 
+def test_old_rule_snapshot_is_not_compared():
+    """배포 뒤 첫 배치: 20일선 기준으로 저장된 옛 배지와 비교하지 않는다 → 알림이 한꺼번에 쏟아지지 않음."""
+    with wired() as c:
+        c.put("trend_alert_prev:KR", None, "trend_alert_prev", {"base_date": "2026-12-21", "items": {"005930.KS": "warn"}, "entered": {}})
+        assert TA.prepare_events("KR", [row(view="broken")], D2) is None and c.snap()["items"] == {"005930.KS": "exit"}
+
+
 def test_transition_and_same_day_rerun():
     with wired() as c:
-        TA.prepare_events("KR", [row(price=108.0, d=D1), row("000660.KS", price=108.0, d=D1), row("035420.KS", price=101.0, d=D1)], D1)
-        assert c.snap()["items"] == {"005930.KS": None, "000660.KS": None, "035420.KS": "warn"}
-        today = [row(), row("000660.KS", price=101.0, name="SK하이닉스"), row("035420.KS", price=101.0)]
+        TA.prepare_events("KR", [row(d=D1, **OLD), row("000660.KS", d=D1, **OLD), row("035420.KS", view="broken", d=D1)], D1)
+        assert c.snap()["items"] == {"005930.KS": None, "000660.KS": None, "035420.KS": "exit"}
+        today = [row(), row("000660.KS", price=93.1, view="broken", name="SK하이닉스", mfe=12.0, **OLD), row("035420.KS", view="broken")]
         ev = TA.prepare_events("KR", today, D2)
         assert [e["ticker"] for e in ev["entries"]] == ["005930.KS"]
-        assert [(e["ticker"], e["rule_type"]) for e in ev["warns"]] == [("000660.KS", "trend_warn")]       # 이미 warn 이던 종목은 제외
-        assert (ev["market"], ev["base_date"], ev["below_ma120"]) == ("KR", "2026-12-22", False)
+        assert [(e["ticker"], round(e["gap"], 2), e["since"], e["mfe"]) for e in ev["exits"]] == [("000660.KS", -2.0, "2026-12-01", 12.0)]     # 이미 이탈이던 종목은 제외
+        assert "warns" not in ev and (ev["market"], ev["base_date"], ev["below_ma120"]) == ("KR", "2026-12-22", False)
         assert json.loads(json.dumps(ev)) == ev                                                           # 순수 dict (ORM 객체 없음)
         assert c.snap()["entered"] == {"005930.KS": "2026-12-22"}
         # 같은 날 다시 · 과거 일봉으로 다시 → 발송 없음, 스냅샷 그대로
         before = c.store[KEY]
-        assert TA.prepare_events("KR", [row(state="turning_down")], D2) is None
-        assert TA.prepare_events("KR", [row(state="turning_down", d=D1)], D1) is None
+        assert TA.prepare_events("KR", [row(view="broken")], D2) is None
+        assert TA.prepare_events("KR", [row(view="broken", d=D1)], D1) is None
         assert c.store[KEY] == before
 
 
 def test_missing_bar_keeps_previous_badge():
     d3 = D2 + timedelta(days=1)
     with wired() as c:
-        TA.prepare_events("KR", [row(price=108.0, d=D1), row("000660.KS", price=108.0, d=D1)], D1)
+        TA.prepare_events("KR", [row(d=D1, **OLD), row("000660.KS", d=D1, **OLD)], D1)
         # 000660 은 오늘 일봉을 못 받음(행은 어제 날짜 그대로) → 판정하지 않고 직전 배지 유지
-        ev = TA.prepare_events("KR", [row(price=108.0), row("000660.KS", state="turning_down", d=D1)], D2)
+        ev = TA.prepare_events("KR", [row(**OLD), row("000660.KS", view="broken", d=D1)], D2)
         assert ev is None and c.snap()["items"] == {"005930.KS": None, "000660.KS": None} and c.snap()["base_date"] == "2026-12-22"
-        ev = TA.prepare_events("KR", [row(price=108.0, d=d3), row("000660.KS", state="turning_down", d=d3)], d3)
-        assert [(e["ticker"], e["rule_type"]) for e in ev["warns"]] == [("000660.KS", "trend_exit")]       # 하루 늦게라도 잡힘
+        ev = TA.prepare_events("KR", [row(d=d3, **OLD), row("000660.KS", view="broken", d=d3)], d3)
+        assert [e["ticker"] for e in ev["exits"]] == ["000660.KS"]                                          # 하루 늦게라도 잡힘
         assert TA.prepare_events("KR", [row(d=D1)], d3) is None and TA.prepare_events("KR", [], None) is None
 
 
@@ -149,18 +161,18 @@ def test_entry_filters_and_order():
 
     def ctx(m, ts, today):
         asked.append((m, sorted(ts), today))
-        return {"earn": {"000020.KS": -1, "000030.KS": 3}, "caution": {"000040.KS": {"유상증자"}}}
+        return {"earn": {"000020.KS": -1, "000030.KS": 3}, "caution": {"000040.KS": {"유상증자"}}, "profit": {**dict.fromkeys(ts, True), "000080.KS": False, "000090.KS": None}}
 
     with wired(context_enrich=ctx) as c:
         c.put(KEY, None, "trend_alert_prev", {"base_date": "2026-12-21", "items": {"000050.KS": "entry", "000100.KS": "exit"}, "entered": {}})
         rows = [row("000010.KS", rank=15), row("000011.KS", rank=16), row("000012.KS", rank=None), row("000020.KS", rank=1), row("000030.KS", rank=2),
-                row("000040.KS", rank=4), row("000050.KS", rank=5), row("000060.KS", rank=6, chg=6.5), row("000070.KS", rank=7, price=112.0, days=1),
-                row("000100.KS", rank=8, days=3)]
+                row("000040.KS", rank=4), row("000050.KS", rank=5), row("000060.KS", rank=6, chg=6.5), row("000070.KS", rank=7, price=112.0),
+                row("000080.KS", rank=9), row("000090.KS", rank=10), row("000095.KS", rank=11, score=59), row("000096.KS", rank=12, **OLD), row("000100.KS", rank=8)]
         ev = TA.prepare_events("KR", rows, D2)
-    # 순위 밖 · 실적 D-3~D+1 · 이미 entry · 마감 과열은 제외, 주의 공시는 제외하지 않음, 강세 순위 순
+    # 순위 밖 · 실적 D-3~D+1 · 이미 entry · 마감 과열 · 적자 · 흑자 모름 · 60점 미만 · 오래된 추세는 제외, 주의 공시는 제외하지 않음, 강세 순위 순
     assert [e["ticker"] for e in ev["entries"]] == ["000040.KS", "000100.KS", "000010.KS"]
-    assert ev["warns"] == []
-    assert asked == [("KR", ["000010.KS", "000020.KS", "000030.KS", "000040.KS", "000100.KS"], D2)]
+    assert ev["exits"] == []
+    assert asked == [("KR", [r.ticker for r in sorted(rows, key=lambda r: r.ticker) if r.ticker not in ("000095.KS", "000096.KS")], D2)]      # DB 조회는 후보만 1번
 
 
 def test_entered_calendar_cooldown():
@@ -190,18 +202,16 @@ def test_below_ma120_only_when_known():
 # ── 문구 ──────────────────────────────────────────────────────────────────────
 def test_texts():
     es = [{"ticker": f"00{i:04d}.KS", "name": f"종목{i}", "rs_rank": i} for i in range(1, 8)]
-    title, body = TA.digest_text({"market": "KR", "base_date": "2026-12-22", "below_ma120": True, "entries": es, "warns": []})
-    assert title == "추세 진입 적기 · 한국 7종목"
+    title, body = TA.digest_text({"market": "KR", "base_date": "2026-12-22", "below_ma120": True, "entries": es, "exits": []})
+    assert title == "추세 막 진입 · 한국 7종목"
     assert body == "12/22 마감 · 강세 순 종목1 · 종목2 · 종목3 · 종목4 · 종목5 외 2종목 (지수 120일선 아래 · 진입 보류 주의)"
-    title, body = TA.digest_text({"market": "US", "base_date": "2026-01-05", "below_ma120": False, "warns": [],
+    title, body = TA.digest_text({"market": "US", "base_date": "2026-01-05", "below_ma120": False, "exits": [],
                                   "entries": [{"ticker": "NVDA", "name": "Nvidia", "rs_rank": 1}]})
-    assert (title, body) == ("추세 진입 적기 · 미국 1종목", "1/5 마감 · 강세 순 NVDA")
-    w = {"ticker": "005930.KS", "name": "삼성전자", "rule_type": "trend_warn", "price": 71000.0, "gap": 1.234, "mfe": 22.0, "dd": -0.081, "note": "x"}
-    assert TA.warn_text(w, "2026-12-22") == (
-        "추세 꺾임 직전 · 삼성전자 (005930)",
-        "12/22 종가 71,000원 · 20일선 여유 +1.2% · 최고 +22.0% 뒤 고점 대비 -8.1% — 매도선(20일선) 또는 트레일링 이탈에 가까워요")
-    x = {"ticker": "NVDA", "name": "Nvidia", "rule_type": "trend_exit", "price": 150.5, "gap": -1.3, "mfe": 3.0, "dd": None, "note": "RS 15위 밖 (#12→#18)"}
-    assert TA.warn_text(x, "2026-12-22") == ("추세 이탈 임박 · Nvidia (NVDA)", "12/22 종가 $150.50 · 강세 15위 밖 (12위→18위) · 20일선 대비 -1.3%")
+    assert (title, body) == ("추세 막 진입 · 미국 1종목", "1/5 마감 · 강세 순 NVDA")
+    x = {"ticker": "005930.KS", "name": "삼성전자", "price": 71000.0, "gap": -1.234, "since": "2026-11-03", "mfe": 22.0}
+    assert TA.exit_text(x, "2026-12-22") == ("추세 50일선 이탈 · 삼성전자 (005930)", "12/22 종가 71,000원 · 매도선(50일선) 대비 -1.2% · 11/3 시작한 추세 · 최고 +22.0%")
+    x = {"ticker": "NVDA", "name": "Nvidia", "price": 150.5, "gap": None, "since": None, "mfe": None}
+    assert TA.exit_text(x, "2026-12-22") == ("추세 50일선 이탈 · Nvidia (NVDA)", "12/22 종가 $150.50 · 매도선(50일선) 아래")
 
 
 # ── 3) 발송 (인메모리 DB) ─────────────────────────────────────────────────────────
@@ -247,12 +257,12 @@ def _hold(M, uid, t):
     db.session.add(M(user_id=uid, ticker=t, name=t, **kw))
 
 
-def _warn(t, kind="trend_warn", name=None):
-    return {"ticker": t, "name": name or t, "rule_type": kind, "price": 100.0, "ma20": 99.0, "gap": 1.0, "mfe": 3.0, "dd": None, "note": "20일선 이탈"}
+def _exit(t, name=None):
+    return {"ticker": t, "name": name or t, "price": 100.0, "gap": -1.0, "since": "2026-11-03", "mfe": 3.0}
 
 
-def _ev(market="KR", entries=(), warns=(), base="2026-12-22", below=False):
-    return {"market": market, "base_date": base, "below_ma120": below, "entries": list(entries), "warns": list(warns)}
+def _ev(market="KR", entries=(), exits=(), base="2026-12-22", below=False):
+    return {"market": market, "base_date": base, "below_ma120": below, "entries": list(entries), "exits": list(exits)}
 
 
 def test_dispatch_matching_and_subscribers():
@@ -270,17 +280,17 @@ def test_dispatch_matching_and_subscribers():
             _hold(Holding, 4, "NVDA")
             db.session.commit()
         ev = _ev(entries=[{"ticker": "000100.KS", "name": "유한양행", "rs_rank": 2}],
-                 warns=[_warn("005930.KS", "trend_exit"), _warn("000660.KS"), _warn("035420.KS"), _warn("051910.KS")])
+                 exits=[_exit("005930.KS"), _exit("000660.KS"), _exit("035420.KS"), _exit("051910.KS")])
         st = TA.dispatch_events(ev)
-        assert (st["digest"], st["trend_exit"], st["trend_warn"], st["cooldown"], st["dup"], st["failed"]) == (2, 1, 2, 0, 0, 0)
+        assert (st["digest"], st["exit"], st["cooldown"], st["dup"], st["failed"]) == (2, 3, 0, 0, 0)
         with ap.app_context():
             ns = [(n.user_id, n.kind, n.link, n.signal_id) for n in Notification.query.order_by(Notification.id).all()]
             assert ns == [(1, "trend_entry", LINK, None), (2, "trend_entry", LINK, None),
-                          (1, "trend_exit", "/stock/005930.KS", None), (1, "trend_warn", "/stock/000660.KS", None), (1, "trend_warn", "/stock/035420.KS", None)]
+                          (1, "trend_exit", "/stock/005930.KS", None), (1, "trend_exit", "/stock/000660.KS", None), (1, "trend_exit", "/stock/035420.KS", None)]
             ls = {(g.user_id, g.ticker, g.rule_type, g.dedup_key) for g in StockAlertLog.query.all()}
             assert ls == {(1, "KR", "trend_entry_digest", "trend_entry:KR:2026-12-22"), (2, "KR", "trend_entry_digest", "trend_entry:KR:2026-12-22"),
-                          (1, "005930.KS", "trend_exit", "trend_exit:005930.KS:2026-12-22"), (1, "000660.KS", "trend_warn", "trend_warn:000660.KS:2026-12-22"),
-                          (1, "035420.KS", "trend_warn", "trend_warn:035420.KS:2026-12-22")}
+                          (1, "005930.KS", "trend_exit", "trend_exit:005930.KS:2026-12-22"), (1, "000660.KS", "trend_exit", "trend_exit:000660.KS:2026-12-22"),
+                          (1, "035420.KS", "trend_exit", "trend_exit:035420.KS:2026-12-22")}
         assert [(u, p["url"]) for u, p in push.sent] == [
             (1, LINK), (2, LINK),
             (1, "/stock/005930.KS"), (1, "/stock/000660.KS"), (1, "/stock/035420.KS")]
@@ -289,8 +299,8 @@ def test_dispatch_matching_and_subscribers():
         with ap.app_context():
             _hold(WatchlistItem, 1, "brk-b")
             db.session.commit()
-        st = TA.dispatch_events(_ev("US", warns=[_warn("BRK-B"), _warn("NVDA", "trend_exit")]))
-        assert (st["trend_warn"], st["trend_exit"]) == (1, 1)
+        st = TA.dispatch_events(_ev("US", exits=[_exit("BRK-B"), _exit("NVDA")]))
+        assert st["exit"] == 2
         assert push.sent[-2:][0][1]["url"] == "/stock/BRK-B" and push.sent[-1][0] == 4
 
 
@@ -305,22 +315,22 @@ def test_cooldown_before_claim_and_dedup():
             _user(1, entry=True, exit_=True)
             _hold(Holding, 1, "005930.KS")
             db.session.commit()
-        ev = _ev(entries=[{"ticker": "000100.KS", "name": "A", "rs_rank": 1}], warns=[_warn("005930.KS")])
+        ev = _ev(entries=[{"ticker": "000100.KS", "name": "A", "rs_rank": 1}], exits=[_exit("005930.KS")])
         TA.dispatch_events(ev)
-        assert order == [("claim", "KR", "trend_entry_digest"), ("cool", (1, "005930.KS", "trend_warn"), {"span": timedelta(days=5)}),
-                         ("claim", "005930.KS", "trend_warn")]
-        # 같은 이벤트 재실행: 요약은 dedup, 경고는 쿨다운에서 멈춰 claim 까지 안 감
+        assert order == [("claim", "KR", "trend_entry_digest"), ("cool", (1, "005930.KS", "trend_exit"), {"span": timedelta(days=5)}),
+                         ("claim", "005930.KS", "trend_exit")]
+        # 같은 이벤트 재실행: 요약은 dedup, 이탈은 쿨다운에서 멈춰 claim 까지 안 감
         del order[:]
         st = TA.dispatch_events(ev)
-        assert [o[0] for o in order] == ["claim", "cool"] and (st["dup"], st["cooldown"], st["digest"], st["trend_warn"]) == (1, 1, 0, 0)
-        # 다음 날에도 같은 경고는 쿨다운, 이탈 임박은 다른 종류라 바로 발송
-        st = TA.dispatch_events(_ev(base="2026-12-23", warns=[_warn("005930.KS"), _warn("005930.KS", "trend_exit")]))
-        assert (st["cooldown"], st["trend_exit"]) == (1, 1)
+        assert [o[0] for o in order] == ["claim", "cool"] and (st["dup"], st["cooldown"], st["digest"], st["exit"]) == (1, 1, 0, 0)
+        # 다음 날에도 같은 종목은 쿨다운
+        st = TA.dispatch_events(_ev(base="2026-12-23", exits=[_exit("005930.KS")]))
+        assert (st["cooldown"], st["exit"]) == (1, 0)
         for days, want in ((4, 0), (6, 1)):                                          # 5일이 지나면 다시 발송
             with ap.app_context():
-                StockAlertLog.query.filter_by(rule_type="trend_warn").update({"fired_at": datetime.utcnow() - timedelta(days=days)})
+                StockAlertLog.query.filter_by(rule_type="trend_exit").update({"fired_at": datetime.utcnow() - timedelta(days=days)})
                 db.session.commit()
-            assert TA.dispatch_events(_ev(base="2026-12-28", warns=[_warn("005930.KS")]))["trend_warn"] == want
+            assert TA.dispatch_events(_ev(base="2026-12-28", exits=[_exit("005930.KS")]))["exit"] == want
 
 
 def test_bundle_at_four():
@@ -334,10 +344,10 @@ def test_bundle_at_four():
             for t in ts[:3]:
                 _hold(Holding, 2, t)
             db.session.commit()
-        TA.dispatch_events(_ev(warns=[_warn(t, name=f"이름{t[4]}") for t in ts]))
+        TA.dispatch_events(_ev(exits=[_exit(t, name=f"이름{t[4]}") for t in ts]))
         mine = [p for u, p in push.sent if u == 1]
-        assert mine == [{"title": "추세 경고 4건", "body": "이름1 (000010) · 이름2 (000020) · 이름3 (000030) · 이름4 (000040)",
-                         "url": "/screener?tab=trends&pick=all", "tag": "trend-warn-batch"}]
+        assert mine == [{"title": "추세 50일선 이탈 4건", "body": "이름1 (000010) · 이름2 (000020) · 이름3 (000030) · 이름4 (000040)",
+                         "url": "/screener?tab=trends&pick=all&state=broken", "tag": "trend-exit-batch"}]
         assert len([p for u, p in push.sent if u == 2]) == 3                          # 3건까지는 종목별로
         with ap.app_context():
             assert Notification.query.filter_by(user_id=1).count() == 4               # 인앱은 종목별로 남음
@@ -452,21 +462,23 @@ def test_columns_and_migration():
     assert {"trend_entry_alerts", "trend_exit_alerts"} <= cols
     src = _read("app.py")
     assert 'for _col in ("trend_entry_alerts", "trend_exit_alerts"):' in src and "BOOLEAN DEFAULT FALSE" in src
-    assert all(len(x) <= 20 for x in ("trend_entry_digest", "trend_warn", "trend_exit"))      # StockAlertLog.rule_type String(20)
+    assert all(len(x) <= 20 for x in ("trend_entry_digest", "trend_exit"))      # StockAlertLog.rule_type String(20)
 
 
 # ── 6) 화면 · 버전 ──────────────────────────────────────────────────────────────
 def test_notify_js_and_versions():
     js = _read("static", "js", "notify.js")
-    for s in ("추세 신규 진입 적기 요약", "장 마감 · 강세 15위 이내 · 실적/과열 제외 (주식 대상 · 미국은 한국 시각 아침)",
-              "보유·관심종목 추세 꺾임·이탈 경고", "장 마감 기준 20일선·트레일링 근접/이탈 (ETF 제외)"):
+    for s in ("추세 막 진입 요약", "장 마감 · 60점↑ 흑자 · 강세 15위 이내 · 실적/과열 제외 (주식 대상 · 미국은 한국 시각 아침)",
+              "보유·관심종목 50일선 이탈", "추세 종목이 장 마감 종가로 50일선 아래로 내려가면 알려 드려요 (ETF 제외)"):
         assert s in js, s
+    for s in ("신규 진입 적기", "트레일링 근접", "꺾임·이탈"):
+        assert s not in js, s
     card = js[js.index("subSwitch('subDisc'"):js.index('id="pushBox"')]
     assert card.index("subTrendEntry") < card.index("subTrendExit") and "sub-dep" not in card      # 공시 카드 아래 · 마스터 스위치와 무관
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "notify.js?v=18" in h and "notify.js?v=17" not in h and "style.css?v=260" in h, t
-    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
+        assert "notify.js?v=19" in h and "notify.js?v=17" not in h and "style.css?v=261" in h, t
+    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
 
 
 def test_classify_node():
@@ -475,16 +487,19 @@ def test_classify_node():
         print("  (node 없음 — 건너뜀)")
         return
     js = _read("static", "js", "notify.js")
-    parts = [re.search(r"^  const %s = .*$" % n, js, re.M).group(0) for n in ("noEmoji", "EXIT_LABELS", "NF_TABS", "TREND_KINDS")]
+    parts = [re.search(r"^  const %s = .*$" % n, js, re.M).group(0) for n in ("noEmoji", "EXIT_LABELS", "NF_TABS", "TREND_KINDS", "TREND_TITLE")]
     parts.append(re.search(r"^  function classify\(.*?^  \}\n", js, re.S | re.M).group(0))
-    items = [{"kind": "trend_entry", "title": "추세 진입 적기 · 한국 3종목", "body": "b"}, {"kind": "trend_warn", "title": "추세 꺾임 직전 · 삼성전자 (005930)", "body": "b"},
+    items = [{"kind": "trend_entry", "title": "추세 막 진입 · 한국 3종목", "body": "b"}, {"kind": "trend_exit", "title": "추세 50일선 이탈 · 삼성전자 (005930)", "body": "b"},
+             # sa-v285 전에 받은 알림은 그때 이름 그대로
+             {"kind": "trend_entry", "title": "추세 진입 적기 · 한국 3종목", "body": "b"}, {"kind": "trend_warn", "title": "추세 꺾임 직전 · 삼성전자 (005930)", "body": "b"},
              {"kind": "trend_exit", "title": "추세 이탈 임박 · Nvidia (NVDA)", "body": "b"}, {"kind": "disclosure", "title": "[수주] A", "body": "b"}]
     src = "\n".join(parts) + f"\nprocess.stdout.write(JSON.stringify([NF_TABS.map((x) => x[0]), {json.dumps(items)}.map(classify)]));"
     r = subprocess.run([node, "-e", src], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
     tabs, got = json.loads(r.stdout)
     assert "trend" in tabs
-    assert [(g["cat"], g["badge"], g["title"]) for g in got] == [("trend", "진입 적기", "한국 3종목"), ("trend", "꺾임 직전", "삼성전자 (005930)"),
+    assert [(g["cat"], g["badge"], g["title"]) for g in got] == [("trend", "막 진입", "한국 3종목"), ("trend", "50일선 이탈", "삼성전자 (005930)"),
+                                                               ("trend", "진입 적기", "한국 3종목"), ("trend", "꺾임 직전", "삼성전자 (005930)"),
                                                                ("trend", "이탈 임박", "Nvidia (NVDA)"), ("disc", "수주", "A")]
 
 

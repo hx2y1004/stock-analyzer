@@ -88,7 +88,7 @@ def test_sliding_tabs():
 
 def test_sliding_tab_targets_and_css():
     index, bots = _read("templates", "index.html"), _read("templates", "ai_bots.html")
-    assert all(s in index for s in ('id="dashMarketToggle"', 'class="ct-tf"', 'id="planModeTabs"', 'class="analysis-tabs"')) and 'class="ar-seg"' in bots
+    assert all(s in index for s in ('id="dashMarketToggle"', 'class="ct-tf"', 'class="analysis-tabs"')) and 'class="ar-seg"' in bots
     assert re.search(r"\.tab-ind \{[^}]*transition: transform 180ms var\(--ease-ui\), width 180ms var\(--ease-ui\);", MOTION)
     assert "--ease-ui: cubic-bezier(0.22, 1, 0.36, 1);" in CSS
     # 기존 활성 표시는 .tab-slide 가 붙었을 때만 투명 → ui.js 를 못 받으면 예전 모양 그대로
@@ -209,7 +209,7 @@ def test_sector_modal_price_tick():
 def test_press_and_popovers():
     press = re.search(r":is\(([^)]*)\):active:not\(:disabled\) \{ transform: scale\(0\.97\); \}", MOTION).group(1)
     names = [x.strip() for x in press.split(",")]
-    for s in (".verdict-buy-btn", ".search-btn", ".modal-close", ".sm-sort-btn", ".interval-btn", ".pm-btn", ".ar-seg-btn", ".ah-period-btn", ".sc-seg button"):
+    for s in (".verdict-buy-btn", ".search-btn", ".modal-close", ".sm-sort-btn", ".interval-btn", ".ar-seg-btn", ".ah-period-btn", ".sc-seg button"):
         assert s in names, s
     trans = re.search(r"\n(\.search-btn,[^{]*)\{\s*transition: ([^;]*);", MOTION)
     assert [x.strip() for x in trans.group(1).split(",")] == names and "transform 120ms ease-out" in trans.group(2)
@@ -235,7 +235,7 @@ def test_no_transition_all():
 
 def test_reduced_motion_covers_everything():
     assert BLOCK.count("@media") == 1 and "gradient" not in BLOCK
-    for s in (".tab-ind", ".fold-chev", ".tr-chev", ".vc-details > summary svg", ".vl-more", ".chart-card > *"):
+    for s in (".tab-ind", ".fold-chev", ".tr-chev", ".vc-details > summary svg", ".vl-more", ".chart-card > *", ".sw-card"):
         assert s in REDUCED.split("{ transition: none; }")[0], s
     for s in (f":is({FOLDS})::details-content {{ transition: none; }}", f":is({FOLDS})[open] > :not(summary) {{ animation: none; }}",
               ".smi-price.sm-tick-up, .smi-price.sm-tick-down { animation: none; }", ":active:not(:disabled) { transform: none; }",
@@ -256,8 +256,8 @@ def test_versions():
         names = [n for n, _ in order]
         assert names.count("ui.js") == 1 and names.index("ui.js") < names.index(js), page
         vers.add((re.search(r"style\.css\?v=(\d+)", h).group(1), dict(order)["ui.js"]))
-    assert vers == {("260", "2")}
-    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
+    assert vers == {("261", "3")}
+    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

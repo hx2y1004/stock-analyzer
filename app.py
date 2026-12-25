@@ -5336,7 +5336,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v19"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v20"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6173,7 +6173,12 @@ def analyze():
         _mreg = (_macro or {}).get("regime")
         if _mreg:
             _mreg = dict(_mreg, bull_override=bool(_bull.get("on")), bull_reason=_bull.get("reason"))
-        ai_result = analyze_signals(df, info, df_weekly=df_weekly, stock=stock, macro=_mreg)
+        # 주봉 · 월봉 분석이어도 매도선(50일선) · 20일 고가는 일봉으로 (토스는 60초 일봉 캐시, 못 받으면 매도선 없음 → 손절 -7%)
+        _day = None
+        if interval != "1d":
+            _day = _get_price_df(ticker, "1d", 260, yf_period="1y")[0]
+            _day = _day.dropna(subset=["Close", "High"]) if _day is not None else df.iloc[:0]
+        ai_result = analyze_signals(df, info, df_weekly=df_weekly, stock=stock, macro=_mreg, df_daily=_day)
         ai_result["bull_override"] = {k: _bull.get(k) for k in ("on", "label", "reason", "index", "close", "ma20", "ret5", "vix")}
         # 📈 중장기 추세 모드: 대표 지수 종가 > MA20 (봇과 같은 시장 필터, 이미 조회된 지수 캐시만)
         if ai_result.get("trend_long_plan"):
@@ -10296,7 +10301,7 @@ trend_setups.init({
     # sa-v230: 전진 검증 월별 메타(trend_sig_meta:YYYY-MM, use_mem=False) · 지수 일봉(봇 배치 끝 _on_roi_batch 에서만 호출)
     "ai_cache": ai_cache, "fetch_benchmark": _fetch_benchmark_history,
 })
-# 추세 셋업 장 마감 알림 (sa-v272): 신규 진입 적기 요약 · 보유/관심종목 꺾임 · 이탈 경고 (DB 만, 외부 시세 호출 0)
+# 추세 셋업 장 마감 알림 (sa-v272 · 50일선 기준 sa-v285): 막 진입 요약 · 보유/관심종목 50일선 이탈 (DB 만, 외부 시세 호출 0)
 import services.trend_alerts as trend_alerts
 trend_alerts.init({
     "app": app, "db": db, "ai_cache": ai_cache, "UserSignalSubscription": UserSignalSubscription, "Notification": Notification,

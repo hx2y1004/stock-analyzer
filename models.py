@@ -272,8 +272,8 @@ class UserSignalSubscription(db.Model):
     # 보유·관심종목 핵심 공시(수주·자사주·유상증자·내부자 매수·8-K) 알림. 봇 신호 알림(enabled)과 따로 켠다
     disclosure_alerts = db.Column(db.Boolean, default=False)
     # 추세 셋업 장 마감 알림 (sa-v272, services/trend_alerts.py). 둘 다 enabled 와 무관하게 따로 켠다
-    trend_entry_alerts = db.Column(db.Boolean, default=False)             # 신규 진입 적기 요약 (시장별 1통)
-    trend_exit_alerts  = db.Column(db.Boolean, default=False)             # 보유·관심종목 꺾임 직전 · 이탈 임박 경고
+    trend_entry_alerts = db.Column(db.Boolean, default=False)             # 막 진입 요약 (시장별 1통)
+    trend_exit_alerts  = db.Column(db.Boolean, default=False)             # 보유·관심종목 50일선 이탈 알림
     created_at     = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at     = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -489,7 +489,7 @@ class TrendSignalLog(db.Model):
     mae_pct         = db.Column(db.Float)                                        # 진입가 대비 기간 최저 저가 %
     exit_date       = db.Column(db.Date)
     exit_price      = db.Column(db.Float)
-    exit_reason     = db.Column(db.String(20))                                   # v2: ma20_break | trail_10pct (예전 기록: stop_loss | ma60_break | max_hold_60d)
+    exit_reason     = db.Column(db.String(20))                                   # ma50_break (sa-v285~) | ma20_break · trail_10pct (2026-12-26 전 포착) | 더 예전: stop_loss · ma60_break · max_hold_60d
     final_ret_pct   = db.Column(db.Float)                                        # 비용 차감 후 %
     hold_days       = db.Column(db.Integer, default=0)                           # 체결일 포함 보유 거래일 수
     created_at      = db.Column(db.DateTime, default=datetime.utcnow)
@@ -573,7 +573,7 @@ class StockAlertRule(db.Model):
 class StockAlertLog(db.Model):
     """내 종목 알림 발송 이력 겸 중복 방지. (user_id, dedup_key) 유니크 → 먼저 이 행을 넣은(커밋한) 쪽만 발송한다.
     rule_type: target | stop | rsi_low | rsi_high | disclosure | insider_buy | earnings
-               · trend_entry_digest | trend_warn | trend_exit (trend_alerts.py — '내 알림' 기록 화면에는 안 나옴)"""
+               · trend_entry_digest | trend_exit (trend_alerts.py — '내 알림' 기록 화면에는 안 나옴 · 예전 기록엔 trend_warn 도 있음)"""
     __tablename__ = "stock_alert_logs"
     id        = db.Column(db.Integer, primary_key=True)
     user_id   = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)

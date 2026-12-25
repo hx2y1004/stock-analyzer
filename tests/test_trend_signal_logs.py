@@ -160,7 +160,8 @@ with A.app.app_context():
     check(get("ZZFA.KS", "setup_60").current_ret_pct == 4.75 and get("ZZFA.KS", "setup_60").hold_days == 3, "같은 일봉 재실행 → 값 그대로 (멱등)")
     clean()
 
-    # ── 4) v2 청산 판정: 종가 < 20일선(ma20_break) · MFE +15% 뒤 고점 -10%(trail_10pct) — 손절 -7% · MA60 · 60일 만기 없음 ──
+    # ── 4) 예전 규칙(포착일 < SIG_MA50_SINCE): 종가 < 20일선(ma20_break) · MFE +15% 뒤 고점 -10%(trail_10pct) — 손절 -7% · MA60 · 60일 만기 없음 ──
+    check(TS.SIG_MA50_SINCE == date(2026, 12, 26) and (TS.SIG_EXIT_MA, TS.SIG_EXIT_MA_LEGACY) == (50, 20) and mk(BASE).index[69].date() < TS.SIG_MA50_SINCE, "이 절의 포착일은 새 기준일 이전")
     # (a) 20일선 이탈: 진입 100 → 101 · 99.5(20일선 ≈ 100.0 아래) 청산
     flat = [100.0] * 70
     dfa = mk(flat + [100.0, 101.0, 99.5, 90.0])
@@ -210,8 +211,9 @@ with A.app.app_context():
     r = get("ZZFT", "turning_up")
     check(r.status == "closed" and r.exit_reason == "ma20_break" and r.exit_date == dfa.index[72].date(), f"turning_up 도 ma20_break ({r.exit_reason})")
     j = A.app.test_client().get("/api/screener/trend-signal-logs?limit=1").get_json()
-    check(j["rules"].get("exit_ma") == 20 and j["rules"].get("trail_trigger_pct") == 15.0 and j["rules"].get("trail_stop_pct") == 10.0
-          and "stop_pct" not in j["rules"] and "max_hold_days" not in j["rules"], f"API rules = v2 청산 ({j['rules']})")
+    ru = j["rules"]
+    check(ru.get("exit_ma") == 50 and ru.get("exit_ma_since") == "2026-12-26" and ru.get("legacy") == {"exit_ma": 20, "trail_trigger_pct": 15.0, "trail_stop_pct": 10.0}
+          and "trail_trigger_pct" not in ru and "stop_pct" not in ru and "max_hold_days" not in ru, f"API rules = 50일선 · 예전 규칙은 legacy ({ru})")
 
     # ── 5) forward_summary 집계 ─────────────────────────────────────────────────────
     kr_rows = L.query.filter(L.ticker.like("ZZF%"), L.market == "KR").all()
@@ -241,6 +243,51 @@ with A.app.app_context():
           "trend-signal-logs: market · status 필터 + summary")
     j = c.get("/api/screener/trend-signal-logs?limit=9999").get_json()
     check(j["limit"] == 200, "limit 상한 200")
+    clean()
+
+# ── 5-2) sa-v285: 새 기준일 이후 포착은 종가 < 50일선(ma50_break) 하나로만 청산 ──────────────────────
+with A.app.app_context():
+    clean()
+    S0 = TS.SIG_MA50_SINCE
+    check([TS._exit_ma_for(x) for x in (S0 - timedelta(days=1), S0, S0 + timedelta(days=30), None)] == [20, 50, 50, 50], "날짜 분기: 12/25 까지 20일선 · 12/26 부터 50일선")
+
+    def pair(name, closes, **kw):
+        """같은 가격 흐름을 포착일만 다르게 두 번: (예전 기준 기록, 새 기준 기록). 포착일 = 70번째 봉."""
+        out = []
+        for t, start in ((f"ZZF{name}O.KS", "2026-01-05"), (f"ZZF{name}N.KS", "2026-09-25")):
+            d_ = mk(closes, start=start, **kw)
+            mklog(t, "KR", d_.index[69].date())
+            TS.update_signal_logs("KR", {t: d_}, [])
+            out.append((get(t, "setup_60"), d_))
+        return out
+    rise = [100.0 + 0.5 * k for k in range(70)]                          # 마지막 134.5 · 20일선 약 130 · 50일선 약 122
+    # (a) 20일선만 깬 되밀림: 예전 기준은 청산, 새 기준은 보유
+    (o, _), (n, dn) = pair("A", rise + [135.0, 127.0, 126.0])
+    check(dn.index[69].date() >= S0, f"새 기준 시험 포착일 {dn.index[69].date()}")
+    check(o.status == "closed" and o.exit_reason == "ma20_break" and n.status == "open" and n.exit_reason is None, f"20일선 아래 · 50일선 위 → 예전 청산 / 새 기준 보유 ({o.exit_reason}, {n.status})")
+    # (b) 50일선 아래로 처음 마감한 날 청산
+    cb = rise + [135.0, 127.0, 121.0, 90.0]
+    _, (n, dn) = pair("B", cb)
+    ma50 = pd.Series(cb).rolling(50).mean()
+    check(cb[71] > ma50[71] and cb[72] < ma50[72] and n.status == "closed" and n.exit_reason == "ma50_break" and n.exit_date == dn.index[72].date()
+          and n.exit_price == 121.0 and n.hold_days == 3, f"종가 < 50일선 첫날 ma50_break ({n.exit_reason}, {n.exit_date})")
+    check(n.final_ret_pct == round((121.0 / n.entry_price - 1) * 100 - n_fee, 2) if (n_fee := TS._sig_fee_for("KR", n.ticker, n.name, n.signal_date)) else False, f"비용 차감 ({n.final_ret_pct})")
+    # (c) +20% 뒤 고점 -10% 되밀림: 새 기준에는 트레일링이 없다
+    (o, _), (n, _) = pair("C", [100.0] * 70 + [100.0, 105.0, 110.0, 115.0, 120.0, 107.5])
+    check(o.exit_reason == "trail_10pct" and n.status == "open" and n.mfe_pct == 20.0, f"고점 -10.4% → 예전만 청산 ({o.exit_reason}, {n.status})")
+    # (d) 종가가 빈 날은 빼고 센 50일 — 화면용 상태(_ma50)와 같은 식
+    cd = rise[:60] + [float("nan")] + rise[60:69] + [135.0, 127.0, 121.0]
+    df_ = mk(cd, opens=[100.0] * len(cd), start="2026-09-25")
+    want = TS._ma50(df_["Close"].dropna().to_numpy(dtype=float))
+    mklog("ZZFDN.KS", "KR", df_.index[69].date())
+    TS.update_signal_logs("KR", {"ZZFDN.KS": df_}, [])
+    n = get("ZZFDN.KS", "setup_60")
+    check((n.exit_reason == "ma50_break") == (121.0 < want), f"빈 봉이 있어도 화면 50일선과 같은 판정 ({n.exit_reason}, 50일선 {want:.1f})")
+    # (e) 봉이 50개가 안 되면 매도선이 없어 청산하지 않는다
+    short = mk([100.0] * 30 + [100.0, 80.0], start="2026-11-20")
+    mklog("ZZFEN.KS", "KR", short.index[29].date())
+    TS.update_signal_logs("KR", {"ZZFEN.KS": short}, [])
+    check(get("ZZFEN.KS", "setup_60").status == "open", "상장 50거래일 미만 → 50일선 없음 → 보유")
     clean()
 
 # ── 6) sa-v230: 수수료 v2(B12) · 월별 메타(D2) · 지수 초과수익(D1) · _on_roi_batch 격리 ──────────────

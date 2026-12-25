@@ -548,35 +548,43 @@ def fmt_price(v, currency):
     return f"${v:,.2f}"
 
 
-def ma20_guide(price, ma20, currency):
-    """종목 상세 '20일선 추세 보유 기준' 1줄 (균형형 AI 봇 20일선 청산과 같은 기준, indicators.py MA20 재사용 · 외부 호출 0).
-    price > MA20 → '추세 보유 기준: 20일선 X (현재가 대비 -Y%) 종가 이탈 시 청산'
-    price ≤ MA20 → '20일선 X (+Y%) 하회 중 · 추세 회복 확인 필요'"""
-    p, m = _f(price), _f(ma20)
+def ma50_of(df):
+    """50일 이동평균 (오늘 포함 종가 50개). 일봉이 모자라면 None — 추세 탭의 매도선(trend_setups._ma50)과 같은 식."""
+    try:
+        c = df["Close"].astype(float).dropna()
+        return float(c.iloc[-MA_EXIT:].mean()) if len(c) >= MA_EXIT else None
+    except Exception:
+        return None
+
+
+def ma50_guide(price, ma50, currency):
+    """종목 상세 '50일선 추세 보유 기준' 1줄 (추세 탭 '꺾임' · 신호 기록 청산과 같은 매도선 · 외부 호출 0).
+    price > MA50 → '추세 보유 기준: 50일선 X (현재가 대비 -Y%) 종가 이탈 시 청산'
+    price ≤ MA50 → '50일선 X (+Y%) 아래 · 추세 회복 확인 필요'"""
+    p, m = _f(price), _f(ma50)
     if not p or not m or p <= 0 or m <= 0:
         return None
     above = p > m
     ms = fmt_price(m, currency)
     if above:
         gap = (p - m) / p * 100
-        text = f"추세 보유 기준: 20일선 {ms} (현재가 대비 -{gap:.1f}%) 종가 이탈 시 청산"
+        text = f"추세 보유 기준: 50일선 {ms} (현재가 대비 -{gap:.1f}%) 종가 이탈 시 청산"
     else:
         gap = (m / p - 1) * 100
-        text = f"20일선 {ms} (+{gap:.1f}%) 하회 중 · 추세 회복 확인 필요"
-    return {"ma20": round(m, 4), "price": round(p, 4), "above": above, "gap_pct": round(gap, 2),
+        text = f"50일선 {ms} (+{gap:.1f}%) 아래 · 추세 회복 확인 필요"
+    return {"ma50": round(m, 4), "price": round(p, 4), "above": above, "gap_pct": round(gap, 2),
             "currency": currency, "text": text}
 
 
+MA_EXIT = 50               # 매도선: 종가가 50일선 아래 (sa-v285, 추세 탭 · 알림 · 신호 기록과 공통)
 TL_STOP_PCT = 7.0          # 📈 중장기 추세 봇과 같은 값: 장중 고정 손절
 TL_VOL_MIN = 1.2           # 돌파일 거래량 > 20일 평균 × 1.2
 TL_NEAR_PCT = 3.0          # 55일 고점 3% 이내 = 근접
 TL_FUND_MIN = 45           # 펀더멘털 안전망 (봇 TREND_FUND_MIN · 스크리너 '55일 돌파'와 같은 값)
-TL_TRAIL_TRIGGER = 15.0    # v2: 진입가 대비 +15% 도달 후
-TL_TRAIL_STOP = 10.0       #     고점 대비 -10% 종가 이탈 → 트레일링 청산 (trend_setups 신호 검증과 같은 값)
 TL_RS_TOP = 6              # v2: RS 순위 Top 6 = B2 진입
 TL_RS_BUFFER = 15          #     15위 안 = 보유 버퍼
 TL_RS_PCT_B4 = 15.0        #     20일 고가 돌파 + RS 상위 15% = B4
-TL_V2_KEYS = ("high20", "ma20", "rs_score", "rs_rank", "rs_pct", "ret60", "ret20",
+TL_V2_KEYS = ("high20", "ma20", "ma50", "rs_score", "rs_rank", "rs_pct", "ret60", "ret20",
               "index_above_ma120", "ma120_dist_pct", "index_name")
 TL_VOL_PARTIAL = 0.05      # 마지막 봉 거래량이 20일 평균의 5% 미만 = 장전 미완성 봉으로 보고 직전 거래일 기준
 
@@ -622,15 +630,15 @@ def tl_entry_ready(state, vol_ok, index_above, fund_ok):
     return bool(state == "breakout" and vol_ok and index_above is True and fund_ok is not False)
 
 
-def tl_v2_state(price, high20, ma20, rs_rank, rs_pct, index_above_ma120):
-    """v2 배너 우선순위: regime_off(지수 120일선 아래) → below_ma20 → b2_top(RS ≤ 6) → b2_buffer(RS ≤ 15)
+def tl_v2_state(price, high20, ma50, rs_rank, rs_pct, index_above_ma120):
+    """v2 배너 우선순위: below_ma50(매도선 아래) → regime_off(지수 120일선 아래) → b2_top(RS ≤ 6) → b2_buffer(RS ≤ 15)
     → b4(종가 > 20일 고가 · RS 상위 15%) → near(20일 고가 아래 3% 이내) → none."""
-    p, h, m = _f(price), _f(high20), _f(ma20)
+    p, h, m = _f(price), _f(high20), _f(ma50)
     rk, pc = _f(rs_rank), _f(rs_pct)
+    if p and m and p < m:
+        return "below_ma50"
     if index_above_ma120 is False:
         return "regime_off"
-    if p and m and p < m:
-        return "below_ma20"
     if rk is not None and rk <= TL_RS_TOP:
         return "b2_top"
     if rk is not None and rk <= TL_RS_BUFFER:
@@ -648,7 +656,7 @@ def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency=
     signal_state: breakout(종가 > 직전 55일 고가) · near(55일 고가 3% 이내) · holding(20일 저점 위) · below(20일 저점 아래).
     entry_ready = 돌파 + 거래량 1.2배 초과 + 대표 지수 20일선 위 + 펀더멘털 45점 미만 아님(점수 없으면 통과)."""
     p, h, lo, vr = _f(price), _f(high55), _f(low20), _f(vol_ratio)
-    h20, m20 = _f(v2.get("high20")), _f(v2.get("ma20"))
+    h20, m20, m50 = _f(v2.get("high20")), _f(v2.get("ma20")), _f(v2.get("ma50"))
     # v2 는 20일 고가 · 20일선만 있어도 계산 (55/20 은 호환용 — 없으면 None 으로 둠)
     if not p or p <= 0 or ((not h or not lo) and not (h20 and m20)):
         return None
@@ -676,16 +684,16 @@ def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency=
     md = _f(v2.get("ma120_dist_pct"))
     return {"price": round(p, 4), "high55": r4(h), "low20": r4(lo),
             "dist_high55_pct": dist(h), "dist_low20_pct": dist(lo),
-            # v2 — 20일 고가 돌파 · 20일선 청산 · RS · 지수 120일선 국면 · +15% 후 -10% 트레일링
+            # v2 — 20일 고가 돌파 · 매도선 50일선 · RS · 지수 120일선 국면
             "high20": r4(h20), "ma20": r4(m20), "dist_high20_pct": dist(h20), "dist_ma20_pct": dist(m20),
+            "ma50": r4(m50), "dist_ma50_pct": dist(m50),
             "breakout20": bool(h20 and p > h20),
             "rs_score": round(rs, 1) if rs is not None else None, "rs_rank": rk,
             "rs_pct": round(rp, 1) if rp is not None else None,
             "ret60": round(r60, 1) if r60 is not None else None, "ret20": round(r20, 1) if r20 is not None else None,
             "index_above_ma120": ia120, "ma120_dist_pct": round(md, 2) if md is not None else None,
             "index_name": v2.get("index_name") or ("KOSPI" if currency == "KRW" else "S&P 500"),
-            "trail_trigger_pct": TL_TRAIL_TRIGGER, "trail_stop_pct": TL_TRAIL_STOP,
-            "v2_state": tl_v2_state(p, h20, m20, rk, rp, ia120),
+            "v2_state": tl_v2_state(p, h20, m50, rk, rp, ia120),
             "stop_7pct": round(p * (1 - TL_STOP_PCT / 100), 4), "stop_pct": TL_STOP_PCT,
             "vol_ratio": round(vr, 2) if vr is not None else None, "vol_ok": bool(vr is not None and vr > TL_VOL_MIN),
             "vol_prev_day": bool(vol_prev_day),          # 마지막 봉 거래량 0 → 직전 완료 거래일 기준
@@ -695,7 +703,7 @@ def trend_long_plan(price, high55, low20, vol_ratio, index_above=None, currency=
 
 
 def tl_v2_inputs(df, ma20=None):
-    """일봉에서 v2 입력: 20일 고가(마지막 봉 제외) · 20일선 · 60/20일 수익률 · RS 점수(0.6×60일 + 0.4×20일, 스캐너와 같은 식).
+    """일봉에서 v2 입력: 20일 고가(마지막 봉 제외) · 20일선 · 50일선 · 60/20일 수익률 · RS 점수(0.6×60일 + 0.4×20일, 스캐너와 같은 식).
     RS 순위 · 지수 120일선은 /api/analyze 가 DB(trend_setups) · 캐시로 채운다 (외부 호출 0)."""
     out = {}
     try:
@@ -707,6 +715,7 @@ def tl_v2_inputs(df, ma20=None):
         if m is None and len(cl) >= 20:
             m = float(cl.iloc[-20:].mean())
         out["ma20"] = m
+        out["ma50"] = ma50_of(df)
         if len(cl) >= 61:
             r60 = (cl.iloc[-1] / cl.iloc[-61] - 1) * 100
             r20 = (cl.iloc[-1] / cl.iloc[-21] - 1) * 100
@@ -735,9 +744,9 @@ def apply_live_price(result, price):
                                                     t.get("index_above_ma20"), t.get("currency"), t.get("vol_prev_day"),
                                                     fund_score=t.get("fund_score"),
                                                     **{k: t.get(k) for k in TL_V2_KEYS}) or t
-    g = result.get("ma20_guide")
-    if g:                                    # 20일선 추세 보유 기준도 화면 상단 현재가로
-        result["ma20_guide"] = ma20_guide(price, g.get("ma20"), g.get("currency"))
+    g = result.get("ma50_guide")
+    if g:                                    # 50일선 추세 보유 기준도 화면 상단 현재가로
+        result["ma50_guide"] = ma50_guide(price, g.get("ma50"), g.get("currency"))
     e = result.get("entry_price")
     if e:
         d = round((price - float(e)) / price * 100, 2)
@@ -817,7 +826,9 @@ def macd_cross_age(df, lookback=3):
     return 0, 0
 
 
-def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
+def analyze_signals(df, info, df_weekly=None, stock=None, macro=None, df_daily=None):
+    """df_daily: 주봉 · 월봉으로 분석할 때의 일봉 — 20일 고가 · 50일선(매도선)은 봉 종류와 관계없이 늘 일봉으로 계산한다."""
+    _dd = df if df_daily is None else df_daily
     _FMT.dec = 0 if (info or {}).get("currency") == "KRW" else 2
     latest = df.iloc[-1]
     prev   = df.iloc[-2]
@@ -1593,9 +1604,9 @@ def analyze_signals(df, info, df_weekly=None, stock=None, macro=None):
         "trend_long_plan": trend_long_plan(close, latest.get("DC55_high"), latest.get("DC20_low"), _tlv[0],
                                            None, (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD"),
                                            vol_prev_day=_tlv[1], fund_score=fund_qvg_score(scorecard)[0],
-                                           **tl_v2_inputs(df, latest.get("MA20"))),
-        # 20일선 추세 보유 기준 1줄 (indicators.py MA20 · 균형형 봇 20일선 청산과 같은 기준)
-        "ma20_guide": ma20_guide(close, latest.get("MA20"),
+                                           **tl_v2_inputs(_dd, latest.get("MA20") if _dd is df else None)),
+        # 50일선 추세 보유 기준 1줄 (같은 일봉의 50일 평균 — trend_long_plan.ma50 과 같은 값)
+        "ma50_guide": ma50_guide(close, ma50_of(_dd),
                                  (info or {}).get("currency") or ("KRW" if getattr(_FMT, "dec", 2) == 0 else "USD")),
         # 추가 (PR #71): 추세 강도 · 수급 · 과열 경고 · 정식 ATR
         "adx":           round(adx_v, 1) if adx_v is not None else None,
