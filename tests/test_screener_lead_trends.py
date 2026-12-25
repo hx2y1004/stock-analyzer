@@ -4,7 +4,7 @@
      근거 배지 값 · 프리셋 10개 · 이모지 중복 없음
   2) 추세 셋업 순수 함수: 유효 셋업 컷오프(총점 60 · 거래대금 · MA60) · 실적 D-3~D+1 · 장중 +1~6% 초입 / +6% 초과 과열 ·
      배지 최대 4개(경고 최우선) · 선행지표 가산(+5 · +5 · +4) · 방어선 값 · Perfect 과열(20일선 +10%) 컷
-  3) payload 통합: DB 조인만으로 컷오프 · 가산 · 경고 배지 · 정렬(돌파 초입 먼저)
+  3) payload 통합: DB 조인만으로 컷오프 · 가산 · 경고 배지 · 점수순 정렬(돌파 예외 없음)
 로컬 DB 에 'ZZL' · 'ZZT' 시험 행을 넣으면 끝나고 지운다.
 실행:  python tests/test_screener_lead_trends.py      (저장소 루트에서 · pytest 도 가능)
 """
@@ -150,9 +150,10 @@ e2 = TS.enrich(dict(d, phase="early", perfect=False, change_pct=3.0), {"leading"
 check([b["t"] for b in e2["badges"]] == ["⚡ 돌파 초입", "어닝 Beat", "Stage2", "BB 수축"] and e2["total_score"] == 74 and not e2["overheated"],
       f"경고 없으면 돌파 초입 → 선행지표 → 패턴 태그 순 {[b['t'] for b in e2['badges']]}")
 check(TS.enrich(dict(d, total_score=98), ctx, sector_of=lambda t: ("US", "zz_semi"))["total_score"] == 100, "가산 후 총점 상한 100")
-check(TS._rank({"phase": "early", "total_score": 60, "tech_score": 1, "breakout": True}) < TS._rank({"phase": "hot", "total_score": 99, "tech_score": 9, "breakout": True})
-      and TS._rank({"intraday_drop": True, "phase": "early", "total_score": 99, "tech_score": 9})[0] == 2,
-      "정렬: 돌파 초입이 과열 돌파(점수 높아도)보다 먼저 · 장중 급락은 맨 뒤")
+RK = lambda base, tot=None, **k: TS._rank({"score_base": base, "total_score": tot or base, "tech_score": 5, **k})
+check(RK(80) < RK(60, phase="early", breakout=True) < RK(59) and RK(70, 79) < RK(70, 70) and RK(71, 71) < RK(70, 84),
+      "점수순: 돌파 여부와 관계없이 카드에 보이는 가산 전 점수 → 같으면 가산 후 총점")
+check(RK(99, intraday_drop=True) > RK(1), "점수순: 장중 급락은 맨 뒤 그대로")
 
 # ── 3) payload 통합 (DB 조인만) ──────────────────────────────────────────────────────
 TM, G, E, SN = A.TrendSetup, A.ScreenerSignal, A.DisclosureEvent, A.ScreenerSnapshot
@@ -210,7 +211,7 @@ with A.app.app_context():
         check(its["ZZT8"]["perfect"] is False and its["ZZT8"]["ma20_gap"] == 12.0 and its["ZZT9"]["perfect"] is True,
               "🔥 Perfect Setup: 20일선 이격 +12% 과열이면 제외 · +4% 면 유지")
         check(its["ZZT6"]["phase"] == "early" and its["ZZT7"]["phase"] == "hot" and its["ZZT7"]["overheated"] is True
-              and order[0] == "ZZT6", f"장중: +3% 돌파 초입이 맨 위 · +8% 는 과열 주의 → 순서 {order}")
+              and order == ["ZZT7", "ZZT1", "ZZT8", "ZZT5", "ZZT9", "ZZT6"], f"점수순(90 → 70 → 66 → 65 → 64 → 62): 돌파 초입(ZZT6)을 맨 위로 올리지 않음 → 순서 {order}")
         check(its["ZZT6"]["def_ma20_pct"] == round((95 / 106 - 1) * 100, 2) and its["ZZT6"]["def_low20_pct"] == round((88 / 106 - 1) * 100, 2),
               f"방어선: 현재가(장중) 대비 20일선 {its['ZZT6']['def_ma20_pct']}% · 20일 저점 {its['ZZT6']['def_low20_pct']}%")
         mt = pl["meta"]["US"]

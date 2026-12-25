@@ -1,7 +1,7 @@
-"""sa-v271 발굴 > 추세 셋업 상단 KPI — 기본 탭 '현재 추세' 고정 + '현재 추세 | 종료 포함' 문구. 네트워크 없는 단위 테스트.
+"""발굴 > 추세 셋업 상단 KPI — '현재 추세 | 종료 포함'. sa-v284 부터 기본은 종료 포함(기록 30건 미만이면 현재 추세). 네트워크 없는 단위 테스트.
 
 ① 템플릿 · 스크립트 문구와 캐시 버전  ② (node 있으면) renderTrendState 를 가짜 DOM 에서 실행:
-누적 기록이 아무리 많아도 기본은 현재 추세, 직접 고르면 그 선택이 유지, 두 모드의 캡션 · 건수 문구
+기본 모드와 30건 경계, 직접 고르면 그 선택이 유지, 두 모드의 캡션 · 건수 문구
 실행: python tests/test_trend_kpi_sa271.py
 """
 import json
@@ -32,18 +32,18 @@ def test_template_labels_and_versions():
     mode = html[html.index('id="trKpiMode"'):]
     mode = mode[:mode.index("</div>")]
     assert re.findall(r'data-k="(\w+)" aria-pressed="(\w+)">([^<]+)</button>', mode) == [
-        ("live", "true", "현재 추세"), ("fwd", "false", "종료 포함")]
-    assert ">현재 추세 수익률 <span>(익일 시가 기준)</span></p>" in html
+        ("live", "false", "현재 추세"), ("fwd", "true", "종료 포함")]
+    assert ">종료 포함 누적 수익률 <span>(비용 차감)</span></p>" in html
     assert "누적 검증" not in html                               # 안내 패널도 새 버튼 이름과 같은 말
-    assert "종료 포함 기록도 같은 청산 기준" in html
-    assert "screener.js?v=50" in html and "screener.js?v=49" not in html
-    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
+    assert "종료 포함은 목록과 관계없이 모든 신호를" in html
+    assert "screener.js?v=51" in html and "screener.js?v=50" not in html
+    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
 
 
-def test_js_default_mode_is_live():
-    fn = _fn(_read("static", "js", "screener.js"), "renderTrendState")
-    assert "const mode = S.tKpi || 'live';" in fn
-    assert "total_count >= 10" not in fn
+def test_js_default_mode_is_forward():
+    js = _read("static", "js", "screener.js")
+    fn = _fn(js, "renderTrendState")
+    assert "const TR_KPI_MIN = 30;" in js and "const mode = S.tKpi || (fw.total_count >= TR_KPI_MIN ? 'fwd' : 'live');" in fn
     for old in ("신호 포착 후 수익률", "추세 시작 후 수익률 <span>", "· 종료 ${", "누적 검증"):
         assert old not in fn, old
 
@@ -56,7 +56,8 @@ const mk = () => ({ textContent: '', innerHTML: '', title: '', className: '', hi
 const $ = (q) => (els[q] = els[q] || mk());
 const btns = ['live', 'fwd'].map((k) => { const b = mk(); b.dataset.k = k; return b; });
 const $$ = (q) => (q === '#trKpiMode button' ? btns : []);
-const S = { tKpi: null, tState: 'all', tSort: 'rs' };
+const S = { tKpi: null, tState: 'all', tSort: 'score' };
+const TR_KPI_MIN = 30;
 const pct = (v, d) => `${v > 0 ? '+' : ''}${Number(v).toFixed(d)}%`;
 %s
 const fwd = (open, closed) => ({ open_count: open, closed_count: closed, total_count: open + closed, pending_count: 3, count: open + closed,
@@ -64,14 +65,18 @@ const fwd = (open, closed) => ({ open_count: open, closed_count: closed, total_c
 const d = { meta: {
   KR: { summary: { count: 20, sum_ret: 100, wins: 15, sum_mfe: 200 }, forward_summary: fwd(700, 500), state_counts: {} },
   US: { summary: { count: 10, sum_ret: 20, wins: 6, sum_mfe: 60 }, forward_summary: fwd(300, 734), state_counts: {} } } };
+const txt = (h) => h.replace(/<[^>]+>/g, '');
 const snap = () => ({ pressed: btns.filter((b) => b.attrs['aria-pressed'] === 'true').map((b) => b.dataset.k), cap: $('#trKpiCap').innerHTML,
-  n: $('#trKpiN').textContent, ret: $('#trKpiRet').textContent, win: $('#trKpiWin').textContent });
+  n: $('#trKpiN').textContent || txt($('#trKpiN').innerHTML), ret: $('#trKpiRet').textContent, win: $('#trKpiWin').textContent });
+const run = (d_, ms) => { $('#trKpiN').textContent = $('#trKpiN').innerHTML = ''; renderTrendState(d_, ms); out.push(snap()); };
+const only = (n) => ({ meta: { KR: { ...d.meta.KR, forward_summary: fwd(n - 9, 9) } } });
 const out = [];
-renderTrendState(d, ['KR', 'US']); out.push(snap());                // 기본: 누적 기록 2,234건이어도 현재 추세
-S.tKpi = 'fwd'; renderTrendState(d, ['KR', 'US']); out.push(snap());   // 종료 포함 선택
-renderTrendState(d, ['KR']); out.push(snap());                        // 시장을 바꿔도 직접 고른 탭 유지
-S.tKpi = 'live'; renderTrendState(d, ['US']); out.push(snap());
-S.tKpi = null; renderTrendState({ meta: {} }, ['KR', 'US']); out.push(snap());   // 자료 없음
+run(d, ['KR', 'US']);                                 // 기본: 종료 포함
+S.tKpi = 'live'; run(d, ['KR', 'US']);                // 현재 추세 선택
+run(d, ['KR']);                                       // 시장을 바꿔도 직접 고른 탭 유지
+S.tKpi = null; run(only(30), ['KR']); run(only(29), ['KR']);      // 30건 경계
+S.tKpi = 'fwd'; run(only(29), ['KR']);                // 직접 고르면 30건 미만이어도 그대로
+S.tKpi = null; run({ meta: {} }, ['KR', 'US']);       // 자료 없음
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -89,13 +94,15 @@ def test_render_node():
             f.write(src)
         r = subprocess.run([node, p], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert r.returncode == 0, r.stderr
-    base, fwd, fwd_kr, live_us, empty = json.loads(r.stdout)
+    base, live, live_kr, at30, at29, fwd29, empty = json.loads(r.stdout)
     live_cap = "현재 추세 수익률 <span>(익일 시가 기준)</span>"
     fwd_cap = "종료 포함 누적 수익률 <span>(비용 차감)</span>"
-    assert base == {"pressed": ["live"], "cap": live_cap, "n": "30건", "ret": "+4.0%", "win": "70%"}
-    assert fwd == {"pressed": ["fwd"], "cap": fwd_cap, "n": "진행 1,000 · 청산 1,234", "ret": "+2.0%", "win": "45%"}
-    assert fwd_kr["pressed"] == ["fwd"] and fwd_kr["n"] == "진행 700 · 청산 500"
-    assert live_us["pressed"] == ["live"] and live_us["cap"] == live_cap and live_us["n"] == "10건"
+    assert base == {"pressed": ["fwd"], "cap": fwd_cap, "n": "진행 1,000 · 청산 1,234", "ret": "+2.0%", "win": "45%"}
+    assert live == {"pressed": ["live"], "cap": live_cap, "n": "30건", "ret": "+4.0%", "win": "70%"}
+    assert live_kr["pressed"] == ["live"] and live_kr["n"] == "20건"
+    assert at30["pressed"] == ["fwd"] and at30["n"] == "진행 21 · 청산 9"
+    assert at29["pressed"] == ["live"] and at29["cap"] == live_cap and at29["n"] == "20건"
+    assert fwd29["pressed"] == ["fwd"] and fwd29["n"] == "진행 20 · 청산 9"
     assert empty["pressed"] == ["live"] and empty["n"] == "0건" and empty["ret"] == "-"
 
 

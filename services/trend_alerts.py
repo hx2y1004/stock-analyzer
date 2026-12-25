@@ -5,7 +5,7 @@
      배지를 직전 배치 배지(AiCache trend_alert_prev:{시장})와 비교하고 스냅샷만 바꾼다. DB 만 쓰고 발송은 하지 않는다.
   ② dispatch_events — app._BG_EXEC 백그라운드. ① 이 만든 순수 dict 만 받아 인앱 저장 · 웹 푸시를 보낸다.
 
-배지는 발굴 > 추세 셋업 카드(static/js/screener.js trStatePill · trSubBadge)와 같은 규칙을 확정 종가에 적용한 것이다.
+배지는 확정 종가로만 판정한다. 카드의 보조 배지(진입 적기 · 꺾임 직전)는 sa-v284 에서 없어졌고 규칙은 이 파일에만 남아 있다.
 외부 시세 호출 0 · 새 스레드 0. app.py 와 순환 import 를 피하려고 필요한 것은 init(deps) 로 받는다.
 중복 방지는 stock_alert_logs (user_id, dedup_key) 유니크 — 이력을 먼저 커밋한 쪽만 보낸다 (stock_alerts.claim).
 """
@@ -220,7 +220,7 @@ def _send_digest(uid, events, st):
     if not D["stock_alerts"].claim(uid, m, "trend_entry_digest", f"trend_entry:{m}:{base}", title, body):
         st["dup"] += 1
         return
-    link = f"/screener?tab=trends&market={m}"
+    link = f"/screener?tab=trends&market={m}&pick=all&sort=rs"      # 기본 목록(60점↑ 흑자)에 없는 종목도 보이게, 본문과 같은 강세 순
     _save_inapp(uid, "trend_entry", title, body, link)
     st["digest"] += 1
     _push(uid, title, body, link, f"trend-entry-{m}", st)
@@ -259,7 +259,7 @@ def _send_warns(uid, mine, events, st):
         st[rt] += 1
         sent.append((e, title, body))
     if len(sent) >= BUNDLE_AT:
-        _push(uid, f"추세 경고 {len(sent)}건", " · ".join(_who(e) for e, _, _ in sent), "/screener?tab=trends", "trend-warn-batch", st)
+        _push(uid, f"추세 경고 {len(sent)}건", " · ".join(_who(e) for e, _, _ in sent), "/screener?tab=trends&pick=all", "trend-warn-batch", st)
     else:
         for e, title, body in sent:
             _push(uid, title, body, f"/stock/{e['ticker']}", f"{e['rule_type']}-{e['ticker']}", st)

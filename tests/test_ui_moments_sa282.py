@@ -256,8 +256,8 @@ def test_versions():
         names = [n for n, _ in order]
         assert names.count("ui.js") == 1 and names.index("ui.js") < names.index(js), page
         vers.add((re.search(r"style\.css\?v=(\d+)", h).group(1), dict(order)["ui.js"]))
-    assert vers == {("259", "2")}
-    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
+    assert vers == {("260", "2")}
+    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 
