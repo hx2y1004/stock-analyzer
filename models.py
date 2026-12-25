@@ -458,6 +458,13 @@ class TrendSetup(db.Model):
     rs_rank           = db.Column(db.Integer)      # 시장별 RS 순위 (거래대금 하한 통과 종목 중, 1부터)
     rs_pct            = db.Column(db.Float)        # 시장별 RS 상위 백분위 % (상위 5% → 5.0)
     high20            = db.Column(db.Float)        # 직전 20거래일 고가 (마지막 봉 제외) — B4 돌파 기준가
+    # 화면용 추세 (sa-v284, trend_setups.view_fields): 20일선이 깨져도 50일선 위면 이어지는 상태 — AI 봇 · 신호 검증은 읽지 않는다
+    ma50              = db.Column(db.Float)        # 50일 이동평균 (확정 일봉)
+    view_state        = db.Column(db.String(20))   # 'pre'(돌파 전) | 'on'(진행 중) | 'broken'(꺾임) | None
+    view_since        = db.Column(db.Date)         # 화면용 추세 시작일
+    view_entry_price  = db.Column(db.Float)        # 시작 다음 거래일 시가 (당일이면 종가)
+    view_mfe_pct      = db.Column(db.Float)        # 시작 이후 최고가 기준 최고 수익률 % (꺾인 뒤에는 꺾인 날까지)
+    view_broken_date  = db.Column(db.Date)         # 꺾인 날 (50일선 아래 마감) — 5거래일 보여 준 뒤 상태를 비우는 기준
 
 
 class TrendSignalLog(db.Model):
