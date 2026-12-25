@@ -477,8 +477,8 @@ def test_notify_js_and_versions():
     assert card.index("subTrendEntry") < card.index("subTrendExit") and "sub-dep" not in card      # 공시 카드 아래 · 마스터 스위치와 무관
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "notify.js?v=19" in h and "notify.js?v=17" not in h and "style.css?v=261" in h, t
-    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
+        assert "notify.js?v=19" in h and "notify.js?v=17" not in h and "style.css?v=262" in h, t
+    assert "CACHE_VERSION = 'sa-v286'" in _read("static", "service-worker.js")
 
 
 def test_classify_node():

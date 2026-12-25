@@ -829,6 +829,23 @@ def view_tab(d):
     return "new" if d.get("view_new") else d.get("view_state")
 
 
+VIEW_LABEL = {"pre": "돌파 전", "new": "막 진입", "on": "진행 중"}
+
+
+def stock_facts(ticker):
+    """종목 상세용 (DB 1행, 외부 호출 0): score = 추세 탭 카드와 같은 가산 전 점수와 세부 3개 | None,
+    hit = 추세 탭에 올라 있는 상태(돌파 전 · 막 진입 · 진행 중, 거래대금 하한 통과) | None. 꺾임은 걸려 있는 기준으로 세지 않는다."""
+    r = D["Model"].query.filter_by(ticker=ticker).first()
+    if r is None or r.total_score is None:
+        return {"score": None, "hit": None}
+    score = {"total": r.total_score, "tech": r.tech_score, "momentum": r.momentum_score, "fund": r.fund_score,
+             "perfect": bool(r.perfect), "base_date": r.base_date.isoformat() if r.base_date else None}
+    lab = VIEW_LABEL.get("new" if is_view_new(r) else r.view_state)
+    t = turnover_of(r)
+    ok = lab and t is not None and t >= bot_risk.min_turnover(r.market)
+    return {"score": score, "hit": {"key": "trend", "name": "추세 셋업", "lines": [f"{lab} · {r.total_score}점"]} if ok else None}
+
+
 def item_dict(r):
     live = bool(r.live_at and r.computed_at and r.live_at >= r.computed_at and r.live_price)
     breakout = bool(live and r.pivot and r.live_price > r.pivot)

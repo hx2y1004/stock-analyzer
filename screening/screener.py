@@ -583,6 +583,56 @@ def _ai_signal_tickers(days=7):
     return out
 
 
+def preset_cond(key, M, S):
+    """프리셋 조건식 목록 | None. 발굴 목록(query)과 종목 상세 발굴 배지(stock_facts)가 같은 조건을 쓴다."""
+    if key == "quality_oversold":
+        return [M.fundamental_score >= 70, (M.rsi14 <= 35) | (M.bb_pos <= 25)]
+    if key == "value":
+        return [M.fundamental_score >= 75, M.per > 0, M.per <= 15, M.upside_pct >= 15]
+    if key == "earnings_beat":
+        return [(S.earn_beat_streak >= EARN_MIN_STREAK) | ((S.earn_beats_4q >= EARN_MIN_BEATS) & (S.earn_avg_surprise > 0))]
+    if key == "flow_double":
+        return [M.market == "KR", S.flow_foreign_5d > 0, S.flow_inst_5d > 0]
+    return None
+
+
+def _won(v):
+    """순매수 금액(원) → '+320억' · '+1.2조'."""
+    e = v / 1e8
+    return f"{e / 1e4:+.1f}조" if abs(e) >= 1e4 else f"{e:+,.0f}억" if abs(e) >= 1 else f"{v / 1e4:+,.0f}만원"
+
+
+def _hit_line(key, m, s):
+    """걸린 기준의 근거 한 줄 (저장된 값 그대로)."""
+    if key == "quality_oversold":
+        low = [f"RSI {m.rsi14:.0f}" if m.rsi14 is not None and m.rsi14 <= 35 else "",
+               "볼린저 하단" if m.bb_pos is not None and m.bb_pos <= 25 else ""]
+        return " · ".join([f"재무 {m.fundamental_score:.0f}점"] + [x for x in low if x])
+    if key == "value":
+        return f"재무 {m.fundamental_score:.0f}점 · PER {m.per:.1f} · 상승여력 {m.upside_pct:+.0f}%"
+    if key == "earnings_beat":
+        n = s.earn_beat_streak or 0
+        head = f"{n}분기 연속" if n >= EARN_MIN_STREAK else f"최근 4분기 중 {s.earn_beats_4q}번"
+        return head + (f" · 평균 {s.earn_avg_surprise:+.1f}%" if s.earn_avg_surprise is not None else "")
+    return f"5일 외국인 {_won(s.flow_foreign_5d)} · 기관 {_won(s.flow_inst_5d)}"
+
+
+HIT_PRESETS = (("earnings_beat", "어닝 Beat"), ("quality_oversold", "우량주 과매도"), ("value", "저평가 가치주"), ("flow_double", "외인 · 기관 수급"))
+
+
+def stock_facts(ticker):
+    """종목 상세용: 지금 걸려 있는 발굴 프리셋 [{key, name, lines}] 와 저장된 EPS. 스냅샷 · 선행지표 표만 읽는다 (외부 호출 0)."""
+    from sqlalchemy import and_, case
+    M, S = D["Model"], D["Signal"]
+    flags = [case((and_(*preset_cond(k, M, S)), 1), else_=0) for k, _ in HIT_PRESETS]
+    row = D["db"].session.query(M, S, *flags).outerjoin(S, S.ticker == M.ticker).filter(M.ticker == ticker).first()
+    if row is None:
+        return {"hits": [], "eps": None}
+    m, s = row[0], row[1]
+    return {"eps": _f(m.eps), "hits": [{"key": k, "name": n, "lines": [_hit_line(k, m, s)]}
+                                       for (k, n), on in zip(HIT_PRESETS, row[2:]) if on]}
+
+
 def query(args):
     """GET /api/screener 파라미터 → 결과 dict. DB 쿼리만 사용 (선행지표는 screener_signals 를 바깥 조인)."""
     M, S = D["Model"], D["Signal"]
@@ -595,22 +645,16 @@ def query(args):
     if market in ("KR", "US"):
         q = q.filter(M.market == market)
     ai_map = {}
-    if preset == "quality_oversold":
-        q = q.filter(M.fundamental_score >= 70, (M.rsi14 <= 35) | (M.bb_pos <= 25))
+    cond = preset_cond(preset, M, S)
+    if cond is not None:
+        q = q.filter(*cond)
     elif preset == "breakout_volume":
         q = q.filter(M.ma_aligned.is_(True), M.volume_ratio >= 1.3, M.rsi14 >= 45, M.rsi14 <= 70)
-    elif preset == "value":
-        q = q.filter(M.fundamental_score >= 75, M.per > 0, M.per <= 15, M.upside_pct >= 15)
     elif preset == "momentum_today":
         q = q.filter(M.change_pct >= 3, M.volume_ratio >= 1.5)
     elif preset == "ai_signals":
         ai_map = _ai_signal_tickers()
         q = q.filter(M.ticker.in_(list(ai_map) or ["__none__"]))
-    elif preset == "earnings_beat":
-        q = q.filter((S.earn_beat_streak >= EARN_MIN_STREAK)
-                     | ((S.earn_beats_4q >= EARN_MIN_BEATS) & (S.earn_avg_surprise > 0)))
-    elif preset == "flow_double":
-        q = q.filter(S.flow_foreign_5d > 0, S.flow_inst_5d > 0)
     elif preset == "trend_long":
         rs20 = rs20_map(market)
         q = q.filter(M.ticker.in_(list(rs20) or ["__none__"]))

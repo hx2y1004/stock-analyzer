@@ -1593,15 +1593,8 @@ function renderPositionCard(position, stock) {
     // 최근 analysis 가 있으면 진입 추천가 노출 (윈도우 변수에서 가져오거나 stock 안에서)
     const analysis = (window._lastAnalysis) || null;
     let recBlock = '';
-    if (analysis && analysis.entry_price != null) {
-      const rec = analysis.trade_recommendation;
-      const recTone = { strong: 'good', neutral: 'caution', avoid: 'danger' }[rec] || 'caution';
-      const recText = { strong: '진입 추천', neutral: '풀백 대기', avoid: '진입 비추천' }[rec] || '풀백 대기';
-      recBlock = `
-        <div class="position-empty-rec">
-          <span class="mc-mood-badge tone-${recTone}">${recText}</span>
-          ${rec !== 'avoid' ? `<span class="rec-mini-price">진입가 ${fmtP_(analysis.entry_price)}</span>` : ''}
-        </div>`;
+    if (analysis && analysis.entry_price != null && analysis.trade_recommendation !== 'avoid') {
+      recBlock = `<div class="position-empty-rec">진입가 <b>${fmtP_(analysis.entry_price)}</b></div>`;
     }
     el.innerHTML = `
       <div class="position-empty">
@@ -1799,7 +1792,7 @@ async function analyze() {
     window._lastStock    = data.stock;        // 모의투자 매수/매도에서 참조용
     renderStockInfo(data.stock);
     renderVerdict(data.analysis, data.stock);
-    renderDetail(data.analysis.details || [], data.analysis);
+    renderDetail(data.analysis.details || [], data.analysis, data.stock);
     renderFundamental(data.analysis.fundamental_details || [], data.stock);
     renderScorecard(data.analysis.scorecard, data.stock);
     renderMetrics(data.stock, data.analysis);
@@ -2005,7 +1998,7 @@ function renderStockInfo(stock) {
   document.getElementById('stockSector').textContent = sectorKo(stock.sector);
   document.getElementById('stockExchange').textContent = stock.exchange ? `· ${exchangeKo(stock.exchange)}` : '';
   // 주도 배지 + 미니 팝오버 (AI 봇과 같은 market_regime 기준: 주도 섹터 Top 2 · 세부 주도 테마 Top 2 — 둘 다 20일 기준)
-  _renderLeadBadge(stock.leading_sector, stock.leading_theme);
+  _renderLeadBadge(stock.discovery);
   // KRX 시장경보 배지 (sa-v232 S6: 투자위험 · 투자경고 · 관리종목 — 장 마감 배치가 모은 목록)
   const _mw = document.getElementById('mktWarnBadge'), _w = stock.market_warning;
   if (_mw) {
@@ -2557,9 +2550,9 @@ function _renderMeter(score) {
 
 // 카드 공용: 상태 한 줄 · 등락률 칸 · '이름 — 값' 행
 const _vcSign = (p) => (p == null || Math.abs(p) < 0.05 ? '' : p > 0 ? ' up' : ' down');
-function _vcStatus(el, cls, label, sub) {
-  el.className = `trade-rec-banner ${cls}`;
-  el.innerHTML = `<b>${_esc(label)}</b>${sub ? ` · ${_esc(sub)}` : ''}`;
+function _vcStatus(el, cls, parts) {            // 첫 조각만 굵게 · 색, 나머지는 조각 단위로만 줄바꿈
+  el.className = `trade-rec-banner ${parts.length ? cls : 'hidden'}`;
+  el.innerHTML = parts.map((p, i) => (i ? `<span class="nowrap">${_esc(p)}</span>` : `<b>${_esc(p)}</b>`)).join(' · ');
 }
 const _vcRows = (rows) => rows.filter(Boolean).map(([k, v]) => `<div><dt>${_esc(k)}</dt><dd>${_esc(v)}</dd></div>`).join('');
 // 점수 구성 행 (화면 위쪽 숫자의 뜻): 기술 강세 · 재무 B등급 · 매크로 중립
@@ -2567,6 +2560,37 @@ function _vcScoreRow(analysis) {
   const b = analysis && analysis.score_breakdown;
   if (!b || !b.tech) return null;
   return ['점수 구성', `기술 ${b.tech.label} · 재무 ${b.fund ? `${b.fund.grade || '—'} 등급` : '자료 없음'} · 매크로 ${b.macro ? b.macro.label || '중립' : '자료 없음'}`];
+}
+
+// ── 추세 · 변동성 (sa-v286): 카드 상태 줄 · 매매 전략 칩 · 기술적 분석 2칸이 같은 값을 쓴다 ──
+// 추세 = 발굴 추세 탭 카드와 같은 가산 전 점수(표에 없는 종목은 없음). 하루 변동폭 = ATR(14) ÷ 종가 (서버 day_range_pct)
+const _VOL_CUT = { USD: [2, 3], KRW: [3, 4] };            // [작음 미만, 보통 미만] %
+// 하루 변동폭 구간별 [구간 위 끝 %, 흑자, 적자] — 20거래일 안에 한 번이라도 -10% 까지 내려간 비율 %
+const _DROP_ODDS = {
+  USD: [[1.5, 6, 7], [2, 10, 12], [2.5, 16, 19], [3, 21, 23], [4, 28, 35], [5, 38, 43], [Infinity, 49, 59]],
+  KRW: [[2.5, 15, 22], [3, 23, 27], [3.5, 30, 33], [4, 35, 36], [5, 40, 45], [6, 48, 53], [Infinity, 60, 65]],
+};
+function _trendVol(analysis, stock) {
+  const sc = stock && stock.setup_score, score = sc && sc.total != null ? Number(sc.total) : null;
+  const day = analysis && analysis.day_range_pct > 0 ? Number(analysis.day_range_pct) : null;
+  const cut = _VOL_CUT[stock && stock.currency], odds = _DROP_ODDS[stock && stock.currency];
+  const row = day != null && odds ? odds.find((r) => day < r[0]) : null;
+  return {
+    score, day,
+    trend: score == null ? '' : score >= 60 ? '강함' : score >= 40 ? '보통' : '약함',
+    vol: day == null || !cut ? '' : day < cut[0] ? '작음' : day < cut[1] ? '보통' : '큼',
+    drop: row ? row[stock.profit === false ? 2 : 1] : null,
+  };
+}
+const _tvParts = (v, broken) => [broken && '손절선 이탈', v.trend && `추세 ${v.trend}`, v.vol && `변동성 ${v.vol}`].filter(Boolean);
+function _tvStatus(id, analysis, stock, broken) {
+  const v = _trendVol(analysis, stock);
+  _vcStatus(document.getElementById(id), broken || v.trend === '약함' ? 'is-down' : v.trend === '강함' ? 'is-up' : '', _tvParts(v, broken));
+}
+function _tvRow(analysis, stock) {
+  const v = _trendVol(analysis, stock);
+  const s = [v.score != null && `추세 점수 ${v.score}점`, v.day != null && `하루 변동폭 ${v.day.toFixed(1)}%`].filter(Boolean);
+  return s.length ? ['추세 · 변동성', s.join(' · ')] : null;
 }
 
 // ── 파는 방법: 'trend' 추세 끝까지(기본) | 'swing' 짧게 팔기 ──
@@ -2641,16 +2665,16 @@ function _tlV2(tl, cur) {
     pctTxt: pct != null ? `상위 ${+pct.toFixed(1)}%` : '상위 -' };
 }
 
-// 추세 상태 한 줄 (카드 배너 · 매매 전략 탭 배지 공용): [색, 이름, 설명]
+// 추세 조건 (접어 둔 산출 근거 한 줄)
 function _tlState(tl, v) {
   switch (tl.v2_state) {
-    case 'below_ma50': return ['is-down', '50일선 아래', '추세 매도 구간'];
-    case 'regime_off': return ['is-down', '신규 진입 보류', `${v.idxName} 120일선 아래`];
-    case 'b2_top':     return ['is-up', '신규 진입 구간', `주도주 ${v.rk}위`];
-    case 'b2_buffer':  return ['is-wait', '보유 유지 구간', `주도주 ${v.rk}위 · 신규는 6위 안`];
-    case 'b4':         return ['is-up', '신규 진입 구간', `20일 고가 돌파 · RS ${v.pctTxt}`];
-    case 'near':       return ['is-wait', '돌파 대기', '20일 고가 근접'];
-    default:           return ['is-wait', '주도주 조건 대기', tl.ma50 ? '50일선 위' : ''];
+    case 'below_ma50': return '50일선 아래';
+    case 'regime_off': return `${v.idxName} 120일선 아래`;
+    case 'b2_top':     return `주도주 ${v.rk}위`;
+    case 'b2_buffer':  return `주도주 ${v.rk}위 · 신규는 6위 안`;
+    case 'b4':         return `20일 고가 돌파 · RS ${v.pctTxt}`;
+    case 'near':       return '20일 고가 근접';
+    default:           return '주도주 조건에 들지 않음';
   }
 }
 
@@ -2659,7 +2683,7 @@ function _renderTrendPlan(analysis, stock) {
   const tl = analysis && analysis.trend_long_plan;
   if (!tl || !document.getElementById('trendPlan')) return;
   const cur = stock.currency, v = _tlV2(tl, cur), p1 = v.p1, below = tl.v2_state === 'below_ma50';
-  _vcStatus(document.getElementById('tlBanner'), ..._tlState(tl, v));
+  _tvStatus('tlBanner', analysis, stock, below);
   // 진입 추천가는 파는 방법과 관계없이 같은 값. 50일선 아래면 관망
   const e = below ? null : _entryView(analysis, stock);
   document.getElementById('tlEntry').textContent = e && e.price ? fmt(e.price, cur) : '관망';
@@ -2676,6 +2700,8 @@ function _renderTrendPlan(analysis, stock) {
     + `<span>${_esc(v.regime)}${fu.ok === false ? ` · <b>재무 ${fu.min}점 미만</b>` : ''}</span>`;
   document.getElementById('tlBasis').innerHTML = _vcRows([
     _vcScoreRow(analysis),
+    _tvRow(analysis, stock),
+    ['추세 조건', _tlState(tl, v)],
     ['진입 기준', below ? '50일선 회복 뒤 다시 확인' : tl.v2_state === 'regime_off' ? `${v.idxName} 120일선 회복 뒤 다시 확인`
       : 'RS 6위 안 또는 20일 고가 돌파 (RS 상위 15%)'],
     tl.high20 ? ['20일 고가', `${fmt(tl.high20, cur)} (${p1(tl.dist_high20_pct)})`] : null,
@@ -2738,50 +2764,30 @@ function renderVerdict(analysis, stock) {
   _applyPlanMode();                       // 파는 방법 반영 + 모의 매수 링크 · 매매 전략 탭
 
   // ── 상태 한 줄 · 손익비 한 줄 · 접어 둔 산출 근거 ──
-  const banner = document.getElementById('tradeRecBanner');
   const meta   = document.getElementById('tradeMetaRow');
   const rec    = analysis.trade_recommendation;
-  const ts     = analysis.trend_score;
   const rr     = analysis.risk_reward_ratio;
   const sdp    = analysis.stop_distance_pct;
   const conf   = analysis.entry_confidence;      // immediate / wait / patient
   const basis  = analysis.target_price != null ? analysis.target_basis : null;
-  const volatile = sdp != null && sdp > 15;
+  const wideStop = sdp != null && sdp > 15;
 
-  if (rec) {
-    // 상단이 매수인데 손익비만 부족한 avoid → '진입 비추천' 대신 '눌림목 대기' (서버 avoid_kind, 예전 캐시는 같은 조건으로 계산)
-    const _buyVerdict = analysis.verdict === '매수' || analysis.verdict === '강한 매수';
-    const _kind = analysis.avoid_kind !== undefined ? analysis.avoid_kind
-      : (rec === 'avoid' ? ((analysis.rr_avoid && ts != null && ts >= 30 && _buyVerdict) ? 'pullback' : 'avoid') : null);
-    let cls, label, why = '';
-    if (rec === 'strong') {
-      cls = 'is-up'; label = '강한 매수 신호';
-      why = conf === 'immediate' ? '즉시 진입 가능' : conf ? '풀백 지정가' : '';
-    } else if (rec === 'avoid') {
-      cls = _kind === 'pullback' ? 'is-wait' : 'is-down';
-      label = _kind === 'pullback' ? '눌림목 대기' : '진입 비추천';
-      why = analysis.rr_avoid ? '손익비 부족' : '';
-    } else {                                   // 진입 추천가가 이미 현재가 수준이면 '대기' 라고 쓰지 않는다
-      cls = 'is-wait'; label = conf === 'immediate' ? '현재 가격대 매수 가능' : '풀백 대기 권장';
-    }
-    _vcStatus(banner, cls, label, [why, ts != null ? `추세 ${ts}/100${rec === 'avoid' && !analysis.rr_avoid ? ' (약함)' : ''}` : ''].filter(Boolean).join(' · '));
-  } else {
-    banner.classList.add('hidden');
-  }
+  _tvStatus('tradeRecBanner', analysis, stock, !!(analysis.price_plan && analysis.price_plan.stop && analysis.price_plan.stop.broken));
 
   // 왼쪽 손익비 · 오른쪽 목표 근거 (괄호 설명은 접어 둔 곳에)
   const short = basis ? String(basis).replace(/\s*\(.*\)$/, '') : '';
-  const right = [short && (short.includes('목표') ? short : `목표 ${short}`), volatile && '변동성 큼'].filter(Boolean);
+  const right = [short && (short.includes('목표') ? short : `목표 ${short}`), wideStop && '손절 폭 큼'].filter(Boolean);
   meta.innerHTML = (rr != null ? `<span>손익비 <b>1:${rr.toFixed(2)}</b></span>` : '')
     + (right.length ? `<span>${_esc(right.join(' · '))}</span>` : '');
   meta.classList.toggle('hidden', !meta.innerHTML);
-  const how = { immediate: '현재 가격대', wait: '지정가 주문 (풀백 대기)', patient: '지정가 주문 (시간 여유 필요)' }[conf];
+  const how = { immediate: '현재 가격대', wait: '지정가 주문', patient: '지정가 주문 (시간 여유 필요)' }[conf];
   document.getElementById('tradeBasis').innerHTML = _vcRows([
     _vcScoreRow(analysis),
+    _tvRow(analysis, stock),
     how && rec !== 'avoid' ? ['진입 방식', how] : null,
     basis ? ['목표 근거', basis] : null,
     rr != null ? ['손익비 기준', analysis.rr_avoid ? `1.5 이상 필요 · ${basis ? `${basis}까지 ` : ''}여유 부족` : '1.5 이상 충족'] : null,
-    volatile ? ['변동성', '손절 폭 15% 초과'] : null,
+    wideStop ? ['손절 폭', '15% 초과'] : null,
     analysis.stop_loss != null ? [_entry > 0 ? '목표 · 손절 %' : '손절 %', _refName] : null,
   ]);
 
@@ -3201,10 +3207,9 @@ function _buildCards(details) {
   }).join('');
 }
 
-// ── 기술적 분석: 종합 게이지 + 6축 레이더 + 무채색 6카드 (ⓘ 설명 토글) ─────────────
+// ── 기술적 분석: 추세 점수 · 변동성 2칸 + 무채색 6카드 (ⓘ 설명 토글) ─────────────
 const _TA_TONE = { bullish: 'bull', bearish: 'bear', neutral: 'neu' };
 const _TA_WORD = { bull: '상승', bear: '하락', neu: '중립' };
-const _TA_AXES = ['MA', 'BB', '일목', 'RSI', 'MACD', '수급'];
 const _INFO_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="4.9" r="0.95" fill="currentColor"/><path d="M8 7.1v4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
 // 쉬운 설명에서 앞머리 이모지를 뗀다 (투자 판단 탭과 문구를 같이 쓰기 때문에 원문은 그대로 둔다)
@@ -3212,54 +3217,35 @@ function _plainTip(t) {
   return String(t || '').replace(/^[\p{Extended_Pictographic}←-⇿☀-➿️‍\s]+/u, '').trim();
 }
 
-function _taPolar(cx, cy, r, deg) {
-  const a = deg * Math.PI / 180;
-  return [cx + r * Math.cos(a), cy - r * Math.sin(a)];
-}
-
-// 반원 속도계: 왼쪽(0) 매도 · 가운데 중립 · 오른쪽(100) 매수
-function _taSpeedo(v) {
-  const cx = 110, cy = 104, r = 84, sw = 14;
-  const arc = (from, to) => {           // from/to: 0~100
-    const [x1, y1] = _taPolar(cx, cy, r, 180 - from * 1.8), [x2, y2] = _taPolar(cx, cy, r, 180 - to * 1.8);
-    return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+// 왼쪽 칸: 추세 점수 (발굴 추세 탭 카드와 같은 점수). 점수 표에 없는 종목은 칸 자체를 만들지 않는다
+function _taScore(sc, v) {
+  if (v.score == null) return '';
+  const d = /^\d{4}-(\d\d)-(\d\d)/.exec(sc.base_date || '');
+  const bar = ([k, p, max]) => {
+    const n = Math.max(0, Number(p) || 0);
+    return `<div class="tg-bar"><span>${k}</span><span class="tg-track" aria-hidden="true"><i style="width:${Math.min(100, n / max * 100).toFixed(1)}%"></i></span><span class="tg-num"><b>${n}</b> / ${max}</span></div>`;
   };
-  const val = Math.max(0, Math.min(100, +v || 50));
-  const [nx, ny] = _taPolar(cx, cy, r - 22, 180 - val * 1.8);
   return `
-  <svg class="tg-speedo" viewBox="0 0 220 124" role="img" aria-label="기술 지표 종합 ${val.toFixed(0)}점 (0 매도 · 100 매수)">
-    <path d="${arc(0, 33.3)}"  class="tg-arc tg-arc-bear" stroke-width="${sw}"/>
-    <path d="${arc(34.3, 65.7)}" class="tg-arc tg-arc-neu" stroke-width="${sw}"/>
-    <path d="${arc(66.7, 100)}" class="tg-arc tg-arc-bull" stroke-width="${sw}"/>
-    <line x1="${cx}" y1="${cy}" x2="${nx.toFixed(2)}" y2="${ny.toFixed(2)}" class="tg-needle"/>
-    <circle cx="${cx}" cy="${cy}" r="6" class="tg-hub"/>
-    <text x="${cx - r}" y="${cy + 18}" text-anchor="middle" class="tg-tick">매도</text>
-    <text x="${cx}" y="${cy - r - 8 + 2}" text-anchor="middle" class="tg-tick" dy="-2">중립</text>
-    <text x="${cx + r}" y="${cy + 18}" text-anchor="middle" class="tg-tick">매수</text>
-  </svg>`;
+      <section class="tg-cell" aria-label="추세 점수">
+        <div class="tg-h"><h4>추세 점수</h4>${d ? `<span>${+d[1]}/${+d[2]} 마감 기준</span>` : ''}</div>
+        <div class="tg-big"><b>${v.score}</b><span>/ 100</span><em>${v.trend}</em></div>
+        ${[['차트', sc.tech, 35], ['모멘텀', sc.momentum, 40], ['재무', sc.fund, 25]].map(bar).join('')}
+        ${sc.perfect ? '<p class="tg-note">핵심 신호가 겹쳐 15% 더한 점수</p>' : ''}
+      </section>`;
 }
 
-// 6축 레이더: 위(MA)부터 시계 방향
-function _taRadar(details) {
-  const cx = 130, cy = 112, R = 78;
-  const ang = (i) => 90 - i * 60;
-  const pt = (i, pct) => _taPolar(cx, cy, R * pct / 100, ang(i));
-  const ring = (p) => _TA_AXES.map((_, i) => pt(i, p).map((n) => n.toFixed(1)).join(',')).join(' ');
-  const vals = details.slice(0, 6).map((d) => (d.axis == null ? 50 : Math.max(0, Math.min(100, +d.axis))));
-  const poly = vals.map((v, i) => pt(i, Math.max(v, 3)).map((n) => n.toFixed(1)).join(',')).join(' ');
-  const labels = _TA_AXES.map((name, i) => {
-    const [x, y] = _taPolar(cx, cy, R + 20, ang(i));
-    const anchor = Math.abs(x - cx) < 4 ? 'middle' : x > cx ? 'start' : 'end';
-    return `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="${anchor}" class="tr-lab">${name} <tspan class="tr-val">${Math.round(vals[i])}</tspan></text>`;
-  }).join('');
+// 오른쪽 칸: 변동성 등급 · 하루 변동폭 · 20거래일 안에 -10% 까지 내려간 과거 비율
+function _taVol(v, stock) {
+  const cut = _VOL_CUT[stock.currency], row = (k, val) => `<div class="tg-row"><span>${k}</span><b>${val}</b></div>`;
+  const base = stock.profit == null ? '이익 정보가 없어 흑자 기업 기준' : stock.profit ? '흑자 기업 기준' : '적자 기업 기준';
   return `
-  <svg class="tg-radar" viewBox="0 0 260 226" role="img" aria-label="6개 지표 점수: ${_TA_AXES.map((n, i) => `${n} ${Math.round(vals[i])}`).join(', ')}">
-    ${[25, 50, 75, 100].map((p) => `<polygon points="${ring(p)}" class="tr-ring${p === 50 ? ' tr-mid' : ''}"/>`).join('')}
-    ${_TA_AXES.map((_, i) => { const [x, y] = pt(i, 100); return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" class="tr-spoke"/>`; }).join('')}
-    <polygon points="${poly}" class="tr-shape"/>
-    ${vals.map((v, i) => { const [x, y] = pt(i, Math.max(v, 3)); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" class="tr-dot"/>`; }).join('')}
-    ${labels}
-  </svg>`;
+      <section class="tg-cell" aria-label="변동성">
+        <div class="tg-h"><h4>변동성</h4>${cut ? `<span>${cut[0]}% 미만 작음 · ${cut[1]}% 이상 큼</span>` : ''}</div>
+        <div class="tg-big"><b>${v.vol || (v.day == null ? '자료 없음' : '기준 없음')}</b></div>
+        ${v.day != null ? row('하루 변동폭', `${v.day.toFixed(1)}%`) : ''}
+        ${v.drop != null ? `${row('20일 안에 -10%', `100번 중 ${v.drop}번`)}
+        <p class="tg-note">과거 같은 변동폭에서 센 비율 · ${base}</p>` : ''}
+      </section>`;
 }
 
 function _taCard(d, i) {
@@ -3293,34 +3279,17 @@ function _taToggleHelp(btn) {
   if (box) box.hidden = !open;
 }
 
-function renderDetail(details, analysis) {
+function renderDetail(details, analysis, stock) {
   const el = document.getElementById('detailList');
   if (!el) return;
   if (!details || !details.length) { el.innerHTML = '<p class="no-data">분석 데이터가 없습니다.</p>'; return; }
-  const cards = details.slice(0, 6);
-  const g = (analysis && analysis.tech_gauge) || {};
-  const cnt = g.counts || cards.reduce((c, d) => { c[_TA_TONE[d.color] || 'neu']++; return c; }, { bull: 0, neu: 0, bear: 0 });
-  const val = g.value != null ? g.value : 50;
+  const g = (analysis && analysis.tech_gauge) || {}, st = stock || {}, v = _trendVol(analysis, st);
+  const left = _taScore(st.setup_score, v), why = _esc((g.overheat_reasons || []).join(', '));
   el.innerHTML = `
-    <div class="tg-panel">
-      <section class="tg-left" aria-label="기술 지표 종합">
-        ${_taSpeedo(val)}
-        <div class="tg-summary">
-          <div class="tg-label tg-${g.tone || 'neu'}">${g.label || '중립'}</div>
-          <div class="tg-counts">
-            <span class="tg-c tc-bull"><i></i>강세 <b>${cnt.bull}</b></span><span class="tg-sep">·</span>
-            <span class="tg-c tc-neu"><i></i>중립 <b>${cnt.neu}</b></span><span class="tg-sep">·</span>
-            <span class="tg-c tc-bear"><i></i>약세 <b>${cnt.bear}</b></span>
-          </div>
-          ${g.overheat ? `<div class="tg-warn" title="${(g.overheat_reasons || []).join(', ')}">단기 과열 · ${(g.overheat_reasons || []).join(', ')}</div>` : ''}
-          ${g.adx_line ? `<div class="tg-adx">${g.adx_line}</div>` : ''}
-        </div>
-      </section>
-      <section class="tg-right" aria-label="지표별 점수">
-        ${_taRadar(cards)}
-      </section>
+    <div class="tg-panel${left ? '' : ' is-one'}">${left}${_taVol(v, st)}
+      ${g.overheat ? `<div class="tg-warn">단기 과열${why ? ` · ${why}` : ''}</div>` : ''}
     </div>
-    <div class="tc-grid">${cards.map(_taCard).join('')}</div>`;
+    <div class="tc-grid">${details.slice(0, 6).map(_taCard).join('')}</div>`;
 }
 
 // ── 지표 설명 (툴팁) ──────────────────────────────────────
@@ -3943,8 +3912,6 @@ function _stFmt(v, krw) {
              : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 const _stPct = (p) => (p == null || !isFinite(p) ? '' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`);
-const _TREND_TXT = { 'strong-uptrend': '강한 상승 추세', 'uptrend': '상승 추세', 'sideways': '횡보',
-                     'downtrend': '하락 추세', 'strong-downtrend': '강한 하락 추세' };
 
 // 가격 구간 맵. marks: [{k: stop|sup|up, v, name, pct}] · zones: [[k, 아래, 위]]
 function _stMap(cur, marks, zones, krw, cls) {
@@ -4050,16 +4017,10 @@ function renderStrategy(analysis, stock) {
   const plan = analysis && analysis.price_plan, tl = analysis && analysis.trend_long_plan;
   const trend = _sellMode(analysis) === 'trend', krw = stock.currency === 'KRW';
   if (!trend && !plan) { el.innerHTML = '<p class="no-data">가격 구간을 계산할 데이터가 부족합니다.</p>'; return; }
-  let tags;
-  if (trend) {
-    const v = _tlV2(tl, stock.currency), [, name, why] = _tlState(tl, v);
-    tags = [[name, why].filter(Boolean).join(' · '), v.rk != null ? `RS ${v.rk}위` : `RS ${v.pctTxt}`, tl.v2_state === 'regime_off' ? '' : v.regime, `펀더멘털 ${_tlFund(tl).txt}`];
-  } else {
-    const rec = analysis.trade_recommendation;
-    tags = [_TREND_TXT[analysis.trend] || '횡보', rec === 'avoid' ? '진입 비추천' : rec === 'strong' ? '추세 매수' : '분할 접근',
-      analysis.risk_reward_ratio != null ? `손익비 1 : ${Number(analysis.risk_reward_ratio).toFixed(2)}` : '',
-      analysis.overheat ? '단기 과열' : '', plan.stop.broken ? '손절선 이탈' : ''];
-  }
+  const v = trend ? _tlV2(tl, stock.currency) : null;
+  const tags = _tvParts(_trendVol(analysis, stock), trend ? tl.v2_state === 'below_ma50' : plan.stop.broken).concat(trend
+    ? [v.rk != null ? `RS ${v.rk}위` : v.pct != null ? `RS ${v.pctTxt}` : '', v.regime, `펀더멘털 ${_tlFund(tl).txt}`]
+    : [analysis.risk_reward_ratio != null ? `손익비 1 : ${Number(analysis.risk_reward_ratio).toFixed(2)}` : '', analysis.overheat ? '단기 과열' : '']);
   const pb = _paperPlan(analysis, stock), had = el.contains(document.activeElement) && document.activeElement.classList.contains('sw-card');
   el.innerHTML = `
     <div class="st-head">
@@ -5062,13 +5023,7 @@ function _bindKrFlowChart(root, d) {
   });
 }
 
-// ── 종목 상세 주도 배지 · 팝오버 (sa-v206) ────────────────────────────────
-// 홈 테마맵은 당일 등락률, 이 배지는 20일 주도 기준 → 팝오버에서 20일 · 오늘을 나란히 보여 준다
-function _leadPct(v) {
-  if (v == null || !isFinite(Number(v))) return '<span class="lp-big">—</span>';
-  const n = Number(v);
-  return `<span class="lp-big ${n > 0 ? 'up' : n < 0 ? 'down' : ''}">${fmtPct(n)}</span>`;
-}
+// ── 종목 상세 발굴 기준 배지 · 팝오버 (sa-v286 — 예전 주도 섹터 · 테마 배지 자리) ─────────────────
 function _closeLeadPop() {
   const pop = document.getElementById('leadPopover'), b = document.getElementById('leadBadge');
   if (pop) pop.hidden = true;
@@ -5088,35 +5043,19 @@ function _placeLeadPop() {
   pop.style.top = `${Math.round(br.bottom - hr.top + 6)}px`;
   pop.style.transformOrigin = `${Math.round(br.left + br.width / 2 - left)}px 0`;
 }
-function _renderLeadBadge(ls, lt) {
+// hits: 서버 stock.discovery [{key, name, lines}] — 지금 걸려 있는 발굴 기준 (없으면 배지 숨김)
+function _renderLeadBadge(hits) {
   const b = document.getElementById('leadBadge'), pop = document.getElementById('leadPopover');
   if (!b) return;
   _closeLeadPop();                                         // 다른 종목으로 넘어가면 닫힘
-  b.hidden = !ls && !lt;
-  b.classList.toggle('lead-theme', !ls && !!lt);
-  const caret = '<span class="lead-caret" aria-hidden="true">▾</span>';
-  const sg = (v) => (v == null || !isFinite(Number(v)) ? '—' : `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(1)}%`);
-  let body = '';
-  if (ls) {
-    b.innerHTML = `<span class="lead-txt">주도 섹터 ${ls.rank}위</span>${caret}`;
-    b.title = `${ls.market} 시장 20일 주도 섹터 ${ls.rank}위 · ${ls.name} ${sg(ls.ret_pct)} (${ls.basis || '20일'} 수익률 시총가중, 지주·기타 제외)`;
-    body = `<div class="lp-head"><span class="lp-name">${escapeHtmlMain(ls.name)}</span><span class="lp-chip">20일 주도 섹터 ${ls.rank}위</span></div>
-      <div class="lp-sector"><span class="lp-lab">${escapeHtmlMain(ls.market)} 시장 ${escapeHtmlMain(ls.basis || '20일')} 시총가중 수익률</span>${_leadPct(ls.ret_pct)}</div>
-      <p class="lp-note">지주·기타 업종은 제외하고 시가총액 가중으로 계산해요.</p>`;
-  } else if (lt) {
-    b.innerHTML = `<span class="lead-txt">🔥 20일 주도 · ${escapeHtmlMain(lt.name)}</span>${caret}`;
-    b.title = `20일 주도 테마 ${lt.rank}위 · ${lt.name} (20일 ${sg(lt.ret20)}, 오늘 ${sg(lt.change_pct)})`;
-    const sub20 = lt.ret20_count ? `상승 ${lt.adv20_count || 0}/${lt.ret20_count}종목` : `상승 ${Math.round(Number(lt.adv20_ratio) || 0)}%`;
-    const subD = lt.total_count ? `상승 ${lt.adv_count || 0}/${lt.total_count}종목` : '당일 집계';
-    body = `<div class="lp-head"><span class="lp-name">🔥 ${escapeHtmlMain(lt.name)}</span><span class="lp-chip">20일 주도 ${lt.rank}위</span></div>
-      <div class="lp-tiles">
-        <div class="lp-tile"><span class="lp-lab">최근 20일</span>${_leadPct(lt.ret20)}<span class="lp-sub">${sub20}</span></div>
-        <div class="lp-tile"><span class="lp-lab">오늘</span>${_leadPct(lt.change_pct)}<span class="lp-sub">${subD}</span></div>
-      </div>
-      <p class="lp-note">홈 테마맵은 당일 등락률 기준이라 20일 주도 테마도 일시 조정될 수 있어요.</p>`;
+  const list = Array.isArray(hits) ? hits : [], n = list.length;
+  b.hidden = !n;
+  b.innerHTML = n ? `<span class="lead-txt">발굴 기준 ${n}개</span><span class="lead-caret" aria-hidden="true">▾</span>` : '';
+  b.title = list.map((h) => h.name).join(' · ');
+  if (pop) {
+    pop.innerHTML = !n ? '' : `<div class="lp-head">지금 걸려 있는 발굴 기준</div>
+      <dl class="lp-list">${list.map((h) => `<div><dt>${escapeHtmlMain(h.name)}</dt>${(h.lines || []).map((l) => `<dd>${escapeHtmlMain(l)}</dd>`).join('')}</div>`).join('')}</dl>`;
   }
-  b.setAttribute('aria-label', b.title || '');
-  if (pop) pop.innerHTML = body;
   if (!b.dataset.bound) {                                  // 리스너는 한 번만
     b.dataset.bound = '1';
     b.addEventListener('click', (e) => {
