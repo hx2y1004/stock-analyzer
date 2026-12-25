@@ -202,5 +202,5 @@ def test_wiring_and_versions():
     assert poll.index("d.market_open === false") < poll.index("_liveChartTick(")                                        # 마감 전환이 먼저
     assert "_syncChartAfterSilent(data.chart, iv);" in _fn(js, "_silentRefreshAnalysis")
     html = _read("templates", "index.html")
-    assert "chart.js?v=13" in html and "main.js?v=180" in html
-    assert "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
+    assert "chart.js?v=13" in html and "main.js?v=181" in html
+    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")

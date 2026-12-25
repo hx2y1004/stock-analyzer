@@ -64,7 +64,7 @@ def test_lab_chart_bottom_margin():
     js = _read("static", "js", "ai_bots.js")
     m = re.search(r"rightPriceScale: \{ borderVisible: false, entireTextOnly: true, scaleMargins: \{ top: ([\d.]+), bottom: ([\d.]+) \} \}", js)
     assert m and float(m.group(2)) >= 0.14 and float(m.group(1)) + float(m.group(2)) < 0.5
-    assert "lockVisibleTimeRangeOnResize: true" in js
+    assert "lockVisibleTimeRangeOnResize:" not in js      # 숨은 탭에서 만들어진 차트의 선이 오른쪽 끝에 몰리던 원인 → 폭이 바뀔 때 fitContent (test_ui_fixes_sa283)
 
 
 # ── 2. /trading ───────────────────────────────────────────────────────────────
@@ -219,10 +219,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=258" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=180" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
-    assert "ai_bots.js?v=73" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
+        assert "style.css?v=259" in h and "logo.js?v=2" in h, p
+    assert "main.js?v=181" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
+    assert "ai_bots.js?v=74" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
+    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
