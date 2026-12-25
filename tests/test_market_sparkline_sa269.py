@@ -130,16 +130,16 @@ def test_css_container_queries():
     fz = blk[blk.index("@container md-card (max-width: 360px)"):]
     fz = fz[: fz.index("\n}\n")]
     assert "width: 40px" in fz and "font-size: 16.5px" in fz
-    assert "@media" not in blk and "gradient" not in blk
+    assert "@media" not in blk.replace("@media (prefers-reduced-motion: reduce)", "") and "gradient" not in blk
     assert len(re.findall(r"@media[^{]*width", css[css.index("sa-v239 홈 실시간 속보"):])) == 3   # 새 width 미디어 쿼리 0
 
 
 # ── 5) 에셋 버전 ─────────────────────────────────────────────────────────────
 def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
-        assert "style.css?v=256" in _read("templates", f"{t}.html"), t
-    assert "main.js?v=178" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v280'" in _read("static", "service-worker.js")
+        assert "style.css?v=257" in _read("templates", f"{t}.html"), t
+    assert "main.js?v=179" in _read("templates", "index.html")
+    assert "CACHE_VERSION = 'sa-v281'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":

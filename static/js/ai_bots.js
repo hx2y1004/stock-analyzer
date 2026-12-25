@@ -686,9 +686,9 @@
         autoSize: true,
         layout: { background: { color: 'transparent' }, textColor: '#8b949e', fontFamily: 'inherit' },
         grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(240,246,252,0.06)' } },
-        rightPriceScale: { borderVisible: false },
+        rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: 0.14 } },   // 최저점 선 · 축 글자가 아래에서 잘리지 않게
         // X축: '20일' 대신 '11/20' (모의투자 자산 추이 차트와 같은 형식)
-        timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const s = dayStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; } },
+        timeScale: { borderVisible: false, lockVisibleTimeRangeOnResize: true, tickMarkFormatter: (t) => { const s = dayStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; } },
         crosshair: { mode: 0 },
         // 모바일 세로 스크롤을 가로채지 않게 고정 — 기간은 7D/30D/90D/전체 버튼 + fitContent() 로만 (드래그 · 핀치 · 휠 · 축 드래그 없음)
         handleScroll: false,

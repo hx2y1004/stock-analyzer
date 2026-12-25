@@ -1,4 +1,7 @@
-﻿<!DOCTYPE html>
+﻿{#- 첫 화면을 비워 두지 않도록 로그인 상태(current_user)로 바로 그린다. trading.js 가 /api/me 로 다시 확인해 다르면 바로잡음 -#}
+{%- set guest = not current_user.is_authenticated -%}
+{%- macro sk(t) -%}<span class="ps-sk" aria-hidden="true">{{ t }}</span>{%- endmacro -%}
+<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -17,7 +20,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=256" />
+  <link rel="stylesheet" href="/static/css/style.css?v=257" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -28,7 +31,7 @@
     }
   </script>
 </head>
-<body class="pg-trading">
+<body class="pg-trading{% if guest %} td-guest{% endif %}">
   <!-- 헤더 -->
   <header class="header">
     <div class="header-inner">
@@ -47,19 +50,12 @@
   <!-- 모의투자 메인 -->
   <main class="trading-main" id="tradingMain">
 
-    <!-- 비로그인 안내 -->
-    <section id="loginRequired" class="card hidden tr-login">
-      <h2 class="tr-login-title">로그인이 필요합니다</h2>
-      <p class="tr-login-desc">모의투자는 로그인 후 이용할 수 있어요. 처음 가입하면 <strong>1억 원</strong>의 가상 자본으로 시작합니다.</p>
-      <button class="position-login-btn" onclick="location.href='/auth/google'">로그인하기</button>
-    </section>
-
     <!-- 대시보드 -->
-    <div id="tradingDashboard" class="hidden">
+    <div id="tradingDashboard">
       <div class="pg-head"><h1 class="pg-title">모의투자</h1><p class="pg-sub">1억 원 가상 자본으로 국내 · 미국 주식을 사고팔며 연습합니다</p></div>
 
       <!-- 자산 요약 -->
-      <section class="card portfolio-summary" aria-labelledby="psTitle">
+      <section class="card portfolio-summary" id="psCard" aria-labelledby="psTitle" aria-busy="true">
         <div class="ps-header">
           <h2 class="card-title" id="psTitle">내 자산</h2>
           <div class="ps-actions">
@@ -72,17 +68,22 @@
           </div>
         </div>
         <div class="ps-main">
-          <div class="ps-total" id="psTotal">—</div>
-          <div class="ps-return" id="psReturn">—</div>
+          <div class="ps-total" id="psTotal">{{ sk("100,000,000원") }}</div>
+          <div class="ps-return" id="psReturn">
+            <span class="ps-return-pct">{{ sk("▲ 0.00%") }}</span>
+            <span class="ps-return-amt">{{ sk("+1,000,000원") }}</span>
+            <span class="ps-return-base">{{ sk("초기 100,000,000원") }}</span></div>
         </div>
         <div class="ps-grid">
-          <div class="ps-item"><div class="ps-label">보유 현금</div><div class="ps-val" id="psCash">—</div></div>
-          <div class="ps-item"><div class="ps-label">평가 금액</div><div class="ps-val" id="psPositions">—</div></div>
-          <div class="ps-item"><div class="ps-label">평가 손익</div><div class="ps-val" id="psUnrealized">—</div></div>
-          <div class="ps-item"><div class="ps-label">실현 손익</div><div class="ps-val" id="psRealized">—</div></div>
+          <div class="ps-item"><div class="ps-label">보유 현금</div><div class="ps-val" id="psCash">{{ sk("1,000,000원") }}</div></div>
+          <div class="ps-item"><div class="ps-label">평가 금액</div><div class="ps-val" id="psPositions">{{ sk("1,000,000원") }}</div></div>
+          <div class="ps-item"><div class="ps-label">평가 손익</div><div class="ps-val" id="psUnrealized">{{ sk("1,000,000원") }}</div></div>
+          <div class="ps-item"><div class="ps-label">실현 손익</div><div class="ps-val" id="psRealized">{{ sk("1,000,000원") }}</div></div>
         </div>
-        <div class="ps-alloc" id="psAlloc"></div>
-        <div class="ps-stats" id="psStats"></div>
+        <div class="ps-alloc" id="psAlloc"><div class="ps-alloc-bar"></div>
+          <div class="ps-alloc-legend"><span>{{ sk("현금 100.0%") }}</span></div></div>
+        <div class="ps-stats" id="psStats">
+          <span>{{ sk("총 거래 10회") }}</span><span>{{ sk("매도 승률 50.0% (5/10)") }}</span><span>{{ sk("최대 낙폭(MDD) -1.00%") }}</span><span>{{ sk("환율 1,400원/$") }}</span></div>
       </section>
 
       <!-- 빠른 매수 -->
@@ -109,11 +110,18 @@
         <button type="button" class="sc-tab td-tab" role="tab" id="tdTab-ranking" data-sub="ranking" aria-selected="false" aria-controls="tdPanel-ranking" tabindex="-1">랭킹</button>
       </div>
 
-      <div class="td-panel" id="tdPanel-holdings" role="tabpanel" aria-labelledby="tdTab-holdings">
+      <!-- 비로그인 안내 (탭 바로 아래) -->
+      <section id="loginRequired" class="card tr-login{% if not guest %} hidden{% endif %}">
+        <h2 class="tr-login-title">로그인이 필요합니다</h2>
+        <p class="tr-login-desc">모의투자는 로그인 후 이용할 수 있어요. 처음 가입하면 <strong>1억 원</strong>의 가상 자본으로 시작합니다.</p>
+        <button class="position-login-btn" onclick="location.href='/auth/google'">로그인하기</button>
+      </section>
+
+      <div class="td-panel" id="tdPanel-holdings" role="tabpanel" aria-labelledby="tdTab-holdings"{% if guest %} hidden{% endif %}>
         <!-- 보유 종목 -->
         <section class="card td-hold-flat" aria-labelledby="holdingTitle">
           <div class="pos-header">
-            <h3 class="card-title" id="holdingTitle" style="margin:0">보유 종목 (0개)</h3>
+            <h3 class="card-title" id="holdingTitle" style="margin:0">보유 종목</h3>
             <div class="pos-toggles">
               <div id="posSortSlot" class="hsort-slot"></div>
               <div class="ah-period-tabs" role="group" aria-label="표시 통화">
@@ -123,7 +131,7 @@
             </div>
           </div>
           <div id="positionsList" class="positions-list">
-            <div class="empty-state">보유 종목이 없습니다. 위에서 매수해보세요!</div>
+            <div class="empty-state">보유 종목을 불러오는 중…</div>
           </div>
         </section>
 
@@ -419,9 +427,9 @@
 
   {% include "_footer.html" %}
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
-  <script src="/static/js/logo.js?v=1"></script>
+  <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=18"></script>
   <script src="/static/js/hsort.js?v=1"></script>
-  <script src="/static/js/trading.js?v=75"></script>
+  <script src="/static/js/trading.js?v=76"></script>
 </body>
 </html>

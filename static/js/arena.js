@@ -856,7 +856,7 @@
     const u = L.url(t);
     let img = null;
     if (u) {
-      img = el('img', { src: u, alt: '', width: '24', height: '24', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', 'data-t': t });
+      img = el('img', { crossorigin: 'anonymous', referrerpolicy: 'no-referrer', loading: 'lazy', decoding: 'async', src: u, alt: '', width: '24', height: '24', 'data-t': t });
       img.addEventListener('load', () => L._ok(img));
       img.addEventListener('error', () => L._fail(img));
     }
