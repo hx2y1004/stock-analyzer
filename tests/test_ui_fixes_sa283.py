@@ -77,7 +77,7 @@ def test_insider_card_removed_but_disclosures_kept():
 # ── 3. 슬라이딩 탭: 전체 페이지 ───────────────────────────────────────────────
 # 화면 → 그 화면에 있는 탭 묶음 (class 또는 id)
 WHERE = {
-    "index.html": ["ah-period-tabs", "mv-tabs", "md-mtabs", "hb-news-tabs", "ct-tf", "planModeTabs", "analysis-tabs", "hm-mode"],
+    "index.html": ["ah-period-tabs", "mv-tabs", "md-mtabs", "hb-news-tabs", "ct-tf", "analysis-tabs", "hm-mode"],
     "ai_bots.html": ["ar-seg", "ah-period-tabs", "ar-subtabs"],
     "screener.html": ["sc-tabs", "sc-seg", "tr-kpi-mode"],
     "trading.html": ["sc-tabs", "ah-period-tabs", "sc-seg", "lb-bot-filter"],
@@ -87,7 +87,7 @@ WHERE = {
 
 def test_all_tab_groups_bound():
     groups = "".join(re.findall(r"'([^']*)'", UI[UI.index("const GROUPS = "):UI.index("const reduced")])).split(", ")
-    want = {("#" if n == "planModeTabs" else ".") + n for v in WHERE.values() for n in v}
+    want = {"." + n for v in WHERE.values() for n in v}
     assert set(groups) == want and len(groups) == len(want)
     assert "document.querySelectorAll(GROUPS).forEach(slideTabs);" in UI
     for page, names in WHERE.items():
@@ -108,7 +108,7 @@ def test_dynamic_groups_bound_after_render():
     # aria 만 쓰던 두 묶음도 켜진 버튼에 .active (표시가 이 class 를 따라간다)
     assert "ab-vtab${k === cur ? ' active' : ''}" in bots and "const on = b.dataset.vtab === k;\n        b.classList.toggle('active', on);" in bots
     assert "const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');" in scr
-    assert '<button type="button" class="active" data-k="fwd" aria-pressed="true">' in PAGES["screener.html"]
+    assert '<button type="button" class="active" data-k="live" aria-pressed="true">' in PAGES["screener.html"]
     # 저장된 섹터맵 보기는 자료를 기다리지 않고 첫 화면에서 맞춘다
     assert re.search(r"function _paintHmMode\(\) \{.*?\n\}\n_paintHmMode\(\);", MAIN, re.S)
     # 시황 브리핑 단계 버튼은 누를 때마다 다시 그려져 대상이 아님
@@ -118,7 +118,7 @@ def test_dynamic_groups_bound_after_render():
 def test_every_group_has_transparent_active_and_matching_indicator():
     # 배경형: 활성 버튼 배경 · 테두리를 비운다
     clear = re.search(r"\.tab-slide > :is\(\.ah-period-btn.*?\{ background: transparent; border-color: transparent; \}", SLIDE, re.S).group(0)
-    for s in (":is(.ah-period-btn, .pm-btn, .mv-tab, .lb-bot-btn, .ab-period, .ab-vtab).active", ":is(.sc-seg, .hm-mode, .tr-kpi-mode).tab-slide > button.active", ".lb-tabs.sc-seg.tab-slide > .lb-tab.active",
+    for s in (":is(.ah-period-btn, .mv-tab, .lb-bot-btn, .ab-period, .ab-vtab).active", ":is(.sc-seg, .hm-mode, .tr-kpi-mode).tab-slide > button.active", ".lb-tabs.sc-seg.tab-slide > .lb-tab.active",
               ":is(.pa-seg-b, .im-tab).on", ".ct-tf.tab-slide > .interval-btn.active"):
         assert s in clear, s
     # 밑줄형: 버튼 자신의 2px 테두리를 비우고 같은 자리에 표시
@@ -170,7 +170,7 @@ def test_slide_only_when_user_changes_tab():
 
 
 def test_versions_and_guardrails():
-    assert "main.js?v=181" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"] and "screener.js?v=51" in PAGES["screener.html"]
+    assert "main.js?v=182" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"] and "screener.js?v=52" in PAGES["screener.html"]
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

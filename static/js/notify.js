@@ -71,8 +71,10 @@
   const pctHi = (s) => esc(s).replace(/([+\-−]\d+(?:[.,]\d+)?%)/g, (m) => `<b class="ni-pct ${m[0] === '+' ? 'up' : 'down'}">${m}</b>`);
   const EXIT_LABELS = ['RS 순위 이탈 청산', '지수 120일선 이탈 청산', '20일 저점 이탈 청산', '20일선 이탈 청산', '보유 기간 만료', '트레일링 스탑', '목표가 도달', '추세 이탈', 'AI 악재 감지', '손절'];
   const NF_TABS = [['all', '전체'], ['bot', 'AI 봇'], ['trend', '추세'], ['disc', '공시·수주']];
-  // 추세 셋업 장 마감 알림 (sa-v272, services/trend_alerts.py): kind → [배지 색, 배지 이름] — 제목 앞의 같은 말은 화면에서 뗀다
-  const TREND_KINDS = { trend_entry: ['up', '진입 적기'], trend_warn: ['amber', '꺾임 직전'], trend_exit: ['down', '이탈 임박'] };
+  // 추세 셋업 장 마감 알림 (services/trend_alerts.py): kind → [배지 색, 배지 이름] — 제목 앞의 같은 말은 화면에서 뗀다
+  // trend_warn(꺾임 직전)은 sa-v285 부터 보내지 않는다. 그 전에 받은 알림은 그때 기준(20일선) 이름 그대로 보여 준다
+  const TREND_KINDS = { trend_entry: ['up', '막 진입'], trend_warn: ['amber', '꺾임 직전'], trend_exit: ['down', '50일선 이탈'] };
+  const TREND_TITLE = /^추세 (막 진입|50일선 이탈|진입 적기|꺾임 직전|이탈 임박) · /;
   // 종류 → 시맨틱 배지(tone: up 빨강 · down 파랑 · amber 앰버 · slate 중립) + 필터 분류 + 정제된 제목 · 본문
   function classify(n) {
     let title = noEmoji(n.title), body = noEmoji(n.body), tag = '';
@@ -87,7 +89,10 @@
     }
     if (k === 'signal_cancel') return { cat: 'bot', tone: 'slate', badge: '신호 취소', title: title.replace(/\s*신호 취소$/, ''), body };
     if (k === 'bot_risk') return { cat: 'bot', tone: 'slate', badge: '봇 리스크', title, body };
-    if (TREND_KINDS[k]) return { cat: 'trend', tone: TREND_KINDS[k][0], badge: TREND_KINDS[k][1], title: title.replace(`추세 ${TREND_KINDS[k][1]} · `, ''), body };
+    if (TREND_KINDS[k]) {
+      const t = title.match(TREND_TITLE);
+      return { cat: 'trend', tone: TREND_KINDS[k][0], badge: t ? t[1] : TREND_KINDS[k][1], title: title.replace(TREND_TITLE, ''), body };
+    }
     if (k === 'disclosure') return { cat: 'disc', tone: 'amber', badge: tag || '공시', title, body };
     if (k === 'paper_exit') {
       const loss = /손절/.test(tag + title);
@@ -378,14 +383,14 @@
       </div>
       <div class="sub-card">
         <div class="sub-row">
-          <label class="sub-row-t" for="subTrendEntry"><b>추세 신규 진입 적기 요약</b><span>장 마감 · 강세 15위 이내 · 실적/과열 제외 (주식 대상 · 미국은 한국 시각 아침)</span></label>
-          ${subSwitch('subTrendEntry', sub.trend_entry_alerts, '추세 신규 진입 적기 요약 알림')}
+          <label class="sub-row-t" for="subTrendEntry"><b>추세 막 진입 요약</b><span>장 마감 · 60점↑ 흑자 · 강세 15위 이내 · 실적/과열 제외 (주식 대상 · 미국은 한국 시각 아침)</span></label>
+          ${subSwitch('subTrendEntry', sub.trend_entry_alerts, '추세 막 진입 요약 알림')}
         </div>
       </div>
       <div class="sub-card">
         <div class="sub-row">
-          <label class="sub-row-t" for="subTrendExit"><b>보유·관심종목 추세 꺾임·이탈 경고</b><span>장 마감 기준 20일선·트레일링 근접/이탈 (ETF 제외)</span></label>
-          ${subSwitch('subTrendExit', sub.trend_exit_alerts, '보유·관심종목 추세 꺾임·이탈 경고 알림')}
+          <label class="sub-row-t" for="subTrendExit"><b>보유·관심종목 50일선 이탈</b><span>추세 종목이 장 마감 종가로 50일선 아래로 내려가면 알려 드려요 (ETF 제외)</span></label>
+          ${subSwitch('subTrendExit', sub.trend_exit_alerts, '보유·관심종목 50일선 이탈 알림')}
         </div>
       </div>
       <div class="sub-card sub-push" id="pushBox">
@@ -434,7 +439,7 @@
           enabled, strategies: bots, scope: scopeEl ? scopeEl.value : 'all', min_confidence: Number(conf.value), disclosure_alerts: disc,
           trend_entry_alerts: box.querySelector('#subTrendEntry').checked, trend_exit_alerts: box.querySelector('#subTrendExit').checked }) });
         const on = [r.subscription.enabled ? '봇 신호' : '', r.subscription.disclosure_alerts ? '보유·관심종목 공시' : '',
-          r.subscription.trend_entry_alerts ? '추세 진입 적기 요약' : '', r.subscription.trend_exit_alerts ? '추세 꺾임·이탈 경고' : ''].filter(Boolean);
+          r.subscription.trend_entry_alerts ? '추세 막 진입 요약' : '', r.subscription.trend_exit_alerts ? '추세 50일선 이탈' : ''].filter(Boolean);
         msg.textContent = on.length ? `저장했습니다. ${on.join(' · ')} 알림을 보내 드립니다.` : '알림을 모두 껐습니다.';
         msg.className = 'sub-msg ok';
         if (r.subscription.scope === 'watchlist') { try { await SAWatch.load(true); } catch (e) {} }

@@ -182,27 +182,23 @@ def test_strategy_map_colour_follows_sign():
     const = lambda n: re.search(r"^const " + n + r" = .*$", MAIN, re.M).group(0)
     js = "\n".join([const("_vcSign"), const("_stPct"), _fn(MAIN, "_stFmt"), MAIN[i:MAIN.index("\n}", i) + 2]])
     js += r"""
-const P = (s) => ({ mode: 'target', current: 100, stop: { price: 100 + s, pct: s }, support: { low: 97.7, high: 97.7, pct: -2.3 }, upper: { low: 108, high: 112, pct_low: 8, pct_high: 12 } });
+const M = (s) => [{ k: 'stop', v: 100 + s, name: '손절가', pct: s }, { k: 'sup', v: 97.7, name: '지지', pct: -2.3 }, { k: 'up', v: 108, name: '목표가', pct: 8 }];
 const pick = (h) => [...h.matchAll(/st-lab-p([^"]*)">([^<]*)</g)].map((m) => [m[1].trim(), m[2]]);
-console.log(JSON.stringify([pick(_stMap(P(-7), false)), pick(_stMap(P(2.4), false))]));
+console.log(JSON.stringify([-7, 2.4].map((s) => pick(_stMap(100, M(s), [['up', 108, 112]], false, '')))));
 """
     a, b = _node(js)
     assert sorted(a) == [["down", "-2.3%"], ["down", "-7.0%"], ["up", "+8.0%"]]
-    assert ["up", "+2.4%"] in b, "청산선이 현재가 위면 표와 같이 빨강"
+    assert ["up", "+2.4%"] in b, "매도선이 현재가 위면 빨강"
 
 
 def test_strategy_colours_are_korean_style():
-    assert ".st-p.down, .st-lab-p.down { color: var(--down); }" in CSS and ".st-p.up, .st-lab-p.up { color: var(--up); }" in CSS
+    assert ".st-lab-p.down { color: var(--down); }" in CSS and ".st-lab-p.up { color: var(--up); }" in CSS
     assert not re.search(r"\.st-lab-(?:stop|up) \.st-lab-p", CSS)
     assert ".st-tick-stop { background: var(--down); }" in CSS and ".st-zone-up.st-target { background: rgba(240,68,82,0.6); }" in CSS
-    body = _fn(MAIN, "renderStrategy")
-    assert "_vcSign(plan.stop.pct)" in body and "_vcSign(plan.support.pct)" in body and "_vcSign(plan.upper.pct_low)" in body
 
 
 def test_regime_off_has_single_120ma_badge():
-    body = _fn(MAIN, "_renderTrendStrategy")
-    line = re.search(r"const tags = \[.*\]\.filter\(Boolean\);", body).group(0)
-    assert "st === 'regime_off' ? '' : v.regime" in line
+    assert "tl.v2_state === 'regime_off' ? '' : v.regime" in _fn(MAIN, "renderStrategy")
 
 
 def test_analyst_count_does_not_wrap():
@@ -219,10 +215,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=260" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=181" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
+        assert "style.css?v=261" in h and "logo.js?v=2" in h, p
+    assert "main.js?v=182" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
     assert "ai_bots.js?v=74" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":

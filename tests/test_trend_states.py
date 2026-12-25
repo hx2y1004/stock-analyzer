@@ -181,7 +181,8 @@ def row(t, state, ret=None, mfe=None, score=20, since=None, days=None, entry=100
              fund_score=5, total_score=score, signals="[]", sparkline="[]", base_date=date(2026, 12, 3), computed_at=now - timedelta(hours=2),
              turnover20=turnover, ma60=80.0, ma20=95.0, trend_state=state, trend_since=since, trend_days=days,
              trend_entry_price=entry if state in ("uptrend", "turning_down") else None, trend_ret_pct=ret, trend_mfe_pct=mfe,
-             trend_note=f"{state} 근거", **kw)
+             trend_note=f"{state} 근거", **{"view_state": {"uptrend": "on", "turning_up": "pre", "turning_down": "broken"}.get(state), "view_since": since,
+                                         "view_entry_price": entry if state in ("uptrend", "turning_down") else None, "view_mfe_pct": mfe, **kw})
 
 
 with A.app.app_context():
@@ -207,11 +208,13 @@ with A.app.app_context():
         cnt, sm = j["state_counts"], j["summary"]
         check(cnt["uptrend"] - b_cnt["uptrend"] == 3 and cnt["turning_down"] - b_cnt["turning_down"] == 1
               and cnt["turning_up"] - b_cnt["turning_up"] == 1 and cnt["all"] - b_cnt["all"] == 5,
-              f"state_counts: 거래대금 하한만 통과하면 상태 종목 포함 · 미달 · 상태 없음 제외 ({cnt})")
+              f"state_counts(예전 이름): 거래대금 하한만 통과하면 상태 종목 포함 · 미달 · 상태 없음 제외 ({cnt})")
+        vadd = {k: cnt[k] - b_cnt[k] for k in TS.VIEW_TABS}
+        check(vadd == {"pre": 1, "new": 0, "on": 3, "broken": 1} and cnt["all"] >= sum(cnt[k] for k in TS.VIEW_TABS), f"화면 4칸은 서로 겹치지 않음 ({vadd})")
         mine = {d["ticker"]: d for d in j["items"] if d["ticker"].startswith("ZZQ")}
         check(set(mine) == {"ZZQ1.KS", "ZZQ2.KS", "ZZQ3.KS", "ZZQ4.KS", "ZZQ7.KS"}, f"목록에 상태 종목 포함 ({sorted(mine)})")
         q7 = mine.get("ZZQ7.KS", {})
-        check(q7.get("trend_ret_pct") == 10.0 and q7.get("trend_mfe_pct") == 10.0 and q7.get("live"),
+        check(q7.get("trend_ret_pct") == q7.get("view_ret_pct") == 10.0 and q7.get("trend_mfe_pct") == q7.get("view_mfe_pct") == 10.0 and q7.get("live"),
               f"장중 live_price 기준으로 수익률 · MFE 즉시 반영 ({q7.get('trend_ret_pct')}, {q7.get('trend_mfe_pct')})")
         q1 = mine.get("ZZQ1.KS", {})
         check(q1.get("trend_since") == "2026-11-02" and q1.get("trend_days") == 23 and q1.get("trend_note") == "uptrend 근거"
@@ -220,29 +223,31 @@ with A.app.app_context():
         add_ret = sm["sum_ret"] - b_sum["sum_ret"]
         add_mfe = sm["sum_mfe"] - b_sum["sum_mfe"]
         add_w = sm["wins"] - b_sum["wins"]
-        check(add_n == 4 and abs(add_ret - (10 - 4 + 6 + 10)) < 1e-6 and abs(add_mfe - (14 + 3 + 20 + 10)) < 1e-6 and add_w == 3,
-              f"summary: 진행 중(상승 지속 + 하락 임박)만 · 상승 임박 제외 · 장중가 반영 (+{add_n}건 · 합 {add_ret} · 승 {add_w})")
+        check(add_n == 3 and abs(add_ret - (10 - 4 + 10)) < 1e-6 and abs(add_mfe - (14 + 3 + 10)) < 1e-6 and add_w == 2,
+              f"summary: 현재 추세(막 진입 + 진행 중)만 · 돌파 전 · 꺾임 제외 · 장중가 반영 (+{add_n}건 · 합 {add_ret} · 승 {add_w})")
         if b_sum["count"] == 0:
-            check(sm["avg_ret_pct"] == 5.5 and sm["win_rate"] == 75.0 and sm["avg_mfe_pct"] == 11.75,
-                  f"평균 수익 5.5% · 승률 75% · 평균 최고수익 11.75% ({sm})")
-        s = TS.trend_summary([{"trend_state": "uptrend", "trend_ret_pct": 4.0, "trend_mfe_pct": 8.0},
-                              {"trend_state": "turning_up", "trend_ret_pct": None}])
+            check(sm["avg_ret_pct"] == 5.33 and sm["win_rate"] == 66.7 and sm["avg_mfe_pct"] == 9.0,
+                  f"평균 수익 5.33% · 승률 66.7% · 평균 최고수익 9.0% ({sm})")
+        s = TS.trend_summary([{"view_state": "on", "view_ret_pct": 4.0, "view_mfe_pct": 8.0},
+                              {"view_state": "pre", "view_ret_pct": None}, {"view_state": "broken", "view_ret_pct": -9.0, "view_mfe_pct": 1.0}])
         check(s["count"] == 1 and s["avg_ret_pct"] == 4.0 and s["win_rate"] == 100.0, "trend_summary 순수 계산")
-        mg = TS.merge_summary([TS.trend_summary([{"trend_state": "uptrend", "trend_ret_pct": 10.0, "trend_mfe_pct": 10.0}]),
-                               TS.trend_summary([{"trend_state": "turning_down", "trend_ret_pct": -2.0, "trend_mfe_pct": 4.0}])])
+        mg = TS.merge_summary([TS.trend_summary([{"view_state": "on", "view_ret_pct": 10.0, "view_mfe_pct": 10.0}]),
+                               TS.trend_summary([{"view_state": "on", "view_ret_pct": -2.0, "view_mfe_pct": 4.0}])])
         check(mg["count"] == 2 and mg["avg_ret_pct"] == 4.0 and mg["win_rate"] == 50.0 and mg["avg_mfe_pct"] == 7.0, "시장 합산 요약")
 
         j2 = c.get("/api/screener/trend-setups?market=KR&state=uptrend&sort=return").get_json()
-        rets = [d["trend_ret_pct"] for d in j2["items"]]
+        rets = [d["view_ret_pct"] for d in j2["items"]]
         check(j2["state"] == "uptrend" and all(d["trend_state"] == "uptrend" for d in j2["items"])
               and rets == sorted(rets, reverse=True) and j2["state_counts"] == cnt,
               f"state=uptrend 필터 · sort=return 수익률 높은 순 · 개수는 전체 기준 ({[d['ticker'] for d in j2['items'] if d['ticker'].startswith('ZZQ')]})")
+        jv = {k: [d["ticker"] for d in c.get(f"/api/screener/trend-setups?market=KR&state={k}").get_json()["items"] if d["ticker"].startswith("ZZQ")] for k in TS.VIEW_TABS}
+        check(jv["pre"] == ["ZZQ4.KS"] and set(jv["on"]) == {"ZZQ1.KS", "ZZQ2.KS", "ZZQ7.KS"} and jv["broken"] == ["ZZQ3.KS"] and jv["new"] == [], f"state=pre|new|on|broken 필터 ({jv})")
         j3 = c.get("/api/trends/setups?market=KR&state=turning_up&sort=early").get_json()
         check([d["ticker"] for d in j3["items"] if d["ticker"].startswith("ZZQ")] == ["ZZQ4.KS"], "기존 경로 /api/trends/setups 도 같은 응답 · state=turning_up")
         j4 = c.get("/api/trends/setups?market=KR&state=zzz&sort=zzz").get_json()
         check(j4["state"] == "all" and j4["sort"] == "score", "잘못된 state · sort → all · score")
         early = sorted([mine["ZZQ1.KS"], mine["ZZQ4.KS"], mine["ZZQ2.KS"]], key=TS.sort_key("early"))
-        check([d["ticker"] for d in early] == ["ZZQ4.KS", "ZZQ2.KS", "ZZQ1.KS"], "추세 초입순: 상승 임박 → 경과일 짧은 순")
+        check([d["ticker"] for d in early] == ["ZZQ4.KS", "ZZQ2.KS", "ZZQ1.KS"], "추세 초입순: 돌파 전 → 시작일이 가까운 순")
 
         # ── v2: 신규 컬럼 · RS 필드 · sort=rs · 국면 meta ──
         from sqlalchemy import inspect as _insp

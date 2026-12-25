@@ -18,7 +18,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=260" />
+  <link rel="stylesheet" href="/static/css/style.css?v=261" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -117,10 +117,10 @@
         </div>
         <section class="tr-kpi" id="trKpi" aria-label="추세 수익률">
           <div class="tr-kpi-top">
-            <p class="tr-kpi-cap" id="trKpiCap">종료 포함 누적 수익률 <span>(비용 차감)</span></p>
+            <p class="tr-kpi-cap" id="trKpiCap">현재 추세 수익률 <span>(익일 시가 기준)</span></p>
             <div class="tr-kpi-mode" id="trKpiMode" role="group" aria-label="수익률 기준">
-              <button type="button" data-k="live" aria-pressed="false">현재 추세</button>
-              <button type="button" class="active" data-k="fwd" aria-pressed="true">종료 포함</button>
+              <button type="button" class="active" data-k="live" aria-pressed="true">현재 추세</button>
+              <button type="button" data-k="fwd" aria-pressed="false">종료 포함</button>
             </div>
           </div>
           <div class="tr-kpi-body">
@@ -134,9 +134,10 @@
         </section>
         <div class="tr-states" id="trStates" role="group" aria-label="추세 상태">
           <button type="button" data-s="all" class="active" aria-pressed="true">전체 <span class="tr-n">-</span></button>
-          <button type="button" data-s="turning_up" class="st-up" aria-pressed="false">진입 대기 <span class="tr-n">-</span></button>
-          <button type="button" data-s="uptrend" class="st-on" aria-pressed="false">추세 진행 <span class="tr-n">-</span></button>
-          <button type="button" data-s="turning_down" class="st-down" aria-pressed="false">이탈 임박 <span class="tr-n">-</span></button>
+          <button type="button" data-s="pre" class="st-pre" aria-pressed="false">돌파 전 <span class="tr-n">-</span></button>
+          <button type="button" data-s="new" class="st-new" aria-pressed="false">막 진입 <span class="tr-n">-</span></button>
+          <button type="button" data-s="on" class="st-on" aria-pressed="false">진행 중 <span class="tr-n">-</span></button>
+          <button type="button" data-s="broken" class="st-broken" aria-pressed="false">꺾임 <span class="tr-n">-</span></button>
         </div>
         <div class="tr-util">
           <div class="tr-util-l">
@@ -166,16 +167,18 @@
         </div>
         <div class="tr-panel tr-criteria" id="trCriteria" hidden>
           <dl class="tr-guide">
-            <div class="tr-guide-row st-up"><dt>진입 대기</dt>
-              <dd>시장 강세 상위 20%(또는 15위 안)이면서 20일선 위 · <strong>20일 고가까지 3% 이내</strong>로 다가선 돌파 전 종목이에요.</dd></div>
-            <div class="tr-guide-row st-on"><dt>추세 진행</dt>
-              <dd>20일선 위에서 <strong>강세 15위 안</strong>을 지키거나, 강세 상위 15%이면서 최근 20거래일 안에 <strong>20일 고가를 돌파</strong>한 종목이에요.</dd></div>
-            <div class="tr-guide-row st-down"><dt>이탈 임박</dt>
-              <dd>추세 진행이던 종목이 <strong>20일선 이탈</strong>(한국은 2일 연속 또는 거래량 실린 음봉) · <strong>+15% 뒤 고점 대비 -10%</strong> · <strong>강세 15위 밖</strong> 중 하나에 걸린 상태예요.</dd></div>
+            <div class="tr-guide-row st-pre"><dt>돌파 전</dt>
+              <dd>시장 강세 상위 20%(또는 15위 안)이면서 20일선 위 · <strong>20일 고가까지 3% 이내</strong>로 다가선 종목이에요.</dd></div>
+            <div class="tr-guide-row st-new"><dt>막 진입</dt>
+              <dd>추세가 시작된 지 <strong>3거래일 이내</strong>인 종목이에요. 20일선 위에서 강세 15위 안에 들거나, 강세 상위 15%이면서 20일 고가를 돌파하면 시작으로 봐요.</dd></div>
+            <div class="tr-guide-row st-on"><dt>진행 중</dt>
+              <dd>그 뒤로 추세가 이어지는 종목이에요. 20일선이 깨져도 <strong>종가가 50일선 위</strong>면 계속 진행 중이에요.</dd></div>
+            <div class="tr-guide-row st-broken"><dt>꺾임</dt>
+              <dd><strong>종가가 매도선(50일선) 아래</strong>로 내려간 종목이에요. 꺾인 날부터 5거래일 동안 보여 줘요.</dd></div>
           </dl>
           <p><strong>60점↑ 흑자</strong> 추세 점수(기술 · 모멘텀 · 펀더멘탈, 100점 만점)가 60점 이상이고 최근 4분기 이익이 흑자인 종목만 점수순으로 보여 줘요. 적자이거나 이익 자료가 없는 종목은 모두 보기에서 볼 수 있어요.</p>
           <p><strong>시장 강세</strong> 최근 3개월 수익률 60% + 1개월 수익률 40%로 시장별 순위를 매겨요. 하루 평균 거래대금이 국내 30억 · 미국 $5M보다 적은 종목은 빼요.</p>
-          <p><strong>수익률</strong> 카드는 추세 시작 다음 거래일 시가 기준이에요. 종료 포함은 목록과 관계없이 모든 신호를 20일선 이탈 또는 +15% 뒤 고점 대비 -10%에서 판 것으로 계산해요. 지수가 120일선 아래면 신규 진입 보류 경고가 떠요.</p>
+          <p><strong>수익률</strong> 카드의 현재 추세는 막 진입 · 진행 중 종목을 추세 시작 다음 거래일 시가에 산 기준이에요. 종료 포함은 목록과 관계없이 모든 신호를 종가 50일선 이탈에서 판 것으로 계산해요(2026-12-26 전 신호는 예전 기준인 20일선 이탈 · 고점 대비 -10%). 지수가 120일선 아래면 신규 진입 보류 경고가 떠요.</p>
         </div>
       </div>
       <div id="trList" class="tr-list busy-bar" aria-live="polite"><div class="card ab-muted">불러오는 중...</div></div>
@@ -316,9 +319,9 @@
   {% include "_footer.html" %}
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=2"></script>
-  <script src="/static/js/notify.js?v=18"></script>
+  <script src="/static/js/notify.js?v=19"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/ui.js?v=2"></script>
-  <script src="/static/js/screener.js?v=51"></script>
+  <script src="/static/js/ui.js?v=3"></script>
+  <script src="/static/js/screener.js?v=52"></script>
 </body>
 </html>

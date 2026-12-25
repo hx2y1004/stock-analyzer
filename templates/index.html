@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/static/icons/icon-512.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=260" />
+  <link rel="stylesheet" href="/static/css/style.css?v=261" />
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
     // ── Service Worker 등록 (자동 업데이트 체크만, 새로고침은 안 함) ──
@@ -264,7 +264,7 @@
                   <button type="button" class="ind-chip" data-ind="bb" aria-pressed="false">BB</button>
                   <button type="button" class="ind-chip" data-ind="ichimoku" aria-pressed="false">일목</button>
                   <button type="button" class="ind-chip ct-scalp" id="chartScalpBtn" data-ov="scalp" aria-pressed="false" hidden title="개장 15분 ORB (A1) · 당일 고점 HOD (A5)">VWAP · ORB</button>
-                  <button type="button" class="ind-chip" id="chartBreakoutBtn" data-ind="donchian" aria-pressed="false" hidden title="20일 고가(돌파) · 20일선(청산)">20일 돌파</button>
+                  <button type="button" class="ind-chip" id="chartBreakoutBtn" data-ind="donchian" aria-pressed="false" hidden title="20일 고가(돌파) · 20일선">20일 돌파</button>
                   <button type="button" class="ind-chip" data-sub="rsi" aria-pressed="false">RSI</button>
                   <button type="button" class="ind-chip" data-sub="macd" aria-pressed="false">MACD</button>
                 </div>
@@ -302,11 +302,9 @@
             <div class="vc-meter-ends" aria-hidden="true"><span>매우 약세</span><span>매우 강세</span></div>
             <span id="scoreMarker" class="sr-only"></span>
           </div>
-          <div id="planModeTabs" class="plan-mode" role="tablist" aria-label="매매 계획 보기">
-            <button type="button" role="tab" class="pm-btn active" id="pmSwing" data-mode="swing" aria-selected="true" aria-controls="swingPlan">단기 스윙</button>
-            <button type="button" role="tab" class="pm-btn" id="pmTrend" data-mode="trend" aria-selected="false" aria-controls="trendPlan">중장기 추세</button>
-          </div>
-          <div id="swingPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmSwing">
+          <!-- 파는 방법은 매매 전략 탭에서 고르고 이 카드는 따라간다 (main.js _pickSellMode) -->
+          <button type="button" id="planBasis" class="vc-basis">기준: <b id="planBasisName">추세 끝까지</b> · 변경 <span aria-hidden="true">→</span></button>
+          <div id="swingPlan" class="plan-pane" hidden>
             <div id="tradeRecBanner" class="trade-rec-banner hidden"></div>
             <div class="price-targets">
               <div class="target-item"><div class="target-label">진입 추천가<small id="entryBasis"></small></div><div id="entryPrice" class="target-value"></div><div id="entryDist" class="target-dist"></div></div>
@@ -315,21 +313,21 @@
             </div>
             <div id="tradeMetaRow" class="trade-meta-row hidden"></div>
             <details class="vc-details">
-              <summary>상세 산출 근거 · 청산 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+              <summary>상세 산출 근거 · 매도 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
               <dl id="tradeBasis" class="vc-rows"></dl>
               <dl id="trendGuide" class="vc-rows hidden"></dl>
             </details>
           </div>
-          <div id="trendPlan" class="plan-pane" role="tabpanel" aria-labelledby="pmTrend" hidden>
+          <div id="trendPlan" class="plan-pane">
             <div id="tlBanner" class="trade-rec-banner"></div>
             <div class="price-targets">
-              <div class="target-item"><div class="target-label">돌파 기준가 (20일 고가)</div><div id="tlHigh" class="target-value"></div><div id="tlHighDist" class="target-dist"></div></div>
-              <div class="target-item"><div class="target-label">추세 청산선 (20일선)</div><div id="tlLow" class="target-value"></div><div id="tlLowDist" class="target-dist"></div></div>
-              <div class="target-item"><div class="target-label">RS 순위 · 트레일링</div><div id="tlStop" class="target-value"></div><div id="tlStopDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">진입 추천가<small id="tlEntryBasis"></small></div><div id="tlEntry" class="target-value"></div><div id="tlEntryDist" class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">목표가</div><div class="target-value">없음</div><div class="target-dist"></div></div>
+              <div class="target-item"><div class="target-label">매도선 (50일선)</div><div id="tlLow" class="target-value"></div><div id="tlLowDist" class="target-dist"></div></div>
             </div>
             <div id="tlMeta" class="trade-meta-row"></div>
             <details class="vc-details">
-              <summary>상세 산출 근거 · 청산 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+              <summary>상세 산출 근거 · 매도 기준 <span class="vc-off">보기</span><span class="vc-on">접기</span><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
               <dl id="tlBasis" class="vc-rows"></dl>
             </details>
           </div>
@@ -429,7 +427,7 @@
         <div id="detailList" class="ta-wrap"></div>
       </div>
 
-      <!-- 매매 전략: 가격 구간 맵 · 신규 진입자 / 기존 보유자 대응 -->
+      <!-- 매매 전략: 가격 구간 맵 · 파는 방법 2장 -->
       <div id="strategyPanel" class="hidden"></div>
 
       <div id="fundamentalContainer" class="hidden">
@@ -546,13 +544,13 @@
   </div>
 
   {% include "_footer.html" %}
-  <script src="/static/js/ui.js?v=2"></script>
+  <script src="/static/js/ui.js?v=3"></script>
   <script src="/static/js/chart.js?v=13"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=2"></script>
-  <script src="/static/js/notify.js?v=18"></script>
+  <script src="/static/js/notify.js?v=19"></script>
   <script src="/static/js/alerts.js?v=2"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/main.js?v=181"></script>
+  <script src="/static/js/main.js?v=182"></script>
 </body>
 </html>

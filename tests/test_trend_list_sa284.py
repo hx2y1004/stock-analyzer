@@ -165,8 +165,10 @@ def test_filter_row_and_defaults():
     assert "(B2)" not in h and "(B4)" not in h
     crit = h[h.index('id="trCriteria"'):h.index('id="trList"')]
     assert "보조 배지" not in crit and "60점↑ 흑자" in crit and "점수순" in crit and "이익 자료가 없는 종목은 모두 보기" in crit
-    for s in ("진입 대기", "추세 진행", "이탈 임박"):                                     # 상태 이름은 이번에 바꾸지 않음
-        assert s in crit
+    for s in ("돌파 전", "막 진입", "진행 중", "꺾임", "50일선"):
+        assert s in crit, s
+    for s in ("진입 대기", "추세 진행", "이탈 임박", "트레일링"):
+        assert s not in crit, s
 
 
 URL_JS = r"""
@@ -248,29 +250,34 @@ def test_score_order_uses_shown_score():
 CARD_JS = r"""
 const src = require('fs').readFileSync('static/js/screener.js', 'utf8'), window = {};
 const head = src.slice(src.indexOf('  const esc = '), src.indexOf('  const ICON_X')) + src.slice(src.indexOf('  const pct = '), src.indexOf('  const cap = '));
-const card = src.slice(src.indexOf('  const TR_STATE_TXT = '), src.indexOf('  function trSummary(')) + src.slice(src.indexOf('  const trMa20 = '), src.indexOf('  function trToggle('));
+const card = src.slice(src.indexOf('  const TR_STATE_TXT = '), src.indexOf('  function trSummary(')) + src.slice(src.indexOf('  const trMa50 = '), src.indexOf('  function trToggle('));
 const f = new Function('window', 'S', head + card + '; return trendCard;')(window, { tSort: 'score' });
-const base = { ticker: 'NVDA', name: 'Nvidia', market: 'US', price: 105, change_pct: 1.2, ma20: 100, ma20_gap: 5, score_base: 76, total_score: 81, bonus: 5, tech_score: 30, momentum_score: 26, fund_score: 20,
-  rs_rank: 3, rs_pct: 1.2, rs_score: 20, sparkline: [0, 0.4, 1], trend_days: 3, trend_since: '2026-12-20', trend_ret_pct: 4, trend_mfe_pct: 6, high20: 110, high20_pct: -4, pivot: 110, pivot_kind: '20일 고가', badges: [] };
-console.log(JSON.stringify(['uptrend', 'turning_up', 'turning_down', null].map((s) => f({ ...base, trend_state: s }, 1)).concat(f({ ...base, trend_state: 'uptrend', score_base: null }, 1))));
+const base = { ticker: 'NVDA', name: 'Nvidia', market: 'US', price: 105, change_pct: 1.2, ma20: 104, ma20_gap: 1, ma50: 100, ma50_gap: 5, score_base: 76, total_score: 81, bonus: 5, tech_score: 30, momentum_score: 26, fund_score: 20,
+  rs_rank: 3, rs_pct: 1.2, rs_score: 20, sparkline: [0, 0.4, 1], view_days: 12, view_since: '2026-12-04', view_ret_pct: 4, view_mfe_pct: 6, view_new: false, high20: 110, high20_pct: -4, pivot: 110, pivot_kind: '20일 고가', badges: [] };
+const st = (view_state, o) => f({ ...base, view_state, ...o }, 1);
+console.log(JSON.stringify([st('on'), st('pre', { view_days: null }), st('broken', { view_broken_date: '2026-12-22', price: 98, ma50_gap: -2, sparkline: [1, 0.5, 0] }), st(null), st('on', { score_base: null }), st('on', { view_new: true, view_days: 1 }), st('on', { price: 102.5, ma50_gap: 2.5 })]));
 """
 
 
 @need_node
 def test_card_shows_score_and_no_sub_badge():
-    up, pre, down, none, blank = _node(CARD_JS)
+    on, pre, broken, none, blank, new, near = _node(CARD_JS)
     chip = '<span>NVDA<em class="tr-rs-chip" title="추세 점수 (기술 · 모멘텀 · 펀더멘탈, 100점 만점)">76점</em></span>'
-    for h in (up, pre, down, none):
+    for h in (on, pre, broken, none):
         assert chip in h and "강세 3위</em>" not in h and "진입 적기" not in h and "꺾임 직전" not in h and "tr-sub" not in h
-        assert "81점" not in h                                                       # 가산 후 점수가 카드에 섞여 보이지 않음
+        assert "81점" not in h and "20일선)" not in h                                 # 가산 후 점수 · 20일선 매도선이 카드에 섞여 보이지 않음
     assert "tr-rs-chip" not in blank
-    # 기존 요소는 그대로
-    for s in ("추세 진행 · D+3", "tr-spark2", "$105.00", "+1.20%", "12.20 진입 →", "최고 +6.0%", "tr-gauge", "매도선(20일선) 여유"):
-        assert s in up, s
-    assert "20일 고가 돌파까지" in pre and "이탈 임박 · D+3" in down and "강세 상위 1%" in none and "돌파 기준가까지" in none
-    # 한국식 색: 추세 진행 빨강 · 이탈 임박 파랑
-    assert 'stroke="#f04452"' in up and 'stroke="#3182f6"' in down and 'stroke="#f59e0b"' in pre
-    assert "추세 점수 76/100 (기술 30 · 모멘텀 26 · 펀더멘탈 20) · 선행지표 가산 +5" in up
+    # 상태 4가지 (sa-v285)
+    assert [re.search(r'<span class="tr-state ([\w-]+)">([^<]+)</span>', h).groups() for h in (on, pre, broken, new)] == [
+        ("st-on", "진행 중 · D+12"), ("st-pre", "돌파 전"), ("st-broken", "꺾임 · D+12"), ("st-new", "막 진입 · D+1")] and "tr-state" not in none
+    for s in ("tr-spark2", "$105.00", "+1.20%", "12.04 진입 →", "+4.0%", "최고 +6.0%", "tr-gauge", "매도선(50일선) 여유", "+5.0%", "$100.00"):
+        assert s in on, s
+    assert "20일 고가 돌파까지" in pre and "50일선 대비 +5.0%" in pre and "강세 상위 1%" in none and "돌파 기준가까지" in none
+    assert "12.22 매도선(50일선) 이탈" in broken and "-2.0%" in broken
+    assert '<b class="warn">+2.5%</b>' in near and '<b class="">+5.0%</b>' in on                       # 매도선까지 2.5% 이내면 강조
+    # 가격 선 색은 상태와 관계없이 한국식 등락색
+    assert 'stroke="#f04452"' in on and 'stroke="#f04452"' in pre and 'stroke="#3182f6"' in broken
+    assert "추세 점수 76/100 (기술 30 · 모멘텀 26 · 펀더멘탈 20) · 선행지표 가산 +5" in on
 
 
 def test_sub_badge_code_removed():
@@ -280,13 +287,17 @@ def test_sub_badge_code_removed():
         assert s not in CSS, s
 
 
-def test_no_green_for_up():
+def test_state_and_price_colours():
+    """상태 배지는 앰버 · 파랑 · 초록 · 빨강, 가격 · 수익률은 한국식(상승 빨강 · 하락 파랑)."""
     rule = lambda sel: re.search(r"^%s \{([^}]*)\}" % re.escape(sel), CSS, re.M).group(1)
-    for sel in ('.tr-states button.st-on[aria-pressed="true"]', ".tr-state.st-on", ".tr-regime.on", ".tr-act.st-on .tr-gauge i", ".tr-guide-row.st-on dt", ".tr-kpi-v.up", ".tr-kpi-x.up", ".tr-pr .up"):
+    tone = {"pre": "var(--yellow)", "new": "#60a5fa", "on": "var(--green)", "broken": "var(--up)"}
+    for k, c in tone.items():
+        for sel in (f'.tr-states button.st-{k}[aria-pressed="true"]', f".tr-state.st-{k}", f".tr-guide-row.st-{k} dt"):
+            assert c in rule(sel), (sel, rule(sel))
+    for sel in (".tr-kpi-v.up", ".tr-kpi-x.up", ".tr-pr .up", ".tr-regime.on"):
         assert "var(--up)" in rule(sel), sel
-    for sel in ('.tr-states button.st-down[aria-pressed="true"]', ".tr-state.st-down", ".tr-regime.off", ".tr-act.st-down .tr-gauge i", ".tr-guide-row.st-down dt", ".tr-kpi-v.down", ".tr-kpi-x.down", ".tr-pr .down"):
+    for sel in (".tr-kpi-v.down", ".tr-kpi-x.down", ".tr-pr .down", ".tr-regime.off"):
         assert "var(--down)" in rule(sel), sel
-    assert "240,68,82" in rule(".tr-act.st-on") and "49,130,246" in rule(".tr-act.st-down")
     assert "#22c55e" not in JS
 
 
@@ -299,8 +310,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=260" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=51" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v284'" in _read("static", "service-worker.js")
+        assert "style.css?v=261" in _read("templates", f"{t}.html"), t
+    assert "screener.js?v=52" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v285'" in _read("static", "service-worker.js")
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 

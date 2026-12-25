@@ -22,6 +22,7 @@ import threading
 import time
 from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 
 import bots.bot_risk as bot_risk
 import market.market_hours as market_hours
@@ -50,9 +51,10 @@ STATES = ("turning_up", "uptrend", "turning_down")
 SORTS = ("score", "early", "return", "rs")
 RS_COLS = ("rs_score", "rs_rank", "rs_pct", "high20")    # v2 공통 엔진 (sa-v189)
 TREND_COLS = ("trend_state", "trend_since", "trend_days", "trend_entry_price", "trend_ret_pct", "trend_mfe_pct", "trend_note")
-# 화면용 추세 (sa-v284): trend_state 와 달리 20일선이 깨져도 50일선 위면 이어진다. 화면 전용 — 봇 · 신호 검증 · 알림은 읽지 않는다
+# 화면용 추세 (sa-v284): trend_state 와 달리 20일선이 깨져도 50일선 위면 이어진다. 추세 탭 · 장 마감 알림(sa-v285)용 — 봇은 읽지 않는다
 VIEW_COLS = ("ma50", "view_state", "view_since", "view_entry_price", "view_mfe_pct", "view_broken_date")
-VIEW_STATES = ("pre", "on", "broken")       # 돌파 전 · 진행 중 · 꺾임
+VIEW_STATES = ("pre", "on", "broken")       # 돌파 전 · 진행 중 · 꺾임 (저장값)
+VIEW_TABS = ("pre", "new", "on", "broken")  # 화면 상태 칸: 진행 중(on) 가운데 시작 후 3거래일 이내는 막 진입(new)으로 따로 센다
 VIEW_BROKEN_DAYS = 5      # 꺾인 날 포함 5거래일 보여 준 뒤 상태를 비운다
 VIEW_NEW_DAYS = 3         # '막 진입' = 진행 중이면서 시작 후 3거래일 이내 (저장하지 않고 조회 때 계산)
 VIEW_REPLAY_MAX = 20      # 배치가 빠진 날을 RS 순위까지 다시 계산하는 최대 거래일 (그보다 앞은 50일선만 본다)
@@ -804,14 +806,27 @@ def compose_badges(d):
     return out[:MAX_BADGES]
 
 
-def _is_new(market, since, base):
-    """'막 진입': 시작 후 3거래일 이내 (거래소 달력 기준, 저장하지 않음)."""
+@lru_cache(maxsize=4096)
+def view_days(market, since, base):
+    """추세 시작일부터 확정일까지 지난 거래일 수 (시작일 = 0, 거래소 달력 기준). 날짜가 없으면 None."""
     if not since or not base:
-        return False
-    d = since
-    for _ in range(VIEW_NEW_DAYS):
+        return None
+    n, d = 0, since
+    while d < base and n < 400:
         d = market_hours.next_trading_day(market, d)
-    return base <= d
+        n += 1
+    return n
+
+
+def is_view_new(r):
+    """'막 진입': 진행 중이면서 시작 후 3거래일 이내 (저장하지 않고 조회 때 계산)."""
+    n = view_days(r.market, getattr(r, "view_since", None), r.base_date) if getattr(r, "view_state", None) == "on" else None
+    return n is not None and n <= VIEW_NEW_DAYS
+
+
+def view_tab(d):
+    """화면 상태 칸: pre · new · on · broken · None."""
+    return "new" if d.get("view_new") else d.get("view_state")
 
 
 def item_dict(r):
@@ -845,12 +860,15 @@ def item_dict(r):
     high20 = getattr(r, "high20", None)
     vst, v_since, v_brk = getattr(r, "view_state", None), getattr(r, "view_since", None), getattr(r, "view_broken_date", None)
     v_ent, v_mfe = getattr(r, "view_entry_price", None), getattr(r, "view_mfe_pct", None)
-    if live and v_ent and vst == "on" and cur:                # 장중 새 고점이면 최고 수익률도 즉시 (추세 3상태와 같은 방식)
-        v_mfe = round(max(v_mfe or 0.0, (cur / v_ent - 1) * 100), 2)
+    v_ret = _gap(v_ent, cur) if vst in ("on", "broken") else None    # 시작 다음 거래일 시가 → 지금 가격
+    if live and vst == "on" and v_ret is not None:            # 장중 새 고점이면 최고 수익률도 즉시 (추세 3상태와 같은 방식)
+        v_mfe = round(max(v_mfe or 0.0, v_ret), 2)
+    ma50 = getattr(r, "ma50", None)
     return {
-        "ma50": getattr(r, "ma50", None), "view_state": vst, "view_since": v_since.isoformat() if v_since else None,
-        "view_entry_price": v_ent, "view_mfe_pct": v_mfe, "view_broken_date": v_brk.isoformat() if v_brk else None,
-        "view_new": vst == "on" and _is_new(r.market, v_since, r.base_date), "score_base": r.total_score,
+        "ma50": ma50, "ma50_gap": _gap(ma50, cur),              # 매도선(50일선) 여유: 지금 가격이 50일선보다 몇 % 위인지
+        "view_state": vst, "view_since": v_since.isoformat() if v_since else None,
+        "view_entry_price": v_ent, "view_ret_pct": v_ret, "view_mfe_pct": v_mfe, "view_broken_date": v_brk.isoformat() if v_brk else None,
+        "view_days": view_days(r.market, v_since, r.base_date), "view_new": is_view_new(r), "score_base": r.total_score,
         "rs_score": getattr(r, "rs_score", None), "rs_rank": getattr(r, "rs_rank", None), "rs_pct": getattr(r, "rs_pct", None),
         "high20": high20, "breakout20": bool(high20 and cur and cur > high20), "high20_pct": _gap(high20, cur),
         "trend_state": tst, "trend_since": since.isoformat() if since else None, "trend_days": getattr(r, "trend_days", None),
@@ -984,12 +1002,13 @@ def _sector_of(t):
 
 
 def trend_summary(ds):
-    """진행 중 추세(상승 지속 + 하락 임박) 요약: 평균 수익 · 승률(수익 > 0) · 평균 최고수익. 합계도 같이(시장 합산용)."""
-    xs = [d for d in ds if d.get("trend_state") in IN_TREND and d.get("trend_ret_pct") is not None]
+    """현재 추세(막 진입 + 진행 중) 요약: 평균 수익 · 승률(수익 > 0) · 평균 최고수익. 합계도 같이(시장 합산용).
+    50일선 아래로 꺾인 종목은 끝난 추세라 넣지 않는다 (끝난 것까지 보려면 forward_summary)."""
+    xs = [d for d in ds if d.get("view_state") == "on" and d.get("view_ret_pct") is not None]
     n = len(xs)
-    sr = sum(d["trend_ret_pct"] for d in xs)
-    sm = sum((d.get("trend_mfe_pct") or 0.0) for d in xs)
-    wins = sum(1 for d in xs if d["trend_ret_pct"] > 0)
+    sr = sum(d["view_ret_pct"] for d in xs)
+    sm = sum((d.get("view_mfe_pct") or 0.0) for d in xs)
+    wins = sum(1 for d in xs if d["view_ret_pct"] > 0)
     return {"count": n, "wins": wins, "sum_ret": round(sr, 4), "sum_mfe": round(sm, 4),
             "avg_ret_pct": round(sr / n, 2) if n else None, "win_rate": round(wins / n * 100, 1) if n else None,
             "avg_mfe_pct": round(sm / n, 2) if n else None}
@@ -1004,23 +1023,26 @@ def merge_summary(parts):
 
 
 def state_counts(ds):
+    """전체 · 추세 3상태(예전 이름, 호환용) · 화면 상태 4칸(겹치지 않음)."""
     out = {"all": len(ds)}
     for k in STATES:
         out[k] = sum(1 for d in ds if d.get("trend_state") == k)
+    for k in VIEW_TABS:
+        out[k] = sum(1 for d in ds if view_tab(d) == k)
     return out
 
 
 def sort_key(sort):
-    """score: 점수순(_rank) · early: 상승 임박 → 추세 경과일 짧은 순 · return: 추세 수익률 높은 순
+    """score: 점수순(_rank) · early: 돌파 전 → 추세 경과일 짧은 순 · return: 추세 수익률 높은 순
     · rs: RS 주도주순(시장별 순위 백분위 낮은 순 — 한국 · 미국을 같이 볼 때도 공정하게, 순위 없음은 뒤)."""
     if sort == "rs":
         return lambda d: (d.get("rs_pct") is None, d.get("rs_pct") if d.get("rs_pct") is not None else 0,
                           d.get("rs_rank") or 0, -(d["total_score"] or 0))
     if sort == "early":
-        return lambda d: ({"turning_up": 0, "uptrend": 1, "turning_down": 1}.get(d.get("trend_state"), 2),
-                          d.get("trend_days") if d.get("trend_days") is not None else 0, -(d["total_score"] or 0))
+        return lambda d: ({"pre": 0, "on": 1, "broken": 2}.get(d.get("view_state"), 3),
+                          d.get("view_days") if d.get("view_days") is not None else 0, -(d["total_score"] or 0))
     if sort == "return":
-        return lambda d: (d.get("trend_ret_pct") is None, -(d.get("trend_ret_pct") or 0), -(d["total_score"] or 0))
+        return lambda d: (d.get("view_ret_pct") is None, -(d.get("view_ret_pct") or 0), -(d["total_score"] or 0))
     return _rank
 
 
@@ -1038,9 +1060,12 @@ SIG_META_TTL = 365 * 86400
 BM_SYMBOL = {"KR": "^KS11", "US": "^GSPC"}
 BM_LOOKBACK_DAYS = 180                    # 지수 초과수익 계산 대상: 포착일 최근 180일
 BM_MAX_GAP_DAYS = 5                       # 진입일 · 종료일 이하 가장 가까운 지수 종가가 이보다 멀면 계산 안 함
-# v2 청산 (sa-v189 · SCORE_VERSION 3): 종가 < 20일선(ma20_break) 또는 MFE +15% 도달 뒤 고점 대비 -10% 이하 종가(trail_10pct).
-# 예전 -7% 손절 · 60일선 이탈 · 60거래일 만기는 쓰지 않는다 (이미 closed 된 기록은 다시 계산하지 않으므로 그대로 남음).
-SIG_EXIT_MA = 20
+# 청산 규칙 (sa-v285): 포착일이 SIG_MA50_SINCE 이후면 종가 < 50일선(ma50_break) 하나 — 추세 탭 '꺾임' · 종목 상세 매도선과 같은 기준.
+# 그 전에 포착한 기록은 pending · open 이어도 예전 규칙을 끝까지 쓴다: 종가 < 20일선(ma20_break) 또는 MFE +15% 뒤 고점 대비 -10%(trail_10pct).
+# 이미 closed 된 기록은 다시 계산하지 않으므로 그대로 남는다.
+SIG_EXIT_MA = 50
+SIG_MA50_SINCE = date(2026, 12, 26)
+SIG_EXIT_MA_LEGACY = 20
 SIG_TRAIL_TRIGGER = 0.15
 SIG_TRAIL_STOP = 0.10
 SIG_UPTREND_MAX_DAYS = 3             # 상승 지속은 초입(추세 경과 3거래일 이하)만 신호
@@ -1091,6 +1116,12 @@ def _sig_fee_for(market, ticker=None, name=None, signal_date=None):
     if market == "KR" and ticker and _is_kr_etf(ticker, name):
         return SIG_FEE_KR_ETF
     return SIG_FEE.get(market, 0.0)
+
+
+def _exit_ma_for(signal_date):
+    """기록 1건의 매도선 이동평균 일수: 새 기준일 이후 포착 50 · 그 전 20 (_sig_fee_for 와 같은 날짜 분기, 날짜 없음은 새 기준)."""
+    sd = _as_day(signal_date)
+    return SIG_EXIT_MA_LEGACY if sd is not None and sd < SIG_MA50_SINCE else SIG_EXIT_MA
 
 
 def _meta_key(month):
@@ -1183,7 +1214,8 @@ def signal_types_of(x, floor):
 def track_log(r, df, market):
     """기록 1건을 일봉 df 로 다시 계산 (멱등 — 매번 체결일부터 다시 훑는다). 반환: 'pending' | 'open' | 'closed' | 'drop'.
     pending → 포착일 다음 첫 유효 시가로 체결. open → 체결일부터 봉마다 MFE(고가) · MAE(저가) 갱신,
-    종가 기준 v2 청산: ① 종가 < 20일선(ma20_break) ② 체결 이후 최고가가 +15% 이상이었고 종가 ≤ 최고가 × 0.90(trail_10pct).
+    종가 기준 청산: 종가 < 50일선(ma50_break). SIG_MA50_SINCE 전에 포착한 기록만 예전 규칙 — 종가 < 20일선(ma20_break) 또는
+    체결 이후 최고가가 +15% 이상이었고 종가 ≤ 최고가 × 0.90(trail_10pct).
     수익률은 왕복 비용 차감 후. closed 기록은 부르지 않는다(update_signal_logs 가 pending · open 만)."""
     if df is None or len(df) == 0:
         return r.status
@@ -1204,7 +1236,14 @@ def track_log(r, df, market):
     k0 = dates.index(r.entry_date)
     e = float(r.entry_price)
     fee = _sig_fee_for(market, r.ticker, r.name, r.signal_date)
-    ma = df["Close"].rolling(SIG_EXIT_MA).mean()
+    exit_ma = _exit_ma_for(r.signal_date)
+    if exit_ma == SIG_EXIT_MA_LEGACY:
+        ma = df["Close"].rolling(exit_ma).mean()
+        ma_at = lambda k: ma.iloc[k]
+    else:                                                   # 화면용 상태의 '꺾임'과 같은 식(_ma50) — 종가가 빈 날은 빼고 50개
+        seen = df["Close"].notna().cumsum().to_numpy()
+        closes = df["Close"].dropna().to_numpy(dtype=float)
+        ma_at = lambda k: _ma50(closes[:seen[k]])
     hi = lo = last = None
     n = 0
     exit_ = None
@@ -1218,11 +1257,11 @@ def track_log(r, df, market):
         lo = lw if lo is None else min(lo, lw)
         n += 1
         last = (dates[k], c)
-        m = ma.iloc[k]
+        m = ma_at(k)
         reason = None
-        if m == m and c < m:
-            reason = "ma20_break"
-        elif round(hi / e - 1, 10) >= SIG_TRAIL_TRIGGER and round(c / hi, 10) <= 1 - SIG_TRAIL_STOP:
+        if m is not None and m == m and c < m:
+            reason = f"ma{exit_ma}_break"
+        elif exit_ma == SIG_EXIT_MA_LEGACY and round(hi / e - 1, 10) >= SIG_TRAIL_TRIGGER and round(c / hi, 10) <= 1 - SIG_TRAIL_STOP:
             reason = "trail_10pct"
         if reason:
             exit_ = (dates[k], c, reason)
@@ -1593,8 +1632,9 @@ def signal_logs(market="ALL", status="all", limit=50):
     return {"market": market, "status": status, "limit": limit, "items": [log_dict(r, meta) for r in rows],
             "summary": merge_forward([forward_summary(m) for m in markets]),
             "fee_pct": SIG_FEE, "fee_pct_kr_etf": SIG_FEE_KR_ETF, "fee_pct_legacy": SIG_FEE_LEGACY,
-            "fee_v2_since": SIG_FEE_V2_SINCE.isoformat(), "rules": {"exit_ma": SIG_EXIT_MA, "trail_trigger_pct": SIG_TRAIL_TRIGGER * 100,
-                                          "trail_stop_pct": SIG_TRAIL_STOP * 100,
+            "fee_v2_since": SIG_FEE_V2_SINCE.isoformat(), "rules": {"exit_ma": SIG_EXIT_MA, "exit_ma_since": SIG_MA50_SINCE.isoformat(),
+                                          "legacy": {"exit_ma": SIG_EXIT_MA_LEGACY, "trail_trigger_pct": SIG_TRAIL_TRIGGER * 100,
+                                                     "trail_stop_pct": SIG_TRAIL_STOP * 100},
                                           "uptrend_max_days": SIG_UPTREND_MAX_DAYS}}
 
 
@@ -1604,12 +1644,11 @@ def is_strong(d):
 
 
 def payload(market="ALL", state="all", sort="score", pick="all"):
-    """GET /api/trends/setups (= /api/screener/trend-setups) → 시장별 유효 셋업 + 추세 3상태 종목, 상태 개수 · 진행 중 추세 요약.
-    state=all|turning_up|uptrend|turning_down · sort=score|early|return. DB 조회만.
-    pick=strong 이면 is_strong 종목만 — 상태별 개수로 자르기 전에 거르고(개수 · 요약도 거른 뒤 기준), 추세 3상태가 비어 있어도
-    화면용 상태(view_state)가 있으면 포함한다."""
+    """GET /api/trends/setups (= /api/screener/trend-setups) → 시장별 유효 셋업 + 추세 상태가 있는 종목, 상태 개수 · 현재 추세 요약.
+    state=all|pre|new|on|broken(화면 상태 · 겹치지 않음) 또는 예전 이름 turning_up|uptrend|turning_down · sort=score|early|return|rs.
+    DB 조회만. pick=strong 이면 is_strong 종목만 — 상태별 개수로 자르기 전에 거른다(개수 · 요약도 거른 뒤 기준)."""
     M = D["Model"]
-    state = state if state in STATES else "all"
+    state = state if state in STATES + VIEW_TABS else "all"
     sort = sort if sort in SORTS else "score"
     strong = pick == "strong"
     markets = ["KR", "US"] if market == "ALL" else [market]
@@ -1621,12 +1660,12 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         floor = bot_risk.min_turnover(m)
         # 1차(DB): 가산을 다 받아도 60 에 못 미치는 행은 제외 → 방어선 → 선행지표 가산 → 최종 총점 60↑ 만
         rows = [r for r in q.filter(M.total_score >= VALID_SCORE - MAX_BONUS).all() if passes_floor(r, floor)]
-        # 추세 3상태: 최소 거래대금만 통과하면 포함 (하락 임박은 60일선 -3% 까지 내려와 있을 수 있음)
+        # 추세 상태가 있으면 최소 거래대금만 통과해도 포함 (꺾인 종목은 60일선 아래일 수 있음)
         srows = []
         if hasattr(M, "trend_state"):
             seen = {r.ticker for r in rows}
             has = M.trend_state.in_(STATES)
-            if strong and hasattr(M, "view_state"):
+            if hasattr(M, "view_state"):
                 has = has | M.view_state.in_(VIEW_STATES)
             for r in q.filter(has).all():
                 t_ = turnover_of(r)
@@ -1636,7 +1675,8 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         ds = [d for d in (enrich(item_dict(r), ctx) for r in rows) if (d["total_score"] or 0) >= VALID_SCORE]
         ds.sort(key=_rank)
         valid_t = {d["ticker"] for d in ds}
-        sds = [enrich(item_dict(r), ctx) for r in rows if r.ticker not in valid_t and getattr(r, "trend_state", None) in STATES]
+        sds = [enrich(item_dict(r), ctx) for r in rows if r.ticker not in valid_t
+               and (getattr(r, "trend_state", None) in STATES or getattr(r, "view_state", None) in VIEW_STATES)]
         sds += [enrich(item_dict(r), ctx) for r in srows]
         if strong:
             ds, sds = [d for d in ds if is_strong(d)], [d for d in sds if is_strong(d)]
@@ -1663,9 +1703,8 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         drops = [d for d in ds if d.get("intraday_drop")][:DROP_LIMIT]
         shown = {d["ticker"] for d in normal + drops}
         extra = []
-        groups = [("trend_state", k) for k in STATES] + ([("view_state", k) for k in VIEW_STATES] if strong else [])
-        for f, k in groups:                                      # 상태별 상위 STATE_LIMIT (정렬 기준 그대로) — 필 바 전환용
-            pool = [d for d in everything if d.get(f) == k]
+        pools = [[d for d in everything if view_tab(d) == k] for k in VIEW_TABS] + [[d for d in everything if d.get("trend_state") == k] for k in STATES]
+        for pool in pools:                                       # 상태별 상위 STATE_LIMIT (정렬 기준 그대로) — 상태 칸 전환용
             pool.sort(key=sort_key(sort))
             for d in pool[:STATE_LIMIT]:
                 if d["ticker"] not in shown:
@@ -1673,7 +1712,7 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
                     extra.append(d)
         items.extend(normal + drops + extra)
     if state != "all":
-        items = [d for d in items if d.get("trend_state") == state]
+        items = [d for d in items if state in (view_tab(d), d.get("trend_state"))]
     items.sort(key=sort_key(sort))
     st = build_status(market)
     return {
@@ -1681,7 +1720,7 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         "universe": sum(meta[m]["universe"] for m in markets),
         "analyzed": sum(meta[m]["analyzed"] for m in markets),
         "hits": sum(meta[m]["hits"] for m in markets),
-        "state_counts": {k: sum(meta[m]["state_counts"][k] for m in markets) for k in ("all",) + STATES},
+        "state_counts": {k: sum(meta[m]["state_counts"][k] for m in markets) for k in ("all",) + STATES + VIEW_TABS},
         "summary": merge_summary([meta[m]["summary"] for m in markets]),
         "forward_summary": merge_forward([meta[m]["forward_summary"] for m in markets]),
         "state_limit": STATE_LIMIT, "regime": {m: meta[m]["regime"] for m in markets},

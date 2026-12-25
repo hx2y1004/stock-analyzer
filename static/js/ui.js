@@ -5,7 +5,7 @@ window.SAUi = (function () {
   'use strict';
   const SLIDE_MS = 180, FOLD_MS = 200, EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
   // 화면에 처음부터 있는 탭 묶음 (다섯 화면 공통). 나중에 그리는 묶음은 그린 쪽에서 slideTabs 를 부른다
-  const GROUPS = '.ah-period-tabs, .mv-tabs, .md-mtabs, .hb-news-tabs, .ct-tf, #planModeTabs, .analysis-tabs, .ar-seg, .ar-subtabs, '
+  const GROUPS = '.ah-period-tabs, .mv-tabs, .md-mtabs, .hb-news-tabs, .ct-tf, .analysis-tabs, .ar-seg, .ar-subtabs, '
     + '.sc-tabs, .sc-seg, .lb-bot-filter, .pa-seg, .im-tabs, .hm-mode, .tr-kpi-mode';
   const reduced = () => !!window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
