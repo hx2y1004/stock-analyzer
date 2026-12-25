@@ -602,11 +602,20 @@ with app.app_context():
                          ("trend_entry_price", _flt6), ("trend_ret_pct", _flt6), ("trend_mfe_pct", _flt6),
                          ("trend_note", "VARCHAR(160)"),
                          # v2 공통 엔진 (2026-12, sa-v189): RS 점수 · 시장별 순위 · 상위 백분위 · 직전 20일 고가
-                         ("rs_score", _flt6), ("rs_rank", "INTEGER"), ("rs_pct", _flt6), ("high20", _flt6)):
+                         ("rs_score", _flt6), ("rs_rank", "INTEGER"), ("rs_pct", _flt6), ("high20", _flt6),
+                         # 화면용 추세 (sa-v284): 50일선 · 상태(pre/on/broken) · 시작일 · 진입가 · 최고 수익률 · 꺾인 날
+                         ("ma50", _flt6), ("view_state", "VARCHAR(20)"), ("view_since", "DATE"),
+                         ("view_entry_price", _flt6), ("view_mfe_pct", _flt6), ("view_broken_date", "DATE")):
             if _cn not in _cols6:
                 with db.engine.begin() as _ce:
                     _ce.execute(_text_t(f"ALTER TABLE trend_setups ADD COLUMN {_cn} {_ct}"))
                 print(f"[migration] trend_setups.{_cn} 추가")
+        if "view_state" not in _cols6:         # 컬럼을 처음 만든 때 1회: 지금 추세 진행(uptrend)인 종목만 '진행 중'으로 시작
+            with db.engine.begin() as _ce:
+                _nv = _ce.execute(_text_t(
+                    "UPDATE trend_setups SET view_state = 'on', view_since = trend_since, "
+                    "view_entry_price = trend_entry_price, view_mfe_pct = trend_mfe_pct WHERE trend_state = 'uptrend'")).rowcount
+            print(f"[migration] trend_setups.view_* 초기값 {_nv}종목")
         _idx6 = {i["name"] for i in _sa_inspect6(db.engine).get_indexes("trend_setups")}
         if "ix_trend_setups_trend_state" not in _idx6:
             with db.engine.begin() as _ce:
@@ -2702,14 +2711,16 @@ def _trends_market():
 
 
 def _trends_args():
-    return {"state": (request.args.get("state") or "all").lower(), "sort": (request.args.get("sort") or "score").lower()}
+    return {"state": (request.args.get("state") or "all").lower(), "sort": (request.args.get("sort") or "score").lower(),
+            "pick": (request.args.get("pick") or "all").lower()}
 
 
 @app.route("/api/trends/setups")
 @app.route("/api/screener/trend-setups")
 def api_trends_setups():
     """장 마감 확정 셋업 + 추세 3상태(상승 임박 · 상승 지속 · 하락 임박) + 장중 돌파 덮어쓰기. DB 조회만 (즉시 응답).
-    state=all|turning_up|uptrend|turning_down · sort=score|early|return|rs → state_counts · summary 포함."""
+    state=all|turning_up|uptrend|turning_down · sort=score|early|return|rs → state_counts · summary 포함.
+    pick=all(기본) | strong — strong 은 가산 전 점수 60↑ · 흑자만 (표시 개수로 자르기 전에 거름)."""
     return _no_store(jsonify(trend_setups.payload(_trends_market(), **_trends_args())))
 
 

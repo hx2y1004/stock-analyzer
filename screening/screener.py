@@ -337,6 +337,8 @@ def fetch_fundamentals(ticker):
         try:
             integ = D["kr_integration"](code) or {}
             eps, basis = D["kr_per_basis"](code)
+            if eps is None and basis == "TTM":      # 적자: 빈 값 대신 실제 음수 EPS 저장 → '자료 없음'과 구분, 흑자이던 때 값이 남지 않음
+                eps = integ.get("eps")
             out.update(eps=eps, forward_eps=integ.get("cns_eps"), bps=integ.get("bps"), dps=integ.get("dps"),
                        high52=integ.get("high52"), low52=integ.get("low52"), target_price=integ.get("target"))
         except Exception as e:
