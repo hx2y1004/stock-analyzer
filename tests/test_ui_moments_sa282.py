@@ -53,7 +53,7 @@ const watched = []; class MutationObserver { constructor(f) { cbs.mo = f; } obse
 class ResizeObserver { constructor(f) { cbs.ro = f; } observe(x) { watched.push(x); } }
 const window = { MutationObserver, ResizeObserver, matchMedia: () => ({ matches: false }) }, matchMedia = window.matchMedia;
 const getComputedStyle = (b) => ({ width: b.w + 'px', height: '30px' });
-const document = { createElement: () => ({ style: st(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, offsetWidth: 1 }), querySelectorAll: () => [], addEventListener() {} };
+const document = { readyState: 'interactive', createElement: () => ({ style: st(), attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, offsetWidth: 1 }), querySelectorAll: () => [], addEventListener() {} };
 eval(require('fs').readFileSync('static/js/ui.js', 'utf8'));
 const pick = (i) => { bs.forEach((b, k) => { b.active = k === i; }); };
 const at = () => [ind.style.transform, ind.style.width, ind.style['--tab-y'], ind.style['--tab-h'], ind.hidden];
@@ -88,13 +88,11 @@ def test_sliding_tabs():
 
 def test_sliding_tab_targets_and_css():
     index, bots = _read("templates", "index.html"), _read("templates", "ai_bots.html")
-    for q in ("#dashMarketToggle", ".ct-tf", "#planModeTabs", ".analysis-tabs", ".ar-seg"):
-        assert f"'{q}'" in UI, q
     assert all(s in index for s in ('id="dashMarketToggle"', 'class="ct-tf"', 'id="planModeTabs"', 'class="analysis-tabs"')) and 'class="ar-seg"' in bots
     assert re.search(r"\.tab-ind \{[^}]*transition: transform 180ms var\(--ease-ui\), width 180ms var\(--ease-ui\);", MOTION)
     assert "--ease-ui: cubic-bezier(0.22, 1, 0.36, 1);" in CSS
     # 기존 활성 표시는 .tab-slide 가 붙었을 때만 투명 → ui.js 를 못 받으면 예전 모양 그대로
-    for s in (".tab-slide > .ah-period-btn.active", ".tab-slide > .pm-btn.active", ".ct-tf.tab-slide > .interval-btn.active", ".tab-slide > .ar-seg-btn.active", ".tab-slide > .analysis-tab.active"):
+    for s in (".ct-tf.tab-slide > .interval-btn.active", ".tab-slide > .ar-seg-btn.active"):          # 나머지 묶음은 test_ui_fixes_sa283
         assert s in MOTION, s
 
 
@@ -249,11 +247,17 @@ def test_reduced_motion_covers_everything():
 
 
 def test_versions():
-    pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
-    assert all("style.css?v=258" in h for h in pages.values())
-    i, b = pages["index.html"], pages["ai_bots.html"]
-    assert i.index("ui.js?v=1") < i.index("main.js?v=180") and b.index("ui.js?v=1") < b.index("ai_bots.js?v=73") < b.index("arena.js?v=18")
-    assert "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
+    # ui.js 는 다섯 화면 모두, 그 화면의 본체 스크립트보다 먼저 (번호는 아래 한 곳에서만 확인)
+    own = {"index.html": "main.js", "screener.html": "screener.js", "ai_bots.html": "ai_bots.js", "portfolio.html": "portfolio.js", "trading.html": "trading.js"}
+    vers = set()
+    for page, js in own.items():
+        h = _read("templates", page)
+        order = re.findall(r'<script src="/static/js/([\w.]+)\?v=(\d+)"></script>', h)
+        names = [n for n, _ in order]
+        assert names.count("ui.js") == 1 and names.index("ui.js") < names.index(js), page
+        vers.add((re.search(r"style\.css\?v=(\d+)", h).group(1), dict(order)["ui.js"]))
+    assert vers == {("259", "2")}
+    assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

@@ -691,7 +691,7 @@
         grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(240,246,252,0.06)' } },
         rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: 0.14 } },   // 최저점 선 · 축 글자가 아래에서 잘리지 않게
         // X축: '20일' 대신 '11/20' (모의투자 자산 추이 차트와 같은 형식)
-        timeScale: { borderVisible: false, lockVisibleTimeRangeOnResize: true, tickMarkFormatter: (t) => { const s = dayStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; } },
+        timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const s = dayStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; } },
         crosshair: { mode: 0 },
         // 모바일 세로 스크롤을 가로채지 않게 고정 — 기간은 7D/30D/90D/전체 버튼 + fitContent() 로만 (드래그 · 핀치 · 휠 · 축 드래그 없음)
         handleScroll: false,
@@ -702,6 +702,15 @@
           priceFormatter: (v) => (v == null || !isFinite(v)) ? '' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%` },
       });
       chart.subscribeCrosshairMove((p) => paintLegend(p));
+      // 폭이 바뀌거나 숨어 있던 탭이 다시 보이면 전체 기간을 새 폭에 다시 펼친다. 자료를 받는 중에 탭을 옮기면
+      // 차트가 폭 0 에서 만들어지므로, 만들 때의 폭 기준으로 시간축을 잠그면 선이 오른쪽 끝에 몰린다 (sa-v283)
+      let fitW = 0;
+      new ResizeObserver(() => {
+        const w = wrap.clientWidth;
+        if (w === fitW) return;
+        fitW = w;
+        if (w) requestAnimationFrame(() => chart.timeScale().fitContent());
+      }).observe(wrap);
     }
     lines.forEach((l) => chart.removeSeries(l.s));
     lines = d.series.map((s) => {
@@ -1251,6 +1260,7 @@
       });
     });
     selectTab(b.positions.length ? 'pos' : 'trades');
+    if (window.SAUi) SAUi.slideTabs($('.ab-filter', el));
     // 매매 이력
     const T = { key, side: 'all', page: 1, items: [], sort: 'new' };
     el.querySelectorAll('.ab-fbtn').forEach((f) => f.addEventListener('click', () => {
