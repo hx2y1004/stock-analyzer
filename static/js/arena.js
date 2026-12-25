@@ -538,11 +538,47 @@
   }
   function cell(text, cls) { return el('td', { class: cls || null, text: text }); }
   // M12: 데이터가 쌓이기 전 값(N/A · —)에는 안내 툴팁
-  const SHARPE_TIP = '거래일 5일 이상 쌓이면 계산됩니다';
+  // 서버 _stats: 매일 07:50 총자산 기록(DAILY_OPEN)으로 만든 하루 수익률이 14개 이상 = 기록 15일치 (주말 포함, 회차마다 새로)
+  const SHARPE_TIP = '매일 아침 총자산 기록이 15일치 쌓이면 계산됩니다';
   const WIN_TIP = '청산 완료 거래가 1건 이상이면 표시됩니다';
   function sharpeText(v) { return typeof v === 'number' ? v.toFixed(2) : (v || 'N/A'); }
   function winText(v) { return v == null ? '—' : num(v).toFixed(1) + '%'; }
   function sharpeCell(v) { return el('td', { class: 'ar-num', text: sharpeText(v), title: typeof v === 'number' ? null : SHARPE_TIP }); }
+  // '샤프' 머리글을 누르면 뜨는 설명 (터치 화면에는 title 이 보이지 않는다). 표는 자동 갱신으로 다시 그려지므로 표 밖에 둔다
+  function closeSharpePop() {
+    const p = $('#arSharpePop'), b = $('#arSharpeTip');
+    if (p) p.hidden = true;
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  function toggleSharpePop(btn) {
+    let p = $('#arSharpePop');
+    if (p && !p.hidden) { closeSharpePop(); return; }
+    if (!p) {
+      p = el('div', { id: 'arSharpePop', class: 'si-pop', role: 'note', hidden: true }, [
+        el('div', { class: 'si-pop-h' }, el('strong', { text: '샤프 지수' })),
+        el('p', { text: '하루 수익률의 평균을 흔들림으로 나눈 값입니다. 높을수록 같은 위험으로 더 벌었다는 뜻입니다.' }),
+        el('p', { text: SHARPE_TIP + '. 그전에는 N/A 로 표시하고, 회차가 바뀌면 처음부터 다시 셉니다.' }),
+      ]);
+      document.body.appendChild(p);
+      document.addEventListener('click', (e) => { if (!e.target.closest('#arSharpePop, #arSharpeTip')) closeSharpePop(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !p.hidden) { closeSharpePop(); const b = $('#arSharpeTip'); if (b) b.focus(); } });
+      window.addEventListener('resize', closeSharpePop);
+    }
+    p.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    // 머리글 바로 아래, 좌우는 화면 안쪽 12px
+    const r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, w = Math.min(280, vw - 24);
+    const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, vw - w - 12));
+    p.style.width = w + 'px';
+    p.style.left = Math.round(left + window.scrollX) + 'px';
+    p.style.top = Math.round(r.bottom + 8 + window.scrollY) + 'px';
+    p.style.transformOrigin = Math.round(r.left + r.width / 2 - left) + 'px 0';
+  }
+  function sharpeHead() {
+    const p = $('#arSharpePop');
+    return el('button', { type: 'button', id: 'arSharpeTip', class: 'ar-th-tip', title: SHARPE_TIP, 'aria-expanded': p && !p.hidden ? 'true' : 'false',
+      text: '샤프', onclick: (e) => toggleSharpePop(e.currentTarget) });
+  }
   function winCell(v) { return el('td', { class: 'ar-num', text: winText(v), title: v == null ? WIN_TIP : null }); }
   // M12: 전략 설명이 비었거나 'XXX의 자율' 처럼 끊긴 기본 문구면 '자율 매매' (사용자가 쓴 구체적 설명은 그대로)
   function strategyText(v) {
@@ -561,7 +597,7 @@
       return;
     }
     if (!S.selected || !S.board.some((r) => r.slug === S.selected)) selectAgent(rows[0].slug);
-    const head = el('thead', null, el('tr', null, ['순위', '에이전트', '누적', '일간', '총자산', 'MDD', '샤프', '승률'].map((h, i) => el('th', { scope: 'col', class: i >= 2 ? 'ar-num' : null, text: h }))));
+    const head = el('thead', null, el('tr', null, ['순위', '에이전트', '누적', '일간', '총자산', 'MDD', '샤프', '승률'].map((h, i) => el('th', { scope: 'col', class: i >= 2 ? 'ar-num' : null }, h === '샤프' ? sharpeHead() : h))));
     const body = el('tbody', null, rows.map((r) => {
       // 2줄 고정: ① 점 · 닉네임 · 배지(줄바꿈 없음) ② 모델명(말줄임)
       const name = el('div', { class: 'ar-name' }, [
@@ -599,6 +635,7 @@
     const left = w ? w.scrollLeft : 0;
     const a = document.activeElement;
     const focusSlug = a && box.contains(a) && a.dataset ? a.dataset.slug : null;
+    const onTip = !!a && a.id === 'arSharpeTip';
     return () => {
       const nw = box.querySelector('.ar-table-wrap');
       if (nw && left) nw.scrollLeft = left;
@@ -606,6 +643,7 @@
         const r = Array.from(box.querySelectorAll('.ar-row')).find((x) => x.dataset.slug === focusSlug);
         if (r) r.focus({ preventScroll: true });
       }
+      if (onTip) { const t = $('#arSharpeTip'); if (t) t.focus({ preventScroll: true }); }
     };
   }
   function selectAgent(slug) {

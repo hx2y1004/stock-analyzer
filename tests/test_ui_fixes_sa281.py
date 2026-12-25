@@ -30,7 +30,7 @@ def _read(*p):
 CSS = _read("static", "css", "style.css")
 MAIN = _read("static", "js", "main.js")
 TRADING = _read("static", "js", "trading.js")
-BLOCK = CSS[CSS.index("══ sa-v281 UI 결함 정리"):]
+BLOCK = CSS[CSS.index("══ sa-v281 UI 결함 정리"):CSS.index("/* ══ sa-v282 ")]
 
 
 def _fn(src, name):
@@ -45,11 +45,12 @@ def _node(js):
 
 # ── 1. /ai-bots ───────────────────────────────────────────────────────────────
 def test_arena_busy_bar_css():
-    m = re.search(r'#arInspector\[aria-busy="true"\]::before \{([^}]*)\}', BLOCK).group(1)
+    m = re.search(r'\.busy-bar\[aria-busy="true"\]::before \{([^}]*)\}', BLOCK).group(1)          # sa-v282 부터 차트 카드와 공용
     assert "height: 2px" in m and "background: var(--accent)" in m and "top: 0" in m and "animation: ar-busy-bar" in m
     assert re.search(r'#arInspector\[aria-busy="true"\] > \* \{ opacity: 0\.65;', BLOCK)
     rm = BLOCK[BLOCK.index("@media (prefers-reduced-motion: reduce)"):]
     assert re.search(r"::before \{ width: 100%; transform: none; animation: none; \}", rm)
+    assert 'class="card ar-inspector busy-bar" id="arInspector"' in _read("templates", "ai_bots.html")
     # 누른 때만 켜고 자동 갱신(silent)에서는 켜지 않는다
     arena = _read("static", "js", "arena.js")
     i = arena.index("function loadDetail(slug, silent)")
@@ -218,10 +219,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=257" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=179" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
-    assert "ai_bots.js?v=72" in pages["ai_bots.html"] and "arena.js?v=17" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v281'" in _read("static", "service-worker.js")
+        assert "style.css?v=258" in h and "logo.js?v=2" in h, p
+    assert "main.js?v=180" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
+    assert "ai_bots.js?v=73" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
+    assert "CACHE_VERSION = 'sa-v282'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
