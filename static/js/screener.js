@@ -549,6 +549,7 @@
         <p class="ab-muted sc-tbl-hint">각 줄에서 더 유리한 값에 <span class="sc-best-badge">우위</span> 표시를 붙였어요. 시세·기간이 다른 시장끼리는 통화가 다릅니다.</p>
         <div class="ab-scroll">${compareTable(d.items)}</div>
       </section>`;
+    window.SAUi && SAUi.slideTabs($('.ab-periods', body));
     $$('.ab-period', body).forEach((b) => b.addEventListener('click', () => {
       S.period = b.dataset.p;
       $$('.ab-period', body).forEach((x) => { const on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on); });
@@ -855,7 +856,7 @@
     // KPI 기준: 현재 추세(추세 시작 후) | 종료 포함(신호 포착 후 전진 기록, 청산 포함 · 비용 차감). 직접 고르기 전에는 항상 현재 추세
     const fw = trForward(d, markets);
     const mode = S.tKpi || 'live';
-    $$('#trKpiMode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === mode ? 'true' : 'false'));
+    $$('#trKpiMode button').forEach((b) => { const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     const cap = $('#trKpiCap'), empty = $('#trKpiEmpty'), grid = $('#trKpiGrid'), ex = $('#trKpiEx');
     empty.hidden = true; grid.classList.remove('is-empty');
     if (ex) { ex.hidden = true; ex.textContent = ''; ex.className = 'tr-kpi-s tr-kpi-x'; }

@@ -36,7 +36,7 @@ def test_template_labels_and_versions():
     assert ">현재 추세 수익률 <span>(익일 시가 기준)</span></p>" in html
     assert "누적 검증" not in html                               # 안내 패널도 새 버튼 이름과 같은 말
     assert "종료 포함 기록도 같은 청산 기준" in html
-    assert "screener.js?v=49" in html and "screener.js?v=48" not in html
+    assert "screener.js?v=50" in html and "screener.js?v=49" not in html
     assert "CACHE_VERSION = 'sa-v283'" in _read("static", "service-worker.js")
 
 

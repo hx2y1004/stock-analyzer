@@ -77,9 +77,9 @@ def test_insider_card_removed_but_disclosures_kept():
 # ── 3. 슬라이딩 탭: 전체 페이지 ───────────────────────────────────────────────
 # 화면 → 그 화면에 있는 탭 묶음 (class 또는 id)
 WHERE = {
-    "index.html": ["ah-period-tabs", "mv-tabs", "md-mtabs", "hb-news-tabs", "ct-tf", "planModeTabs", "analysis-tabs"],
+    "index.html": ["ah-period-tabs", "mv-tabs", "md-mtabs", "hb-news-tabs", "ct-tf", "planModeTabs", "analysis-tabs", "hm-mode"],
     "ai_bots.html": ["ar-seg", "ah-period-tabs", "ar-subtabs"],
-    "screener.html": ["sc-tabs", "sc-seg"],
+    "screener.html": ["sc-tabs", "sc-seg", "tr-kpi-mode"],
     "trading.html": ["sc-tabs", "ah-period-tabs", "sc-seg", "lb-bot-filter"],
     "portfolio.html": ["sc-tabs", "pa-seg", "im-tabs"],
 }
@@ -93,20 +93,41 @@ def test_all_tab_groups_bound():
     for page, names in WHERE.items():
         for n in names:
             assert re.search(rf'class="{n}[ "]|class="[^"]* {n}"|id="{n}"', PAGES[page]), (page, n)
-    # 봇 상세의 '전체 | 매수 | 매도' 는 상세를 그릴 때마다 새로 만들어지므로 그린 뒤에 붙인다
-    assert "if (window.SAUi) SAUi.slideTabs($('.ab-filter', el));" in _read("static", "js", "ai_bots.js")
+
+
+def test_dynamic_groups_bound_after_render():
+    bots, scr = _read("static", "js", "ai_bots.js"), _read("static", "js", "screener.js")
+    call = "window.SAUi && SAUi.slideTabs($('%s', %s));"
+    # AI 실증 리포트 3탭: 다시 그릴 때마다 / 봇 상세 탭 · 매매 구분: 처음 탭을 고른 뒤 / 발굴 비교 기간: 그린 직후
+    v = bots[bots.index("  function renderVerifyReport() {"):]
+    assert 0 < v.index("el.innerHTML = html;") < v.index(call % (".ab-vtabs", "el")) < v.index("wireVeto(el);")
+    d = bots[bots.index("    selectTab(b.positions.length ? 'pos' : 'trades');"):]
+    assert d.index(call % (".ab-tabs", "el")) < d.index(call % (".ab-filter", "el")) < d.index("// 매매 이력")
+    c = scr[scr.index("  function renderCompare(d) {"):]
+    assert c.index("</section>`;") < c.index(call % (".ab-periods", "body")) < c.index("drawChart(d);")
+    # aria 만 쓰던 두 묶음도 켜진 버튼에 .active (표시가 이 class 를 따라간다)
+    assert "ab-vtab${k === cur ? ' active' : ''}" in bots and "const on = b.dataset.vtab === k;\n        b.classList.toggle('active', on);" in bots
+    assert "const on = b.dataset.k === mode; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');" in scr
+    assert '<button type="button" class="active" data-k="live" aria-pressed="true">' in PAGES["screener.html"]
+    # 저장된 섹터맵 보기는 자료를 기다리지 않고 첫 화면에서 맞춘다
+    assert re.search(r"function _paintHmMode\(\) \{.*?\n\}\n_paintHmMode\(\);", MAIN, re.S)
+    # 시황 브리핑 단계 버튼은 누를 때마다 다시 그려져 대상이 아님
+    assert len(re.findall(r"SAUi\.slideTabs\(", scr)) == 1 and len(re.findall(r"SAUi\.slideTabs\(", bots)) == 3
 
 
 def test_every_group_has_transparent_active_and_matching_indicator():
     # 배경형: 활성 버튼 배경 · 테두리를 비운다
     clear = re.search(r"\.tab-slide > :is\(\.ah-period-btn.*?\{ background: transparent; border-color: transparent; \}", SLIDE, re.S).group(0)
-    for s in (":is(.ah-period-btn, .pm-btn, .mv-tab, .lb-bot-btn).active", ".sc-seg.tab-slide > button.active", ".lb-tabs.sc-seg.tab-slide > .lb-tab.active",
+    for s in (":is(.ah-period-btn, .pm-btn, .mv-tab, .lb-bot-btn, .ab-period, .ab-vtab).active", ":is(.sc-seg, .hm-mode, .tr-kpi-mode).tab-slide > button.active", ".lb-tabs.sc-seg.tab-slide > .lb-tab.active",
               ":is(.pa-seg-b, .im-tab).on", ".ct-tf.tab-slide > .interval-btn.active"):
         assert s in clear, s
     # 밑줄형: 버튼 자신의 2px 테두리를 비우고 같은 자리에 표시
-    assert ".tab-slide > :is(.analysis-tab, .sc-tab, .md-mtab, .hb-news-tab, .ar-subtab).active { border-bottom-color: transparent; }" in SLIDE
-    assert re.search(r":is\(\.analysis-tabs, \.sc-tabs, \.md-mtabs, \.hb-news-tabs, \.ar-subtabs\) > \.tab-ind \{ top: calc\(var\(--tab-y\) \+ var\(--tab-h\) - 2px\); height: 2px; border-radius: 0; background: var\(--accent\); \}", SLIDE)
+    assert ".tab-slide > :is(.analysis-tab, .sc-tab, .md-mtab, .hb-news-tab, .ar-subtab, .ab-tab).active { border-bottom-color: transparent; }" in SLIDE
+    assert re.search(r":is\(\.analysis-tabs, \.sc-tabs, \.md-mtabs, \.hb-news-tabs, \.ar-subtabs, \.ab-tabs\) > \.tab-ind \{ top: calc\(var\(--tab-y\) \+ var\(--tab-h\) - 2px\); height: 2px; border-radius: 0; background: var\(--accent\); \}", SLIDE)
     assert ".analysis-tabs > .tab-ind { background: var(--text); }" in SLIDE
+    assert ".ab-tabs > .tab-ind { background: var(--bot, var(--accent)); }" in SLIDE      # 봇마다 다른 밑줄 색
+    assert ".ab-vtabs > .tab-ind { border-radius: 8px; }" in SLIDE and ".hm-mode > .tab-ind { border-radius: 6px; }" in SLIDE
+    assert ".tr-kpi-mode > .tab-ind { border-radius: 6px; background: rgba(255,255,255,0.1); }" in SLIDE
     # 원래 활성 색이 다른 묶음: 기간 토글(파랑) · 홈과 실험실 기간(회색)
     order = [SLIDE.index(s) for s in (".ah-period-tabs > .tab-ind { border-radius: 6px; background: var(--accent); }", ".pg-home .ah-period-tabs > .tab-ind { background: var(--bg3); }",
                                       ".ah-period-tabs.ab-periods > .tab-ind { border-radius: 7px; background: var(--bg3); }")]
@@ -149,7 +170,7 @@ def test_slide_only_when_user_changes_tab():
 
 
 def test_versions_and_guardrails():
-    assert "main.js?v=181" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"]
+    assert "main.js?v=181" in PAGES["index.html"] and "ai_bots.js?v=74" in PAGES["ai_bots.html"] and "screener.js?v=50" in PAGES["screener.html"]
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

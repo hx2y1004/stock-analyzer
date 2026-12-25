@@ -566,7 +566,7 @@
     return `<div class="ab-vr-head"><h2 class="card-title" id="abCmpTitle">AI 실증 리포트</h2>
         <span class="ab-muted">${r && r.as_of ? esc(r.as_of) + ' 기준 · ' : ''}AI가 실제 도움이 되나?</span></div>
       <div class="ab-vtabs" role="tablist" aria-label="AI 실증 리포트">${tabs.map(([k, lab, n]) => `
-        <button type="button" class="ab-vtab" role="tab" id="abVt-${k}" data-vtab="${k}" aria-controls="abVp-${k}"
+        <button type="button" class="ab-vtab${k === cur ? ' active' : ''}" role="tab" id="abVt-${k}" data-vtab="${k}" aria-controls="abVp-${k}"
           aria-selected="${k === cur}" tabindex="${k === cur ? 0 : -1}">${lab}${n == null ? '' : ` <span class="ab-vtab-n">${n}건</span>`}</button>`).join('')}</div>
       ${tabs.map(([k, , , f]) => `<div class="ab-vpanel" role="tabpanel" id="abVp-${k}" aria-labelledby="abVt-${k}"${k === cur ? '' : ' hidden'}>${f()}</div>`).join('')}`;
   }
@@ -577,6 +577,7 @@
     if (!html) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     el.innerHTML = html;
+    window.SAUi && SAUi.slideTabs($('.ab-vtabs', el));
     wireVeto(el);
     wireBench(el);
     const btns = Array.from(el.querySelectorAll('[data-vtab]'));
@@ -584,6 +585,7 @@
       VERIFY_TAB = k;
       btns.forEach((b) => {
         const on = b.dataset.vtab === k;
+        b.classList.toggle('active', on);
         b.setAttribute('aria-selected', String(on));
         b.setAttribute('tabindex', on ? '0' : '-1');
         if (on && focus) b.focus();
@@ -1260,7 +1262,8 @@
       });
     });
     selectTab(b.positions.length ? 'pos' : 'trades');
-    if (window.SAUi) SAUi.slideTabs($('.ab-filter', el));
+    window.SAUi && SAUi.slideTabs($('.ab-tabs', el));
+    window.SAUi && SAUi.slideTabs($('.ab-filter', el));
     // 매매 이력
     const T = { key, side: 'all', page: 1, items: [], sort: 'new' };
     el.querySelectorAll('.ab-fbtn').forEach((f) => f.addEventListener('click', () => {

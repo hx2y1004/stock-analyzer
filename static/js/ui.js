@@ -6,7 +6,7 @@ window.SAUi = (function () {
   const SLIDE_MS = 180, FOLD_MS = 200, EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
   // 화면에 처음부터 있는 탭 묶음 (다섯 화면 공통). 나중에 그리는 묶음은 그린 쪽에서 slideTabs 를 부른다
   const GROUPS = '.ah-period-tabs, .mv-tabs, .md-mtabs, .hb-news-tabs, .ct-tf, #planModeTabs, .analysis-tabs, .ar-seg, .ar-subtabs, '
-    + '.sc-tabs, .sc-seg, .lb-bot-filter, .pa-seg, .im-tabs';
+    + '.sc-tabs, .sc-seg, .lb-bot-filter, .pa-seg, .im-tabs, .hm-mode, .tr-kpi-mode';
   const reduced = () => !!window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // 주소(?tab=) · 저장된 탭으로 첫 화면을 맞추는 동안에는 미끄러지지 않는다

@@ -662,6 +662,7 @@ function _paintHmMode() {
     b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
 }
+_paintHmMode();                          // 저장된 보기를 첫 화면부터 (자료가 온 뒤에 바꾸면 누르지 않았는데 표시가 움직인다)
 document.addEventListener('click', (e) => {
   const b = e.target.closest('#hmMode button');
   if (!b || b.dataset.hm === _hmMode) return;
