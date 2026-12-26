@@ -3017,6 +3017,25 @@ def _get_intraday_df(ticker, interval):
     return df, src
 
 
+def _cloud_ahead(df, ticker, interval):
+    """일목 구름의 마지막 봉 다음 26칸 — 선행스팬(analysis/indicators.py 의 shift(26))에서 잘려 나가는 값과 그 날짜 (차트 표시용).
+    일봉은 휴장일을 뺀 거래일, 주봉 · 월봉은 한 칸씩. 분·시간봉은 날짜 없이 값만."""
+    last, days = df.index[-1], []
+    if interval == "1d":
+        mkt = "KR" if ticker.upper().endswith((".KS", ".KQ")) else "US"
+        d = last.date()
+        for _ in range(26):
+            d = market_hours.next_trading_day(mkt, d)
+            days.append(str(d))
+    elif interval in ("1wk", "1mo"):
+        unit = "weeks" if interval == "1wk" else "months"
+        days = [str((last + pd.DateOffset(**{unit: i})).date()) for i in range(1, 27)]
+    b = (df["High"].rolling(52).max() + df["Low"].rolling(52).min()) / 2
+    pad = [None] * max(0, 26 - len(df))
+    return {"dates": days, "a": pad + [_cf(v) for v in ((df["tenkan"] + df["kijun"]) / 2).tail(26)],
+            "b": pad + [_cf(v) for v in b.tail(26)]}
+
+
 def build_chart_data(ticker, interval):
     """차트 데이터만 반환 (봉 전환 시 사용).
     일·주·월봉: dates = 'YYYY-MM-DD'. 10분·1시간봉: dates = Unix 초(정수), tz = 거래소 시간대.
@@ -3041,6 +3060,7 @@ def build_chart_data(ticker, interval):
         return None, f"'{ticker}' 유효한 가격 데이터가 없습니다."
 
     df = add_all_indicators(df)
+    ahead = _cloud_ahead(df, ticker, interval)
     tz_name = None
     if intraday:
         idx = df.index
@@ -3068,6 +3088,7 @@ def build_chart_data(ticker, interval):
         "dc55_high": series("DC55_high"), "dc20_low": series("DC20_low"),
         "tenkan":    series("tenkan"), "kijun": series("kijun"),
         "senkou_a":  series("senkou_a"), "senkou_b": series("senkou_b"),
+        "ahead":     ahead,
         "rsi":       series("RSI"),
         "macd":      series("MACD"),  "macd_signal": series("MACD_signal"),
         "macd_hist": series("MACD_hist"),
@@ -5336,7 +5357,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v23"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v24"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -6236,6 +6257,7 @@ def analyze():
             "kijun": series("kijun"),
             "senkou_a": series("senkou_a"),
             "senkou_b": series("senkou_b"),
+            "ahead": _cloud_ahead(df, ticker, interval),
             "rsi": series("RSI"),
             "macd": series("MACD"),
             "macd_signal": series("MACD_signal"),

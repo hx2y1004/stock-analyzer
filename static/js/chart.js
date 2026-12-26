@@ -23,6 +23,12 @@
   const BB_LINE = '#f0c35c', BB_MID = 'rgba(240,195,92,0.45)', BB_FILL = 'rgba(215,206,158,0.12)';   // 볼린저 밴드: 위아래 선 · 중심선 · 사이 채움
   // 이동평균선: 긴 기간일수록 굵게, 긴 것부터 그려 짧은 선이 위에 온다
   const MA_LINES = [['ma120', '#9333b5', 2], ['ma60', '#17a5a6', 2], ['ma20', '#d9273b', 1.5], ['ma5', '#0b9a60', 1.5]];
+  // 일목 구름: [선행스팬 A 선, 선행스팬 B 선, A 가 위일 때 채움, B 가 위일 때 채움] — 봉 색(빨강↑/초록↑)을 따라간다
+  const CLOUD = {
+    kr: ['#f0727c', '#4f93ea', 'rgba(207,175,175,0.45)', 'rgba(165,185,207,0.45)'],
+    us: ['#5cbf72', '#f0727c', 'rgba(172,205,180,0.4)', 'rgba(207,175,175,0.45)'],
+  };
+  const TENKAN = '#eeac4b', KIJUN = '#2bb97f', CHIKOU = '#8b95a1';      // 전환선 · 기준선 · 후행선
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
@@ -50,6 +56,7 @@
     data: null, charts: [], main: null, fs: false, mainFit: 0,
     candle: null, vol: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
     ext: null, extLine: null,    // 장외 가격 · 축 라벨 (sa-v278)
+    cloud: null, pad: RIGHT_OFFSET,          // 일목 구름의 점들 · 마지막 봉 오른쪽 여백(봉 수)
     // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
   // 없앤 겹쳐 보기(20일 돌파 · VWAP·ORB)의 예전 저장값 정리 (sa-v287)
@@ -110,12 +117,22 @@
   const priceFormat = () => (isKRW() ? { type: 'price', precision: 0, minMove: 1 } : { type: 'price', precision: 2, minMove: 0.01 });
 
   // ── 두 선 a·b 사이를 칠하는 시리즈 프리미티브 (일목 구름대 · 볼린저 밴드) ───────
+  // edges: [a 선 색, b 선 색] 을 주면 두 선도 여기서 그리고 가격 범위에 넣는다 (마지막 봉 다음 칸은 시리즈로 그릴 수 없음)
   class CloudPrimitive {
-    constructor(points, up, down) { this.pts = points; this.up = up; this.down = down; this._views = [new CloudView(this)]; }
+    constructor(points, up, down, edges) { Object.assign(this, { pts: points, up, down, edges, _views: [new CloudView(this)] }); }
     attached(p) { this.chart = p.chart; this.series = p.series; }
     detached() { this.chart = this.series = null; }
     updateAllViews() {}
     paneViews() { return this._views; }
+    autoscaleInfo(from, to) {
+      if (!this.edges) return null;
+      let lo = Infinity, hi = -Infinity;
+      for (let i = Math.max(0, Math.floor(from)); i <= Math.min(this.pts.length - 1, Math.ceil(to)); i++) {
+        const p = this.pts[i];
+        if (p) { lo = Math.min(lo, p.a, p.b); hi = Math.max(hi, p.a, p.b); }
+      }
+      return hi < lo ? null : { priceRange: { minValue: lo, maxValue: hi } };
+    }
   }
   class CloudView {
     constructor(src) { this.src = src; }
@@ -132,27 +149,33 @@
           const i0 = Math.max(0, Math.floor(lr.from) - 1), i1 = Math.min(pts.length - 1, Math.ceil(lr.to) + 1);
           target.useBitmapCoordinateSpace((scope) => {
             const ctx = scope.context, hr = scope.horizontalPixelRatio, vr = scope.verticalPixelRatio;
+            const path = (xy) => xy.forEach(([x, y], k) => (k ? ctx.lineTo(x * hr, y * vr) : ctx.moveTo(x * hr, y * vr)));
             // 같은 색으로 이어지는 구간은 도형 하나로 칠한다 (봉마다 나눠 칠하면 맞닿은 자리에 세로줄이 비친다)
-            let top = [], bot = [], color = '';
+            const runs = [];                    // 빈 칸 없이 이어지는 구간 [a 선 점들, b 선 점들]
+            let top = [], bot = [], color = '', run = null;
             const flush = () => {
               if (top.length > 1) {
                 ctx.fillStyle = color;
-                ctx.beginPath();
-                top.concat(bot.reverse()).forEach(([x, y], k) => (k ? ctx.lineTo(x * hr, y * vr) : ctx.moveTo(x * hr, y * vr)));
-                ctx.closePath(); ctx.fill();
+                ctx.beginPath(); path(top.concat(bot.reverse())); ctx.closePath(); ctx.fill();
               }
               top = []; bot = [];
             };
             for (let i = i0; i <= i1; i++) {
               const p = pts[i], x = p && ts.logicalToCoordinate(i);
               const a = p && src.series.priceToCoordinate(p.a), b = p && src.series.priceToCoordinate(p.b);
-              if ([x, a, b].some((v) => v == null)) { flush(); continue; }
+              if ([x, a, b].some((v) => v == null)) { flush(); run = null; continue; }
+              if (!run) runs.push(run = [[], []]);
+              run[0].push([x, a]); run[1].push([x, b]);
               top.push([x, a]); bot.push([x, b]);
               const next = p.a >= p.b ? src.up : src.down;      // 이 봉에서 다음 봉까지의 색
               if (top.length > 1 && next !== color) { flush(); top.push([x, a]); bot.push([x, b]); }
               color = next;
             }
             flush();
+            (src.edges || []).forEach((c, k) => {
+              ctx.strokeStyle = c; ctx.lineWidth = vr; ctx.lineJoin = 'round';
+              ctx.beginPath(); runs.forEach((r) => path(r[k])); ctx.stroke();
+            });
           });
         },
       };
@@ -193,7 +216,7 @@
       grid: { vertLines: { color: '#21262d' }, horzLines: { color: 'rgba(33,38,45,.6)' } },
       crosshair: { mode: LWC.CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#30363d', minimumWidth: isMobile() ? 56 : 70 },
-      timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: RIGHT_OFFSET,
+      timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad,
         minBarSpacing: 0.02, fixLeftEdge: false, lockVisibleTimeRangeOnResize: true },
       // 모바일 핵심: 세로 드래그는 페이지 스크롤로 넘기고, 가로 드래그만 차트 이동
       handleScroll: { vertTouchDrag: false, horzTouchDrag: true, pressedMouseMove: true, mouseWheel: true },
@@ -304,13 +327,12 @@
     main.attachPrimitive({ paneViews: () => [extMark] });
     paintExt();
 
-    if (S.ind.ichimoku && data.senkou_a && data.senkou_a.length) {
-      const pts = dates.map((_, i) => (data.senkou_a[i] != null && data.senkou_b[i] != null ? { a: data.senkou_a[i], b: data.senkou_b[i] } : null));
-      main.attachPrimitive(new CloudPrimitive(pts, 'rgba(63,185,80,0.14)', 'rgba(248,81,73,0.14)'));
-      chart.addLineSeries({ ...ind, color: 'rgba(63,185,80,0.35)', lineWidth: 1 }).setData(withGaps(dates, data.senkou_a));
-      chart.addLineSeries({ ...ind, color: 'rgba(248,81,73,0.35)', lineWidth: 1 }).setData(withGaps(dates, data.senkou_b));
-      chart.addLineSeries({ ...ind, color: '#ff7b72', lineWidth: 1 }).setData(withGaps(dates, data.tenkan));
-      chart.addLineSeries({ ...ind, color: '#79c0ff', lineWidth: 1 }).setData(withGaps(dates, data.kijun));
+    if (S.cloud) {
+      const [ca, cb, up, down] = CLOUD[scheme()], close = data.close;
+      main.attachPrimitive(new CloudPrimitive(S.cloud, up, down, [ca, cb]));
+      [[data.tenkan, TENKAN], [data.kijun, KIJUN], [close.map((_, i) => close[i + 26]), CHIKOU]].forEach(([v, color]) => {
+        chart.addLineSeries({ ...ind, color, lineWidth: 1 }).setData(withGaps(dates, v));
+      });
     }
     if (S.ind.bb) {      // 위아래 선 사이를 옅게 채운 띠 (중심선은 MA20 과 같은 값이라 MA 를 켜면 그 선에 덮인다)
       const up = data.bb_upper || [], lo = data.bb_lower || [];
@@ -512,14 +534,14 @@
       if (from < 0) from = 0;
       from = Math.max(0, Math.min(from, n - 12));        // 월봉 1M 같은 경우에도 최소 12봉
     }
-    setRange({ from: from - 0.5, to: n - 1 + RIGHT_OFFSET });
+    setRange({ from: from - 0.5, to: n - 1 + S.pad });
     markRange(key);
   }
 
   function resetView() {
     S.charts.forEach((r) => {
       r.chart.priceScale('right').applyOptions({ autoScale: true });
-      r.chart.timeScale().applyOptions({ rightOffset: RIGHT_OFFSET });
+      r.chart.timeScale().applyOptions({ rightOffset: S.pad });
     });
     applyRange(defaultRange());
   }
@@ -545,11 +567,21 @@
     if (show) el.title = '토스 실시간 분봉을 받지 못해 Yahoo Finance 시세로 표시 중입니다. 실시간보다 늦고 장 막판(14:50 이후) 봉이 빠질 수 있어요.';
   }
 
+  // 일목 구름의 점들: 봉마다 1개 + 마지막 봉 다음 26칸(data.ahead). 분봉이 화면에서 늘어나도 자리가 밀리지 않게 받은 직후 한 번만 만든다
+  function cloudOf(data) {
+    if (!data._cloud) {
+      const f = data.ahead || { a: [], b: [] }, b = (data.senkou_b || []).concat(f.b);
+      data._cloud = (data.senkou_a || []).concat(f.a).map((v, i) => (v != null && b[i] != null ? { a: v, b: b[i] } : null));
+      while (data._cloud.length && !data._cloud[data._cloud.length - 1]) data._cloud.pop();
+    }
+    return data._cloud.length ? data._cloud : null;
+  }
+
   // ── 렌더 ────────────────────────────────────────────────────────────────
   function render(data, keepView) {
     if (!data || !data.dates || !LWC) return;
     const prevRange = keepView && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
-    const prevKey = S.range;
+    const prevKey = S.range, prevPad = S.pad;
     S.intra = !!data.intraday;
     S.tz = data.tz || null;
     S.source = data.source || null;
@@ -565,6 +597,10 @@
     S.data = data;
     S._quietUntil = performance.now() + 400;
     S.idx = new Map(data.dates.map((d, i) => [d, i]));
+    const n = data.dates.length;
+    const cloud = cloudOf(data);
+    S.cloud = S.ind.ichimoku ? cloud : null;
+    S.pad = Math.max(RIGHT_OFFSET, S.cloud ? S.cloud.length - n + 2 : 0);      // 오른쪽 여백: 구름을 켜면 앞으로의 구름까지
     paintRangeButtons();
     paintSourceNote();
     destroy();
@@ -575,10 +611,14 @@
     renderMain(data, h.main, lastIsMain);
     if (S.subs.rsi) renderRSI(data, h.sub + (S.subs.macd ? 0 : 22), !S.subs.macd);   // 맨 아래면 시간축 높이만큼 더
     if (S.subs.macd) renderMACD(data, h.sub + 22, true);   // 마지막 차트는 시간축 높이만큼 더
+    if (S.cloud && data.ahead && data.ahead.dates.length) {      // 앞으로의 구름 아래에도 날짜가 나오게 빈 칸을 이어 붙임 (봉 번호는 그대로)
+      S.charts.forEach((c) => c.chart.addLineSeries({ priceLineVisible: false, lastValueVisible: false }).setData(data.ahead.dates.map((time) => ({ time }))));
+    }
     wireSync();
     paintToolbar();
     showLegend(null);
     if (prevRange && keepView) {
+      if (S.pad !== prevPad && prevRange.to >= n - 1) prevRange.to = n - 1 + S.pad;      // 구름을 켜고 끔 → 최근 봉을 보던 중이면 오른쪽 여백만 바꿈
       setRange(prevRange);
       markRange(prevKey);
     } else {
