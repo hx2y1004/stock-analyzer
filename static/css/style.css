@@ -4847,6 +4847,8 @@ body.has-basket .sc-main { padding-bottom: 120px; }
 .sc-filter-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 .sc-filter-actions .sub-save { width: auto; margin: 0; padding: 9px 22px; }
 .sc-results-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
+.sc-results-head .sc-seg { margin-left: auto; align-self: center; }          /* 차트 모양: 전체 · 위 ↑ · 아래 ↓ */
+.sc-results-head .sc-seg[hidden] { display: none; }
 #scList { transition: opacity .15s; min-height: 80px; }
 #scList.is-loading { opacity: .5; }
 .sc-table td { vertical-align: middle; }

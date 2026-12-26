@@ -274,7 +274,7 @@ def test_frontend_flow():
 
 def test_static_files_and_frozen_boundary():
     js = _read("static", "js", "main.js")
-    assert "main.js?v=185" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v291'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v292'" in _read("static", "service-worker.js")
     assert "SM_SOON = 1000, SM_REST = 2000" in js and "SM_IDLE_MS = 300000" in js
     theme = js[js.index("function openThemeDrill("):js.index("let _smResize")]
     assert "_smStop();" in theme and "_smTick" not in theme                # 테마 창은 3초 갱신 없음

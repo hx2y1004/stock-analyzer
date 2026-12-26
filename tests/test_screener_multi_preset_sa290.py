@@ -21,7 +21,7 @@ import screening.screener as SC
 from models import ScreenerSignal, ScreenerSnapshot
 
 LEAD = {("US", "semi"): {"rank": 1, "name": "반도체", "ret_pct": 8.0, "basis": "20일"}, ("KR", "ship"): {"rank": 1, "name": "조선", "ret_pct": 5.0, "basis": "20일"}}
-SHAPE = {"name": "쌍바닥", "to": 102.0, "line": [100.0, 98.0, 100.0], "segs": [[0, 100.0, 1, 98.0]], "thin": [[0, 102.0, 2, 102.0]]}
+SHAPE = {"name": "쌍바닥", "side": 1, "go": 1, "to": 102.0, "line": [100.0, 98.0, 100.0], "segs": [[0, 100.0, 1, 98.0]], "thin": [[0, 102.0, 2, 102.0]]}
 
 
 def _read(*p):
@@ -154,14 +154,14 @@ def test_screen_shows_every_badge(store):
     o = json.loads(r.stdout)
     assert o[""]["chip"] == [True, ""] and o[""]["on"] == [] and not o[""]["head"] and o[""]["desc"].startswith("프리셋을 누르면")
     one = o["chart_shape"]
-    assert one["chip"] == [False, "📐 차트 모양"] and one["desc"].startswith("📐 쌍바닥") and one["head"]
-    assert one["svg"] == ["84x34"] * 2 + ["124x44"] * 2 and one["sigs"][0] == ["쌍바닥", "완성까지 +2.0%"]
+    assert one["chip"] == [False, "📐 차트 모양"] and one["desc"].startswith("📐 헤드앤숄더") and one["head"]
+    assert one["svg"] == ["84x34"] * 2 + ["124x44"] * 2 and one["sigs"][0] == ["쌍바닥 ↑", "완성까지 +2.0%"]
     two = o["leading_sector,chart_shape"]
     assert two["on"] == ["leading_sector", "chart_shape"] and two["chip"] == [False, "🧭 주도 섹터 외 1개"]
     assert two["desc"] == "선택한 2개 프리셋을 모두 만족하는 종목: 주도 섹터 + 차트 모양" and "preset=leading_sector%2Cchart_shape" in two["url"]
-    assert two["sigs"] == [["주도 1위 · 반도체", "20일선 눌림목", "쌍바닥", "완성까지 +2.0%"]] * 2 and two["svg"] == ["84x34", "124x44"]
+    assert two["sigs"] == [["주도 1위 · 반도체", "20일선 눌림목", "쌍바닥 ↑", "완성까지 +2.0%"]] * 2 and two["svg"] == ["84x34", "124x44"]
     three = o["chart_shape,earnings_beat,leading_sector"]
-    assert three["chip"][1] == "📐 차트 모양 외 2개" and three["sigs"][0] == ["쌍바닥", "완성까지 +2.0%", "5연속 Beat", "주도 1위 · 반도체", "20일선 눌림목"]
+    assert three["chip"][1] == "📐 차트 모양 외 2개" and three["sigs"][0] == ["쌍바닥 ↑", "완성까지 +2.0%", "5연속 Beat", "주도 1위 · 반도체", "20일선 눌림목"]
     assert "선행지표 수집 중 40/100" in three["asof"]
     assert not o["quality_oversold,value"]["head"] and not o["value"]["head"]                         # 근거 배지가 없는 프리셋끼리는 열도 없음
     none = o["flow_double,momentum_today"]
@@ -174,7 +174,7 @@ def test_static_parts():
     click = SCR[SCR.index("$$('.sc-preset').forEach((b) => b.addEventListener"):SCR.index("$('#fSort').innerHTML")]
     assert "m-open" not in click and "matchMedia" not in click                                       # 모바일에서 이어 누를 수 있게 접지 않는다
     assert ".shape-cell { display: flex; align-items: center; gap: 6px;" in _read("static", "css", "style.css")
-    assert "CACHE_VERSION = 'sa-v291'" in _read("static", "service-worker.js") and "screener.js?v=55" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v292'" in _read("static", "service-worker.js") and "screener.js?v=56" in _read("templates", "screener.html")
     for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
-        assert "style.css?v=266" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
     assert "style.css?v=265" not in "".join(_read("templates", f) for f in os.listdir(os.path.join(ROOT, "templates")) if f.endswith(".html"))
