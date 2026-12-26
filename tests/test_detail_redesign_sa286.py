@@ -289,7 +289,7 @@ def test_old_gauge_removed():
 def test_guardrails_and_versions():
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 220 and not re.search(r"transition:\s*all", CSS)
     assert CSS.count("{") == CSS.count("}") and '"arena"' not in MAIN and "'arena'" not in MAIN
-    assert "CACHE_VERSION = 'sa-v294'" in _read("static", "service-worker.js") and "main.js?v=185" in INDEX and A._ANALYZE_VER == "v23"
+    assert "CACHE_VERSION = 'sa-v295'" in _read("static", "service-worker.js") and "main.js?v=185" in INDEX and A._ANALYZE_VER == "v23"
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=267" in _read("templates", f"{t}.html"), t
 

@@ -258,18 +258,24 @@ def node():
 CHART = r"""
 const mk = (n, hi) => { const f = (v) => Array(n).fill(v); return { dates: Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10)),
   open: f(100), high: f(hi || 110), low: f(90), close: f(105), volume: f(10), ma5: [], ma20: [], ma60: [], ma120: [], rsi: f(50), macd: f(0), macd_signal: f(0), macd_hist: f(0) }; };
-const S = SAChart.state, L = () => S.candle.lines.map((l) => [l.o.price, l.o.title, l.o.lineStyle]);
+const S = SAChart.state, L = () => S.candle.lines.map((l) => [l.o.price, l.o.lineVisible, l.o.axisLabelVisible]);
+// 짧은 점선: 봉 번호 × 10 = x · 가격 = y 인 폭 w 화면에 그린 선과 글자
+const mark = (w) => { const got = []; let p; const ctx = { setLineDash() {}, beginPath() { p = []; }, moveTo(x, y) { p.push(x, y); }, lineTo(x, y) { p.push(x, y); }, stroke() { got.push(p); }, strokeText() {}, fillText(t) { got.push(t); } };
+  S.main.chart.timeScale().logicalToCoordinate = (i) => i * 10; S.candle.priceToCoordinate = (v) => v;
+  prim.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: (f) => f({ context: ctx, mediaSize: { width: w } }) }); return got; };
+let prim; const mk0 = LightweightCharts.createChart;
+LightweightCharts.createChart = (...a) => { const c = mk0(...a), cs = c.addCandlestickSeries; c.addCandlestickSeries = () => Object.assign(cs(), { attachPrimitive(p) { prim = p; } }); return c; };
 const out = {};
 window._lastStock = { ticker: '005930.KS', currency: 'KRW' };
 SAChart.setExt(107); out.before = S.candle;                       // 차트보다 먼저 와도 오류 없음
 renderCharts(mk(10)); out.first = L();
 SAChart.setExt(108); out.moved = L();
-SAChart.reload(mk(10)); out.reload = L();
+SAChart.reload(mk(10)); out.reload = L(); out.mark = mark(140); out.mark_past = mark(80);
 const scale = S.candle.opt.autoscaleInfoProvider, rng = (a, b) => ({ priceRange: { minValue: a, maxValue: b } }), ts = S.main.chart.timeScale();
 ts.setVisibleLogicalRange({ from: 0, to: 12 }); SAChart.setExt(130); out.wide = scale(() => rng(90, 110)).priceRange; SAChart.setExt(80); out.low = scale(() => rng(90, 110)).priceRange;
-ts.setVisibleLogicalRange({ from: 0, to: 5 }); out.past = scale(() => rng(90, 110)).priceRange; out.none = scale(() => null);
+ts.setVisibleLogicalRange({ from: 0, to: 5 }); SAChart.setExt(80); out.past_line = L(); out.past = scale(() => rng(90, 110)).priceRange; out.none = scale(() => null);
 for (const bad of [null, undefined, NaN, 0, -1]) { SAChart.setExt(107); SAChart.setExt(bad); if (L().length || S.extLine) out.bad = String(bad); }
-out.off = L(); out.off_scale = scale(() => rng(90, 110)).priceRange;
+out.off = L(); out.off_mark = mark(140); out.off_scale = scale(() => rng(90, 110)).priceRange;
 // 확정 종가를 받으면 장중에 본 고가(장외 합산 체결)를 남기지 않음
 renderCharts(mk(10)); S.data.high[9] = 125; SAChart.reload(mk(10)); out.keep = S.data.high[9]; SAChart.reload(mk(10), true); out.final = S.data.high[9];
 console.log(JSON.stringify(out));
@@ -278,7 +284,9 @@ console.log(JSON.stringify(out));
 
 def test_ext_line_on_chart(node):
     o = _run(node, STUB + _read("static", "js", "chart.js") + CHART)
-    assert o["before"] is None and o["first"] == [[107, "장외", 1]] and o["moved"] == [[108, "장외", 1]] and o["reload"] == [[108, "장외", 1]]
+    assert o["before"] is None and o["first"] == [[107, False, True]] and o["moved"] == [[108, False, True]] and o["reload"] == [[108, False, True]]
+    assert o["mark"] == [[95, 108, 140, 108], "장외"]                                  # 마지막 봉(9번) 오른쪽 끝 → 가격 축, 지난 봉 위로는 긋지 않음
+    assert o["mark_past"] == [] and o["past_line"] == [[80, False, False]] and o["off_mark"] == []   # 지난 구간을 볼 때 · 장외가 없을 때
     assert o["wide"] == {"minValue": 90, "maxValue": 130} and o["low"] == {"minValue": 80, "maxValue": 110}
     assert o["past"] == {"minValue": 90, "maxValue": 110} and o["none"] is None       # 과거를 볼 때는 봉 크기를 바꾸지 않음
     assert "bad" not in o and o["off"] == [] and o["off_scale"] == {"minValue": 90, "maxValue": 110}

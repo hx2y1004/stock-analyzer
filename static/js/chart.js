@@ -19,8 +19,10 @@
   const INTRA_IVS = ['5m', '10m', '1h'];
   const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570 };   // 정규장 시작 (거래소 현지 분)
   const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960 };  // 정규장 마감
-  const EXT_COLOR = '#cbd5e1';        // 장외 가격 점선 (sa-v278)
+  const EXT_COLOR = '#cbd5e1';        // 장외 가격 표시 (sa-v278)
   const BB_LINE = '#f0c35c', BB_MID = 'rgba(240,195,92,0.45)', BB_FILL = 'rgba(215,206,158,0.12)';   // 볼린저 밴드: 위아래 선 · 중심선 · 사이 채움
+  // 이동평균선: 긴 기간일수록 굵게, 긴 것부터 그려 짧은 선이 위에 온다
+  const MA_LINES = [['ma120', '#9333b5', 2], ['ma60', '#17a5a6', 2], ['ma20', '#d9273b', 1.5], ['ma5', '#0b9a60', 1.5]];
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
@@ -47,7 +49,7 @@
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
     data: null, charts: [], main: null, fs: false, mainFit: 0,
     candle: null, vol: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
-    ext: null, extLine: null,    // 장외 가격 · 점선 (sa-v278)
+    ext: null, extLine: null,    // 장외 가격 · 축 라벨 (sa-v278)
     // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
   // 없앤 겹쳐 보기(20일 돌파 · VWAP·ORB)의 예전 저장값 정리 (sa-v287)
@@ -156,6 +158,29 @@
       };
     }
   }
+
+  // ── 장외 가격: 마지막 봉에서 가격 축까지만 짧은 점선 + 글자 (지난 봉 위로는 긋지 않는다) ───────
+  const extMark = {
+    zOrder: () => 'top',
+    renderer: () => ({
+      draw(target) {
+        const ts = S.main && S.main.chart.timeScale(), i = lastIndex();
+        const x = ts && ts.logicalToCoordinate(i), y = S.ext != null && S.candle ? S.candle.priceToCoordinate(S.ext) : null;
+        if (x == null || y == null) return;
+        const x0 = x + (x - ts.logicalToCoordinate(i - 1)) / 2;      // 마지막 봉의 오른쪽 끝
+        target.useMediaCoordinateSpace(({ context: ctx, mediaSize: { width } }) => {
+          if (x >= width) return;                     // 마지막 봉이 화면 밖 (지난 구간을 보는 중)
+          ctx.strokeStyle = ctx.fillStyle = EXT_COLOR;
+          ctx.lineWidth = 1; ctx.setLineDash([2, 2]);
+          ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(width, y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = '600 10px sans-serif'; ctx.textAlign = 'right';
+          ctx.lineWidth = 3; ctx.strokeStyle = '#161b22';
+          ctx.strokeText('장외', width - 3, y - 5); ctx.fillText('장외', width - 3, y - 5);
+        });
+      },
+    }),
+  };
 
   // ── 차트 생성 ────────────────────────────────────────────────────────────
   function baseOptions(el, height, timeVisible) {
@@ -276,6 +301,7 @@
     S.candle = main;
     S.vol = vol;
     main.applyOptions({ autoscaleInfoProvider: extScale });
+    main.attachPrimitive({ paneViews: () => [extMark] });
     paintExt();
 
     if (S.ind.ichimoku && data.senkou_a && data.senkou_a.length) {
@@ -294,8 +320,8 @@
       });
     }
     if (S.ind.ma) {
-      [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
-        chart.addLineSeries({ ...ind, color: c, lineWidth: 1 }).setData(withGaps(dates, data[k]));
+      MA_LINES.forEach(([k, color, lineWidth]) => {
+        chart.addLineSeries({ ...ind, color, lineWidth }).setData(withGaps(dates, data[k]));
       });
     }
     if (S.interval === '1d' && (S.ind.level || S.ind.pattern)) {
@@ -402,6 +428,7 @@
         syncing = true;
         S.charts.forEach((t) => { if (t !== src) t.chart.timeScale().setVisibleLogicalRange(r); });
         syncing = false;
+        if (S.extLine && S.extLine.options().axisLabelVisible !== lastVisible()) paintExt();
         // 사용자가 직접 확대·이동하면 프리셋 강조 해제 (LWC 범위 이벤트는 비동기라 '우리가 정한 범위'와 비교)
         // 그린 직후(400ms)는 보조 차트의 늦은 초기 범위 이벤트라 사용자 조작이 아님 → 강조 유지
         const e = S._setRange;
@@ -743,27 +770,28 @@
     return 'ok';
   }
 
-  // ── 장외 가격 점선 (sa-v278) ─────────────────────────────────────────────
-  // 봉은 정규장 기준으로 두고, 프리 · 애프터 · 야간 체결가는 가로 점선 1개로 따로 보여 준다.
+  // ── 장외 가격 (sa-v278) ─────────────────────────────────────────────────
+  // 봉은 정규장 기준으로 두고, 프리 · 애프터 · 야간 체결가는 마지막 봉 오른쪽의 짧은 점선(extMark)과 축 라벨로 따로 보여 준다.
   // main.js 의 장외 가격 폴링(한국 30초 · 미국 10초)이 부른다 — 추가 요청 없음. price 가 없으면 지운다
   function setExt(price) {
     const p = Number(price);
     S.ext = price != null && isFinite(p) && p > 0 ? p : null;
     paintExt();
   }
+  const lastVisible = () => { const r = S.main && S.main.chart.timeScale().getVisibleLogicalRange(); return !r || r.to >= lastIndex(); };
   function paintExt() {
     if (!S.candle) return;                         // 차트보다 먼저 온 값은 S.ext 에 두었다가 render 때 그린다
+    const o = { price: S.ext, axisLabelVisible: lastVisible() };      // 지난 구간을 보는 동안은 축 라벨도 숨김
     if (S.ext == null) {
       if (S.extLine) S.candle.removePriceLine(S.extLine);
       S.extLine = null;
-    } else if (S.extLine) S.extLine.applyOptions({ price: S.ext });
-    else S.extLine = S.candle.createPriceLine({ price: S.ext, color: EXT_COLOR, lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: '장외' });
+    } else if (S.extLine) S.extLine.applyOptions(o);
+    else S.extLine = S.candle.createPriceLine(Object.assign(o, { color: EXT_COLOR, lineVisible: false, title: '' }));
   }
   // 마지막 봉이 보이는 동안은 점선이 화면 밖으로 나가지 않게 가격 범위에 넣는다
   function extScale(original) {
     const res = original();
-    const r = S.ext != null && res && res.priceRange && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
-    if (r && r.to >= lastIndex()) {
+    if (S.ext != null && res && res.priceRange && S.main && lastVisible()) {
       res.priceRange.minValue = Math.min(res.priceRange.minValue, S.ext);
       res.priceRange.maxValue = Math.max(res.priceRange.maxValue, S.ext);
     }
