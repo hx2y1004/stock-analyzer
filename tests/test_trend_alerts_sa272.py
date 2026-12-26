@@ -478,7 +478,7 @@ def test_notify_js_and_versions():
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
         assert "notify.js?v=19" in h and "notify.js?v=17" not in h and "style.css?v=267" in h, t
-    assert "CACHE_VERSION = 'sa-v293'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v294'" in _read("static", "service-worker.js")
 
 
 def test_classify_node():

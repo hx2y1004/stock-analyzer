@@ -20,6 +20,7 @@
   const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570 };   // 정규장 시작 (거래소 현지 분)
   const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960 };  // 정규장 마감
   const EXT_COLOR = '#cbd5e1';        // 장외 가격 점선 (sa-v278)
+  const BB_LINE = '#f0c35c', BB_MID = 'rgba(240,195,92,0.45)', BB_FILL = 'rgba(215,206,158,0.12)';   // 볼린저 밴드: 위아래 선 · 중심선 · 사이 채움
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
@@ -106,7 +107,7 @@
   }
   const priceFormat = () => (isKRW() ? { type: 'price', precision: 0, minMove: 1 } : { type: 'price', precision: 2, minMove: 0.01 });
 
-  // ── 일목 구름대: 선행스팬 A·B 사이를 칠하는 시리즈 프리미티브 ─────────────────
+  // ── 두 선 a·b 사이를 칠하는 시리즈 프리미티브 (일목 구름대 · 볼린저 밴드) ───────
   class CloudPrimitive {
     constructor(points, up, down) { this.pts = points; this.up = up; this.down = down; this._views = [new CloudView(this)]; }
     attached(p) { this.chart = p.chart; this.series = p.series; }
@@ -129,19 +130,27 @@
           const i0 = Math.max(0, Math.floor(lr.from) - 1), i1 = Math.min(pts.length - 1, Math.ceil(lr.to) + 1);
           target.useBitmapCoordinateSpace((scope) => {
             const ctx = scope.context, hr = scope.horizontalPixelRatio, vr = scope.verticalPixelRatio;
-            for (let i = i0; i < i1; i++) {
-              const p = pts[i], q = pts[i + 1];
-              if (!p || !q) continue;
-              const x1 = ts.logicalToCoordinate(i), x2 = ts.logicalToCoordinate(i + 1);
-              const a1 = src.series.priceToCoordinate(p.a), b1 = src.series.priceToCoordinate(p.b);
-              const a2 = src.series.priceToCoordinate(q.a), b2 = src.series.priceToCoordinate(q.b);
-              if ([x1, x2, a1, b1, a2, b2].some((v) => v == null)) continue;
-              ctx.fillStyle = p.a >= p.b ? src.up : src.down;
-              ctx.beginPath();
-              ctx.moveTo(x1 * hr, a1 * vr); ctx.lineTo(x2 * hr, a2 * vr);
-              ctx.lineTo(x2 * hr, b2 * vr); ctx.lineTo(x1 * hr, b1 * vr);
-              ctx.closePath(); ctx.fill();
+            // 같은 색으로 이어지는 구간은 도형 하나로 칠한다 (봉마다 나눠 칠하면 맞닿은 자리에 세로줄이 비친다)
+            let top = [], bot = [], color = '';
+            const flush = () => {
+              if (top.length > 1) {
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                top.concat(bot.reverse()).forEach(([x, y], k) => (k ? ctx.lineTo(x * hr, y * vr) : ctx.moveTo(x * hr, y * vr)));
+                ctx.closePath(); ctx.fill();
+              }
+              top = []; bot = [];
+            };
+            for (let i = i0; i <= i1; i++) {
+              const p = pts[i], x = p && ts.logicalToCoordinate(i);
+              const a = p && src.series.priceToCoordinate(p.a), b = p && src.series.priceToCoordinate(p.b);
+              if ([x, a, b].some((v) => v == null)) { flush(); continue; }
+              top.push([x, a]); bot.push([x, b]);
+              const next = p.a >= p.b ? src.up : src.down;      // 이 봉에서 다음 봉까지의 색
+              if (top.length > 1 && next !== color) { flush(); top.push([x, a]); bot.push([x, b]); }
+              color = next;
             }
+            flush();
           });
         },
       };
@@ -277,10 +286,12 @@
       chart.addLineSeries({ ...ind, color: '#ff7b72', lineWidth: 1 }).setData(withGaps(dates, data.tenkan));
       chart.addLineSeries({ ...ind, color: '#79c0ff', lineWidth: 1 }).setData(withGaps(dates, data.kijun));
     }
-    if (S.ind.bb) {
-      chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_upper));
-      chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.4)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_mid));
-      chart.addLineSeries({ ...ind, color: 'rgba(188,140,255,0.7)', lineWidth: 1, lineStyle: 2 }).setData(withGaps(dates, data.bb_lower));
+    if (S.ind.bb) {      // 위아래 선 사이를 옅게 채운 띠 (중심선은 MA20 과 같은 값이라 MA 를 켜면 그 선에 덮인다)
+      const up = data.bb_upper || [], lo = data.bb_lower || [];
+      main.attachPrimitive(new CloudPrimitive(dates.map((_, i) => (up[i] != null && lo[i] != null ? { a: up[i], b: lo[i] } : null)), BB_FILL, BB_FILL));
+      [[up, BB_LINE], [data.bb_mid, BB_MID], [lo, BB_LINE]].forEach(([v, color]) => {
+        chart.addLineSeries({ ...ind, color, lineWidth: 1 }).setData(withGaps(dates, v));
+      });
     }
     if (S.ind.ma) {
       [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
