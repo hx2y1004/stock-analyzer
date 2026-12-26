@@ -170,7 +170,7 @@ def test_slide_only_when_user_changes_tab():
 
 
 def test_versions_and_guardrails():
-    assert "main.js?v=185" in PAGES["index.html"] and "ai_bots.js?v=75" in PAGES["ai_bots.html"] and "screener.js?v=55" in PAGES["screener.html"]
+    assert "main.js?v=185" in PAGES["index.html"] and "ai_bots.js?v=75" in PAGES["ai_bots.html"] and "screener.js?v=56" in PAGES["screener.html"]
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

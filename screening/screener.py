@@ -251,7 +251,7 @@ def upsert_technicals(market, feats, data):
         return 0
 
 
-SHAPE_WARM_KEY = "screener_warm_shapes_v1"    # 차트 모양 목록 1회 채우기 표시 (배포 직후 첫 장 마감 배치 전용)
+SHAPE_WARM_KEY = f"screener_warm_shapes_v{chart_shapes.VER}"    # 차트 모양 목록 1회 채우기 표시 (배포 직후 첫 장 마감 배치 전용) — 모양 기준(VER)이 바뀌면 한 번 더 채운다
 DC_WARM_KEY = "snap_dc_warm_v1"        # 새 지표 컬럼(dc55 · dc20 · ma20 · ma60) 1회 채우기 표시 — 키를 바꾸면 한 번 더 채운다
 
 
@@ -574,7 +574,7 @@ PRESETS = [
              "· 주도 1위 섹터 먼저, 20일선 -2% ~ +3% 눌림목 우선", "sort": "leading"},
     # ── 📐 차트 모양 (장 마감 배치가 chart_shapes.near_shape 로 찾아 ai_cache 에 저장한 목록만, 점수 · 순위에는 쓰지 않음) ──
     {"key": "chart_shape", "emoji": "📐", "name": "차트 모양", "badges": "shape",
-     "desc": "쌍바닥 · 쐐기 · 삼각형 · 깃발이 거의 완성된 종목", "sort": "shape"},
+     "desc": "헤드앤숄더 · 쌍바닥 · 쐐기 · 깃발 등이 거의 완성된 종목", "sort": "shape"},
 ]
 LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
 LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
@@ -683,6 +683,8 @@ def query(args):
                          or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
         elif key == "chart_shape":
             shapes = shape_map(market)
+            if args.get("shape_go") in ("1", "-1"):          # 위 ↑ · 아래 ↓ 고르기: 완성선이 있는 쪽
+                shapes = {t: x for t, x in shapes.items() if x["go"] == int(args["shape_go"])}
             q = q.filter(M.ticker.in_(list(shapes) or ["__none__"]))
         elif key == "short_squeeze":
             us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
@@ -775,11 +777,12 @@ def shape_map(market="ALL"):
 
 
 def shape_order(M, shapes):
-    """📐 완성선까지 남은 폭이 작은 순 (이미 넘은 종목 먼저), 모양 · 가격이 없는 종목은 뒤."""
+    """📐 완성선까지 남은 폭이 작은 순 (이미 넘은 종목 먼저 — 아래로 완성되는 모양은 아래로 넘은 것), 모양 · 가격이 없는 종목은 뒤."""
     from sqlalchemy import case, func
     if not shapes:
         return []
-    gap = case({t: x["to"] for t, x in shapes.items()}, value=M.ticker) / func.nullif(M.price, 0)      # 가격 0 이어도 0 으로 나누지 않게
+    to, go = (case({t: x[k] for t, x in shapes.items()}, value=M.ticker) for k in ("to", "go"))
+    gap = (to / func.nullif(M.price, 0) - 1.0) * go                        # 가격 0 이어도 0 으로 나누지 않게
     return [gap.is_(None), gap.asc()]
 
 

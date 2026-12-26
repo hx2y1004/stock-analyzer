@@ -25,7 +25,7 @@
   const TR_STATES = ['pre', 'new', 'on', 'broken'];
   const TR_OLD = { turning_up: 'pre', uptrend: 'on', turning_down: 'broken' };      // sa-v285 전 링크의 상태 이름
   const S = { tab: 'trends', market: 'ALL', presets: [], meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
-    tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
+    shapeGo: 0, tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
   const TABS = ['trends', 'screen', 'disclosures', 'theme-news', 'compare'];
   const OLD_BREAKOUT = 'trend_long';               // 없앤 '20일 돌파 + RS' 프리셋 (sa-v287) — 예전 링크는 추세 셋업 탭으로 연다
@@ -222,7 +222,17 @@
   $$('.sc-filter-grid input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') runQuery(); }));
 
   let qSeq = 0;
+  // 📐 차트 모양을 켰을 때만 보이는 고르기: 전체 · 위 ↑ · 아래 ↓
+  function paintShapeGo() {
+    const on = S.presets.includes('chart_shape');
+    if (!on) S.shapeGo = 0;
+    $('#scShapeGo').hidden = !on;
+    $$('#scShapeGo button').forEach((b) => { const x = +b.dataset.go === S.shapeGo; b.classList.toggle('active', x); b.setAttribute('aria-pressed', x); });
+  }
+  $$('#scShapeGo button').forEach((b) => b.addEventListener('click', () => { S.shapeGo = +b.dataset.go; runQuery(); }));
+
   function paintPresets() {
+    paintShapeGo();
     // 켜진 프리셋을 모두 강조 (모든 버튼의 상태를 매번 다시 씀)
     $$('.sc-preset').forEach((b) => { const on = S.presets.includes(b.dataset.p); b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     // 모바일에서 '필터 ▾' 가 접혀 있어도 지금 프리셋이 보이게 (PC 는 CSS 로 숨김)
@@ -237,6 +247,7 @@
     writeUrl();
     const q = new URLSearchParams({ market: S.market, limit: '60' });
     if (n) q.set('preset', S.presets.join(','));
+    if (S.shapeGo) q.set('shape_go', S.shapeGo);
     const map = { fSector: 'sector', fFund: 'min_fundamental', fRsiMin: 'min_rsi', fRsiMax: 'max_rsi', fPer: 'max_per', fUpside: 'min_upside', fSort: 'sort_by' };
     Object.entries(map).forEach(([id, k]) => { const v = $('#' + id).value; if (v !== '') q.set(k, v); });
     if ($('#fSort').value) q.set('order', $('#fOrder').value);
@@ -279,9 +290,9 @@
       else if (r.ma20_gap != null) b.push(B(`20일선 ${pct(r.ma20_gap, 1)}`));
       if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
     } else if (kind === 'shape' && r.shape) {          // 📐 차트 모양
-      const g2 = r.shape.gap_pct;
-      b.push(B(esc(r.shape.name)));
-      b.push(B(g2 == null ? '—' : g2 >= 0 ? `완성까지 ${pct(g2, 1)}` : '완성선 위'));
+      const g2 = r.shape.gap_pct, { side, go } = r.shape;      // 화살표는 모양의 이름풀이일 뿐 (매수 · 매도 색 없음)
+      b.push(B(`${esc(r.shape.name)} ${side > 0 ? '↑' : side < 0 ? '↓' : '↕'}`));
+      b.push(B(g2 == null ? '—' : g2 * go >= 0 ? `완성까지 ${pct(g2, 1)}` : go > 0 ? '완성선 위' : '완성선 아래'));
     } else if (kind === 'short') {
       if (isKR(r.ticker)) {
         if (g.short_bal_pct != null) b.push(B(`잔고 ${g.short_bal_pct.toFixed(2)}%`, g.short_bal_pct >= 2 ? 'hot' : ''));

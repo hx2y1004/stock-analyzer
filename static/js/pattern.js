@@ -1,10 +1,14 @@
-/* 차트 '패턴' 버튼 (sa-v289, 일봉 전용 · 서버 요청 없음): 쌍바닥 · 쌍봉 · 쐐기 · 삼각형 · 박스 · 깃발.
+/* 차트 '패턴' 버튼 (일봉 전용 · 서버 요청 없음): 쌍바닥 · 쌍봉 · 삼중바닥 · 삼중천장 · 헤드앤숄더 · 역헤드앤숄더 · 컵앤핸들 · 쐐기 · 삼각형 · 박스 · 깃발 · 하락 깃발.
+ * 이름 옆 화살표 = 교과서가 말하는 방향(완성된 뒤에는 넘은 쪽). 모양이 둘 이상이면 이름을 누를 때마다 다음 것.
  * 계산은 서버의 screening/chart_shapes.py 와 식 · 상수 · 고르는 순서가 똑같다. 한쪽을 고치면 다른 쪽도 같이 고칠 것
  * (tests/test_chart_shapes_sa289.py 가 두 결과를 맞춰 본다). 매수 · 매도 뜻이 없도록 흰색 · 회색만 쓴다. */
 (function () {
   const BARS = 250;
   const W = 5, GAP_MIN = 10, GAP_MAX = 65, WAIT = 40, KEEP = 20, TOL = 0.03, DEEP = 0.10, NEAR = 0.97;
   const V = 3, SPAN_MIN = 25, SPAN_MAX = 90, LIFE = 20, TOUCH = 5, HIGH = 0.08, FLAT = 0.20, FIT = 0.15, NARROW = 0.70;
+  const G3_MIN = 10, G3_MAX = 50, TOL3 = 0.04, DEEP3 = 0.07, EVEN3 = 0.6;
+  const ARM_MIN = 8, ARM_MAX = 45, ARM_RATE = 2, SH_MIN = 0.20, SH_MAX = 0.65, SH_GAP = 0.15, NECK = 0.20;
+  const CUP_MIN = 30, CUP_MAX = 130, CUP_LOW = 0.12, CUP_HIGH = 0.45, RIM = 0.05, ROUND = 0.5, RISE = 0.20, HLIFE = 25;
   const POLE = 0.15, PDAY = 10, FWAIT = 5, FLIFE = 20, BACK = 0.5;
   const NAME = ['상승 쐐기', '하락 쐐기', '상승 삼각형', '하락 삼각형', '대칭 삼각형', '박스', '깃발'];
   const WAY = [-1, 1, 1, -1, 0, 0, 1];
@@ -53,15 +57,141 @@
     });
     return out;
   }
-  function tops(H, L, C) {
-    const inv = (X) => X.map((v) => 1 / v), out = double(inv(L), inv(H), inv(C));
+  // 왼쪽 다리: a 에서 거꾸로 가며 완성선 높이에 닿는 봉 (그 전에 a 보다 낮아지면 -1)
+  function left(H, L, a, back, line) {
+    for (let d = a - 1; d >= Math.max(a - back, 0); d--) {
+      if (L[d] < L[a]) return -1;
+      if (H[d] >= line(d)) return d;
+    }
+    return -1;
+  }
+  const peak = (X, a, b) => { let m = a; for (let d = a + 1; d < b; d++) if (X[d] > X[m]) m = d; return m; };      // X[a..b) 최댓값 봉
+  // 앞서 완성선 위에서 충분히 내려온 끝인가 (앞 40봉에 low 보다 낮은 적이 없고, 앞 60봉 안에 완성선까지 올라간 적)
+  const fell = (H, L, a, low, to) => a > 0 && least(L, Math.max(a - 40, 0), a) >= low && Math.max(...H.slice(Math.max(a - 60, 0), a)) >= to;
+
+  // 삼중바닥. 삼중천장은 뒤집어 찾는다
+  function triple(H, L, C) {
+    const n = C.length, out = [], piv = pivots(L, W);
+    piv.forEach((b, j) => {
+      if (b + WAIT + KEEP < n - 1) return;
+      let got = null;
+      for (let i = j - 1; i >= 0 && !got; i--) {                     // 가운데 바닥 (가까운 것부터)
+        const m = piv[i];
+        if (b - m < G3_MIN) continue;
+        if (b - m > G3_MAX) break;
+        for (let x = i - 1; x >= 0; x--) {
+          const a = piv[x];
+          if (m - a < G3_MIN) continue;
+          if (m - a > G3_MAX) break;
+          const lo = Math.min(L[a], L[m], L[b]), hi = Math.max(L[a], L[m], L[b]);
+          if (hi / lo - 1 > TOL3 || least(L, a, b + 1) < lo) continue;
+          const p = peak(H, a + 1, m), q = peak(H, m + 1, b), to = Math.max(H[p], H[q]), less = Math.min(H[p], H[q]);
+          if (less / hi - 1 < DEEP3 || less - hi < EVEN3 * (to - hi) || !fell(H, L, a, L[a], to)) continue;
+          got = [a, p, m, q, lo, to];
+          break;
+        }
+      }
+      if (!got) return;
+      const [a, p, m, q, lo, to] = got;
+      let end = -1, way = 0;
+      for (let d = b + 1; d < Math.min(b + WAIT + 1, n); d++) if (C[d] > to || C[d] < lo) { end = d; way = C[d] > to ? 1 : -1; break; }
+      if (end < 0 && b + WAIT < n - 1) end = b + WAIT;
+      const e = end >= 0 ? end : n - 1, s = left(H, L, a, G3_MAX, () => to);
+      const segs = [[a, L[a], p, H[p]], [p, H[p], m, L[m]], [m, L[m], q, H[q]], [q, H[q], b, L[b]], [b, L[b], e, way === 1 ? to : C[e]]];
+      if (s >= 0) segs.unshift([s, to, a, L[a]]);
+      out.push({ name: '삼중바닥', c: b + W, end, way, want: 1, to, segs, thin: [[s < 0 ? a : s, to, e, to]], main: -1, at: m });
+    });
+    return out;
+  }
+
+  // 역헤드앤숄더: 가운데 바닥(머리)이 양옆(어깨)보다 깊다. 완성선 = 두 봉우리를 이은 목선. 헤드앤숄더는 뒤집어 찾는다
+  function heads(H, L, C) {
+    const n = C.length, out = [], piv = pivots(L, W);
+    piv.forEach((b, j) => {
+      if (b + WAIT + KEEP < n - 1) return;
+      let got = null;
+      for (let i = j - 1; i >= 0 && !got; i--) {                     // 머리 (가까운 것부터)
+        const h = piv[i];
+        if (b - h > ARM_MAX) break;
+        if (b - h < ARM_MIN || L[h] >= L[b] || least(L, h, b + 1) < L[h]) continue;
+        for (let x = i - 1; x >= 0; x--) {
+          const a = piv[x];
+          if (h - a > ARM_MAX || least(L, a, h + 1) < L[h]) break;
+          if (h - a < ARM_MIN || Math.max(h - a, b - h) > ARM_RATE * Math.min(h - a, b - h)) continue;
+          const p = peak(H, a + 1, h), q = peak(H, h + 1, b), k = (H[q] - H[p]) / (q - p), deep = H[p] + k * (h - p) - L[h];
+          if (deep < DEEP * L[h] || Math.abs(H[q] - H[p]) > NECK * deep || Math.abs(L[a] - L[b]) > SH_GAP * deep) continue;
+          if (!(SH_MIN * deep <= Math.min(L[a], L[b]) - L[h] && Math.max(L[a], L[b]) - L[h] <= SH_MAX * deep)) continue;
+          if (least(L, a, p + 1) < L[a] || least(L, q, b + 1) < L[b]) continue;
+          let over = false;
+          for (let d = a; d <= b; d++) if (C[d] > H[p] + k * (d - p)) { over = true; break; }
+          if (over || !fell(H, L, a, L[h], H[p] + k * (a - p))) continue;
+          got = [a, p, h, q, k];
+          break;
+        }
+      }
+      if (!got) return;
+      const [a, p, h, q, k] = got, line = (d) => H[p] + k * (d - p), lo = Math.min(L[a], L[b]);
+      let end = -1, way = 0;
+      for (let d = b + 1; d < Math.min(b + WAIT + 1, n); d++) if (C[d] > line(d) || C[d] < lo) { end = d; way = C[d] > line(d) ? 1 : -1; break; }
+      if (end < 0 && b + WAIT < n - 1) end = b + WAIT;
+      const e = end >= 0 ? end : n - 1, l = left(H, L, a, ARM_MAX, line), s = l < 0 ? a : l;
+      const segs = [[a, L[a], p, H[p]], [p, H[p], h, L[h]], [h, L[h], q, H[q]], [q, H[q], b, L[b]], [b, L[b], e, way === 1 ? line(e) : C[e]]];
+      if (l >= 0) segs.unshift([s, line(s), a, L[a]]);
+      out.push({ name: '역헤드앤숄더', c: b + W, end, way, want: 1, to: line(e), segs, thin: [[s, line(s), e, line(e)]], main: -1, at: h });
+    });
+    return out;
+  }
+
+  // 컵앤핸들: 오른 뒤 둥글게 내려갔다 제자리로 돌아와(컵) 짧게 쉬는(손잡이) 모양. 완성선 = 오른쪽 테두리
+  function cups(H, L, C) {
+    const n = C.length, out = [], piv = pivots(H.map((v) => -v), W);
+    piv.forEach((r, j) => {
+      if (r + HLIFE + KEEP < n - 1) return;
+      for (let i = j - 1; i >= 0; i--) {
+        const a = piv[i];
+        if (r - a < CUP_MIN) continue;
+        if (r - a > CUP_MAX) break;
+        const to = H[r], rim = Math.min(H[a], H[r]);
+        let b = a, low = 0;
+        for (let d = a; d <= r; d++) if (L[d] < L[b]) b = d;
+        const deep = rim - L[b];
+        if (Math.max(H[a], H[r]) / rim - 1 > RIM || H[peak(H, a + 1, r)] > rim || deep / rim < CUP_LOW || deep / rim > CUP_HIGH) continue;
+        for (let d = a; d <= r; d++) if (C[d] <= L[b] + 0.4 * deep) low++;
+        if ((b - a) / (r - a) < 0.2 || (b - a) / (r - a) > 0.8 || low < ROUND * (r - a + 1)) continue;
+        if (a === 0 || H[a] / least(L, Math.max(a - 60, 0), a) - 1 < RISE) continue;
+        const floor = to - BACK * deep;
+        let end = -1, way = 0, k = r + 1;
+        for (let d = r + 1; d < Math.min(r + HLIFE + 1, n); d++) {
+          if (C[d] > to) { end = d; way = 1; break; }
+          if (L[d] < L[k]) k = d;
+          if (L[d] < floor) { end = d; way = -1; break; }
+        }
+        if (end < 0 && r + HLIFE < n - 1) end = r + HLIFE;
+        if (end >= 0 && end < r + W && way < 0) break;               // 손잡이가 생기기 전에 깊이 빠짐
+        const e = end >= 0 ? end : n - 1, segs = [];
+        [[a, b, H[a]], [b, r, to]].forEach(([u, v, y]) => {          // 둥근 바닥: 한쪽을 네 토막으로
+          const z = (u !== b ? u : v) - b, at = (x) => L[b] + (y - L[b]) * ((x - b) / z) * ((x - b) / z);
+          for (let g = 0; g < 4; g++) { const x0 = u + Math.floor((v - u) * g / 4), x1 = u + Math.floor((v - u) * (g + 1) / 4); segs.push([x0, at(x0), x1, at(x1)]); }
+        });
+        segs.push([r, to, k, L[k]]);
+        if (e > k) segs.push([k, L[k], e, way === 1 ? to : C[e]]);
+        out.push({ name: '컵앤핸들', c: r + W, end, way, want: 1, to, segs, thin: [[a, to, e, to]], main: -1, at: b });
+        break;
+      }
+    });
+    return out;
+  }
+
+  // 쌍봉 · 삼중천장 · 헤드앤숄더 · 하락 깃발: 뒤집은 값으로 찾은 모양을 원래 값으로 되돌린다
+  const FLIP = { '쌍바닥': '쌍봉', '삼중바닥': '삼중천장', '역헤드앤숄더': '헤드앤숄더', '깃발': '하락 깃발' };
+  function flip(find, H, L, C) {
+    const inv = (X) => X.map((v) => 1 / v), out = find(inv(L), inv(H), inv(C));
     out.forEach((p) => {
-      p.name = '쌍봉'; p.to = 1 / p.to; p.way = -p.way; p.want = -1;
+      p.name = FLIP[p.name]; p.to = 1 / p.to; p.way = -p.way; p.want = -1;
       p.segs.concat(p.thin).forEach((g) => { g[1] = 1 / g[1]; g[3] = 1 / g[3]; });
     });
     return out;
   }
-  const find = (H, L, C) => double(H, L, C).concat(tops(H, L, C));
 
   // 최소제곱 직선 → [s 봉에서의 값, 봉당 기울기]
   function fit(ps, X, s) {
@@ -116,7 +246,10 @@
           if (C[d] > hi || C[d] < lo) { end = d; way = C[d] > hi ? 1 : -1; break; }
         }
         if (end < 0 && c + LIFE < n - 1) end = c + LIFE;
-        const x = end >= 0 ? end : n - 1, main = (way || WAY[k]) < 0 ? 1 : 0, f = main ? w : u, a = main ? pl[0] : ph[0];
+        const x = end >= 0 ? end : n - 1;
+        let t = way || WAY[k];
+        if (!t) t = C[n - 1] * C[n - 1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) ? -1 : 1;      // 양쪽 다 되는 모양: 지금 더 가까운 선
+        const main = t < 0 ? 1 : 0, f = main ? w : u, a = main ? pl[0] : ph[0];
         out.push({ name: NAME[k], c, end, way, want: WAY[k], to: f[0] + f[1] * (x - s),
           segs: [[ph[0], u], [pl[0], w]].map(([i0, g]) => [i0, g[0] + g[1] * (i0 - s), x, g[0] + g[1] * (x - s)]), thin: [], main,
           at: (main ? f[1] > 0 : f[1] < 0) ? a : Math.floor((a + x) / 2) });      // 기울어 내려가는 선은 시작점에 (이름이 선과 겹치지 않게)
@@ -152,38 +285,95 @@
     return out;
   }
 
-  // 지금 볼 모양 1개 | null. 마지막 BARS 봉만 보고, 봉 번호는 그 안에서 센다
-  function current(H, L, C) {
+  // 지금 볼 모양 목록 (앞의 것부터 보여 준다). 마지막 BARS 봉만 보고, 봉 번호는 그 안에서 센다
+  // side: 화살표 방향 (1 위 · -1 아래 · 0 양쪽) · go: 완성선이 있는 쪽 · near: 완성선까지 3% 안
+  const PART = { '쌍바닥': ['삼중바닥', '역헤드앤숄더'], '쌍봉': ['삼중천장', '헤드앤숄더'] };
+  function shapes(H, L, C) {
     H = H.slice(-BARS); L = L.slice(-BARS); C = C.slice(-BARS);
-    const n = C.length;
-    if (n < 61 || least(L, 0, n) <= 0) return null;
-    const all = find(H, L, C).concat(lines(H, L, C), flags(H, L, C)).filter((p) => {
+    const n = C.length, x = [H, L, C];
+    if (n < 61 || least(L, 0, n) <= 0) return [];
+    const all = heads(...x).concat(flip(heads, ...x), triple(...x), flip(triple, ...x), cups(...x), double(...x), flip(double, ...x), lines(...x), flags(...x), flip(flags, ...x));
+    const ok = all.filter((p) => {
       p.done = p.end >= 0;
-      p.near = !p.done && p.want >= 0 && C[n - 1] >= p.to * NEAR;
-      return !p.done || (n - 1 - p.end <= KEEP && p.way !== 0 && p.want * p.way >= 0);
+      if (p.done && (n - 1 - p.end > KEEP || p.way === 0 || p.want * p.way < 0)) return false;
+      p.go = p.want || p.way || (p.main === 1 ? -1 : 1);
+      p.side = p.done ? p.way : p.want;
+      p.near = !p.done && (p.go > 0 ? C[n - 1] >= p.to * NEAR : C[n - 1] * NEAR <= p.to);
+      return true;
+    }).sort((a, b) => b.near - a.near || b.c - a.c || b.done - a.done);       // 같으면 위에 적은 순서
+    const seen = new Set();
+    return ok.filter((p) => {                                         // 같은 이름은 하나만, 더 큰 모양의 일부인 쌍바닥 · 쌍봉은 빼기
+      if (seen.has(p.name) || ok.some((q) => (PART[p.name] || []).includes(q.name) && q.c === p.c)) return false;
+      seen.add(p.name);
+      return true;
     });
-    return all.sort((x, y) => y.near - x.near || y.c - x.c || y.done - x.done)[0] || null;
   }
+  const current = (H, L, C) => shapes(H, L, C)[0] || null;
+  const arrow = (side) => (side > 0 ? '↑' : side < 0 ? '↓' : '↕');
 
   // 모양 선 · 이름을 그린다. n: 이 앞까지의 봉만 본다 (장중인 오늘 봉 제외)
+  let chosen = '', owner = '';                                        // 눌러서 고른 모양 이름 (차트를 다시 그려도 그대로, 다른 종목이면 처음부터)
   function draw(chart, LWC, data, n = data.dates.length) {
     const ix = [];
     for (let i = 0; i < n; i++) if (data.high[i] != null && data.low[i] != null && data.close[i] != null) ix.push(i);
-    const at = ix.slice(-BARS), p = current(at.map((i) => data.high[i]), at.map((i) => data.low[i]), at.map((i) => data.close[i]));
-    if (!p) return null;
+    const at = ix.slice(-BARS), all = shapes(at.map((i) => data.high[i]), at.map((i) => data.low[i]), at.map((i) => data.close[i]));
+    const who = (window._lastStock || {}).ticker || '';
+    if (who !== owner) { owner = who; chosen = ''; }
+    if (!all.length) return null;
     const base = { priceLineVisible: false, crosshairMarkerVisible: false };
-    const add = (g, named, opt) => {
-      const pts = [[g[0], g[1]], [g[2], g[3]]];
-      if (named && p.at > g[0] && p.at < g[2]) pts.splice(1, 0, [p.at, g[1] + (g[3] - g[1]) * (p.at - g[0]) / (g[2] - g[0])]);
-      const s = chart.addLineSeries(Object.assign({}, base, opt));
-      s.setData(pts.map(([i, value]) => ({ time: data.dates[at[i]], value })));
-      if (named) s.setMarkers([{ time: data.dates[at[p.at]], position: p.main === 1 || p.want < 0 ? 'belowBar' : 'aboveBar', shape: 'circle', color: COLOR, size: 0, text: p.name }]);
-    };
-    p.thin.forEach((g) => add(g, true, { color: THIN, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, lastValueVisible: !p.done }));
-    p.segs.forEach((g, i) => add(g, p.main === i, { color: COLOR, lineWidth: 2,
-      lineStyle: p.done ? LWC.LineStyle.Solid : LWC.LineStyle.Dotted, lastValueVisible: !p.done && p.main === i }));
-    return p;
+    const scale = chart.timeScale(), day = (i) => data.dates[at[i]];
+    let k = Math.max(all.findIndex((p) => p.name === chosen), 0), made = [], tag = null;
+    // 이름표 선은 하나를 계속 쓴다: 마우스가 올라간 선을 지우면 차트 라이브러리가 오류를 내고 십자선까지 멈춘다
+    const label = chart.addLineSeries({ ...base, lineVisible: false, lastValueVisible: false });
+    // 이름: 보이지 않는 선 하나에 붙여, 잘리지 않게 화면 안쪽 봉으로 옮긴다 (scale.width() 는 날짜 축을 숨기면 0 — RSI · MACD 를 켠 화면)
+    function place() {
+      const w = chart.paneSize().width, x = (i) => scale.timeToCoordinate(day(i));
+      let i = tag.at;
+      while (i > 0 && x(i) != null && x(i) + tag.half > w) i--;
+      while (i < at.length - 1 && x(i) != null && x(i) - tag.half < 0 && x(i + 1) + tag.half <= w) i++;
+      if (i === tag.i) return;
+      tag.i = i;
+      tag.s.setData([{ time: day(i), value: tag.value }]);
+      tag.s.setMarkers([{ time: day(i), position: tag.under ? 'belowBar' : 'aboveBar', shape: 'circle', color: COLOR, size: 0, text: tag.text }]);
+    }
+    function paint() {
+      const p = all[k], text = `${p.name} ${arrow(p.side)}${all.length > 1 ? `  ${k + 1}/${all.length} ›` : ''}`;
+      const add = (pts, opt) => {
+        const s = chart.addLineSeries(Object.assign({}, base, opt));
+        s.setData(pts.map(([i, value]) => ({ time: day(i), value })));
+        made.push(s);
+      };
+      const ends = (g) => [[g[0], g[1]], [g[2], g[3]]];
+      p.thin.forEach((g) => add(ends(g), { color: THIN, lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, lastValueVisible: !p.done }));
+      p.segs.forEach((g, i) => add(ends(g), { color: COLOR, lineWidth: 2,
+        lineStyle: p.done ? LWC.LineStyle.Solid : LWC.LineStyle.Dotted, lastValueVisible: !p.done && p.main === i }));
+      const g = p.main < 0 ? p.thin[0] : p.segs[p.main];
+      tag = { s: label, at: p.at, i: -1, text, under: p.main === 1 || p.want < 0,
+        value: g[1] + (g[3] - g[1]) * (p.at - g[0]) / ((g[2] - g[0]) || 1), half: [...text].reduce((a, c) => a + (c > '\u1100' ? 12 : 6.5), 0) / 2 + 2 };
+      place();
+    }
+    paint();
+    scale.subscribeVisibleLogicalRangeChange(place);
+    if (all.length > 1) {
+      const onTag = (q) => {                                          // 이름 글자 위인가 (손가락으로 누르기 좋게 위아래 44px)
+        const x = q && scale.timeToCoordinate(day(tag.i)), y = q && tag.s.priceToCoordinate(tag.value);
+        return !!q && x != null && y != null && Math.abs(q.x - x) <= tag.half + 6 && (tag.under ? q.y >= y - 8 && q.y <= y + 36 : q.y <= y + 8 && q.y >= y - 36);
+      };
+      const next = (e) => {
+        if (!onTag(e.point)) return;
+        made.forEach((s) => chart.removeSeries(s));
+        made = [];
+        k = (k + 1) % all.length;
+        chosen = all[k].name;
+        paint();
+      };
+      chart.subscribeClick(next);
+      chart.subscribeDblClick(next);                                  // 0.5초 안에 다시 누르면 click 대신 dblClick 만 온다
+      const skin = chart.chartElement().firstElementChild;            // 바깥 칸의 커서는 라이브러리가 지운다
+      chart.subscribeCrosshairMove((e) => { skin.style.cursor = onTag(e.point) ? 'pointer' : ''; });
+    }
+    return all[k];
   }
 
-  window.ChartPattern = { find, lines, flags, current, draw };
+  window.ChartPattern = { shapes, current, arrow, draw };
 })();

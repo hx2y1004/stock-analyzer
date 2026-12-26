@@ -1,14 +1,15 @@
-"""차트 모양 (sa-v289): 쌍바닥 · 쌍봉 · 쐐기 · 삼각형 · 박스 · 깃발. 순수 계산 — 네트워크 · DB 없음.
+"""차트 모양: 쌍바닥 · 쌍봉 · 삼중바닥 · 삼중천장 · 헤드앤숄더 · 역헤드앤숄더 · 컵앤핸들 · 쐐기 · 삼각형 · 박스 · 깃발 · 하락 깃발. 순수 계산 — 네트워크 · DB 없음.
 
 화면의 static/js/pattern.js 와 식 · 상수 · 고르는 순서가 똑같다. 한쪽을 고치면 다른 쪽도 같이 고칠 것
 (tests/test_chart_shapes_sa289.py 가 400개 일봉으로 두 결과를 맞춰 본다).
 발굴 '차트 모양' 목록과 종목 상세 차트 표시에만 쓴다 — 점수 · 순위 · 알림 · AI 봇 · 추세 탭에는 쓰지 않는다.
 
 후보 1개 = {name, c 모양이 확인된 봉, end 끝난 봉(-1 = 진행 중), way 끝난 방향(1 위 · -1 아래 · 0 기간 만료),
-           want 완성 방향(0 = 양쪽), to 완성선 가격, segs · thin [[봉, 값, 봉, 값]], main 완성선인 segs 번호(-1 = thin), at 이름을 적을 봉}
+           want 교과서가 말하는 완성 방향(1 위 · -1 아래 · 0 양쪽), to 완성선 가격, segs · thin [[봉, 값, 봉, 값]], main 완성선인 segs 번호(-1 = thin), at 이름을 적을 봉}
 """
 import math
 
+VER = 3      # 모양 찾는 기준을 고치면 1 올린다 → 저장된 목록을 새 기준으로 다시 채운다
 BARS = 250
 # 쌍바닥 · 쌍봉
 W, GAP_MIN, GAP_MAX, WAIT, KEEP = 5, 10, 65, 40, 20
@@ -16,6 +17,12 @@ TOL, DEEP, NEAR = 0.03, 0.10, 0.97
 # 쐐기 · 삼각형 · 박스 (비율은 모양이 시작할 때의 위아래 폭 기준)
 V, SPAN_MIN, SPAN_MAX, LIFE, TOUCH = 3, 25, 90, 20, 5
 HIGH, FLAT, FIT, NARROW = 0.08, 0.20, 0.15, 0.70
+# 삼중바닥 · 삼중천장
+G3_MIN, G3_MAX, TOL3, DEEP3, EVEN3 = 10, 50, 0.04, 0.07, 0.6
+# 헤드앤숄더 · 역헤드앤숄더 (비율은 목선에서 머리까지의 깊이 기준)
+ARM_MIN, ARM_MAX, ARM_RATE, SH_MIN, SH_MAX, SH_GAP, NECK = 8, 45, 2, 0.20, 0.65, 0.15, 0.20
+# 컵앤핸들
+CUP_MIN, CUP_MAX, CUP_LOW, CUP_HIGH, RIM, ROUND, RISE, HLIFE = 30, 130, 0.12, 0.45, 0.05, 0.5, 0.20, 25
 # 깃발
 POLE, PDAY, FWAIT, FLIFE, BACK = 0.15, 10, 5, 20, 0.5
 NAME = ("상승 쐐기", "하락 쐐기", "상승 삼각형", "하락 삼각형", "대칭 삼각형", "박스", "깃발")
@@ -31,12 +38,12 @@ def _pivots(L, w):
     return out
 
 
-def _double(H, L, C):
-    """쌍바닥. 쌍봉은 1/L · 1/H · 1/C 를 넣어 같은 식으로 찾는다."""
+def _double(H, L, C, old=False):
+    """쌍바닥. 쌍봉은 1/L · 1/H · 1/C 를 넣어 같은 식으로 찾는다. old = 지난 것도 모두 (검증용)."""
     n, out = len(C), []
     piv = _pivots(L, W)
     for j, b in enumerate(piv):
-        if b + WAIT + KEEP < n - 1:
+        if not old and b + WAIT + KEEP < n - 1:
             continue
         for a in reversed(piv[:j]):                       # 가까운 바닥부터
             if b - a < GAP_MIN:
@@ -78,11 +85,189 @@ def _double(H, L, C):
     return out
 
 
-def _tops(H, L, C):
-    """쌍봉: 뒤집은 값으로 찾은 쌍바닥을 원래 값으로 되돌린다."""
-    out = _double([1 / v for v in L], [1 / v for v in H], [1 / v for v in C])
+def _left(H, L, a, back, line):
+    """왼쪽 다리: a 에서 거꾸로 가며 완성선 높이에 닿는 봉 | None (그 전에 a 보다 낮아지면 없음)."""
+    for d in range(a - 1, max(a - back, 0) - 1, -1):
+        if L[d] < L[a]:
+            return None
+        if H[d] >= line(d):
+            return d
+    return None
+
+
+def _top(X, a, b):
+    """X[a..b) 의 최댓값 봉 (같으면 앞의 것)."""
+    m = a
+    for d in range(a + 1, b):
+        if X[d] > X[m]:
+            m = d
+    return m
+
+
+def _triple(H, L, C, old=False):
+    """삼중바닥: 비슷한 높이의 바닥 세 개. 삼중천장은 뒤집어 찾는다."""
+    n, out, piv = len(C), [], _pivots(L, W)
+    for j, b in enumerate(piv):
+        if not old and b + WAIT + KEEP < n - 1:
+            continue
+        got = None
+        for i in range(j - 1, -1, -1):                      # 가운데 바닥 (가까운 것부터)
+            m = piv[i]
+            if b - m < G3_MIN:
+                continue
+            if b - m > G3_MAX or got:
+                break
+            for a in reversed(piv[:i]):
+                if m - a < G3_MIN:
+                    continue
+                if m - a > G3_MAX:
+                    break
+                lo, hi = min(L[a], L[m], L[b]), max(L[a], L[m], L[b])
+                if hi / lo - 1 > TOL3 or min(L[a:b + 1]) < lo:
+                    continue
+                p, q = _top(H, a + 1, m), _top(H, m + 1, b)
+                to, less = max(H[p], H[q]), min(H[p], H[q])
+                if less / hi - 1 < DEEP3 or less - hi < EVEN3 * (to - hi):
+                    continue
+                if min(L[max(a - 40, 0):a] or [0]) < L[a] or max(H[max(a - 60, 0):a] or [0]) < to:
+                    continue
+                got = (a, p, m, q, lo, to)
+                break
+        if not got:
+            continue
+        a, p, m, q, lo, to = got
+        end, way = -1, 0
+        for d in range(b + 1, min(b + WAIT + 1, n)):
+            if C[d] > to or C[d] < lo:
+                end, way = d, 1 if C[d] > to else -1
+                break
+        if end < 0 and b + WAIT < n - 1:
+            end = b + WAIT
+        e = end if end >= 0 else n - 1
+        segs = [[a, L[a], p, H[p]], [p, H[p], m, L[m]], [m, L[m], q, H[q]], [q, H[q], b, L[b]], [b, L[b], e, to if way == 1 else C[e]]]
+        s = _left(H, L, a, G3_MAX, lambda d: to)
+        if s is not None:
+            segs.insert(0, [s, to, a, L[a]])
+        out.append({"name": "삼중바닥", "c": b + W, "end": end, "way": way, "want": 1, "to": to, "segs": segs,
+                    "thin": [[a if s is None else s, to, e, to]], "main": -1, "at": m})
+    return out
+
+
+def _heads(H, L, C, old=False):
+    """역헤드앤숄더: 가운데 바닥(머리)이 양옆 바닥(어깨)보다 깊다. 완성선 = 두 봉우리를 이은 목선(기울 수 있음). 헤드앤숄더는 뒤집어 찾는다."""
+    n, out, piv = len(C), [], _pivots(L, W)
+    for j, b in enumerate(piv):
+        if not old and b + WAIT + KEEP < n - 1:
+            continue
+        got = None
+        for i in range(j - 1, -1, -1):                      # 머리 (가까운 것부터)
+            h = piv[i]
+            if b - h > ARM_MAX or got:
+                break
+            if b - h < ARM_MIN or L[h] >= L[b] or min(L[h:b + 1]) < L[h]:
+                continue
+            for a in reversed(piv[:i]):
+                if h - a > ARM_MAX or min(L[a:h + 1]) < L[h]:
+                    break
+                if h - a < ARM_MIN or max(h - a, b - h) > ARM_RATE * min(h - a, b - h):
+                    continue
+                p, q = _top(H, a + 1, h), _top(H, h + 1, b)
+                k = (H[q] - H[p]) / (q - p)
+                deep = H[p] + k * (h - p) - L[h]
+                if deep < DEEP * L[h] or abs(H[q] - H[p]) > NECK * deep or abs(L[a] - L[b]) > SH_GAP * deep:
+                    continue
+                if not (SH_MIN * deep <= min(L[a], L[b]) - L[h] and max(L[a], L[b]) - L[h] <= SH_MAX * deep):
+                    continue
+                if min(L[a:p + 1]) < L[a] or min(L[q:b + 1]) < L[b] or any(C[d] > H[p] + k * (d - p) for d in range(a, b + 1)):
+                    continue
+                if min(L[max(a - 40, 0):a] or [0]) < L[h] or max(H[max(a - 60, 0):a] or [0]) < H[p] + k * (a - p):
+                    continue
+                got = (a, p, h, q, k)
+                break
+        if not got:
+            continue
+        a, p, h, q, k = got
+
+        def line(d):
+            return H[p] + k * (d - p)
+        lo, end, way = min(L[a], L[b]), -1, 0
+        for d in range(b + 1, min(b + WAIT + 1, n)):
+            if C[d] > line(d) or C[d] < lo:
+                end, way = d, 1 if C[d] > line(d) else -1
+                break
+        if end < 0 and b + WAIT < n - 1:
+            end = b + WAIT
+        e = end if end >= 0 else n - 1
+        segs = [[a, L[a], p, H[p]], [p, H[p], h, L[h]], [h, L[h], q, H[q]], [q, H[q], b, L[b]], [b, L[b], e, line(e) if way == 1 else C[e]]]
+        s = _left(H, L, a, ARM_MAX, line)
+        if s is not None:
+            segs.insert(0, [s, line(s), a, L[a]])
+        s = a if s is None else s
+        out.append({"name": "역헤드앤숄더", "c": b + W, "end": end, "way": way, "want": 1, "to": line(e), "segs": segs,
+                    "thin": [[s, line(s), e, line(e)]], "main": -1, "at": h})
+    return out
+
+
+def _cups(H, L, C, old=False):
+    """컵앤핸들: 오른 뒤 둥글게 내려갔다 제자리로 돌아와(컵) 짧게 쉬는(손잡이) 모양. 완성선 = 오른쪽 테두리."""
+    n, out, piv = len(C), [], _pivots([-v for v in H], W)
+    for j, r in enumerate(piv):
+        if not old and r + HLIFE + KEEP < n - 1:
+            continue
+        for a in reversed(piv[:j]):
+            if r - a < CUP_MIN:
+                continue
+            if r - a > CUP_MAX:
+                break
+            to, rim, b = H[r], min(H[a], H[r]), a
+            for d in range(a, r + 1):
+                if L[d] < L[b]:
+                    b = d
+            deep = rim - L[b]
+            if max(H[a], H[r]) / rim - 1 > RIM or max(H[a + 1:r]) > rim or not CUP_LOW <= deep / rim <= CUP_HIGH:
+                continue
+            if not 0.2 <= (b - a) / (r - a) <= 0.8 or sum(1 for d in range(a, r + 1) if C[d] <= L[b] + 0.4 * deep) < ROUND * (r - a + 1):
+                continue
+            if H[a] / min(L[max(a - 60, 0):a] or [H[a]]) - 1 < RISE:
+                continue
+            floor, end, way, k = to - BACK * deep, -1, 0, r + 1
+            for d in range(r + 1, min(r + HLIFE + 1, n)):
+                if C[d] > to:
+                    end, way = d, 1
+                    break
+                if L[d] < L[k]:
+                    k = d
+                if L[d] < floor:
+                    end, way = d, -1
+                    break
+            if end < 0 and r + HLIFE < n - 1:
+                end = r + HLIFE
+            if 0 <= end < r + W and way < 0:                 # 손잡이가 생기기 전에 깊이 빠짐
+                break
+            e = end if end >= 0 else n - 1
+            segs = []
+            for u, v, y in ((a, b, H[a]), (b, r, to)):       # 둥근 바닥: 한쪽을 네 토막으로
+                for i in range(4):
+                    x0, x1 = u + (v - u) * i // 4, u + (v - u) * (i + 1) // 4
+                    f0, f1 = ((x - b) / ((u if u != b else v) - b) for x in (x0, x1))
+                    segs.append([x0, L[b] + (y - L[b]) * f0 * f0, x1, L[b] + (y - L[b]) * f1 * f1])
+            segs.append([r, to, k, L[k]])
+            if e > k:
+                segs.append([k, L[k], e, to if way == 1 else C[e]])
+            out.append({"name": "컵앤핸들", "c": r + W, "end": end, "way": way, "want": 1, "to": to, "segs": segs,
+                        "thin": [[a, to, e, to]], "main": -1, "at": b})
+            break
+    return out
+
+
+FLIP = {"쌍바닥": "쌍봉", "삼중바닥": "삼중천장", "역헤드앤숄더": "헤드앤숄더", "깃발": "하락 깃발"}
+
+
+def _flip(find, H, L, C, *a):
+    """쌍봉 · 삼중천장 · 헤드앤숄더 · 하락 깃발: 뒤집은 값으로 찾은 모양을 원래 값으로 되돌린다."""
+    out = find([1 / v for v in L], [1 / v for v in H], [1 / v for v in C], *a)
     for p in out:
-        p["name"], p["to"], p["way"], p["want"] = "쌍봉", 1 / p["to"], -p["way"], -1
+        p["name"], p["to"], p["way"], p["want"] = FLIP[p["name"]], 1 / p["to"], -p["way"], -1
         for g in p["segs"] + p["thin"]:
             g[1], g[3] = 1 / g[1], 1 / g[3]
     return out
@@ -139,14 +324,14 @@ def _shape(hs, ls, H, L, C, c):
     return None if k < 0 else (k, s, u, w)
 
 
-def _lines(H, L, C):
+def _lines(H, L, C, old=False):
     """쐐기 · 삼각형 · 박스."""
     n, out = len(C), []
     hs, ls = _pivots([-v for v in H], V), _pivots(L, V)
     pts = sorted(set(hs + ls))
     for j, e in enumerate(pts):
         c = e + V
-        if c + LIFE + KEEP < n - 1:
+        if not old and c + LIFE + KEEP < n - 1:
             continue
         for s0 in pts[:j]:                                 # 긴 것부터
             if e - s0 > SPAN_MAX:
@@ -170,7 +355,10 @@ def _lines(H, L, C):
             if end < 0 and c + LIFE < n - 1:
                 end = c + LIFE
             x = end if end >= 0 else n - 1
-            main = 1 if (way or WAY[k]) < 0 else 0
+            t = way or WAY[k]
+            if not t:                                      # 양쪽 다 되는 모양: 지금 더 가까운 선
+                t = -1 if C[-1] * C[-1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) else 1
+            main = 1 if t < 0 else 0
             f, a = (w, pl[0]) if main else (u, ph[0])
             out.append({"name": NAME[k], "c": c, "end": end, "way": way, "want": WAY[k], "to": f[0] + f[1] * (x - s),
                         "segs": [[i, g[0] + g[1] * (i - s), x, g[0] + g[1] * (x - s)] for i, g in ((ph[0], u), (pl[0], w))], "thin": [], "main": main,
@@ -179,11 +367,11 @@ def _lines(H, L, C):
     return out
 
 
-def _flags(H, L, C):
-    """깃발: 짧은 기간의 큰 상승 뒤 절반 안쪽의 쉬어 가기. 완성선 = 깃대 끝."""
+def _flags(H, L, C, old=False):
+    """깃발: 짧은 기간의 큰 상승 뒤 절반 안쪽의 쉬어 가기. 완성선 = 깃대 끝. 하락 깃발은 뒤집어 찾는다."""
     n, out = len(C), []
     for t in range(PDAY, n - FWAIT):
-        if t + FLIFE + KEEP < n - 1:
+        if not old and t + FLIFE + KEEP < n - 1:
             continue
         to = H[t]
         if to < max(H[t - PDAY:t + FWAIT + 1]):
@@ -216,24 +404,37 @@ def _flags(H, L, C):
     return out
 
 
-def current(H, L, C):
-    """지금 볼 모양 1개 | None. 마지막 BARS 봉만 보고, 봉 번호는 그 안에서 센다.
-    진행 중이거나 완성된 지 KEEP 봉 안인 것 중 (거의 완성 → 최근에 확인 → 완성됨) 순서로 고른다."""
+def shapes(H, L, C):
+    """지금 볼 모양 목록 (앞의 것부터 보여 준다). 마지막 BARS 봉만 보고, 봉 번호는 그 안에서 센다.
+    진행 중이거나 완성된 지 KEEP 봉 안인 것을 (거의 완성 → 최근에 확인 → 완성됨) 순서로, 같은 이름은 하나만.
+    side: 어느 쪽으로 보는 모양인가 (1 위 · -1 아래 · 0 양쪽) — 화살표. near: 완성선까지 3% 안."""
     H, L, C = H[-BARS:], L[-BARS:], C[-BARS:]
     n = len(C)
     if n < 61 or min(L) <= 0:
-        return None
-    best = key = None
-    for p in _double(H, L, C) + _tops(H, L, C) + _lines(H, L, C) + _flags(H, L, C):
+        return []
+    out = []
+    for f in (_heads, _triple, _cups, _double, _lines, _flags):
+        out += f(H, L, C)
+        if f not in (_cups, _lines):
+            out += _flip(f, H, L, C)
+    ok = []
+    for p in out:
         done = p["end"] >= 0
         if done and (n - 1 - p["end"] > KEEP or p["way"] == 0 or p["want"] * p["way"] < 0):
             continue
-        p["done"] = done
-        p["near"] = (not done) and p["want"] >= 0 and C[-1] >= p["to"] * NEAR
-        k = (p["near"], p["c"], done)
-        if key is None or k > key:
-            best, key = p, k
-    return best
+        go = p["want"] or p["way"] or (-1 if p["main"] == 1 else 1)      # 완성선이 있는 쪽
+        p["done"], p["side"], p["go"] = done, p["way"] if done else p["want"], go
+        p["near"] = not done and (C[-1] >= p["to"] * NEAR if go > 0 else C[-1] * NEAR <= p["to"])
+        ok.append(p)
+    ok.sort(key=lambda p: (-p["near"], -p["c"], -p["done"]))             # 같으면 위에 적은 순서
+    seen, keep = set(), []
+    for p in ok:
+        two = {"쌍바닥": ("삼중바닥", "역헤드앤숄더"), "쌍봉": ("삼중천장", "헤드앤숄더")}.get(p["name"], ())
+        if p["name"] in seen or any(q["name"] in two and q["c"] == p["c"] for q in ok):      # 더 큰 모양의 일부인 쌍바닥 · 쌍봉은 빼기
+            continue
+        seen.add(p["name"])
+        keep.append(p)
+    return keep
 
 
 def _r(v):
@@ -241,7 +442,8 @@ def _r(v):
 
 
 def near_shape(H, L, C):
-    """거의 완성된 모양만 → {name, to, line, segs, thin} | None. line 은 모양 시작 12봉 앞부터의 종가, 봉 번호는 line 기준."""
+    """거의 완성된 모양만 → {name, side, go, to, line, segs, thin} | None. line 은 모양 시작 12봉 앞부터의 종가, 봉 번호는 line 기준.
+    go: 완성선이 있는 쪽 (1 위 · -1 아래) — 목록의 '위 ↑ · 아래 ↓' 고르기."""
     try:
         same = len(H) == len(L) == len(C)
         H, L, C = ([float(v) for v in X[-BARS:]] for X in (H, L, C))
@@ -249,11 +451,11 @@ def near_shape(H, L, C):
         return None
     if not same or not all(math.isfinite(v) for X in (H, L, C) for v in X):
         return None
-    p = current(H, L, C)
+    p = next(iter(shapes(H, L, C)), None)
     if p is None or not p["near"]:
         return None
     s = max(0, min(g[0] for g in p["segs"] + p["thin"]) - 12)
 
     def cut(gs):
         return [[g[0] - s, _r(g[1]), g[2] - s, _r(g[3])] for g in gs]
-    return {"name": p["name"], "to": _r(p["to"]), "line": [_r(v) for v in C[s:]], "segs": cut(p["segs"]), "thin": cut(p["thin"])}
+    return {"name": p["name"], "side": p["side"], "go": p["go"], "to": _r(p["to"]), "line": [_r(v) for v in C[s:]], "segs": cut(p["segs"]), "thin": cut(p["thin"])}
