@@ -174,7 +174,7 @@ def test_static_parts():
     click = SCR[SCR.index("$$('.sc-preset').forEach((b) => b.addEventListener"):SCR.index("$('#fSort').innerHTML")]
     assert "m-open" not in click and "matchMedia" not in click                                       # 모바일에서 이어 누를 수 있게 접지 않는다
     assert ".shape-cell { display: flex; align-items: center; gap: 6px;" in _read("static", "css", "style.css")
-    assert "CACHE_VERSION = 'sa-v297'" in _read("static", "service-worker.js") and "screener.js?v=56" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v298'" in _read("static", "service-worker.js") and "screener.js?v=56" in _read("templates", "screener.html")
     for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
         assert "style.css?v=267" in _read("templates", f"{t}.html"), t
     assert "style.css?v=265" not in "".join(_read("templates", f) for f in os.listdir(os.path.join(ROOT, "templates")) if f.endswith(".html"))
