@@ -51,7 +51,7 @@ def mkdf(n=120, last=130.0):
 
 M, TM = A.ScreenerSnapshot, A.TrendSetup
 flags = {}
-saved = {k: SC.D.get(k) for k in ("flag_get", "flag_put", "download_daily", "compute_features", "bot_lock", "on_warm")}
+saved = {k: SC.D.get(k) for k in ("flag_get", "flag_put", "download_daily", "compute_features", "bot_lock", "on_warm", "shape_put")}
 with A.app.app_context():
     M.query.filter(M.ticker.like("ZZW%")).delete(synchronize_session=False)
     TM.query.filter(TM.ticker.like("ZZW%")).delete(synchronize_session=False)
@@ -81,6 +81,7 @@ with A.app.app_context():
         SC.D["compute_features"] = A.bot_engine.compute_features
         SC.D["bot_lock"] = lambda: False
         SC.D["on_warm"] = lambda m, data: TS.fill_defense(m, data)
+        SC.D["shape_put"] = None                          # 차트 모양 1회 채우기는 tests/test_chart_shapes_sa289.py 에서 확인
         orig_sleep, SC.time.sleep = SC.time.sleep, (lambda s: None)
         try:
             SC.warm_technicals(markets=("ZW",))

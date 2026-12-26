@@ -18,6 +18,7 @@ import threading
 import time
 from datetime import datetime, timedelta, date
 
+import market.market_hours as market_hours
 import screening.chart_shapes as chart_shapes
 
 D = {}
@@ -250,6 +251,7 @@ def upsert_technicals(market, feats, data):
         return 0
 
 
+SHAPE_WARM_KEY = "screener_warm_shapes_v1"    # 차트 모양 목록 1회 채우기 표시 (배포 직후 첫 장 마감 배치 전용)
 DC_WARM_KEY = "snap_dc_warm_v1"        # 새 지표 컬럼(dc55 · dc20 · ma20 · ma60) 1회 채우기 표시 — 키를 바꾸면 한 번 더 채운다
 
 
@@ -291,10 +293,8 @@ def warm_technicals(markets=("KR", "US")):
         for market in markets:
             with D["app"].app_context():
                 todo = warm_todo(market)
-            if not todo:
-                _flag_set(f"{DC_WARM_KEY}:{market}")
-                continue
-            log(f"{market} 기술 지표 워밍업 {len(todo)}종목")
+            if todo:
+                log(f"{market} 기술 지표 워밍업 {len(todo)}종목")
             for i in range(0, len(todo), 40):
                 while D["bot_lock"]():          # 봇 배치·장중 체크 중이면 기다림
                     time.sleep(10)
@@ -316,11 +316,51 @@ def warm_technicals(markets=("KR", "US")):
                 gc.collect()
                 time.sleep(2)
             _flag_set(f"{DC_WARM_KEY}:{market}")
+            _warm_shapes(market)
         log("기술 지표 워밍업 끝")
     except Exception as e:
         log(f"기술 지표 워밍업 실패: {e}")
     finally:
         _state["warming_tech"] = False
+
+
+def _warm_shapes(market):
+    """차트 모양 목록이 비어 있으면 시장별 1회 채운다 (배포 직후 첫 장 마감 배치 전용). 실패해도 다른 워밍업에 영향 없음."""
+    key = f"{SHAPE_WARM_KEY}:{market}"
+    try:
+        if not D.get("shape_put") or _flag_done(key):
+            return
+        if shape_map(market):                       # 장 마감 배치가 먼저 채웠음
+            _flag_set(key)
+            return
+        M = D["Model"]
+        with D["app"].app_context():
+            todo = [t for (t,) in M.query.with_entities(M.ticker).filter(M.market == market, M.price.isnot(None)).order_by(M.ticker)]
+        out, n_ok = {}, 0
+        for i in range(0, len(todo), 40):
+            while D["bot_lock"]():                  # 봇 배치·장중 체크 중이면 기다림
+                time.sleep(10)
+            data = D["download_daily"](todo[i:i + 40], period="1y", chunk=40, pause=0)
+            n_ok += len(data)
+            out.update(_shapes_of(data, _open_day(market)))
+            del data
+            gc.collect()
+            time.sleep(2)
+        if not n_ok:
+            log(f"{market} 차트 모양 초기 워밍업: 일봉을 받지 못함 (다음 시작 때 다시)")
+            return
+        if not shape_map(market):                   # 받는 동안 장 마감 배치가 저장했으면 그 목록을 둔다
+            D["shape_put"](market, out)
+        _flag_set(key)
+        log(f"{market} 차트 모양 초기 워밍업 {len(out)}종목 (일봉 {n_ok}종목)")
+    except Exception as e:
+        log(f"경고: {market} 차트 모양 초기 워밍업 실패: {e}")
+
+
+def _open_day(market):
+    """정규장이 열려 있으면 그 날짜 (아직 안 끝난 오늘 봉을 빼려고), 아니면 None."""
+    now = market_hours._local(market, None)
+    return now.date() if market_hours.is_market_open(market, now) else None
 
 
 # ── 펀더멘탈 (7일 순환) ─────────────────────────────────────────────────────────
@@ -697,17 +737,25 @@ def query(args):
             "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
 
 
-def save_shapes(market, data):
-    """장 마감 배치 일봉 → 거의 완성된 차트 모양 {ticker: near_shape} 저장 (추가 다운로드 0). 못 읽는 종목은 건너뛴다."""
+def _shapes_of(data, skip_day=None):
+    """{ticker: 일봉} → {ticker: near_shape}. 못 읽는 종목은 건너뛴다. skip_day: 이 날짜의 봉은 뺀다 (장중의 오늘 봉)."""
     out = {}
     for t, df in (data or {}).items():
         try:
             x = df[["High", "Low", "Close"]].dropna()
+            if skip_day is not None and len(x) and x.index[-1].date() == skip_day:
+                x = x.iloc[:-1]
             s = chart_shapes.near_shape(x["High"].tolist(), x["Low"].tolist(), x["Close"].tolist())
         except Exception:
             continue
         if s:
             out[t] = s
+    return out
+
+
+def save_shapes(market, data):
+    """장 마감 배치 일봉 → 거의 완성된 차트 모양 {ticker: near_shape} 저장 (추가 다운로드 0)."""
+    out = _shapes_of(data)
     if data:                                         # 일봉을 하나도 못 받은 날은 직전 목록을 둔다
         D["shape_put"](market, out)
         log(f"{market} 차트 모양 {len(out)}종목 (일봉 {len(data)}종목)")
@@ -715,7 +763,7 @@ def save_shapes(market, data):
 
 
 def shape_map(market="ALL"):
-    """{ticker: 모양} — 저장된 목록만 읽는다. 첫 장 마감 배치 전이면 {}."""
+    """{ticker: 모양} — 저장된 목록만 읽는다. 아직 채워지지 않았으면 {}."""
     out = {}
     for mk in ([market] if market in ("KR", "US") else ["KR", "US"]):
         out.update((D["shape_get"](mk) if D.get("shape_get") else None) or {})

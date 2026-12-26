@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 
 import pandas as pd
 import pytest
@@ -24,6 +25,7 @@ import screening.screener as SC
 from models import ScreenerSignal, ScreenerSnapshot
 
 SEEDS = range(400)
+NOW = datetime(2026, 12, 24)
 need_node = pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
 
 
@@ -121,8 +123,8 @@ console.log(JSON.stringify(w.map(([H, L, C]) => window.ChartPattern.current(H, L
 @pytest.fixture
 def store(monkeypatch):
     mem = {}
-    with mini():
-        for k, v in (("db", db), ("Model", ScreenerSnapshot), ("Signal", ScreenerSignal), ("app", A.app),
+    with mini() as app:
+        for k, v in (("db", db), ("Model", ScreenerSnapshot), ("Signal", ScreenerSignal), ("app", app),
                      ("shape_get", lambda m: mem.get(m, {})), ("shape_put", mem.__setitem__)):
             monkeypatch.setitem(SC.D, k, v)
         yield mem
@@ -171,6 +173,66 @@ def test_batch_survives_shape_error(monkeypatch):
     monkeypatch.setattr(A.trend_setups, "on_batch", lambda *a: calls.append("trend") or 0)
     A._on_batch_features("US", {}, {})
     assert calls == ["tech", "shape", "trend"]
+
+
+def test_warm_shapes_once(monkeypatch, store):
+    """첫 장 마감 배치 전 1회 채우기: 40종목씩 · 표시 뒤 재다운로드 없음 · 배치 결과 우선 · 실패는 다음에 다시."""
+    H, L, C = next(w for w in (walk(s, 260) for s in SEEDS) if CS.near_shape(*w))
+    today = pd.Timestamp("2026-12-24")
+    df = pd.DataFrame({"High": H, "Low": L, "Close": C}, index=pd.bdate_range(end=today, periods=260))
+    flags, calls, waits = {}, [], []
+    names = [f"T{i:03d}" for i in range(95)]
+    for t in names + ["NOPRICE"]:
+        db.session.add(ScreenerSnapshot(ticker=t, name=t, market="US", price=None if t == "NOPRICE" else 100.0, tech_updated_at=NOW, dc55_high=1.0, ma60=1.0))
+    db.session.add(ScreenerSnapshot(ticker="000001.KS", name="k", market="KR", price=100.0, tech_updated_at=NOW, dc55_high=1.0, ma60=1.0))
+    db.session.commit()
+
+    def download(part, **k):
+        calls.append((list(part), k))
+        return {t: (df[["High"]] if t == "T001" else df) for t in part if t != "T000"}      # T000 다운로드 실패 · T001 못 읽는 일봉
+    for k, v in (("flag_get", flags.get), ("flag_put", lambda k: flags.__setitem__(k, True)), ("download_daily", download),
+                 ("bot_lock", lambda: len(waits) == 0)):
+        monkeypatch.setitem(SC.D, k, v)
+    monkeypatch.setattr(SC.time, "sleep", waits.append)
+    monkeypatch.setattr(SC, "_open_day", lambda m: None)
+    key = SC.SHAPE_WARM_KEY + ":"
+
+    SC.warm_technicals(("US",))
+    assert [len(p) for p, _ in calls] == [40, 40, 15] and sum((p for p, _ in calls), []) == names                     # 가격 없는 종목 · 다른 시장 제외
+    assert all(k == {"period": "1y", "chunk": 40, "pause": 0} for _, k in calls) and waits == [10, 2, 2, 2]           # 봇 작업이 끝나기를 기다림
+    assert set(store["US"]) == set(names[2:]) and store["US"]["T002"] == CS.near_shape(H, L, C) and flags[key + "US"]
+    SC.warm_technicals(("US",))
+    assert len(calls) == 3                                                                                            # 표시가 있으면 다시 받지 않음
+
+    flags.clear()
+    store["US"] = {"T009": {"name": "박스"}}
+    SC.warm_technicals(("US",))
+    assert len(calls) == 3 and flags[key + "US"] and store["US"] == {"T009": {"name": "박스"}}                        # 장 마감 배치가 먼저 채움
+
+    def batch_first(part, **k):
+        store["KR"] = {"000001.KS": {"name": "깃발"}}
+        return download(part, **k)
+    monkeypatch.setitem(SC.D, "download_daily", batch_first)
+    SC.warm_technicals(("KR",))
+    assert store["KR"] == {"000001.KS": {"name": "깃발"}} and flags[key + "KR"]                                        # 받는 동안 저장된 배치 결과 유지
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    for bad in (lambda part, **k: {}, boom):                                                                          # 못 받음 · 오류 → 표시 없이 끝, 다음 시장은 계속
+        flags.clear()
+        store.clear()
+        monkeypatch.setitem(SC.D, "download_daily", bad)
+        SC.warm_technicals(("KR", "US"))
+        assert not store and key + "KR" not in flags and flags[SC.DC_WARM_KEY + ":US"] and not SC._state["warming_tech"]
+
+
+def test_warm_skips_unfinished_bar():
+    """장중에는 아직 안 끝난 오늘 봉을 빼고 찾는다 (차트 '패턴' 버튼과 같은 기준)."""
+    H, L, C = next(w for w in (walk(s, 260) for s in SEEDS) if CS.near_shape(*w))
+    day = pd.Timestamp("2026-12-24")
+    df = pd.DataFrame({"High": H + [C[-1] * 3], "Low": L + [C[-1]], "Close": C + [C[-1] * 3]}, index=pd.bdate_range(end=day, periods=261))
+    assert SC._shapes_of({"A": df}, day.date()) == {"A": CS.near_shape(H, L, C)}
+    assert SC._shapes_of({"A": df}, pd.Timestamp("2026-12-28").date()) == SC._shapes_of({"A": df}) != {"A": CS.near_shape(H, L, C)}
 
 
 @need_node
