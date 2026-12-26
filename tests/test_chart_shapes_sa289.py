@@ -96,6 +96,9 @@ def test_known_shapes():
     tri = [(0, 100), (60, 100), (70, 120), (80, 104), (90, 120), (100, 110), (110, 120), (114, 117), (116, 117.5)]
     p = CS.current(*path(*tri))
     assert (p["name"], p["near"], p["main"]) == ("상승 삼각형", True, 0) and p["to"] == pytest.approx(120 * 1.005)
+    for pts in ([(0, 100), (50, 160), (70, 110), (85, 130), (100, 105), (115, 129), (125, 118)],
+                [(0, 160), (50, 100), (70, 150), (85, 130), (100, 155), (115, 131), (125, 140)]):
+        assert (CS.current(*path(*pts)) or {}).get("name") not in ("쌍봉", "쌍바닥")      # 추세 도중의 두 봉우리·두 골
 
 
 @need_node
@@ -305,7 +308,7 @@ def test_screen_parts():
     for k, name in (("level", "지지·저항"), ("pattern", "패턴")):
         assert f'<button type="button" class="ind-chip" data-ind="{k}" aria-pressed="false">{name}</button>' in index
     at = [index.index(f"/static/js/{f}?v=") for f in ("level.js", "pattern.js", "chart.js")]
-    assert at == sorted(at) and "level.js?v=1" in index and "pattern.js?v=1" in index and "chart.js?v=15" in index
+    assert at == sorted(at) and "level.js?v=1" in index and "pattern.js?v=2" in index and "chart.js?v=15" in index
     assert "level: false, pattern: false" in chart and "function closedCount(data)" in chart and "closedCount(data);" in chart
     assert len(SC.PRESETS) == 10 and SC.PRESETS[-1]["key"] == "chart_shape" and SC.PRESETS[-1]["sort"] == "shape"
     assert "function shapeSpark(x, w, h)" in scr and "지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요." in scr

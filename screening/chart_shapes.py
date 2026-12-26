@@ -53,6 +53,8 @@ def _double(H, L, C):
             to = H[m]
             if to / hi - 1 < DEEP:
                 continue
+            if min(L[max(a - 40, 0):a]) < L[a] or max(H[max(a - 60, 0):a]) < to:      # 앞서 충분히 내려온 끝의 바닥만
+                continue
             end, way = -1, 0
             for d in range(b + 1, min(b + WAIT + 1, n)):
                 if C[d] > to or C[d] < lo:

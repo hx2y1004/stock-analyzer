@@ -203,4 +203,4 @@ def test_wiring_and_versions():
     assert "_syncChartAfterSilent(data.chart, iv);" in _fn(js, "_silentRefreshAnalysis")
     html = _read("templates", "index.html")
     assert "chart.js?v=15" in html and "main.js?v=185" in html
-    assert "CACHE_VERSION = 'sa-v289'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v290'" in _read("static", "service-worker.js")
