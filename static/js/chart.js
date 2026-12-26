@@ -206,6 +206,8 @@
   };
 
   // ── 차트 생성 ────────────────────────────────────────────────────────────
+  // 격자는 구름 · 볼린저 채움 위에 그려진다 → 불투명한 어두운 색이면 밝은 구름 안에서 검은 십자로 보여 비치는 흰색을 쓴다
+  const GRID = 'rgba(255,255,255,0.03)';
   function baseOptions(el, height, timeVisible) {
     return {
       width: el.clientWidth || el.parentElement.clientWidth || 600,
@@ -213,7 +215,7 @@
       localization: Object.assign({ locale: 'ko-KR', priceFormatter: fmtNum },
         S.intra ? { timeFormatter: (t) => isoOf(t).slice(0, 16).replace('T', ' ') + ' ' + TZ_LABEL[DISPLAY_TZ] } : {}),   // 크로스헤어 시간 라벨 YYYY-MM-DD HH:MM KST
       layout: { background: { color: '#161b22' }, textColor: '#8b949e', fontSize: isMobile() ? 11 : 12 },
-      grid: { vertLines: { color: '#21262d' }, horzLines: { color: 'rgba(33,38,45,.6)' } },
+      grid: { vertLines: { color: GRID }, horzLines: { color: GRID } },
       crosshair: { mode: LWC.CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#30363d', minimumWidth: isMobile() ? 56 : 70 },
       timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad,

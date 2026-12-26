@@ -232,8 +232,8 @@ def test_quarter_revenue_keys(route, fake, _clean, rows, want):  # noqa: F811
 
 
 def test_versions_and_guardrails():
-    assert "CACHE_VERSION = 'sa-v296'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v24"
-    assert "main.js?v=185" in INDEX and "chart.js?v=18" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v297'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v24"
+    assert "main.js?v=185" in INDEX and "chart.js?v=19" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
     assert "ai_bots.js?v=75" in _read("templates", "ai_bots.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
         assert "style.css?v=267" in _read("templates", f"{t}.html"), t

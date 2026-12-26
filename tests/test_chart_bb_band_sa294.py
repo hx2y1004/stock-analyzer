@@ -1,4 +1,4 @@
-"""sa-v294 볼린저 밴드 띠 · sa-v295 이동평균선 색과 굵기 · sa-v296 일목 구름 (네트워크 없음): chart.js 를 가짜 LightweightCharts 위에서 node 로 실행해 선 · 채움을 확인.
+"""sa-v294 볼린저 밴드 띠 · sa-v295 이동평균선 색과 굵기 · sa-v296 일목 구름 · sa-v297 격자 (네트워크 없음): chart.js 를 가짜 LightweightCharts 위에서 node 로 실행해 선 · 채움을 확인.
 
 실행:  python -m pytest tests/test_chart_bb_band_sa294.py -q
 """
@@ -29,6 +29,7 @@ const data = { dates, open: f(() => 100), high: f(() => 110), low: f(() => 90), 
   bb_upper: f((i) => (i < 2 ? null : 120 + i)), bb_mid: f((i) => (i < 2 ? null : 100)), bb_lower: f((i) => (i < 2 ? null : 80 - i)),
   senkou_a: f((i) => (i === 3 ? null : i < 6 ? 60 : 40)), senkou_b: f((i) => (i === 3 ? null : 50)), tenkan: [], kijun: [], rsi: [], macd: [], macd_signal: [], macd_hist: [] };
 window._lastStock = { ticker: '005930.KS', currency: 'KRW' };
+const grids = []; { const mk = LightweightCharts.createChart; LightweightCharts.createChart = (el, o) => { grids.push([o.grid.vertLines.color, o.grid.horzLines.color]); return mk(el, o); }; }
 const run = (ind) => { lines.length = prims.length = 0; Object.assign(SAChart.state.ind, { ma: false, bb: false, ichimoku: false }, ind); renderCharts(data);
   return { lines: lines.map(([o, s]) => [o.color, o.lineStyle || 0, s.data.filter((d) => d.value != null).length, o.lineWidth]), z: prims.map((p) => p.paneViews()[0].zOrder()), polys: prims.map((p) => paint(p)) }; };
 const ts = () => SAChart.state.main.chart.timeScale(), toggle = (k) => { SAChart.state.ind[k] = !SAChart.state.ind[k]; SAChart.render(); };
@@ -52,7 +53,7 @@ const next = () => {
   o.live = [end()]; NOW += 1000; SAChart.liveTick(105, t0 + 8 * 600 + 1); SAChart.liveTick(107, t0 + 8 * 600 + 2); toggle('ma'); o.live.push(end());
   return o;
 };
-console.log(JSON.stringify({ off: run({}), bb: run({ bb: true }), ma: run({ ma: true }), cloud: run({ ichimoku: true }), both: run({ bb: true, ichimoku: true }), next: next() }));
+console.log(JSON.stringify({ off: run({}), bb: run({ bb: true }), ma: run({ ma: true }), cloud: run({ ichimoku: true }), both: run({ bb: true, ichimoku: true }), next: next(), grids }));
 """
 
 
@@ -84,6 +85,8 @@ def test_band_is_filled():
     up, down = "rgba(207,175,175,0.45)", "rgba(165,185,207,0.45)"
     assert [(c, [x for x, _ in q][:len(q) // 2]) for c, q in cloud] == [(up, [0, 1, 2]), (up, [4, 5, 6]), (down, [6, 7])]
     assert f"kr: ['#f0727c', '#4f93ea', '{up}', '{down}']" in js
+    # 격자는 채움 위에 그려지므로 구름 안에서 어두운 십자가 되지 않게 비치는 흰색 (RSI · MACD 칸도 같음)
+    assert r["grids"] and all(c == ["rgba(255,255,255,0.03)"] * 2 for c in r["grids"])
     assert r["both"]["polys"] == [cloud, r["bb"]["polys"][0]]
 
 
