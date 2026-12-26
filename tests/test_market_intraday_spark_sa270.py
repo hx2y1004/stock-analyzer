@@ -282,7 +282,7 @@ console.log(JSON.stringify(out));
 # ── 6) 에셋 버전 ─────────────────────────────────────────────────────────────
 def test_asset_versions():
     assert "main.js?v=185" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v292'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v293'" in _read("static", "service-worker.js")
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
         assert re.search(r"style\.css\?v=267\b", _read("templates", f"{t}.html")), t
 

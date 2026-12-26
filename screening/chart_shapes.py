@@ -9,7 +9,7 @@
 """
 import math
 
-VER = 3      # 모양 찾는 기준을 고치면 1 올린다 → 저장된 목록을 새 기준으로 다시 채운다
+VER = 4      # 모양 찾는 기준을 고치면 1 올린다 → 저장된 목록을 새 기준으로 다시 채운다
 BARS = 250
 # 쌍바닥 · 쌍봉
 W, GAP_MIN, GAP_MAX, WAIT, KEEP = 5, 10, 65, 40, 20
@@ -17,6 +17,8 @@ TOL, DEEP, NEAR = 0.03, 0.10, 0.97
 # 쐐기 · 삼각형 · 박스 (비율은 모양이 시작할 때의 위아래 폭 기준)
 V, SPAN_MIN, SPAN_MAX, LIFE, TOUCH = 3, 25, 90, 20, 5
 HIGH, FLAT, FIT, NARROW = 0.08, 0.20, 0.15, 0.70
+# 큰 점만 잇기 (위 방법으로 없을 때): 큰 점 앞뒤 봉 수 · 이을 두 점 사이 · 선 밖으로 나가도 되는 정도 · 닿은 점이 걸친 길이 · 안 닿아도 되는 점 수 · 마지막으로 닿은 때 · 위아래를 번갈아 닿은 횟수
+BIG, FAR, OVER, WIDE, LOOSE, LAST1, LAST2, SWING = 5, 10, 0.05, 0.60, 1, 15, 30, 5
 # 삼중바닥 · 삼중천장
 G3_MIN, G3_MAX, TOL3, DEEP3, EVEN3 = 10, 50, 0.04, 0.07, 0.6
 # 헤드앤숄더 · 역헤드앤숄더 (비율은 목선에서 머리까지의 깊이 기준)
@@ -324,8 +326,59 @@ def _shape(hs, ls, H, L, C, c):
     return None if k < 0 else (k, s, u, w)
 
 
+def _big(ps, X, up, e):
+    """점 ps 가운데 앞뒤 BIG 봉에서 가장 높은(up = 1) · 낮은(-1) 큰 점만. 마지막 점 e 가 확인된 봉까지만 본다."""
+    out = []
+    for p in ps:
+        near = X[max(p - BIG, 0):min(p + BIG, e + V) + 1]
+        if p <= e and (X[p] >= max(near) if up > 0 else X[p] <= min(near)):
+            out.append(p)
+    return out
+
+
+def _touch(ps, X, up, wide):
+    """바깥으로 벗어난 점이 없는 선(두 점을 이음) 가운데 닿은 점이 가장 많은 것(같으면 긴 것, 그다음 앞의 것) → 닿은 점들 | None."""
+    best, much, long = None, 0, 0
+    for i, p in enumerate(ps):
+        for q in ps[i + 1:]:
+            if q - p < FAR:
+                continue
+            k, hit = (X[q] - X[p]) / (q - p), []
+            for d in ps:
+                off = (X[d] - (X[p] + k * (d - p))) * up
+                if off > OVER * wide:
+                    hit = []
+                    break
+                if off >= -FIT * wide:
+                    hit.append(d)
+            if len(hit) > much or (hit and len(hit) == much and q - p > long):
+                best, much, long = hit, len(hit), q - p
+    return best
+
+
+def _outer(hs, ls, H, L, e):
+    """큰 고점 hs · 저점 ls 에서 바깥 선에 닿은 점만 → (고점들, 저점들) | None. 안쪽의 얕은 고점 · 저점은 버린다."""
+    if len(hs) < 2 or len(ls) < 2:
+        return None
+    wide = max(H[p] for p in hs) - min(L[p] for p in ls)
+    a, b = _touch(hs, H, 1, wide), _touch(ls, L, -1, wide)
+    if not a or not b or len(hs) + len(ls) - len(a) - len(b) > LOOSE:
+        return None
+    span = max(a[-1], b[-1]) - min(a[0], b[0])
+    if span < SPAN_MIN or min(a[-1] - a[0], b[-1] - b[0]) < WIDE * span:
+        return None
+    if max(a[-1], b[-1]) < e - LAST1 or min(a[-1], b[-1]) < e - LAST2:
+        return None
+    turn, side = 0, 0
+    for d in sorted(set(a + b)):                           # 위 선과 아래 선을 번갈아 닿은 횟수
+        now = 1 if d in a else -1
+        if now != side:
+            turn, side = turn + 1, now
+    return (a, b) if turn >= SWING else None
+
+
 def _lines(H, L, C, old=False):
-    """쐐기 · 삼각형 · 박스."""
+    """쐐기 · 삼각형 · 박스. 마지막 점마다 모든 점으로 먼저 찾고, 없으면 큰 점만 이어 본다."""
     n, out = len(C), []
     hs, ls = _pivots([-v for v in H], V), _pivots(L, V)
     pts = sorted(set(hs + ls))
@@ -333,37 +386,45 @@ def _lines(H, L, C, old=False):
         c = e + V
         if not old and c + LIFE + KEEP < n - 1:
             continue
-        for s0 in pts[:j]:                                 # 긴 것부터
-            if e - s0 > SPAN_MAX:
-                continue
-            if e - s0 < SPAN_MIN:
+        r = None
+        for big in (False, True):
+            xh, xl = (_big(hs, H, 1, e), _big(ls, L, -1, e)) if big else (hs, ls)
+            for s0 in pts[:j]:                             # 긴 것부터
+                if e - s0 > SPAN_MAX:
+                    continue
+                if e - s0 < SPAN_MIN:
+                    break
+                ph, pl = [p for p in xh if s0 <= p <= e], [p for p in xl if s0 <= p <= e]
+                if big:
+                    ph, pl = _outer(ph, pl, H, L, e) or ([], [])
+                r = _shape(ph, pl, H, L, C, e)
+                if r:
+                    break
+            if r:
                 break
-            ph, pl = [p for p in hs if s0 <= p <= e], [p for p in ls if s0 <= p <= e]
-            r = _shape(ph, pl, H, L, C, e)
-            if r is None:
-                continue
-            k, s, u, w = r
-            end, way = -1, 0
-            for d in range(e + 1, min(c + LIFE + 1, n)):
-                hi, lo = u[0] + u[1] * (d - s), w[0] + w[1] * (d - s)
-                if hi <= lo:                               # 두 선이 만남 = 기간 만료
-                    end = d - 1
-                    break
-                if C[d] > hi or C[d] < lo:
-                    end, way = d, 1 if C[d] > hi else -1
-                    break
-            if end < 0 and c + LIFE < n - 1:
-                end = c + LIFE
-            x = end if end >= 0 else n - 1
-            t = way or WAY[k]
-            if not t:                                      # 양쪽 다 되는 모양: 지금 더 가까운 선
-                t = -1 if C[-1] * C[-1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) else 1
-            main = 1 if t < 0 else 0
-            f, a = (w, pl[0]) if main else (u, ph[0])
-            out.append({"name": NAME[k], "c": c, "end": end, "way": way, "want": WAY[k], "to": f[0] + f[1] * (x - s),
-                        "segs": [[i, g[0] + g[1] * (i - s), x, g[0] + g[1] * (x - s)] for i, g in ((ph[0], u), (pl[0], w))], "thin": [], "main": main,
-                        "at": a if (f[1] > 0 if main else f[1] < 0) else (a + x) // 2})      # 기울어 내려가는 선은 시작점에 (이름이 선과 겹치지 않게)
-            break
+        if r is None:
+            continue
+        k, s, u, w = r
+        end, way = -1, 0
+        for d in range(e + 1, min(c + LIFE + 1, n)):
+            hi, lo = u[0] + u[1] * (d - s), w[0] + w[1] * (d - s)
+            if hi <= lo:                               # 두 선이 만남 = 기간 만료
+                end = d - 1
+                break
+            if C[d] > hi or C[d] < lo:
+                end, way = d, 1 if C[d] > hi else -1
+                break
+        if end < 0 and c + LIFE < n - 1:
+            end = c + LIFE
+        x = end if end >= 0 else n - 1
+        t = way or WAY[k]
+        if not t:                                      # 양쪽 다 되는 모양: 지금 더 가까운 선
+            t = -1 if C[-1] * C[-1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) else 1
+        main = 1 if t < 0 else 0
+        f, a = (w, pl[0]) if main else (u, ph[0])
+        out.append({"name": NAME[k], "c": c, "end": end, "way": way, "want": WAY[k], "to": f[0] + f[1] * (x - s),
+                    "segs": [[i, g[0] + g[1] * (i - s), x, g[0] + g[1] * (x - s)] for i, g in ((ph[0], u), (pl[0], w))], "thin": [], "main": main,
+                    "at": a if (f[1] > 0 if main else f[1] < 0) else (a + x) // 2})      # 기울어 내려가는 선은 시작점에 (이름이 선과 겹치지 않게)
     return out
 
 

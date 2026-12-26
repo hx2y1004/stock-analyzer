@@ -129,6 +129,23 @@ def test_known_shapes():
         assert (current(*path(*pts)) or {}).get("name") not in ("쌍봉", "쌍바닥")      # 추세 도중의 두 봉우리·두 골
 
 
+def test_big_points_only(monkeypatch):
+    """안쪽의 얕은 눌림(84 · 107봉)이 있는 삼각형: 큰 고점 · 저점만 이어서 찾는다. 위아래 선을 번갈아 다섯 번 닿아야 한다."""
+    tri = [(0, 88), (50, 92), (66, 105), (72, 100), (80, 113), (84, 109), (87, 110.2), (97, 104), (104, 109), (107, 108), (116, 113), (124, 106.5), (132, 112.5)]
+    p = current(*path(*tri))
+    assert (p["name"], p["near"], p["side"]) == ("상승 삼각형", True, 1) and p["to"] == pytest.approx(113 * 1.005)
+    assert [g[0] for g in p["segs"]] == [80, 72]
+    p = current(*path(*tri, (136, 116)))
+    assert (p["name"], p["done"], p["side"]) == ("상승 삼각형", True, 1)
+    p = current(*path(*[(i, 1e4 / v) for i, v in tri]))
+    assert (p["name"], p["near"], p["side"]) == ("하락 삼각형", True, -1)
+    have = {s: [(p["name"], p["c"], p["to"]) for p in CS._lines(*walk(s))] for s in SEEDS}
+    monkeypatch.setattr(CS, "SWING", 99)                                                 # 큰 점만 잇기를 끈다 = sa-v292 까지의 방법
+    assert current(*path(*tri)) is None
+    old = {s: [(p["name"], p["c"], p["to"]) for p in CS._lines(*walk(s))] for s in SEEDS}
+    assert all(set(old[s]) <= set(have[s]) for s in SEEDS) and old != have               # 전부터 찾던 모양은 그대로, 더해지기만 한다
+
+
 @need_node
 def test_server_and_screen_agree():
     js = r"""
@@ -378,7 +395,7 @@ def test_screen_parts():
     for k, name in (("level", "지지·저항"), ("pattern", "패턴")):
         assert f'<button type="button" class="ind-chip" data-ind="{k}" aria-pressed="false">{name}</button>' in index
     at = [index.index(f"/static/js/{f}?v=") for f in ("level.js", "pattern.js", "chart.js")]
-    assert at == sorted(at) and "level.js?v=1" in index and "pattern.js?v=3" in index and "chart.js?v=15" in index
+    assert at == sorted(at) and "level.js?v=1" in index and "pattern.js?v=4" in index and "chart.js?v=15" in index
     assert "level: false, pattern: false" in chart and "function closedCount(data)" in chart and "closedCount(data);" in chart
     assert len(SC.PRESETS) == 10 and SC.PRESETS[-1]["key"] == "chart_shape" and SC.PRESETS[-1]["sort"] == "shape"
     assert "function shapeSpark(x, w, h)" in scr and "지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요." in scr

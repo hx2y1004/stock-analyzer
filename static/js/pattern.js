@@ -6,6 +6,7 @@
   const BARS = 250;
   const W = 5, GAP_MIN = 10, GAP_MAX = 65, WAIT = 40, KEEP = 20, TOL = 0.03, DEEP = 0.10, NEAR = 0.97;
   const V = 3, SPAN_MIN = 25, SPAN_MAX = 90, LIFE = 20, TOUCH = 5, HIGH = 0.08, FLAT = 0.20, FIT = 0.15, NARROW = 0.70;
+  const BIG = 5, FAR = 10, OVER = 0.05, WIDE = 0.60, LOOSE = 1, LAST1 = 15, LAST2 = 30, SWING = 5;
   const G3_MIN = 10, G3_MAX = 50, TOL3 = 0.04, DEEP3 = 0.07, EVEN3 = 0.6;
   const ARM_MIN = 8, ARM_MAX = 45, ARM_RATE = 2, SH_MIN = 0.20, SH_MAX = 0.65, SH_GAP = 0.15, NECK = 0.20;
   const CUP_MIN = 30, CUP_MAX = 130, CUP_LOW = 0.12, CUP_HIGH = 0.45, RIM = 0.05, ROUND = 0.5, RISE = 0.20, HLIFE = 25;
@@ -226,35 +227,84 @@
     return k < 0 ? null : [k, s, u, w];
   }
 
+  // 앞뒤 BIG 봉에서 가장 높은(up = 1) · 낮은(-1) 큰 점만. 마지막 점 e 가 확인된 봉까지만 본다
+  const big = (ps, X, up, e) => ps.filter((p) => {
+    if (p > e) return false;
+    const near = X.slice(Math.max(p - BIG, 0), Math.min(p + BIG, e + V) + 1);
+    return up > 0 ? X[p] >= Math.max(...near) : X[p] <= Math.min(...near);
+  });
+  // 바깥으로 벗어난 점이 없는 선(두 점을 이음) 가운데 닿은 점이 가장 많은 것(같으면 긴 것, 그다음 앞의 것) → 닿은 점들
+  function touch(ps, X, up, wide) {
+    let best = null, much = 0, long = 0;
+    ps.forEach((p, i) => {
+      for (let j = i + 1; j < ps.length; j++) {
+        const q = ps[j];
+        if (q - p < FAR) continue;
+        const k = (X[q] - X[p]) / (q - p);
+        let hit = [];
+        for (const d of ps) {
+          const off = (X[d] - (X[p] + k * (d - p))) * up;
+          if (off > OVER * wide) { hit = []; break; }
+          if (off >= -FIT * wide) hit.push(d);
+        }
+        if (hit.length > much || (hit.length && hit.length === much && q - p > long)) { best = hit; much = hit.length; long = q - p; }
+      }
+    });
+    return best;
+  }
+  // 큰 고점 hs · 저점 ls 에서 바깥 선에 닿은 점만 → [고점들, 저점들]. 안쪽의 얕은 고점 · 저점은 버린다
+  function outer(hs, ls, H, L, e) {
+    if (hs.length < 2 || ls.length < 2) return null;
+    const wide = Math.max(...hs.map((p) => H[p])) - Math.min(...ls.map((p) => L[p])), a = touch(hs, H, 1, wide), b = touch(ls, L, -1, wide);
+    if (!a || !b || hs.length + ls.length - a.length - b.length > LOOSE) return null;
+    const a1 = a[a.length - 1], b1 = b[b.length - 1], span = Math.max(a1, b1) - Math.min(a[0], b[0]);
+    if (span < SPAN_MIN || Math.min(a1 - a[0], b1 - b[0]) < WIDE * span) return null;
+    if (Math.max(a1, b1) < e - LAST1 || Math.min(a1, b1) < e - LAST2) return null;
+    let turn = 0, side = 0;
+    [...new Set(a.concat(b))].sort((x, y) => x - y).forEach((d) => {      // 위 선과 아래 선을 번갈아 닿은 횟수
+      const now = a.includes(d) ? 1 : -1;
+      if (now !== side) { turn++; side = now; }
+    });
+    return turn >= SWING ? [a, b] : null;
+  }
+
+  // 쐐기 · 삼각형 · 박스. 마지막 점마다 모든 점으로 먼저 찾고, 없으면 큰 점만 이어 본다
   function lines(H, L, C) {
     const n = C.length, out = [], hs = pivots(H.map((v) => -v), V), ls = pivots(L, V);
     const pts = [...new Set(hs.concat(ls))].sort((x, y) => x - y);
     pts.forEach((e, j) => {
       const c = e + V;
       if (c + LIFE + KEEP < n - 1) return;
-      for (let i = 0; i < j; i++) {                                 // 긴 것부터
-        const s0 = pts[i];
-        if (e - s0 > SPAN_MAX) continue;
-        if (e - s0 < SPAN_MIN) break;
-        const has = (p) => s0 <= p && p <= e, ph = hs.filter(has), pl = ls.filter(has), r = shape(ph, pl, H, L, C, e);
-        if (!r) continue;
-        const [k, s, u, w] = r;
-        let end = -1, way = 0;
-        for (let d = e + 1; d < Math.min(c + LIFE + 1, n); d++) {
-          const hi = u[0] + u[1] * (d - s), lo = w[0] + w[1] * (d - s);
-          if (hi <= lo) { end = d - 1; break; }                     // 두 선이 만남 = 기간 만료
-          if (C[d] > hi || C[d] < lo) { end = d; way = C[d] > hi ? 1 : -1; break; }
+      let r = null, ph, pl;
+      for (const only of [false, true]) {
+        const xh = only ? big(hs, H, 1, e) : hs, xl = only ? big(ls, L, -1, e) : ls;
+        for (let i = 0; i < j && !r; i++) {                         // 긴 것부터
+          const s0 = pts[i];
+          if (e - s0 > SPAN_MAX) continue;
+          if (e - s0 < SPAN_MIN) break;
+          const has = (p) => s0 <= p && p <= e;
+          ph = xh.filter(has); pl = xl.filter(has);
+          if (only) [ph, pl] = outer(ph, pl, H, L, e) || [[], []];
+          r = shape(ph, pl, H, L, C, e);
         }
-        if (end < 0 && c + LIFE < n - 1) end = c + LIFE;
-        const x = end >= 0 ? end : n - 1;
-        let t = way || WAY[k];
-        if (!t) t = C[n - 1] * C[n - 1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) ? -1 : 1;      // 양쪽 다 되는 모양: 지금 더 가까운 선
-        const main = t < 0 ? 1 : 0, f = main ? w : u, a = main ? pl[0] : ph[0];
-        out.push({ name: NAME[k], c, end, way, want: WAY[k], to: f[0] + f[1] * (x - s),
-          segs: [[ph[0], u], [pl[0], w]].map(([i0, g]) => [i0, g[0] + g[1] * (i0 - s), x, g[0] + g[1] * (x - s)]), thin: [], main,
-          at: (main ? f[1] > 0 : f[1] < 0) ? a : Math.floor((a + x) / 2) });      // 기울어 내려가는 선은 시작점에 (이름이 선과 겹치지 않게)
-        break;
+        if (r) break;
       }
+      if (!r) return;
+      const [k, s, u, w] = r;
+      let end = -1, way = 0;
+      for (let d = e + 1; d < Math.min(c + LIFE + 1, n); d++) {
+        const hi = u[0] + u[1] * (d - s), lo = w[0] + w[1] * (d - s);
+        if (hi <= lo) { end = d - 1; break; }                     // 두 선이 만남 = 기간 만료
+        if (C[d] > hi || C[d] < lo) { end = d; way = C[d] > hi ? 1 : -1; break; }
+      }
+      if (end < 0 && c + LIFE < n - 1) end = c + LIFE;
+      const x = end >= 0 ? end : n - 1;
+      let t = way || WAY[k];
+      if (!t) t = C[n - 1] * C[n - 1] < (u[0] + u[1] * (x - s)) * (w[0] + w[1] * (x - s)) ? -1 : 1;      // 양쪽 다 되는 모양: 지금 더 가까운 선
+      const main = t < 0 ? 1 : 0, f = main ? w : u, a = main ? pl[0] : ph[0];
+      out.push({ name: NAME[k], c, end, way, want: WAY[k], to: f[0] + f[1] * (x - s),
+        segs: [[ph[0], u], [pl[0], w]].map(([i0, g]) => [i0, g[0] + g[1] * (i0 - s), x, g[0] + g[1] * (x - s)]), thin: [], main,
+        at: (main ? f[1] > 0 : f[1] < 0) ? a : Math.floor((a + x) / 2) });      // 기울어 내려가는 선은 시작점에 (이름이 선과 겹치지 않게)
     });
     return out;
   }
