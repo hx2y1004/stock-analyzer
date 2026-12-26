@@ -281,6 +281,10 @@
       if (r.pullback) b.push(B('20일선 눌림목', 'hot'));
       else if (r.ma20_gap != null) b.push(B(`20일선 ${pct(r.ma20_gap, 1)}`));
       if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
+    } else if (kind === 'shape' && r.shape) {          // 📐 차트 모양
+      const g2 = r.shape.gap_pct;
+      b.push(B(esc(r.shape.name)));
+      b.push(B(g2 == null ? '—' : g2 >= 0 ? `완성까지 ${pct(g2, 1)}` : '완성선 위'));
     } else if (kind === 'short') {
       if (isKR(r.ticker)) {
         if (g.short_bal_pct != null) b.push(B(`잔고 ${g.short_bal_pct.toFixed(2)}%`, g.short_bal_pct >= 2 ? 'hot' : ''));
@@ -292,6 +296,17 @@
       }
     }
     return b.join('') || '<span class="ab-muted">—</span>';
+  }
+  // 📐 차트 모양 작은 그림: 회색 주가 선 + 흰 모양 선 (서버 chart_shapes.near_shape 값 그대로, 매수 · 매도 색 없음)
+  function shapeSpark(x, w, h) {
+    const last = x.line.length - 1, gs = x.segs.concat(x.thin);
+    const vs = x.line.concat(...gs.map((g) => [g[1], g[3]]));
+    const lo = Math.min(...vs), hi = Math.max(...vs), span = (hi - lo) || 1, denom = last || 1;
+    const X = (i) => (2 + (i / denom) * (w - 4)).toFixed(1), Y = (v) => (2 + (1 - (v - lo) / span) * (h - 4)).toFixed(1);
+    const seg = (g, extra) => `<line x1="${X(g[0])}" y1="${Y(g[1])}" x2="${X(g[2])}" y2="${Y(g[3])}" stroke="#f3f6fb" ${extra}/>`;
+    return `<svg class="shape" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" stroke-linecap="round" aria-hidden="true" focusable="false">`
+      + `<polyline points="${x.line.map((v, i) => X(i) + ',' + Y(v)).join(' ')}" stroke="#7d8ca1" stroke-width="1.2" stroke-linejoin="round"/>`
+      + x.segs.map((g) => seg(g, 'stroke-width="1.6"')).join('') + x.thin.map((g) => seg(g, 'stroke-width="1" stroke-dasharray="3 3" opacity=".6"')).join('') + '</svg>';
   }
   function sigCoverage(d) {
     const sm = d.signal_meta || {}, kind = d.preset && d.preset.signal;
@@ -335,6 +350,10 @@
       list.innerHTML = `<p class="ab-empty">${signalEmpty(d)}</p>`;
       return;
     }
+    if (!d.items.length && bKind === 'shape') {
+      list.innerHTML = '<p class="ab-empty">지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요.</p>';
+      return;
+    }
     if (!d.items.length) {
       const fundNote = c.with_fund < c.universe ? ` 펀더멘탈 점수는 아직 ${c.with_fund}/${c.universe}종목만 집계돼 결과가 적을 수 있어요.` : '';
       list.innerHTML = `<p class="ab-empty">조건에 맞는 종목이 없습니다.${fundNote}</p>`;
@@ -353,7 +372,8 @@
         <td class="num" data-label="RSI">${num(r.rsi14, 0)}</td>
         <td class="num" data-label="PER (TTM)">${r.per == null ? '—' : num(r.per, 1, 'x')}</td>
         <td class="num ${dir(r.upside_pct)}" data-label="상승여력">${pct(r.upside_pct, 1)}</td>
-        ${bKind ? `<td class="sc-sig-td" data-label="근거"><div class="sc-sigs">${sigBadges(r, bKind)}</div></td>` : ''}
+        ${bKind ? `<td class="sc-sig-td" data-label="근거">${bKind === 'shape' && r.shape
+          ? `<div class="shape-cell">${shapeSpark(r.shape, 104, 40)}<div class="sc-sigs">${sigBadges(r, bKind)}</div></div>` : `<div class="sc-sigs">${sigBadges(r, bKind)}</div>`}</td>` : ''}
         <td class="sc-act" data-label="">
           <button type="button" class="sc-star" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}" aria-pressed="false" aria-label="${esc(r.name)} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}"></button>
@@ -383,8 +403,8 @@
           <button type="button" class="sc-star" data-t="${t}" data-n="${n}" aria-pressed="false" aria-label="${n} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${t}" data-n="${n}"></button></div>
       </div>
-      <div class="scm-r2">
-        <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>
+      <div class="scm-r2${bKind === 'shape' ? ' with-shape' : ''}">
+        <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>${bKind === 'shape' && r.shape ? shapeSpark(r.shape, 124, 44) : ''}
       </div>
       <div class="scm-strip">
         <div><span>RSI(14)</span><b>${num(r.rsi14, 0)}</b></div>

@@ -5,6 +5,14 @@
 
 ---
 
+## 차트 `지지·저항` · `패턴` 버튼 · 스크리너 `차트 모양` 프리셋 (sa-v289)
+
+- 새 파일 3개: `screening/chart_shapes.py`(모양 찾기, 순수 계산) · `static/js/pattern.js`(같은 계산 + 차트에 그리기) · `static/js/level.js`(지지 · 저항). 테스트 `tests/test_chart_shapes_sa289.py`.
+- **`chart_shapes.py` 와 `pattern.js` 는 반드시 같이 고칠 것** — 식 · 상수 · 고르는 순서가 다르면 목록과 차트가 어긋난다. 테스트가 400개 일봉으로 두 결과를 비교한다(node 필요).
+- 저장: ai_cache `chart_shapes:KR` · `chart_shapes:US` 시장별 1행(14일, 메모리 캐시 안 씀, 새 테이블 없음). 값 = `{ticker: {name, to, line, segs, thin}}` — `to` 완성선 가격, `line` 모양 시작 12봉 앞부터의 종가, `segs` · `thin` `[[봉, 값, 봉, 값]]`(봉 번호는 `line` 기준). 장 마감 배치가 통째로 새로 쓴다. 배포 뒤 시장별 첫 장 마감 배치 전에는 목록이 비어 있다.
+- 점수 · 순위 · 알림 · AI 봇 · 추세 탭에는 쓰지 않는다. 동결 10종 0줄.
+- `tests/test_analyze_speed_sa274.py`: 주말에 돌리면 가짜 일봉이 1개 모자라 오류가 나던 것을 고침(평일 결과는 같음).
+
 ## AI 아레나 M4 — 5초 실시간 자동 갱신 · 시안 A 텍스트 틱 모션 (sa-v261)
 
 - 프론트만: `arena.js?v=8` · `ai_bots.html`(리더보드 제목 옆 `#arLive` `실시간` 알약) · `style.css?v=249`(파일 끝 `아레나 PR M4`) · SW `sa-v261` · 테스트. 백엔드 · 동결 10종 · `main.js` · `logo.js` 0줄.

@@ -61,7 +61,7 @@ def store(monkeypatch):
 
 def test_us_only_presets(store):
     by = {p["key"]: p for p in SC.PRESETS}
-    assert "trend_long" not in by and len(by) == len(SC.PRESETS) == 9
+    assert "trend_long" not in by and len(by) == len(SC.PRESETS) == 10
     assert {k for k, p in by.items() if "KR" in (p.get("hide") or [])} == {"momentum_today", "breakout_volume"}
     assert {k: p["market"] for k, p in by.items() if p.get("market")} == {"momentum_today": "US", "breakout_volume": "US", "flow_double": "KR"}
     for k in ("momentum_today", "breakout_volume"):
@@ -194,7 +194,7 @@ def test_overlays_removed():
         assert s not in CHART, s
     assert "overlay=scalp" not in MAIN + BOTS and "'scalp' ? '5m'" not in MAIN and ".ct-scalp" not in CSS
     assert "const SCALP_Q = '?chart=5m';" in BOTS and "VWAP" not in BOTS and "'5분봉 차트로 보기'" in BOTS
-    assert re.findall(r'data-ind="(\w+)"', INDEX) == ["ma", "bb", "ichimoku"]
+    assert re.findall(r'data-ind="(\w+)"', INDEX) == ["ma", "bb", "ichimoku", "level", "pattern"]
     # 예전 저장값은 지워서 개수 · 태그에 남지 않는다
     assert "delete S.ind.donchian;" in CHART and "localStorage.removeItem('sa_chart_scalp_ov')" in CHART
 
@@ -223,10 +223,10 @@ def test_quarter_revenue_keys(route, fake, _clean, rows, want):  # noqa: F811
 
 
 def test_versions_and_guardrails():
-    assert "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v23"
-    assert "main.js?v=185" in INDEX and "chart.js?v=14" in INDEX and "screener.js?v=53" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v289'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v23"
+    assert "main.js?v=185" in INDEX and "chart.js?v=15" in INDEX and "screener.js?v=54" in _read("templates", "screener.html")
     assert "ai_bots.js?v=75" in _read("templates", "ai_bots.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=264" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=265" in _read("templates", f"{t}.html"), t
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 219
     assert "transition: all" not in CSS and '"arena"' not in MAIN

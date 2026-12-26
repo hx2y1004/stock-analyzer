@@ -10317,6 +10317,9 @@ screener.init({
     "flag_get": lambda k: ai_cache.get(k, use_mem=False),
     "flag_put": lambda k: ai_cache.put(k, None, "warm_flag", {"done": 1}, ttl_seconds=90 * 86400),
     "on_warm": lambda m, data: trend_setups.fill_defense(m, data),
+    # 차트 모양 목록: 시장별 ai_cache 1행 (장 마감 배치가 새로 씀, 새 테이블 없음 — sa-v289)
+    "shape_get": lambda m: (ai_cache.get(f"chart_shapes:{m}", use_mem=False) or ({},))[0],
+    "shape_put": lambda m, v: ai_cache.put(f"chart_shapes:{m}", None, "chart_shapes", v, ttl_seconds=14 * 86400, use_mem=False),
 })
 bot_engine.D["snapshot_earnings"] = screener.earnings_dates     # 실적 블랙아웃 1순위: 스냅샷 DB 조회만
 bot_engine.D["snapshot_fund"] = screener.fund_scores            # 중장기 추세 펀더멘털 안전망 예비 값: 스냅샷 DB 조회만
@@ -10349,6 +10352,10 @@ def _on_batch_features(market, feats, data):
     """장 마감 배치 → 스크리너 기술 지표 + 추세 셋업 확정 (같은 일봉 재사용, 추가 다운로드 없음) → 추세 알림.
     봇 _RUN_LOCK 안이라 여기서는 배지 비교 · 스냅샷 저장까지만 하고 발송은 _BG_EXEC 로 넘긴다 (sa-v272)."""
     screener.upsert_technicals(market, feats, data)
+    try:
+        screener.save_shapes(market, data)
+    except Exception as e:
+        app.logger.warning(f"[SCREENER] {market} 차트 모양 저장 실패: {e}")
     n = trend_setups.on_batch(market, data)
     if n > 0:
         try:

@@ -276,11 +276,11 @@ def test_two_cards_css():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js")
-    assert "main.js?v=185" in INDEX and "screener.js?v=53" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v289'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in INDEX and "screener.js?v=54" in _read("templates", "screener.html")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "style.css?v=264" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
+        assert "style.css?v=265" in h and "notify.js?v=19" in h and "ui.js?v=3" in h, t
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

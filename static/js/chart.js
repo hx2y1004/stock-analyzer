@@ -18,6 +18,7 @@
   const DEFAULT_RANGE = { '5m': 'BARS', '10m': 'BARS', '1h': 'BARS', '1d': '6M', '1wk': '1Y', '1mo': 'ALL' };
   const INTRA_IVS = ['5m', '10m', '1h'];
   const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570 };   // 정규장 시작 (거래소 현지 분)
+  const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960 };  // 정규장 마감
   const EXT_COLOR = '#cbd5e1';        // 장외 가격 점선 (sa-v278)
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
@@ -39,7 +40,7 @@
   // ── 상태 ────────────────────────────────────────────────────────────────
   const S = {
     type: 'candlestick',
-    ind: Object.assign({ ma: true, bb: false, ichimoku: false }, store.get('chartInd', {})),
+    ind: Object.assign({ ma: true, bb: false, ichimoku: false, level: false, pattern: false }, store.get('chartInd', {})),
     subs: null,                  // { rsi, macd } — 저장값 없으면 폭에 따라 기본값
     color: store.get('chartColor', 'auto'),   // 'auto' | 'kr' | 'us'
     range: null,                 // 현재 기간 프리셋 (사용자가 직접 확대·이동하면 null)
@@ -231,6 +232,13 @@
     return rec;
   }
 
+  // 마감이 확정된 봉까지의 개수: 정규장이 끝나기 전이면 오늘 봉을 뺀다 (지지·저항 · 패턴이 장중에 흔들리지 않게)
+  function closedCount(data) {
+    const i = lastIndex(), tz = isKRW() ? 'Asia/Seoul' : 'America/New_York', now = isoOf(tzShift(Math.floor(Date.now() / 1000), tz));
+    const open = i >= 0 && data.dates[i] === now.slice(0, 10) && +now.slice(11, 13) * 60 + +now.slice(14, 16) < REG_CLOSE[tz];
+    return open ? i : i + 1;
+  }
+
   function renderMain(data, h, last) {
     const rec = addChart($('mainChart'), h, last, 'price');
     const chart = rec.chart, pal = palette(), dates = data.dates;
@@ -278,6 +286,11 @@
       [['ma5', '#f0a500'], ['ma20', '#58a6ff'], ['ma60', '#3fb950'], ['ma120', '#f85149']].forEach(([k, c]) => {
         chart.addLineSeries({ ...ind, color: c, lineWidth: 1 }).setData(withGaps(dates, data[k]));
       });
+    }
+    if (S.interval === '1d' && (S.ind.level || S.ind.pattern)) {
+      const n = closedCount(data);
+      if (S.ind.level) window.ChartLevel.draw(chart, LWC, data, n);
+      if (S.ind.pattern) window.ChartPattern.draw(chart, LWC, data, n);
     }
     rec.series = main;
     S.main = rec;
@@ -547,7 +560,11 @@
   function paintToolbar() {
     const press = (el, on) => { if (!el) return; el.classList.toggle('active', on); el.setAttribute('aria-pressed', on ? 'true' : 'false'); };
     document.querySelectorAll('[data-ctype]').forEach((b) => press(b, b.dataset.ctype === S.type));
-    ['ma', 'bb', 'ichimoku'].forEach((k) => press(document.querySelector(`[data-ind="${k}"]`), !!S.ind[k]));
+    ['ma', 'bb', 'ichimoku', 'level', 'pattern'].forEach((k) => {
+      const b = document.querySelector(`[data-ind="${k}"]`);
+      press(b, !!S.ind[k]);
+      if (b && (k === 'level' || k === 'pattern')) b.hidden = S.interval !== '1d';      // 일봉에서만
+    });
     ['rsi', 'macd'].forEach((k) => press(document.querySelector(`[data-sub="${k}"]`), !!S.subs[k]));
     const cb = $('chartColorBtn');
     if (cb) {
@@ -570,6 +587,8 @@
     if (S.ind.ma) ind.push('MA');
     if (S.ind.bb) ind.push('BB');
     if (S.ind.ichimoku) ind.push('일목');
+    if (S.interval === '1d' && S.ind.level) ind.push('지지');
+    if (S.interval === '1d' && S.ind.pattern) ind.push('패턴');
     if (S.subs.rsi) ind.push('RSI');
     if (S.subs.macd) ind.push('MACD');
     if (S.type === 'line') ind.push('라인');
@@ -581,16 +600,19 @@
     if (cnt) { cnt.textContent = String(a.count); cnt.hidden = a.count === 0; }
     const box = $('chartSummaryTags');
     if (!box) return;
-    const key = a.tags.join('|');
+    const key = a.tags.join('|') + '|' + ($('chartToolbar') || box).clientWidth;
     if (box.dataset.key === key) return;
     box.dataset.key = key;
-    box.textContent = '';
-    const shown = a.tags.slice(0, 3);
-    const more = a.tags.length - shown.length;
     const add = (txt, cls) => { const t = document.createElement('span'); t.className = cls; t.textContent = txt; box.appendChild(t); };
-    shown.forEach((t) => add(t, 'ct-mini-tag'));
-    if (more > 0) add(`+${more}`, 'ct-mini-tag ct-mini-more');
     box.hidden = a.tags.length === 0;
+    for (let n = 3; n > 0; n--) {                    // 좁아서 맨 앞 기간 태그가 잘리면 하나씩 줄여 +N 으로
+      box.textContent = '';
+      a.tags.slice(0, n).forEach((t) => add(t, 'ct-mini-tag'));
+      const more = a.tags.length - n;
+      if (more > 0) add(`+${more}`, 'ct-mini-tag ct-mini-more');
+      const first = box.firstElementChild;
+      if (!first || first.getBoundingClientRect().left >= box.getBoundingClientRect().left - 0.5) break;
+    }
     box.setAttribute('aria-label', `차트 설정 열기${a.tags.length ? ' · 현재 ' + a.tags.join(', ') : ''}`);
   }
   function setDrawer(open) {
@@ -656,6 +678,7 @@
         if (!S.data || !S.main) return;
         const h = heights();
         const lastSub = S.charts[S.charts.length - 1];
+        syncSettingsSummary();
         S.charts.forEach((r) => r.chart.applyOptions({ height: r === S.main ? h.main : (r === lastSub ? h.sub + 22 : h.sub) }));
       }, 150);
     });

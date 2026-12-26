@@ -102,8 +102,8 @@ with A.app.app_context():
             meta = cl.get("/api/screener/meta").get_json()
         ps = meta["presets"]
         emo = [p["emoji"] for p in ps]
-        check(len(ps) == 9 and ps[-1]["key"] == "leading_sector" and ps[-1]["emoji"] == "🧭" and ps[-1]["badges"] == "lead",
-              f"프리셋 9개 · 9번째 🧭 주도 섹터 ({len(ps)})")
+        check(len(ps) == 10 and ps[8]["key"] == "leading_sector" and ps[8]["emoji"] == "🧭" and ps[8]["badges"] == "lead"
+              and ps[9]["key"] == "chart_shape", f"프리셋 10개 · 9번째 🧭 주도 섹터 · 10번째 📐 차트 모양 ({len(ps)})")
         check(len(set(emo)) == len(emo) and next(p for p in ps if p["key"] == "earnings_beat")["emoji"] == "🎯"
               and "trend_long" not in {p["key"] for p in ps}, f"이모지 중복 없음 (어닝 Beat 🎯) · 20일 돌파 + RS 는 추세 셋업 탭으로 통합 {emo}")
     finally:
