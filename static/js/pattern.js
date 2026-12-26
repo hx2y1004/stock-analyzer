@@ -34,6 +34,7 @@
         for (let d = a + 1; d < b; d++) if (H[d] > H[m]) m = d;
         const to = H[m];
         if (to / hi - 1 < DEEP) continue;
+        if (least(L, Math.max(a - 40, 0), a) < L[a] || Math.max(...H.slice(Math.max(a - 60, 0), a)) < to) continue;      // 앞서 충분히 내려온 끝의 바닥만
         let end = -1, way = 0;
         for (let d = b + 1; d < Math.min(b + WAIT + 1, n); d++) {
           if (C[d] > to || C[d] < lo) { end = d; way = C[d] > to ? 1 : -1; break; }

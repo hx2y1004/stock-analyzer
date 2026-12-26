@@ -75,7 +75,7 @@ def test_css_guardrails_and_versions():
     assert "@media" not in arena.replace("@media (prefers-reduced-motion: reduce)", "") and "repeat(auto-fit" in arena and "tabular-nums" in arena
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=265" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v289'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v290'" in _read("static/service-worker.js")
     assert "'/api/arena'" in _read("static/service-worker.js")
 
 
@@ -218,7 +218,7 @@ def test_pr5_css_alignment_and_versions():
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=265" in _read(f"templates/{t}.html"), t
     assert "arena.js?v=18" in _read("templates/ai_bots.html")
-    assert "CACHE_VERSION = 'sa-v289'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v290'" in _read("static/service-worker.js")
 
 
 
@@ -357,7 +357,7 @@ def test_m2_css_guardrails():
         assert s + " {" in m2, s
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=265" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v289'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v290'" in _read("static/service-worker.js")
 
 
 # ── PR M3 종목 로고 · 한국명 · 차트 0% 출발점 ──────────────────────────────────
@@ -568,7 +568,7 @@ def test_m4_css_tick_and_guardrails():
     assert "@media" not in m4.replace("@media (prefers-reduced-motion: reduce)", "")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=265" in _read(f"templates/{t}.html"), t
-    assert "CACHE_VERSION = 'sa-v289'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v290'" in _read("static/service-worker.js")
 
 
 # ── 아레나 PR M12 — B-1 슬림 계좌 패널 · 스택 표 · @container · 해시 · 툴팁 ──
