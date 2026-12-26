@@ -56,7 +56,7 @@
     data: null, charts: [], main: null, fs: false, mainFit: 0,
     candle: null, vol: null, hoverI: null, liveAt: 0, liveOpen: null,   // 마지막 봉 실시간 반영 (sa-v273)
     ext: null, extLine: null,    // 장외 가격 · 축 라벨 (sa-v278)
-    cloud: null, pad: RIGHT_OFFSET,          // 일목 구름의 점들 · 마지막 봉 오른쪽 여백(봉 수)
+    cloud: null, pad: RIGHT_OFFSET, tickLen: 8, tickUnit: 2,          // 일목 구름의 점들 · 마지막 봉 오른쪽 여백(봉 수)
     // mainFit: PC 2열에서 Row 1 높이에 맞춘 메인 차트 높이
   };
   // 없앤 겹쳐 보기(20일 돌파 · VWAP·ORB)의 예전 저장값 정리 (sa-v287)
@@ -218,7 +218,8 @@
       grid: { vertLines: { color: GRID }, horzLines: { color: GRID } },
       crosshair: { mode: LWC.CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#30363d', minimumWidth: isMobile() ? 56 : 70 },
-      timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad,
+      timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad, tickMarkMaxCharacterLength: S.tickLen,
+        tickMarkFormatter: (time, type) => (!S.intra && type > S.tickUnit ? '' : null),      // 고른 간격보다 작은 단위의 글자가 끝에 홀로 남지 않게
         minBarSpacing: 0.02, fixLeftEdge: false, lockVisibleTimeRangeOnResize: true },
       // 모바일 핵심: 세로 드래그는 페이지 스크롤로 넘기고, 가로 드래그만 차트 이동
       handleScroll: { vertTouchDrag: false, horzTouchDrag: true, pressedMouseMove: true, mouseWheel: true },
@@ -226,6 +227,34 @@
       kineticScroll: { touch: true, mouse: false },
       trackingMode: { exitMode: LWC.TrackingModeExitMode.OnTouchEnd },
     };
+  }
+
+  // ── 날짜 축 간격 ──────────────────────────────────────────────────────────
+  // 라이브러리는 글자마다 같은 자리(8글자 ≈ 80px)를 잡고 앞 글자와 그만큼 못 떨어진 달을 건너뛴다 → 거래일이 적은 달만 빠져 듬성듬성해진다.
+  // 그래서 글자가 안 겹치는 가장 촘촘한 간격(매달 · 2 · 3 · 4 · 6개월 · 1년 …)을 고르고, 딱 그 간격만 남는 봉 수를 자리 폭으로 준다.
+  // days: 달 사이에 날짜도 넣을 때의 봉 수 / months: [남길 최소 봉 수(한 단계 짧은 간격보다 크고 이 간격보다 작음), 이 간격의 봉 수] / year: 1년 봉 수
+  const TICKS = {
+    '1d': { days: [1, 2, 3, 5, 9], months: [[15, 19], [30, 38], [51, 58], [71, 78], [112, 118]], year: 247 },
+    '1wk': { days: [1, 2], months: [[3, 4], [7, 8], [11, 13], [16, 17], [24, 26]], year: 52 },
+    '1mo': { days: [], months: [[1, 1], [2, 2], [3, 3], [4, 4], [6, 6]], year: 12 },
+  };
+  function tickGap(px, font) {      // px = 봉 하나의 폭 → [자리 봉 수, 가장 작은 글자 단위(라이브러리 번호: 0 연 · 1 월 · 2 일)]
+    const t = TICKS[S.interval], d = t.days.find((n) => n * px >= 64);
+    if (d) return [d, 2];
+    const m = t.months.find((x) => x[1] * px >= font * 3.2);
+    if (m) return [m[0], 1];
+    const y = [1, 2, 5, 10, 20].find((k) => k * t.year * px >= font * 4.3) || 50;
+    return [Math.round((y - 0.3) * t.year), 0];
+  }
+  function fitTicks() {
+    if (!S.main) return;
+    const c = S.main.chart, px = c.timeScale().options().barSpacing, font = c.options().layout.fontSize;
+    const [gap, unit] = S.intra ? [0, 2] : tickGap(px, font);
+    const len = S.intra ? 8 : (gap - 0.5) * px * 8 / (5 * (font + 4));      // 라이브러리 식 ceil(자리 폭 ÷ 봉 폭)을 거꾸로
+    if (unit === S.tickUnit && Math.abs(len / S.tickLen - 1) < 0.03) return;
+    S.tickLen = len;
+    S.tickUnit = unit;
+    S.charts.forEach((r) => r.chart.timeScale().applyOptions({ tickMarkMaxCharacterLength: len }));
   }
 
   function destroy() {
@@ -452,6 +481,7 @@
         syncing = true;
         S.charts.forEach((t) => { if (t !== src) t.chart.timeScale().setVisibleLogicalRange(r); });
         syncing = false;
+        fitTicks();
         if (S.extLine && S.extLine.options().axisLabelVisible !== lastVisible()) paintExt();
         // 사용자가 직접 확대·이동하면 프리셋 강조 해제 (LWC 범위 이벤트는 비동기라 '우리가 정한 범위'와 비교)
         // 그린 직후(400ms)는 보조 차트의 늦은 초기 범위 이벤트라 사용자 조작이 아님 → 강조 유지
@@ -492,6 +522,7 @@
       const ws = S.charts.map((r) => { try { return r.chart.priceScale('right').width(); } catch (e) { return 0; } });
       const w = Math.max(0, ...ws);
       if (w > 0) S.charts.forEach((r) => { try { r.chart.priceScale('right').applyOptions({ minimumWidth: w }); } catch (e) {} });
+      fitTicks();      // 폭만 바뀌면(회전 · 접기) 범위 이벤트가 없다
     } catch (e) {}
   }
 
