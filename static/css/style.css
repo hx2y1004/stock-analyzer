@@ -7367,8 +7367,9 @@ body.al-lock { overflow: hidden; }
 .sc-sig-td { min-width: 0; }
 .sc-sigs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 260px; }
 .shape { flex: none; display: block; }
-.shape-cell { display: flex; align-items: center; gap: 10px; margin: -3px 0; }
+.shape-cell { display: flex; align-items: center; gap: 6px; margin: -3px 0; }
 .shape-cell .sc-sigs { flex-direction: column; align-items: flex-start; gap: 2px; }
+.shape-cell .sc-sigs:has(> :nth-child(3)) { flex-flow: row wrap; gap: 4px; }          /* 프리셋을 여러 개 켜 배지가 3개 이상이면 옆으로 채워 행 높이를 줄인다 */
 .sc-sig { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--bg3); color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sc-sig.good { color: #34d399; background: rgba(52, 211, 153, .12); }
 .sc-sig.up { color: var(--green); } .sc-sig.down { color: var(--red); }
@@ -9769,6 +9770,8 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
   .sc-add span { display: none; }
   .sc-add { width: 32px; height: 30px; padding: 0; justify-content: center; }
   .sc-table .sc-name { margin-right: 0; }
+  .sc-table:has(.shape-cell) :is(th, td) { padding-left: 4px; padding-right: 4px; }          /* 차트 모양: '완성까지 +0.0%' 배지가 잘리지 않게 */
+  .shape-cell:has(.sc-sig:nth-child(3)) { flex-direction: column; align-items: flex-start; width: 200px; }          /* 배지가 많으면 그림 아래에 두 개씩 */
 }
 /* 641~767px: 아이콘만으로는 641~700px 에서 표가 여전히 넘쳐(측정 655px) 보조 열 'PER (TTM)'(6번째) 만 숨김 — 비교 화면에는 그대로 있음 */
 @media (min-width: 641px) and (max-width: 767px) {

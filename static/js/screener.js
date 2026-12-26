@@ -24,7 +24,7 @@
 
   const TR_STATES = ['pre', 'new', 'on', 'broken'];
   const TR_OLD = { turning_up: 'pre', uptrend: 'on', turning_down: 'broken' };      // sa-v285 전 링크의 상태 이름
-  const S = { tab: 'trends', market: 'ALL', preset: '', meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
+  const S = { tab: 'trends', market: 'ALL', presets: [], meta: null, basket: store.get('scBasket', []), cmp: [], period: '6M', loggedIn: false,
     tMarket: 'ALL', tPattern: 'all', tExclude: false, tState: 'all', tSort: 'score', tPick: 'strong', tKpi: null, trends: null, trendsLoading: false, dMarket: 'ALL', dCat: 'ALL', dSeq: 0, dQ: '', dMine: false,
     nMarket: 'KR', nSort: 'ratio', nSeq: 0, nAt: 0, nOpen: new Set(), nView: 'brief', mb: null, mbAt: 0, mbSeq: 0, mbStage: 'all', sns: null, snsAt: 0, snsSeq: 0 };
   const TABS = ['trends', 'screen', 'disclosures', 'theme-news', 'compare'];
@@ -52,7 +52,7 @@
     const st = TR_OLD[q.get('state')] || q.get('state');
     if (S.tab === 'trends' && TR_STATES.includes(st)) S.tState = st;
     if (S.tab === 'trends' && ['rs', 'score', 'early', 'risk', 'return'].includes(q.get('sort'))) S.tSort = q.get('sort');
-    if (q.get('preset') && q.get('preset') !== OLD_BREAKOUT) S.preset = q.get('preset');
+    S.presets = [...new Set((q.get('preset') || '').split(',').map((x) => x.trim()))].filter((k) => k && k !== OLD_BREAKOUT);
     const t = (q.get('tickers') || '').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean);
     if (t.length) S.cmp = [...new Set(t)].slice(0, 3);
   }
@@ -66,7 +66,7 @@
       if (S.nView === 'buzz') { if (S.nMarket !== 'KR') q.set('market', S.nMarket); if (S.nSort !== 'ratio') q.set('sort', S.nSort); } }
     else if (S.tab === 'trends') { q.set('tab', 'trends'); if (S.tMarket !== 'ALL') q.set('market', S.tMarket); if (S.tPattern !== 'all') q.set('pattern', S.tPattern); if (S.tPick !== 'strong') q.set('pick', S.tPick);
       if (S.tExclude) q.set('ex', '1'); if (S.tState !== 'all') q.set('state', S.tState); if (S.tSort !== 'score') q.set('sort', S.tSort); }
-    else { q.set('tab', 'screen'); if (S.market !== 'ALL') q.set('market', S.market); if (S.preset) q.set('preset', S.preset); }
+    else { q.set('tab', 'screen'); if (S.market !== 'ALL') q.set('market', S.market); if (S.presets.length) q.set('preset', S.presets.join(',')); }
     const u = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
     history.replaceState(null, '', u);
   }
@@ -168,33 +168,31 @@
     $('#scPresets').innerHTML = S.meta.presets.map((p) =>
       `<button type="button" class="sc-preset" data-p="${esc(p.key)}" aria-pressed="false"><span aria-hidden="true">${esc(p.emoji)}</span> ${esc(p.name)}</button>`).join('');
     $$('.sc-preset').forEach((b) => b.addEventListener('click', () => {
-      S.preset = S.preset === b.dataset.p ? '' : b.dataset.p;
-      const pd = S.meta.presets.find((x) => x.key === S.preset);
-      if (pd && pd.market && S.market !== pd.market) { S.marketBefore = S.marketBefore || S.market; setMarket(pd.market); }   // 외인·기관 쌍끌이 → 한국 · 당일 모멘텀 등 → 미국
-      else if ((!pd || !pd.market) && S.marketBefore) { setMarket(S.marketBefore); }                        // 빠져나오면 원래 시장으로
-      if (!pd || !pd.market) S.marketBefore = null;
+      const k = b.dataset.p, on = !S.presets.includes(k), pd = presetOf(k);       // 누를 때마다 켜고 끄기 — 켜진 것을 모두 만족하는 종목만
+      S.presets = on ? [...S.presets, k] : S.presets.filter((x) => x !== k);
+      const fixed = picked().some((p) => p.market);
+      if (on && pd.market && S.market !== pd.market) { S.marketBefore = S.marketBefore || S.market; setMarket(pd.market); }   // 외인·기관 쌍끌이 → 한국 · 당일 모멘텀 등 → 미국 (그 시장에서 못 쓰는 프리셋은 풀림)
+      else if (!fixed && S.marketBefore) setMarket(S.marketBefore);                 // 한 시장 전용이 모두 꺼지면 원래 시장으로
+      if (!fixed) S.marketBefore = null;
       paintPresets();
       b.blur();                                   // 터치 기기에서 이전 버튼의 포커스·호버 잔상이 남지 않게
-      // 모바일: 프리셋을 고르면 필터 패널을 접어 결과가 바로 보이게 (상단에 선택 프리셋 칩 · 다시 펼치기는 '필터 ▾')
-      if (window.matchMedia('(max-width: 767px)').matches) {
-        const card = b.closest('.card'), mf = card && card.querySelector('.sc-mfilter');
-        if (card && card.classList.contains('m-open')) { card.classList.remove('m-open'); if (mf) mf.setAttribute('aria-expanded', 'false'); }
-      }
       $('#fSort').value = ''; runQuery();
     }));
     $('#fSort').innerHTML = '<option value="">프리셋 기본</option>' + S.meta.sorts.map((s) => `<option value="${s.key}">${esc(s.name)}</option>`).join('');
     fillSectors();
     paintMarketPresets();
   }
-  // 고른 시장에서 쓰지 않는 프리셋(서버 PRESETS 의 hide)은 버튼을 숨기고, 켜져 있었으면 푼다
+  const presetOf = (k) => S.meta && S.meta.presets.find((x) => x.key === k);
+  const picked = () => S.presets.map(presetOf).filter(Boolean);                     // 켜진 프리셋 (누른 순서)
+  const fits = (p, m) => !(p.hide || []).includes(m) && (!p.market || p.market === m);
+  // 고른 시장에서 쓰지 않는 프리셋(서버 PRESETS 의 hide)은 버튼을 숨기고, 켜져 있던 것 중 이 시장에서 못 쓰는 것만 푼다
   function paintMarketPresets() {
     if (!S.meta) return;
     S.meta.presets.forEach((p) => {
-      const off = (p.hide || []).includes(S.market);
       const b = $(`.sc-preset[data-p="${p.key}"]`);
-      if (b) b.hidden = off;
-      if (off && S.preset === p.key) S.preset = '';
+      if (b) b.hidden = (p.hide || []).includes(S.market);
     });
+    S.presets = picked().filter((p) => S.market === 'ALL' || fits(p, S.market)).map((p) => p.key);
   }
   function fillSectors() {
     const sel = $('#fSector'); const cur = sel.value;
@@ -210,15 +208,14 @@
     paintMarketPresets();
   }
   $$('#scMarket button').forEach((b) => b.addEventListener('click', () => {
-    const pd = S.meta && S.meta.presets.find((x) => x.key === S.preset);
-    if (pd && pd.market && b.dataset.m !== pd.market) S.preset = '';          // 한 시장 전용 프리셋에서 다른 시장을 고르면 프리셋 해제
+    if (S.meta) S.presets = picked().filter((p) => fits(p, b.dataset.m)).map((p) => p.key);      // 한 시장 전용 프리셋은 다른 시장(전체 포함)을 고르면 해제
     S.marketBefore = null;
     setMarket(b.dataset.m); runQuery();
   }));
   $('#fApply').addEventListener('click', () => runQuery());
   $('#fReset').addEventListener('click', () => {
     ['fSector', 'fFund', 'fRsiMin', 'fRsiMax', 'fPer', 'fUpside', 'fSort'].forEach((id) => { $('#' + id).value = ''; });
-    $('#fOrder').value = 'desc'; S.preset = '';
+    $('#fOrder').value = 'desc'; S.presets = [];
     if (S.marketBefore) setMarket(S.marketBefore);           // 프리셋 때문에 바뀐 시장도 되돌린다
     S.marketBefore = null; runQuery();
   });
@@ -226,20 +223,20 @@
 
   let qSeq = 0;
   function paintPresets() {
-    // 항상 현재 프리셋 1개만 강조 (모든 버튼의 상태를 매번 다시 씀)
-    $$('.sc-preset').forEach((b) => { const on = !!S.preset && b.dataset.p === S.preset; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    // 켜진 프리셋을 모두 강조 (모든 버튼의 상태를 매번 다시 씀)
+    $$('.sc-preset').forEach((b) => { const on = S.presets.includes(b.dataset.p); b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     // 모바일에서 '필터 ▾' 가 접혀 있어도 지금 프리셋이 보이게 (PC 는 CSS 로 숨김)
-    const chip = $('#scPresetChip'), pd = S.meta && S.meta.presets.find((x) => x.key === S.preset);
-    if (chip) { chip.hidden = !pd; chip.textContent = pd ? `${pd.emoji} ${pd.name}` : ''; chip.title = pd ? `${pd.name} 프리셋 적용 중` : ''; chip.setAttribute('aria-label', pd ? `적용 중인 프리셋 ${pd.name} (누르면 필터 펼치기)` : '선택한 프리셋'); }
+    const chip = $('#scPresetChip'), ps = picked(), n = ps.length, p0 = ps[0], names = ps.map((p) => p.name).join(' + ');
+    if (chip) { chip.hidden = !n; chip.textContent = n ? `${p0.emoji} ${p0.name}${n > 1 ? ` 외 ${n - 1}개` : ''}` : ''; chip.title = n ? `${names} 프리셋 적용 중` : ''; chip.setAttribute('aria-label', n ? `적용 중인 프리셋 ${names} (누르면 필터 펼치기)` : '선택한 프리셋'); }
   }
 
   async function runQuery() {
     paintPresets();
-    const p = (S.meta.presets.find((x) => x.key === S.preset));
-    $('#scPresetDesc').textContent = p ? `${p.emoji} ${p.desc}` : '프리셋을 누르면 바로 걸러 드려요. 아래에서 조건을 직접 정할 수도 있습니다.';
+    const ps = picked(), n = ps.length, names = ps.map((p) => p.name);
+    $('#scPresetDesc').textContent = n > 1 ? `선택한 ${n}개 프리셋을 모두 만족하는 종목: ${names.join(' + ')}` : n ? `${ps[0].emoji} ${ps[0].desc}` : '프리셋을 누르면 바로 걸러 드려요. 아래에서 조건을 직접 정할 수도 있습니다.';
     writeUrl();
     const q = new URLSearchParams({ market: S.market, limit: '60' });
-    if (S.preset) q.set('preset', S.preset);
+    if (n) q.set('preset', S.presets.join(','));
     const map = { fSector: 'sector', fFund: 'min_fundamental', fRsiMin: 'min_rsi', fRsiMax: 'max_rsi', fPer: 'max_per', fUpside: 'min_upside', fSort: 'sort_by' };
     Object.entries(map).forEach(([id, k]) => { const v = $('#' + id).value; if (v !== '') q.set(k, v); });
     if ($('#fSort').value) q.set('order', $('#fOrder').value);
@@ -295,8 +292,11 @@
         if (r.volume_ratio != null) b.push(B(`거래량 ${r.volume_ratio.toFixed(1)}배`, r.volume_ratio >= 1.5 ? 'good' : ''));
       }
     }
-    return b.join('') || '<span class="ab-muted">—</span>';
+    return b.join('') || NO_SIG;
   }
+  const NO_SIG = '<span class="ab-muted">—</span>';
+  // 켜진 프리셋들의 근거 배지를 누른 순서대로 이어 붙인다 (자료 없는 종류의 '—' 는 모두 없을 때만)
+  const allBadges = (r, kinds) => kinds.map((k) => sigBadges(r, k)).filter((h) => h !== NO_SIG).join('') || NO_SIG;
   // 📐 차트 모양 작은 그림: 회색 주가 선 + 흰 모양 선 (서버 chart_shapes.near_shape 값 그대로, 매수 · 매도 색 없음)
   function shapeSpark(x, w, h) {
     const last = x.line.length - 1, gs = x.segs.concat(x.thin);
@@ -308,14 +308,14 @@
       + `<polyline points="${x.line.map((v, i) => X(i) + ',' + Y(v)).join(' ')}" stroke="#7d8ca1" stroke-width="1.2" stroke-linejoin="round"/>`
       + x.segs.map((g) => seg(g, 'stroke-width="1.6"')).join('') + x.thin.map((g) => seg(g, 'stroke-width="1" stroke-dasharray="3 3" opacity=".6"')).join('') + '</svg>';
   }
-  function sigCoverage(d) {
-    const sm = d.signal_meta || {}, kind = d.preset && d.preset.signal;
+  function sigCoverage(d, kind) {
+    const sm = d.signal_meta || {};
     const have = (kind === 'earn' ? sm.with_earn : kind === 'flow' ? sm.with_flow : sm.with_short) || 0;
     const need = (kind === 'flow' ? (sm.kr_universe || sm.universe) : sm.universe) || 0;
     return { have, need };
   }
-  function signalEmpty(d) {
-    const { have, need } = sigCoverage(d);
+  function signalEmpty(d, kind) {
+    const { have, need } = sigCoverage(d, kind);
     if (need && have < need * 0.9) {
       return `선행지표를 모으는 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 천천히 채우니 잠시 뒤 다시 확인해 주세요.`;
     }
@@ -324,16 +324,20 @@
 
   function renderResults(d) {
     const c = d.meta || {};
-    const sigKind = d.preset && d.preset.signal;
-    const bKind = sigKind || (d.preset && d.preset.badges);          // 근거 배지 열: 선행지표 · 주도 섹터
+    const ps = d.presets || (d.preset ? [d.preset] : []), sigKind = ps.length === 1 && ps[0].signal;
+    const bKinds = [...new Set(ps.map((p) => p.signal || p.badges).filter(Boolean))];      // 근거 배지 열: 선행지표 · 주도 섹터 · 차트 모양
     if (d.market && d.market !== S.market) { setMarket(d.market); writeUrl(); }    // 서버가 한 시장 전용 프리셋으로 시장을 맞춘 경우
-    const cov = sigKind ? sigCoverage(d) : null;
+    const cov = ps.filter((p) => p.signal).map((p) => sigCoverage(d, p.signal)).sort((a, b) => a.have / (a.need || 1) - b.have / (b.need || 1))[0];      // 여러 개면 가장 덜 모인 것
     $('#scAsof').textContent = coverageNote(c) + (cov && cov.need && cov.have < cov.need ? ` · 선행지표 수집 중 ${cov.have}/${cov.need}` : '');
     $('#scCount').textContent = `${d.total.toLocaleString('ko-KR')}종목`;
     $('#scNote').textContent = d.total > d.items.length ? ` · 상위 ${d.items.length}개 표시` : '';
     const list = $('#scList');
     if (!c.with_price) {
       list.innerHTML = '<p class="ab-empty">아직 첫 집계 전입니다. 서버가 시세를 모으는 중이에요 (몇 분 걸려요). 잠시 후 새로고침해 주세요.</p>';
+      return;
+    }
+    if (!d.items.length && ps.length > 1) {
+      list.innerHTML = '<p class="ab-empty">선택한 프리셋 조건을 모두 만족하는 종목이 없어요. 일부 프리셋을 해제해 보세요.</p>';
       return;
     }
     if (!d.items.length && d.preset && d.preset.key === 'leading_sector') {
@@ -347,10 +351,10 @@
       return;
     }
     if (!d.items.length && sigKind) {
-      list.innerHTML = `<p class="ab-empty">${signalEmpty(d)}</p>`;
+      list.innerHTML = `<p class="ab-empty">${signalEmpty(d, sigKind)}</p>`;
       return;
     }
-    if (!d.items.length && bKind === 'shape') {
+    if (!d.items.length && bKinds[0] === 'shape') {
       list.innerHTML = '<p class="ab-empty">지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요.</p>';
       return;
     }
@@ -361,7 +365,7 @@
     }
     list.innerHTML = `<div class="ab-scroll"><table class="ab-table sc-table">
       <thead><tr><th>종목</th><th class="num">현재가</th><th class="num">등락률</th><th class="num">펀더멘탈</th><th class="num">RSI</th>
-        <th class="num">PER (TTM)</th><th class="num">상승여력</th>${bKind ? '<th class="sc-sig-h">근거</th>' : ''}<th class="sc-act-h"><span class="sr-only">관심 · 비교</span></th></tr></thead>
+        <th class="num">PER (TTM)</th><th class="num">상승여력</th>${bKinds.length ? '<th class="sc-sig-h">근거</th>' : ''}<th class="sc-act-h"><span class="sr-only">관심 · 비교</span></th></tr></thead>
       <tbody>${d.items.map((r) => `<tr>
         <td data-label="종목"><div class="lg-id">${(window.renderStockLogo ? renderStockLogo(r.ticker, r.name, 'md') : '')}<div class="lg-id-text"><a href="/stock/${encodeURIComponent(r.ticker)}" class="sc-name" title="${esc(r.name)}">${esc(r.name)}</a>
           <span class="ab-muted">${esc(r.ticker)}${r.sector_name ? ' · ' + esc(r.sector_name) : ''}</span>
@@ -372,13 +376,13 @@
         <td class="num" data-label="RSI">${num(r.rsi14, 0)}</td>
         <td class="num" data-label="PER (TTM)">${r.per == null ? '—' : num(r.per, 1, 'x')}</td>
         <td class="num ${dir(r.upside_pct)}" data-label="상승여력">${pct(r.upside_pct, 1)}</td>
-        ${bKind ? `<td class="sc-sig-td" data-label="근거">${bKind === 'shape' && r.shape
-          ? `<div class="shape-cell">${shapeSpark(r.shape, 104, 40)}<div class="sc-sigs">${sigBadges(r, bKind)}</div></div>` : `<div class="sc-sigs">${sigBadges(r, bKind)}</div>`}</td>` : ''}
+        ${bKinds.length ? `<td class="sc-sig-td" data-label="근거">${bKinds.includes('shape') && r.shape
+          ? `<div class="shape-cell">${shapeSpark(r.shape, 84, 34)}<div class="sc-sigs">${allBadges(r, bKinds)}</div></div>` : `<div class="sc-sigs">${allBadges(r, bKinds)}</div>`}</td>` : ''}
         <td class="sc-act" data-label="">
           <button type="button" class="sc-star" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}" aria-pressed="false" aria-label="${esc(r.name)} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${esc(r.ticker)}" data-n="${esc(r.name)}"></button>
         </td></tr>`).join('')}</tbody></table></div>
-      <div class="sc-mcards">${d.items.map((r) => scCard(r, bKind)).join('')}</div>`;
+      <div class="sc-mcards">${d.items.map((r) => scCard(r, bKinds)).join('')}</div>`;
     // 모바일 카드: 빈 곳을 누르면 종목 상세 (버튼 · 링크는 각자 동작).
     // 비교 담기 · ★ 는 누르는 순간 안쪽 아이콘을 다시 그려 e.target 이 문서에서 떨어지므로 이벤트 경로로 판정
     $$('.sc-mcard', list).forEach((c) => c.addEventListener('click', (e) => {
@@ -392,8 +396,8 @@
   }
 
   // 모바일(≤ 640px) 결과 카드 — 추세 셋업 카드와 같은 3단: ① 로고 · 이름 · 티커·업종 / 펀더 점수 · ★ · + ② 큰 현재가 · 등락률 ③ RSI | PER | 상승여력 스트립
-  function scCard(r, bKind) {
-    const t = esc(r.ticker), n = esc(r.name);
+  function scCard(r, bKinds) {
+    const t = esc(r.ticker), n = esc(r.name), shape = bKinds.includes('shape');
     const fs = r.fundamental_score;
     const fund = fs == null ? '<span class="scm-fund none">펀더 —</span>' : `<span class="scm-fund s${Math.floor(fs / 20)}">펀더 ${Math.round(fs)}</span>`;
     return `<div class="card sc-mcard" data-href="/stock/${encodeURIComponent(r.ticker)}">
@@ -403,15 +407,15 @@
           <button type="button" class="sc-star" data-t="${t}" data-n="${n}" aria-pressed="false" aria-label="${n} 관심종목">${STAR(false)}</button>
           <button type="button" class="sc-add" data-t="${t}" data-n="${n}"></button></div>
       </div>
-      <div class="scm-r2${bKind === 'shape' ? ' with-shape' : ''}">
-        <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>${bKind === 'shape' && r.shape ? shapeSpark(r.shape, 124, 44) : ''}
+      <div class="scm-r2${shape ? ' with-shape' : ''}">
+        <div class="tr-pr"><strong>${px(r.price, r.ticker)}</strong><span class="${dir(r.change_pct)}">${pct(r.change_pct)}</span>${r.ai_strategies ? `<span class="sc-ai">AI 신호 ${r.ai_strategies.length}</span>` : ''}</div>${shape && r.shape ? shapeSpark(r.shape, 124, 44) : ''}
       </div>
       <div class="scm-strip">
         <div><span>RSI(14)</span><b>${num(r.rsi14, 0)}</b></div>
         <div><span>PER(TTM)</span><b>${r.per == null ? '—' : num(r.per, 1, 'x')}</b></div>
         <div><span>상승여력</span><b class="${dir(r.upside_pct)}">${pct(r.upside_pct, 1)}</b></div>
       </div>
-      ${bKind ? `<div class="sc-sigs">${sigBadges(r, bKind)}</div>` : ''}
+      ${bKinds.length ? `<div class="sc-sigs">${allBadges(r, bKinds)}</div>` : ''}
     </div>`;
   }
 

@@ -215,10 +215,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=265" in h and "logo.js?v=2" in h, p
+        assert "style.css?v=266" in h and "logo.js?v=2" in h, p
     assert "main.js?v=185" in pages["index.html"] and "trading.js?v=76" in pages["trading.html"]
     assert "ai_bots.js?v=75" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v290'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v291'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":

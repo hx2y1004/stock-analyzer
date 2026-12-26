@@ -84,7 +84,7 @@ const nodes = {}; const node = (s) => (nodes[s] = nodes[s] || Object.assign(mk({
 const $$ = (s) => (s === '.sc-preset' ? btns : s === '#scMarket button' ? mkts : []);
 const $ = (s) => { const m = s.match(/data-p="(\w+)"/); return m ? btns.find((b) => b.dataset.p === m[1]) || null : node(s); };
 Object.defineProperty(node('#scPresets'), 'innerHTML', { set(h) { btns = [...h.matchAll(/data-p="(\w+)"/g)].map((x) => mk({ p: x[1] })); } });
-const S = { market: d.market, preset: d.preset, meta: null };
+const S = { market: d.market, presets: d.preset ? d.preset.split(',') : [], meta: null };
 const window = { matchMedia: () => ({ matches: false }) }; const esc = (x) => x; let ran = 0;
 const runQuery = () => { ran++; }, paintPresets = () => {}, fillSectors = () => {};
 const fetch = async () => ({ json: async () => ({ presets: d.presets, sorts: [], sectors: {} }) });
@@ -92,7 +92,7 @@ const body = (grab('  async function loadMeta()', '  function fillSectors()') + 
 eval(body + `
 (async () => {
   await loadMeta(); if (d.market !== 'ALL') setMarket(d.market);
-  const snap = () => [S.market, S.preset, btns.filter((b) => b.hidden).map((b) => b.dataset.p)];
+  const snap = () => [S.market, S.presets.join(), btns.filter((b) => b.hidden).map((b) => b.dataset.p)];
   const out = [snap()];
   for (const s of d.steps) { (s.length === 2 || s === 'ALL' ? mkts.find((b) => b.dataset.m === s) : btns.find((b) => b.dataset.p === s)).h.click(); out.push(snap()); }
   console.log(JSON.stringify(out));
@@ -115,6 +115,15 @@ def test_preset_buttons_follow_market():
     assert go(["value", "KR"], market="US") == [["US", "", []], ["US", "value", []], ["KR", "value", hid]]   # 다른 프리셋은 유지
     assert go(["momentum_today", "flow_double", "flow_double"]) == [
         ["ALL", "", []], ["US", "momentum_today", []], ["KR", "flow_double", hid], ["ALL", "", []]]          # 이어 눌러도 처음 시장을 기억
+    # 여러 개 동시 선택 (sa-v291): 누른 순서대로 쌓이고, 못 쓰는 것만 빠진다
+    assert go(["value", "flow_double", "chart_shape", "flow_double"]) == [
+        ["ALL", "", []], ["ALL", "value", []], ["KR", "value,flow_double", hid], ["KR", "value,flow_double,chart_shape", hid],
+        ["ALL", "value,chart_shape", []]]
+    assert go(["value", "momentum_today", "breakout_volume", "momentum_today", "flow_double"]) == [
+        ["ALL", "", []], ["ALL", "value", []], ["US", "value,momentum_today", []], ["US", "value,momentum_today,breakout_volume", []],
+        ["US", "value,breakout_volume", []], ["KR", "value,flow_double", hid]]                    # 미국 전용이 하나 남아 있으면 미국 유지 · 한국 전용을 켜면 미국 전용만 해제
+    assert go(["ALL"], market="US", preset="value,momentum_today") == [["US", "value,momentum_today", []], ["ALL", "value", []]]
+    assert go([], market="KR", preset="value,zzz,momentum_today") == [["KR", "value", hid]]
 
 
 def test_old_breakout_link_opens_trends():
@@ -122,7 +131,7 @@ def test_old_breakout_link_opens_trends():
     for q, want in (("?preset=trend_long", "trends"), ("?tab=screen&preset=trend_long&market=KR", "trends"), ("?preset=value", "screen"),
                     ("?tab=screen&preset=value", "screen"), ("?tab=compare&preset=trend_long", "compare")):
         assert f'<body data-tab="{want}">' in c.get("/screener" + q).get_data(as_text=True), q
-    assert "q.get('preset') !== OLD_BREAKOUT" in SCR and "const OLD_BREAKOUT = 'trend_long';" in SCR
+    assert "k !== OLD_BREAKOUT" in SCR and "const OLD_BREAKOUT = 'trend_long';" in SCR
     assert "rs20" not in SCR and "rs_meta" not in SCR and not hasattr(SC, "rs20_map")
 
 
@@ -223,10 +232,10 @@ def test_quarter_revenue_keys(route, fake, _clean, rows, want):  # noqa: F811
 
 
 def test_versions_and_guardrails():
-    assert "CACHE_VERSION = 'sa-v290'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v23"
-    assert "main.js?v=185" in INDEX and "chart.js?v=15" in INDEX and "screener.js?v=54" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v291'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v23"
+    assert "main.js?v=185" in INDEX and "chart.js?v=15" in INDEX and "screener.js?v=55" in _read("templates", "screener.html")
     assert "ai_bots.js?v=75" in _read("templates", "ai_bots.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=265" in _read("templates", f"{t}.html"), t
+        assert "style.css?v=266" in _read("templates", f"{t}.html"), t
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 219
     assert "transition: all" not in CSS and '"arena"' not in MAIN
