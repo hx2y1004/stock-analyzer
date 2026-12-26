@@ -38,7 +38,7 @@ def test_template_labels_and_versions():
     assert "누적 검증" not in html                               # 안내 패널도 새 버튼 이름과 같은 말
     assert "종료 포함은 목록과 관계없이 모든 신호를" in html
     assert "screener.js?v=56" in html and "screener.js?v=50" not in html
-    assert "CACHE_VERSION = 'sa-v294'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v295'" in _read("static", "service-worker.js")
 
 
 def test_js_default_mode_is_live():
