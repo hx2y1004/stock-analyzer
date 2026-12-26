@@ -659,7 +659,7 @@ def test_missing_note_in_page():
     assert 'id="fundMissing" class="fund-missing" hidden' in html and "재무 자료 일부 누락" in html
     assert "fm.hidden = !(stock.fund_missing && stock.fund_missing.length)" in js
     assert ".fund-missing[hidden] { display: none; }" in _read("static", "css", "style.css")
-    assert "main.js?v=185" in html and "CACHE_VERSION = 'sa-v292'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in html and "CACHE_VERSION = 'sa-v293'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
