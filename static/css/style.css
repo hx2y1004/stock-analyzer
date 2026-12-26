@@ -7366,6 +7366,9 @@ body.al-lock { overflow: hidden; }
 /* ── 선행지표 프리셋 (7단계) ──────────────────────────────────────────────── */
 .sc-sig-td { min-width: 0; }
 .sc-sigs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 260px; }
+.shape { flex: none; display: block; }
+.shape-cell { display: flex; align-items: center; gap: 10px; margin: -3px 0; }
+.shape-cell .sc-sigs { flex-direction: column; align-items: flex-start; gap: 2px; }
 .sc-sig { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--bg3); color: var(--text2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sc-sig.good { color: #34d399; background: rgba(52, 211, 153, .12); }
 .sc-sig.up { color: var(--green); } .sc-sig.down { color: var(--red); }
@@ -8178,6 +8181,8 @@ html.nd-lock, html.nd-lock body { overflow: hidden; }
   .sc-mcard .sc-add span { display: none; }
   .sc-mcard .sc-star svg, .sc-mcard .sc-add svg { width: 14px; height: 14px; }
   .scm-r2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+  .scm-r2.with-shape { align-items: center; }
+  .scm-r2 .shape { margin: -8px 0; }
   .scm-r2 .tr-pr strong { font-size: 19px; color: var(--text); }
   .scm-r2 .sc-ai { margin: 0; }
   .scm-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px 0; border-radius: 8px; background: var(--bg3); }

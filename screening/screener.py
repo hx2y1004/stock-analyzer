@@ -18,6 +18,8 @@ import threading
 import time
 from datetime import datetime, timedelta, date
 
+import screening.chart_shapes as chart_shapes
+
 D = {}
 FUND_MAX_AGE = timedelta(days=7)
 FUND_PACE_SEC = 6
@@ -530,6 +532,9 @@ PRESETS = [
     {"key": "leading_sector", "emoji": "🧭", "name": "주도 섹터", "badges": "lead",
      "desc": "시장별 20일 수익률 시총가중 상위 2개 섹터(지주·기타 제외) 소속 · 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) "
              "· 주도 1위 섹터 먼저, 20일선 -2% ~ +3% 눌림목 우선", "sort": "leading"},
+    # ── 📐 차트 모양 (장 마감 배치가 chart_shapes.near_shape 로 찾아 ai_cache 에 저장한 목록만, 점수 · 순위에는 쓰지 않음) ──
+    {"key": "chart_shape", "emoji": "📐", "name": "차트 모양", "badges": "shape",
+     "desc": "쌍바닥 · 쐐기 · 삼각형 · 깃발이 거의 완성된 종목", "sort": "shape"},
 ]
 LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
 LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
@@ -612,7 +617,7 @@ def query(args):
         market = pdef["market"]
     if market in ("KR", "US"):
         q = q.filter(M.market == market)
-    ai_map = {}
+    ai_map, shapes = {}, {}
     cond = preset_cond(preset, M, S)
     if cond is not None:
         q = q.filter(*cond)
@@ -630,6 +635,9 @@ def query(args):
                  for mk in sorted({m2 for (m2, _) in lead_map})]
         q = q.filter(or_(*conds) if conds else M.ticker == "__none__", M.ma60.isnot(None), M.price > M.ma60,
                      or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
+    elif preset == "chart_shape":
+        shapes = shape_map(market)
+        q = q.filter(M.ticker.in_(list(shapes) or ["__none__"]))
     elif preset == "short_squeeze":
         from sqlalchemy import and_, or_
         us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
@@ -658,6 +666,8 @@ def query(args):
     special = _signal_sort(sort_key, M, S)
     if sort_key == "leading":
         special = leading_order(M, lead_map if preset == "leading_sector" else leading_map(market))
+    if sort_key == "shape":
+        special = shape_order(M, shapes if preset == "chart_shape" else shape_map(market))
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
         q = q.order_by(*special, M.market_cap.desc())
     else:
@@ -678,9 +688,47 @@ def query(args):
     if preset == "leading_sector":
         for d, (r, _s) in zip(items, rows):
             d.update(lead_badge(r, lead_map))
+    if preset == "chart_shape":
+        for d in items:
+            x, p = shapes[d["ticker"]], d.get("price")
+            d["shape"] = {**x, "gap_pct": round((x["to"] / p - 1) * 100, 2) if p and p > 0 else None}
     return {"total": total, "items": items,
             "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
             "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
+
+
+def save_shapes(market, data):
+    """장 마감 배치 일봉 → 거의 완성된 차트 모양 {ticker: near_shape} 저장 (추가 다운로드 0). 못 읽는 종목은 건너뛴다."""
+    out = {}
+    for t, df in (data or {}).items():
+        try:
+            x = df[["High", "Low", "Close"]].dropna()
+            s = chart_shapes.near_shape(x["High"].tolist(), x["Low"].tolist(), x["Close"].tolist())
+        except Exception:
+            continue
+        if s:
+            out[t] = s
+    if data:                                         # 일봉을 하나도 못 받은 날은 직전 목록을 둔다
+        D["shape_put"](market, out)
+        log(f"{market} 차트 모양 {len(out)}종목 (일봉 {len(data)}종목)")
+    return len(out)
+
+
+def shape_map(market="ALL"):
+    """{ticker: 모양} — 저장된 목록만 읽는다. 첫 장 마감 배치 전이면 {}."""
+    out = {}
+    for mk in ([market] if market in ("KR", "US") else ["KR", "US"]):
+        out.update((D["shape_get"](mk) if D.get("shape_get") else None) or {})
+    return out
+
+
+def shape_order(M, shapes):
+    """📐 완성선까지 남은 폭이 작은 순 (이미 넘은 종목 먼저), 모양 · 가격이 없는 종목은 뒤."""
+    from sqlalchemy import case, func
+    if not shapes:
+        return []
+    gap = case({t: x["to"] for t, x in shapes.items()}, value=M.ticker) / func.nullif(M.price, 0)      # 가격 0 이어도 0 으로 나누지 않게
+    return [gap.is_(None), gap.asc()]
 
 
 def leading_map(market="ALL"):

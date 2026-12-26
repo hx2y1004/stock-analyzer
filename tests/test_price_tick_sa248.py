@@ -104,9 +104,9 @@ def test_css_and_versions():
     rm = css.index(".sp-tick-up, .sp-tick-down, .sp-tick-up::after, .sp-tick-down::after { animation: none; }")
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=264" in _read(f"templates/{t}.html"), t
+        assert "style.css?v=265" in _read(f"templates/{t}.html"), t
     assert "main.js?v=185" in _read("templates/index.html")
-    assert "CACHE_VERSION = 'sa-v288'" in _read("static/service-worker.js")
+    assert "CACHE_VERSION = 'sa-v289'" in _read("static/service-worker.js")
 
 
 def test_change_label_unified_sa250():
@@ -146,4 +146,4 @@ def test_chart_toolbar_ab1_sa250():
     for sel in (".ct-head {", ".ct-tf-row {", ".ct-drawer {", ".ct-mini-tag {", ".ct-head .ct-set-btn.open {"):
         assert 0 <= css.index(sel) < pr3, sel
     assert re.search(r"\.ct-drawer \{[^}]*background: var\(--bg3\);[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 12px;", css)
-    assert "chart.js?v=14" in html
+    assert "chart.js?v=15" in html

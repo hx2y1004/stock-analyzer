@@ -458,7 +458,7 @@ def test_real_yfinance_block_is_detected(monkeypatch):
 def _prices(n=800):
     rng = np.random.default_rng(3)
     c = 100 * np.exp(np.cumsum(rng.normal(0.0004, 0.015, n)))
-    ix = pd.bdate_range(end=TODAY, periods=n, tz="America/New_York")
+    ix = pd.bdate_range(end=TODAY, periods=n + 1, tz="America/New_York")[-n:]      # 주말에 돌리면 pandas 가 1개 적게 주므로 넉넉히 만들어 자른다
     return pd.DataFrame({"Open": c * 0.998, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": rng.integers(1e6, 5e6, n).astype(float)}, index=ix)
 
 
@@ -659,7 +659,7 @@ def test_missing_note_in_page():
     assert 'id="fundMissing" class="fund-missing" hidden' in html and "재무 자료 일부 누락" in html
     assert "fm.hidden = !(stock.fund_missing && stock.fund_missing.length)" in js
     assert ".fund-missing[hidden] { display: none; }" in _read("static", "css", "style.css")
-    assert "main.js?v=185" in html and "CACHE_VERSION = 'sa-v288'" in _read("static", "service-worker.js")
+    assert "main.js?v=185" in html and "CACHE_VERSION = 'sa-v289'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":
