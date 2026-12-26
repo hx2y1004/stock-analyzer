@@ -179,18 +179,19 @@ const store = { get: (k, d) => d };
 const body = grab("  const TR_STATES = ", "  // ── 탭 ──") + '\n' + src.match(/^  function fixPattern\(\).*$/m)[0];
 const run = (search, tab, edit) => { location = { search, pathname: '/screener', out: null }; document = { body: { dataset: { tab } } };
   const f = new Function('store', 'location', 'document', 'history', 'edit', body + '\n readUrl(); edit(S, fixPattern); writeUrl(); return S;');
-  const s = f(store, location, document, history, edit || (() => {})); return [location.out, s.tab, s.tPick, s.tSort, s.tPattern, s.tMarket, s.preset, s.tMoreOpen]; };
+  const s = f(store, location, document, history, edit || (() => {})); return [location.out, s.tab, s.tPick, s.tSort, s.tPattern, s.tMarket, s.presets.join(), s.tMoreOpen]; };
 console.log(JSON.stringify([
   run('', 'trends'), run('?tab=trends&pick=all&sort=rs', 'trends'), run('?tab=trends&pick=zzz', 'trends'),
   run('?tab=trends&market=US&pattern=b2', 'trends'), run('?tab=trends&pattern=b2', 'trends'),
   run('?tab=trends&market=US&pattern=b2', 'trends', (S, fix) => { S.tMarket = 'KR'; fix(); }),
-  run('?preset=value&market=KR', undefined), run('', undefined), run('?tab=screen', 'screen')]));
+  run('?preset=value&market=KR', undefined), run('', undefined), run('?tab=screen', 'screen'),
+  run('?preset=value,trend_long,,value,chart_shape', undefined)]));
 """
 
 
 @need_node
 def test_url_state():
-    plain, every, bad, us_b2, all_b2, moved, preset, none, screen = _node(URL_JS)
+    plain, every, bad, us_b2, all_b2, moved, preset, none, screen, many = _node(URL_JS)
     assert plain == ["/screener?tab=trends", "trends", "strong", "score", "all", "ALL", "", False]
     assert every[:4] == ["/screener?tab=trends&pick=all&sort=rs", "trends", "all", "rs"]
     assert bad[2] == "strong"
@@ -199,6 +200,7 @@ def test_url_state():
     assert moved[0] == "/screener?tab=trends&market=KR" and moved[4] == "all"
     assert preset[0] == "/screener?tab=screen&market=KR&preset=value" and preset[1] == "screen"            # tab 없는 예전 프리셋 링크
     assert none[1] == "trends" and screen[0] == "/screener?tab=screen"
+    assert many[0] == "/screener?tab=screen&preset=value,chart_shape" and many[1] == "screen"               # 여러 프리셋: 중복 · 없앤 이름은 뺀다
 
 
 LOAD_JS = r"""
@@ -310,8 +312,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=265" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=54" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v290'" in _read("static", "service-worker.js")
+        assert "style.css?v=266" in _read("templates", f"{t}.html"), t
+    assert "screener.js?v=55" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v291'" in _read("static", "service-worker.js")
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 

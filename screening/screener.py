@@ -647,43 +647,48 @@ def stock_facts(ticker):
 
 
 def query(args):
-    """GET /api/screener 파라미터 → 결과 dict. DB 쿼리만 사용 (선행지표는 screener_signals 를 바깥 조인)."""
+    """GET /api/screener 파라미터 → 결과 dict. DB 쿼리만 사용 (선행지표는 screener_signals 를 바깥 조인).
+    preset 은 쉼표로 여러 개 — 모두 만족하는 종목만, 기본 정렬은 마지막 프리셋."""
+    from sqlalchemy import and_, or_
     M, S = D["Model"], D["Signal"]
     q = D["db"].session.query(M, S).outerjoin(S, S.ticker == M.ticker).filter(M.price.isnot(None))
-    preset = args.get("preset") or ""
-    pdef = next((p for p in PRESETS if p["key"] == preset), None)
+    by_key = {p["key"]: p for p in PRESETS}
+    preset_keys = [k for k in dict.fromkeys(x.strip() for x in (args.get("preset") or "").split(",")) if k in by_key]
+    pdefs = [by_key[k] for k in preset_keys]
     market = (args.get("market") or "ALL").upper()
-    if pdef and pdef.get("market"):                  # 한 시장 전용: 외인·기관 쌍끌이 = 한국 · 추세 돌파 + 수급, 당일 모멘텀 = 미국
-        market = pdef["market"]
+    req_markets = {p["market"] for p in pdefs if p.get("market")}      # 한 시장 전용: 외인·기관 쌍끌이 = 한국 · 추세 돌파 + 수급, 당일 모멘텀 = 미국
+    if len(req_markets) > 1:                         # 한국 전용 + 미국 전용: 함께 만족하는 종목이 없다
+        q = q.filter(M.ticker == "__none__")
+    elif req_markets:
+        market = next(iter(req_markets))
     if market in ("KR", "US"):
         q = q.filter(M.market == market)
-    ai_map, shapes = {}, {}
-    cond = preset_cond(preset, M, S)
-    if cond is not None:
-        q = q.filter(*cond)
-    elif preset == "breakout_volume":
-        q = q.filter(M.ma_aligned.is_(True), M.volume_ratio >= 1.3, M.rsi14 >= 45, M.rsi14 <= 70)
-    elif preset == "momentum_today":
-        q = q.filter(M.change_pct >= 3, M.volume_ratio >= 1.5)
-    elif preset == "ai_signals":
-        ai_map = _ai_signal_tickers()
-        q = q.filter(M.ticker.in_(list(ai_map) or ["__none__"]))
-    elif preset == "leading_sector":
-        from sqlalchemy import and_, or_
-        lead_map = leading_map(market)
-        conds = [and_(M.market == mk, M.sector.in_([s for (m2, s) in lead_map if m2 == mk]))
-                 for mk in sorted({m2 for (m2, _) in lead_map})]
-        q = q.filter(or_(*conds) if conds else M.ticker == "__none__", M.ma60.isnot(None), M.price > M.ma60,
-                     or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
-    elif preset == "chart_shape":
-        shapes = shape_map(market)
-        q = q.filter(M.ticker.in_(list(shapes) or ["__none__"]))
-    elif preset == "short_squeeze":
-        from sqlalchemy import and_, or_
-        us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
-                  or_(M.change_pct > 0, M.volume_ratio >= 1.0))
-        kr = and_(M.market == "KR", or_(and_(S.short_bal_pct >= SQ_KR_COVER, S.short_bal_chg_5d < 0), S.short_bal_pct >= SQ_KR_HIGH))
-        q = q.filter(or_(us, kr))
+    ai_map, lead_map, shapes = {}, None, None
+    for key in preset_keys:
+        cond = preset_cond(key, M, S)
+        if cond is not None:
+            q = q.filter(*cond)
+        elif key == "breakout_volume":
+            q = q.filter(M.ma_aligned.is_(True), M.volume_ratio >= 1.3, M.rsi14 >= 45, M.rsi14 <= 70)
+        elif key == "momentum_today":
+            q = q.filter(M.change_pct >= 3, M.volume_ratio >= 1.5)
+        elif key == "ai_signals":
+            ai_map = _ai_signal_tickers()
+            q = q.filter(M.ticker.in_(list(ai_map) or ["__none__"]))
+        elif key == "leading_sector":
+            lead_map = leading_map(market)
+            conds = [and_(M.market == mk, M.sector.in_([s for (m2, s) in lead_map if m2 == mk]))
+                     for mk in sorted({m2 for (m2, _) in lead_map})]
+            q = q.filter(or_(*conds) if conds else M.ticker == "__none__", M.ma60.isnot(None), M.price > M.ma60,
+                         or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
+        elif key == "chart_shape":
+            shapes = shape_map(market)
+            q = q.filter(M.ticker.in_(list(shapes) or ["__none__"]))
+        elif key == "short_squeeze":
+            us = and_(M.market == "US", or_(S.short_pct >= SQ_US_PCT, S.short_ratio >= SQ_US_DAYS),
+                      or_(M.change_pct > 0, M.volume_ratio >= 1.0))
+            kr = and_(M.market == "KR", or_(and_(S.short_bal_pct >= SQ_KR_COVER, S.short_bal_chg_5d < 0), S.short_bal_pct >= SQ_KR_HIGH))
+            q = q.filter(or_(us, kr))
 
     def num(k):
         v = args.get(k)
@@ -701,13 +706,13 @@ def query(args):
     if num("min_upside") is not None:
         q = q.filter(M.upside_pct >= num("min_upside"))
 
-    sort_key = args.get("sort_by") or (pdef or {}).get("sort") or "market_cap"
+    sort_key = args.get("sort_by") or (pdefs[-1]["sort"] if pdefs else "market_cap")
     asc = (args.get("order") or "desc").lower() == "asc"
     special = _signal_sort(sort_key, M, S)
     if sort_key == "leading":
-        special = leading_order(M, lead_map if preset == "leading_sector" else leading_map(market))
+        special = leading_order(M, leading_map(market) if lead_map is None else lead_map)
     if sort_key == "shape":
-        special = shape_order(M, shapes if preset == "chart_shape" else shape_map(market))
+        special = shape_order(M, shape_map(market) if shapes is None else shapes)
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
         q = q.order_by(*special, M.market_cap.desc())
     else:
@@ -719,21 +724,20 @@ def query(args):
         limit = 50
     total = q.count()
     rows = q.limit(limit).all()
-    sig_meta = D["signals"].coverage(market) if (pdef or {}).get("signal") and D.get("signals") else None
+    sig_meta = D["signals"].coverage(market) if any(p.get("signal") for p in pdefs) and D.get("signals") else None
     items = [row_dict(r, ai_map.get(r.ticker), s) for r, s in rows]
     lead_meta = None
-    if preset == "leading_sector":
+    if lead_map is not None:
         lead_meta = [{"market": mk, "rank": it["rank"], "name": it["name"], "ret_pct": it["ret_pct"], "basis": it.get("basis")}
                      for (mk, _s), it in sorted(lead_map.items(), key=lambda z: (z[0][0], z[1]["rank"]))]
-    if preset == "leading_sector":
         for d, (r, _s) in zip(items, rows):
             d.update(lead_badge(r, lead_map))
-    if preset == "chart_shape":
+    if shapes is not None:
         for d in items:
             x, p = shapes[d["ticker"]], d.get("price")
             d["shape"] = {**x, "gap_pct": round((x["to"] / p - 1) * 100, 2) if p and p > 0 else None}
     return {"total": total, "items": items,
-            "preset": pdef, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
+            "preset": pdefs[-1] if pdefs else None, "presets": pdefs, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
             "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
 
 
