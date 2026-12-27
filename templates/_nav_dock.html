@@ -17,6 +17,25 @@
 </nav>
 <div class="hs-scrim" id="hsScrim" hidden></div>
 <div class="hs-panel" id="hsPanel" hidden>
+  {#- 빠른 선택: 입력칸이 비어 있을 때만 보인다 (sa-v301, 홈 검색 카드에서 옮김) #}
+  <div class="hs-quick" id="hsQuick" role="group" aria-label="빠른 선택" hidden>
+    <span class="hs-quick-label" aria-hidden="true">빠른 선택</span>
+    {%- for symbol, name in [('AAPL', 'AAPL'), ('TSLA', 'TSLA'), ('NVDA', 'NVDA'), ('MSFT', 'MSFT'), ('005930.KS', '삼성전자'), ('000660.KS', 'SK하이닉스')] %}
+    <a class="hs-chip" href="/stock/{{ symbol }}">{{ name }}</a>
+    {%- endfor %}
+  </div>
   <div class="hs-list" id="hsList" role="listbox" aria-label="검색 결과"></div>
   <p class="hs-msg" id="hsMsg" role="status" hidden></p>
 </div>
+{#- 옆 메뉴의 HTML 만 미리 받아 둔다 (sa-v301). 좌우 옆 탭은 eager, 나머지는 moderate. 스크립트 · API 는 실제로 옮긴 뒤에만 돈다.
+    prerender 는 쓰지 않는다 (숨은 화면이 API 를 부른다). 주소는 메인 메뉴 5개만. 모르는 브라우저는 무시한다. -#}
+{%- if request.path in paths %}
+{%- set near = [paths[at - 1]] if at > 0 else [] %}
+{%- set near = near + paths[at + 1:at + 2] %}
+<script type="speculationrules">
+{{ {'prefetch': [
+  {'source': 'list', 'urls': near, 'eagerness': 'eager'},
+  {'source': 'list', 'urls': paths | reject('in', near + [request.path]) | list, 'eagerness': 'moderate'},
+]} | tojson }}
+</script>
+{%- endif %}

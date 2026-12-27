@@ -155,7 +155,7 @@
 
   function initSearch() {
     const $ = (id) => document.getElementById(id);
-    const btn = $('hsOpen'), form = $('hsForm'), input = $('hsInput'), panel = $('hsPanel'), list = $('hsList'), msg = $('hsMsg'), scrim = $('hsScrim');
+    const btn = $('hsOpen'), form = $('hsForm'), input = $('hsInput'), panel = $('hsPanel'), list = $('hsList'), msg = $('hsMsg'), quick = $('hsQuick'), scrim = $('hsScrim');
     if (!btn || !form || !panel) return { close() {} };
     let open = false, items = [], cur = -1, seq = 0, timer = 0, ctrl = null, gotFor = null, composing = false, going = false;
     const goto = (sym) => { going = true; location.href = `/stock/${encodeURIComponent(sym)}`; };
@@ -173,7 +173,10 @@
       input.setAttribute('aria-activedescendant', list.children[i].id);
       list.children[i].scrollIntoView({ block: 'nearest' });
     };
-    const paint = (text) => {                                   // text: 목록 대신 보일 안내 (null 이면 목록)
+    // text: 목록 대신 보일 안내 (null 이면 목록). 입력칸이 비어 있으면 빠른 선택. 글자를 치면 첫 답이 올 때까지 그대로 두어 깜빡이지 않게 한다
+    const paint = (text) => {
+      const chips = open && !text && !input.value.trim();
+      quick.hidden = !chips;
       list.replaceChildren(...items.map((it, i) => {
         const a = document.createElement('a'), name = document.createElement('span'), sub = document.createElement('span');
         a.className = 'hs-item'; a.id = `hsItem${i}`; a.href = `/stock/${encodeURIComponent(it.symbol)}`; a.tabIndex = -1;
@@ -187,7 +190,7 @@
       mark(-1);
       msg.hidden = !text;
       msg.textContent = text || '';
-      panel.hidden = !items.length && !text;
+      panel.hidden = !items.length && !text && !chips;
       input.setAttribute('aria-expanded', String(!!items.length));
       fit();
     };
@@ -222,6 +225,7 @@
       scrim.hidden = false;
       root.classList.add('sa-searching');
       btn.setAttribute('aria-expanded', 'true');
+      paint(null);
       input.focus({ preventScroll: true });                     // iOS 는 누른 그 순간에 불러야 키보드가 뜬다
       fit();
     }
