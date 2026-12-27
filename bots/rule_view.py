@@ -5,6 +5,7 @@
 """
 import copy
 import json
+import re
 import threading
 import time
 from bisect import bisect_right
@@ -202,13 +203,27 @@ def _sim_open(b, e, fx):
     return c.log
 
 
-def _row(side, t, q, px, fx, b, why, **k):
-    return dict(side=side, ticker=t, shares=q, price=px, currency="USD" if b.market == "US" else "KRW", amount=round(q * px * fx), why=why, **k)
-
-
 def _clock(market, minute):
-    m = minute + (540 if market == "KR" else 570)
-    return f"{m // 60}:{m % 60:02d}"
+    """개장 뒤 몇 분째 → 그 시장 시각 (시, 분)"""
+    return divmod(minute + (540 if market == "KR" else 570), 60)
+
+
+def _where(market):
+    return "뉴욕 " if market == "US" else ""        # 안 붙이면 한국 시각으로 읽힘
+
+
+def _hour(market, minute):
+    h, m = _clock(market, minute)
+    return f"{_where(market)}{'오전' if h < 12 else '오후'} {h if h <= 12 else h - 12}시" + (f" {m}분" if m else "")
+
+
+def _why(market, why):
+    """장부의 까닭에서 '375분째' 만 시각으로"""
+    return re.sub(r"^(\d+)분째", lambda m: _hour(market, int(m[1])), why)
+
+
+def _row(side, t, q, px, fx, b, why, **k):
+    return dict(side=side, ticker=t, shares=q, price=px, currency="USD" if b.market == "US" else "KRW", amount=round(q * px * fx), why=_why(b.market, why), **k)
 
 
 def _orders(b, rows, z):
@@ -225,10 +240,10 @@ def _orders(b, rows, z):
         return dict(day=e["for"], when="시가", rows=[_row("sell" if w == "팔기" else "buy", t, q, px, fx, b, why, cond=why == "급락") for _, w, t, q, px, why in L], note="" if L else "사고팔 것 없음")
     wait = e["status"] == "wait"
     day = e["for"] if wait else nxt
-    at = _clock(b.market, IR.RULE[b.market]["sell"]) if b.kind == "day" else RC.EARN["sell"]
+    at = _where(b.market) + ("{}:{:02d}".format(*_clock(b.market, IR.RULE[b.market]["sell"])) if b.kind == "day" else RC.EARN["sell"])
     out = [_row("sell", t, p[0], v := _price(t, p, z["px"], b.market), fx, b, f"{at} 매도") for t, p in b.main.items() if b.extra["due"].get(t, day) <= day]
     here = str(datetime.now(R.KST if b.market == "KR" else R.ET).date())
-    if e["for"] == here:                            # 오늘 이미 산 것
+    if wait and e["for"] == here:                   # 오늘 이미 산 것. 제목이 다음 날로 넘어가면 보유 · 매매 이력에만
         out += [_row("buy", t, q, px, fx, b, why, done=True) for t, w, q, px, why in e["fills"] if w == "사기"]
     pick = e.get("pick")
     if pick:
@@ -240,7 +255,7 @@ def _orders(b, rows, z):
                 c.buy_one(t, px, fx, pick["why"])
         out += [_row("buy", t, q, px, fx, b, why) for _, _, t, q, px, why in c.log]
     bought = any(x["side"] == "buy" for x in out)
-    return dict(day=day, when="장중", rows=out, note="" if bought and (wait or e["for"] == here) else "장중에 고름")
+    return dict(day=day, when="장중", rows=out, note="" if bought else "장중에 고름")
 
 
 def _plan(b, t):
@@ -289,7 +304,7 @@ def detail(slug):
             for t, w, q, px, why in e["fills"] if e else ():
                 a = T.paid(cost, t, w, q, px)
                 a = e.get("avg", {}).get(t) or a
-                trades.append(dict(day=e["for"], side="sell" if w == "팔기" else "buy", ticker=t, part=label(s), shares=q, price=px, why=why,
+                trades.append(dict(day=e["for"], side="sell" if w == "팔기" else "buy", ticker=t, part=label(s), shares=q, price=px, why=_why(b.market, why),
                                    currency="USD" if b.market == "US" else "KRW", ret=round((px * (1 - b.sc) / a / (1 + b.bc) - 1) * 100, 2) if a and w == "팔기" else None))
     trades = sorted(enumerate(trades), key=lambda v: (v[1]["day"], v[0]), reverse=True)
     n, trades = len(trades), [v for _, v in trades[:MAX_TRADES]]
@@ -313,7 +328,6 @@ def rules(key):
     L, S, E, K = RB.Lead(), RB.Small(), RC.EARN, IR.RULE["KR"]
     fee = lambda b: f"{(b.bc + b.sc) * 100:.2f}%"
     us, kr = T.new_book("day", "US", 1e8), T.new_book("day", "KR", 1e8)
-    hour = lambda m, k: (lambda h, mm: f"{'오전' if h < 12 else '오후'} {h if h <= 12 else h - 12}시" + (f" {mm}분" if mm else ""))(*map(int, _clock(m, k).split(":")))
     chips, *text = {
         "rule_us_lead": ((f"미국 · {L.n}종목", f"{RC.CHECK['lead']}거래일마다"),
                          f"미국 시총 500위 안에서 1년 수익이 상위 30%이고 매출과 이익이 빠르게 느는 {L.n}종목. 남는 돈으로 강한 종목의 급락을 짧게 매수",
@@ -326,12 +340,12 @@ def rules(key):
         "rule_hybrid": (("미국 + 한국", "반반"), "실적 주도주 5천만 원 + 조용한 소형주 5천만 원", "두 규칙과 같음",
                         f"두 쪽의 돈은 서로 옮기지 않음 · 왕복 비용 미국 {fee(L)}, 한국 {fee(S)}"),
         "rule_us_intraday": (("미국 · 장중", "두 규칙 반반"),
-                             f"하루 보유: 장 마감 {T.FULL - IR.RULE['US']['buy'][0]}분 전 점수가 높은 종목. 실적 급등주: 실적 발표 뒤 {hour('US', T._hm(E['signal']))}에 {E['rise']:.0%} 넘게 오른 종목",
-                             f"하루 보유는 다음 거래일 {hour('US', IR.RULE['US']['sell'])}, 실적 급등주는 {E['hold']}거래일 뒤 마감 전",
+                             f"하루 보유: 장 마감 {T.FULL - IR.RULE['US']['buy'][0]}분 전 점수가 높은 종목. 실적 급등주: 실적 발표 뒤 {_hour('US', T._hm(E['signal']))}에 {E['rise']:.0%} 넘게 오른 종목",
+                             f"하루 보유는 다음 거래일 {_hour('US', IR.RULE['US']['sell'])}, 실적 급등주는 {E['hold']}거래일 뒤 마감 전",
                              f"규칙마다 {us.n}종목까지 · 맞는 종목이 없으면 현금 · 왕복 비용 {fee(us)}"),
         "rule_kr_intraday": (("한국 ETF · 장중", "하루 보유"),
-                             f"{hour('KR', K['buy'][0])}~{hour('KR', K['buy'][-1]).split(' ', 1)[1]}에 {K['buy'][1] - K['buy'][0]}분마다, 거래가 많은 국내 ETF {R.ETF_TOP}개 가운데 점수가 높은 것",
-                             f"다음 거래일 {hour('KR', K['sell'])}",
+                             f"{_hour('KR', K['buy'][0])}~{_hour('KR', K['buy'][-1]).split(' ', 1)[1]}에 {K['buy'][1] - K['buy'][0]}분마다, 거래가 많은 국내 ETF {R.ETF_TOP}개 가운데 점수가 높은 것",
+                             f"다음 거래일 {_hour('KR', K['sell'])}",
                              f"{kr.n}종목까지 · 맞는 종목이 없으면 현금 · 왕복 비용 {fee(kr)}"),
     }[key]
     return dict(chips=chips, text=[list(x) for x in zip(("고르는 법", "파는 때", "한도"), text)])

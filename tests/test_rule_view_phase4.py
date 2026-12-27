@@ -141,8 +141,40 @@ def test_intraday_orders(intra, view):
     go(intra, kst(24, 19))
     view["today"] = "2026-12-24"
     d = RV.detail("us-intraday")
-    assert [(r["ticker"], r["side"], r["why"]) for r in d["orders"][0]["rows"]] == [("AAA", "sell", "10:00 매도")] and d["orders"][0]["note"] == "장중에 고름"
+    assert [(r["ticker"], r["side"], r["why"]) for r in d["orders"][0]["rows"]] == [("AAA", "sell", "뉴욕 10:00 매도")] and d["orders"][0]["note"] == "장중에 고름"
     assert d["positions"][0]["plan"] == "12/24 매도" and [p["name"] for p in d["parts"]] == ["하루 보유", "실적 급등주"]
+
+
+def _now(monkeypatch, at):
+    monkeypatch.setattr(RV, "datetime", type("Clock", (datetime,), dict(now=staticmethod(lambda tz=None: at.astimezone(tz)))))
+
+
+def test_us_times_say_new_york_and_done_rows_leave_with_the_title(intra, view, monkeypatch):
+    """산 뒤 제목이 다음 날로 넘어가면 오늘 산 줄은 빠지고 보유 · 매매 이력에만. 장부의 글자는 그대로"""
+    go(intra, et(23, 15, 47))
+    view["today"] = "2026-12-23"
+    _now(monkeypatch, et(23, 15, 50))
+    d, e = RV.detail("us-intraday"), T.entry("dry:rule_us_intraday", "2026-12-22")[1]["day"]
+    o = d["orders"][0]
+    assert e["status"] == "done" and e["fills"][0][4] == "375분째 점수"
+    assert (o["day"], o["note"]) == ("2026-12-24", "장중에 고름") and [(r["side"], r["why"], r.get("done")) for r in o["rows"]] == [("sell", "뉴욕 10:00 매도", None)]
+    assert [p["ticker"] for p in d["positions"]] == ["AAA"] and [(t["day"], t["side"], t["why"]) for t in d["trades"]] == [("2026-12-23", "buy", "뉴욕 오후 3시 45분 점수")]
+
+
+def test_korean_times_and_done_rows_while_still_buying(intra, view, monkeypatch):
+    go(intra, kst(24, 13, 2))
+    view["today"] = "2026-12-24"
+    _now(monkeypatch, kst(24, 13, 5))
+    o = RV.detail("kr-intraday")["orders"][0]                                                       # 아직 더 고를 수 있으면 오늘 제목 아래에 체결로
+    assert (o["day"], o["note"]) == ("2026-12-24", "") and [(r["side"], r["why"], r["done"]) for r in o["rows"]] == [("buy", "오후 1시 점수", True)]
+    go(intra, kst(24, 15, 12))
+    d = RV.detail("kr-intraday")
+    assert d["orders"][0]["day"] == "2026-12-28" and [(r["side"], r["why"]) for r in d["orders"][0]["rows"]] == [("sell", "9:30 매도")]
+    assert [t["why"] for t in d["trades"]] == ["오후 1시 점수"]
+
+
+def test_reason_text():
+    assert RV._why("KR", "370분째 점수") == "오후 3시 10분 점수" and RV._why("US", "실적 발표 뒤 급등") == "실적 발표 뒤 급등" and RV._why("US", "5일선 위 · 5일 지남") == "5일선 위 · 5일 지남"
 
 
 # ── 지수 · 배지 · 월별 ───────────────────────────────────────────────────
@@ -196,9 +228,10 @@ def test_rules_and_names():
     assert list(RV.SLUG) == ["us-lead", "kr-small", "hybrid", "us-intraday", "kr-intraday"] and RV.detail("no") is None
     all_ = json.dumps([RV.rules(k) for k in T.RULE_KEYS], ensure_ascii=False)
     assert not re.search(r"rule_|_lead|칸", all_)
-    for s in ("왕복 비용 0.80%", "왕복 비용 미국 0.20%, 한국 0.80%", "왕복 비용 0.13%", "20거래일마다 점검해 20위 밖", "120거래일마다 점검해 40위 밖", "마감 15분 전", "오전 10시에 10% 넘게",
+    for s in ("왕복 비용 0.80%", "왕복 비용 미국 0.20%, 한국 0.80%", "왕복 비용 0.13%", "20거래일마다 점검해 20위 밖", "120거래일마다 점검해 40위 밖", "마감 15분 전", "뉴욕 오전 10시에 10% 넘게", "하루 보유는 다음 거래일 뉴욕 오전 10시,",
               "오후 1시~3시 10분에 10분마다", "국내 ETF 100개", "다음 거래일 오전 9시 30분"):
         assert s in all_, s
+    assert "뉴욕" not in json.dumps(RV.rules("rule_kr_intraday"), ensure_ascii=False)
 
 
 # ── 누가 볼 수 있나 ──────────────────────────────────────────────────────
