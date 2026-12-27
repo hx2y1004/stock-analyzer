@@ -1,0 +1,29 @@
+/* 실험실 새 화면 (4-1). 모양은 style.css 의 .ab-* 부품 그대로, 여기에는 두 묶음 배치와 칸 폭만 둔다. 폭은 화면이 아니라 칸 기준(@container) */
+.lab-tracks { container-type: inline-size; container-name: lab; }
+.lab-grid { display: grid; gap: 12px; }
+.lab-track h2 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--text2); }
+.lab-tracks .lab-track .ab-cards { grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
+.lab-tracks .ab-card-ret { white-space: nowrap; }
+@container lab (min-width: 600px) {
+  .lab-tracks .lab-track .ab-cards { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .lab-tracks .ab-sb { flex-direction: column; align-items: flex-start; gap: 1px; }
+}
+@container lab (min-width: 860px) {
+  .lab-grid { grid-template-columns: 3fr 2fr; }
+}
+.ab-detail .lab-mix { margin: 0 0 12px; }
+.ab-detail .lab-mix .ar-mix-bar { height: 6px; }
+.lab-mix .up, .lab-months td.up { color: var(--up); }
+.lab-mix .down, .lab-months td.down { color: var(--down); }
+.lab-group + .lab-group { margin-top: 16px; }
+.lab-group h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--text); }
+.lab-group .ab-empty { margin: 0; }
+.lab-months .ab-swatch { margin-right: 7px; }
+.lab-months th:first-child, .lab-months td:first-child { position: sticky; left: 0; background: var(--bg2); }
+.lab-months .ab-table { border-collapse: separate; border-spacing: 0; }
+.lab-rules span { min-width: 56px; }
+.ab-main .ab-detail { container-type: inline-size; container-name: lab-det; }
+@container lab-det (max-width: 600px) {     /* 다섯 봇 이름이 한 줄에: 칸을 똑같이 나누지 않고 글자 길이대로 */
+  .ab-detail .ab-botchips { grid-template-columns: repeat(5, auto); }
+  .ab-detail .ab-chipbtn { font-size: 11.5px; letter-spacing: -0.03em; }
+}
