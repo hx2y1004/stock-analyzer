@@ -243,10 +243,10 @@
             <button type="button" class="lb-tab" data-metric="30d" onclick="loadLeaderboard('30d', this)">30일</button>
             <button type="button" class="lb-tab" data-metric="7d" onclick="loadLeaderboard('7d', this)">7일</button>
           </div>
-          <div class="lb-bot-filter" role="group" aria-label="AI 봇 표시">
-            <button type="button" class="lb-bot-btn active" data-bots="1" aria-pressed="true" onclick="setBotFilter(true)">AI 봇 포함</button>
+          <div class="lb-bot-filter" role="group" aria-label="{{ '봇' if rules_on else 'AI 봇' }} 표시"{% if rules_on %} data-bot="봇"{% endif %}>
+            <button type="button" class="lb-bot-btn active" data-bots="1" aria-pressed="true" onclick="setBotFilter(true)">{{ '봇' if rules_on else 'AI 봇' }} 포함</button>
             <button type="button" class="lb-bot-btn" data-bots="0" aria-pressed="false" onclick="setBotFilter(false)">유저만 보기</button>
-            <a href="/ai-bots?tab=lab" class="lb-link lb-bot-more">AI 봇 성적 자세히 →</a>
+            <a href="/ai-bots?tab=lab" class="lb-link lb-bot-more">{{ '봇' if rules_on else 'AI 봇' }} 성적 자세히 →</a>
           </div>
         </section>
         <section class="card lb-list-card">
@@ -434,6 +434,6 @@
   <script src="/static/js/notify.js?v=20"></script>
   <script src="/static/js/hsort.js?v=1"></script>
   <script src="/static/js/ui.js?v=3"></script>
-  <script src="/static/js/trading.js?v=76"></script>
+  <script src="/static/js/trading.js?v=77"></script>
 </body>
 </html>

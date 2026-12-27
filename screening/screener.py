@@ -576,6 +576,14 @@ PRESETS = [
     {"key": "chart_shape", "emoji": "📐", "name": "차트 모양", "badges": "shape",
      "desc": "헤드앤숄더 · 쌍바닥 · 쐐기 · 깃발 등이 거의 완성된 종목", "sort": "shape"},
 ]
+
+
+def presets():
+    """지금 쓰는 프리셋. 새 규칙 봇으로 바뀐 뒤에는 옛 봇 신호만 보는 'AI 봇 최근 신호'를 뺀다."""
+    off = D["rules_on"]() if D.get("rules_on") else False
+    return [p for p in PRESETS if not (off and p["key"] == "ai_signals")]
+
+
 LS_FUND_MIN = 50                                    # 🧭 주도 섹터 펀더멘털 하한
 LS_PULL_MIN, LS_PULL_MAX = -2.0, 3.0                # 20일선 근접 눌림목 (market_regime.PULLBACK 과 같은 범위)
 TL_FUND_MIN, TL_VOL_MIN, TL_NEAR_PCT = 45, 1.2, 3.0          # (v1 돈치안 55/20 — dc 근거 계산 · 종목 상세 호환용으로만 유지)
@@ -652,7 +660,7 @@ def query(args):
     from sqlalchemy import and_, or_
     M, S = D["Model"], D["Signal"]
     q = D["db"].session.query(M, S).outerjoin(S, S.ticker == M.ticker).filter(M.price.isnot(None))
-    by_key = {p["key"]: p for p in PRESETS}
+    by_key = {p["key"]: p for p in presets()}
     preset_keys = [k for k in dict.fromkeys(x.strip() for x in (args.get("preset") or "").split(",")) if k in by_key]
     pdefs = [by_key[k] for k in preset_keys]
     market = (args.get("market") or "ALL").upper()
