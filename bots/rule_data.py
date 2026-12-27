@@ -247,7 +247,7 @@ def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
     start = end - timedelta(days=days or (BARS_DAYS if rows > 60 else 100))
     px, vol = {}, {}
     for i in range(0, len(tickers), BARS_CHUNK):
-        while D["bot_lock"]():                    # 봇 배치가 돌면 비켜 줌
+        while rows > 60 and D["bot_lock"]():      # 장 마감 계산은 봇 배치가 돌면 비켜 줌(몇 종목만 볼 때는 바로)
             time.sleep(5)
         part = tickers[i:i + BARS_CHUNK]
         try:

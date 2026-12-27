@@ -3,6 +3,7 @@
 순환 스레드가 rule_data.tick 을 거쳐 부름(새 스레드 없음, 봇 작업 중이면 안 부름). 하루의 차례:
   장 마감 계산(calc) : 두 시장이 모두 쉴 때. 미국은 그날 SEC 접수 목록까지 받은 뒤. 장부를 종가로 매기고 다음 장 주문을 적음
   다음 장(urgent)    : 시가로 팔기 → 사기, 5분 뒤 값 기록, 장중 봇의 정해진 시각 일
+  장중 봇            : 분봉 미리 받기 → 고르기(고른 것을 저장) → 다음 분이 끝나면 사기. 한 번에 HOLD 초쯤만 하고 나머지는 다음 차례에 이어서
 고르기 · 장부 계산은 rule_core · rule_book · intraday_rule 을 그대로 부르고, 여기에는 때 · 자료 · 저장만 있음.
 저장: rule_sub_book = 장부(봇 × 나눈 몫), rule_state = 판단한 날마다 한 줄 {몫: 다음 장 주문 · 체결 · 까닭}, rule_slippage_log = 5분 뒤 값.
 """
@@ -20,11 +21,10 @@ import bots.rule_data as R
 import market.market_hours as MH
 
 RULE_LAUNCH_DATE = None                         # 정식으로 시작하는 날(YYYY-MM-DD). 비어 있으면 언제까지나 숨겨 돌리는 장부만 씀
-ON = ("rule_us_lead", "rule_kr_small")          # 혼합과 장중 봇 둘은 토스 거래량 비교 결과를 사용자가 확인한 뒤에 더함
 DRY = "dry:"                                    # 숨겨 돌리는 장부의 이름 앞머리. 정식 장부는 앞머리가 없어 1억에서 새로 시작
 NAMES = {"rule_us_lead": "실적 주도주", "rule_kr_small": "조용한 소형주", "rule_hybrid": "혼합",
          "rule_us_intraday": "미국 장중 매매", "rule_kr_intraday": "한국 장중 매매"}
-RULE_KEYS = tuple(NAMES)
+RULE_KEYS = ON = tuple(NAMES)                    # ON = 켜 둔 봇
 BOOKS = {"rule_us_lead": {"us": ("lead", "US", 1e8)}, "rule_kr_small": {"kr": ("small", "KR", 1e8)},
          "rule_hybrid": {"us": ("lead", "US", 5e7), "kr": ("small", "KR", 5e7)},
          "rule_us_intraday": {"day": ("day", "US", 5e7), "earn": ("earn", "US", 5e7)}, "rule_kr_intraday": {"day": ("day", "KR", 1e8)}}
@@ -34,6 +34,10 @@ BUY_DAYS = 20                                   # 조용한 소형주를 나눠 
 OPEN_FROM, OPEN_ALL, OPEN_END = 6, 30, 60       # 개장 뒤 몇 분: 시가 체결 시작 · 시가가 아직 없는 종목을 기다리는 끝 · 포기
 MAX_TRY = 6
 FULL = 390
+US_VOLUME = 1 / .82                             # 토스 미국 분봉 거래량을 연구 자료의 크기로(2026-12 같은 종목 · 같은 날 비교에서 0.82배)
+PRE = 45                                        # 첫 판단 몇 분 전부터 분봉을 미리 받을지(미국 15:00, 한국 12:15)
+HOLD = 40                                       # 장중 일이 순환 스레드를 한 번에 붙잡는 시간(초). 넘으면 다음 차례에 이어서
+WAIT = RC.EARN["wait_min"]                      # 살 값을 기다리는 분 수. 이 안에 거래가 없으면 안 삼(하루 보유 · 한국 장중도 연구에서 5분)
 _memo = {}
 
 
@@ -474,7 +478,7 @@ def calc(now):
                 R.D["db"].session.rollback()
                 _note(m, day, f"계산 실패: {str(e)[:120]}")
                 raise
-            _note(m, day, "")
+            _note(m, day, "", 0)
             return r
         return job, run, {}
     return None
@@ -552,8 +556,8 @@ def skip_day(market, day, late):
         e = entry(key, prev)[1].get(sub)
         if e is None:
             why = z["why"] if z.get("day") == prev and z.get("why") else "장 마감 계산이 돌지 못함(서버가 쉼)"
-            if load_book(key, sub).extra["as_of"] is None and z.get("day") != prev:
-                continue                            # 아직 한 번도 시작하지 않은 장부
+            if load_book(key, sub).extra["as_of"] is None and not (z.get("day") == prev and z.get("why")):
+                continue                            # 아직 한 번도 시작하지 않은 장부(그날 계산은 다른 봇만 했음)
             e = {"for": day, "fills": []}
         elif late and e["status"] == "wait" and BOOKS[key.removeprefix(DRY)][sub][0] in ("lead", "small"):
             why = f"개장 {OPEN_END}분 안에 시가를 못 받음"
@@ -566,35 +570,42 @@ def skip_day(market, day, late):
 
 
 def slip_step(market, day):
-    """오늘 시가에 사고판 종목의 5분 뒤 값(토스 1분봉)"""
+    """오늘 시가에 사고판 종목의 5분 뒤 값(토스 1분봉). HOLD 초를 넘으면 다음 차례에 이어서"""
     import bots.rule_volume as V
     import services.toss_api as toss
-    prev, T, s, memo = str(MH.prev_trading_day(market, date.fromisoformat(day))), R.D["Slip"], R.D["db"].session, {}
+    end, prev, T, s, memo = time.time() + HOLD, str(MH.prev_trading_day(market, date.fromisoformat(day))), R.D["Slip"], R.D["db"].session, {}
     for key, sub in subs(market, ("lead", "small"), day):
         have = {t for t, in s.query(T.ticker).filter_by(trade_date=day, bot_key=key)}
         for t, _, _, px, why in (entry(key, prev)[1].get(sub) or {}).get("fills", []):
             if t in have or why == "상장폐지":
                 continue
             if t not in memo:
+                if time.time() >= end:
+                    s.commit()
+                    return len(memo)
                 b = V.minute_bars(t, market, day, until=11) if toss.is_enabled() else None
                 memo[t] = next((x[1] for x in b or [] if x[0] >= 5), None)
             p = memo[t]
             s.add(T(trade_date=day, bot_key=key, ticker=t, ref_price=px, price_5m=p, diff_pct=p and round((p / px - 1) * 100, 3)))
             have.add(t)
     s.commit()
+    _memo[f"slip {market}"] = day
     return len(memo)
 
 
-# ── 장중 봇 (아직 꺼 둠) ─────────────────────────────────────────────────
-def daily_bars(names, day, etf=False):
-    """day 까지의 일봉 → intraday_rule 에 넣을 {종목: {o,h,l,c,v}}(320일). 그날 거래가 없던 종목은 뺌.
+# ── 장중 봇 ──────────────────────────────────────────────────────────────
+def daily_bars(names, day, etf=False, end=None):
+    """day 까지의 일봉 → intraday_rule 에 넣을 {종목: {o,h,l,c,v}}(320일). 그날 거래가 없던 종목은 뺌. end 가 지나면 None(다음에 이어서).
     연구와 같은 기준: 미국 주식은 분할만 반영한 값 그대로, 한국 ETF(etf)는 배당까지 반영하고 거래량은 같은 배수로 나눔"""
     import pandas as pd
-    if _memo.get("daily", (0,))[0] == (day, etf, len(names)):
-        return _memo["daily"][1]
-    out, d = {}, date.fromisoformat(day)
-    for i in range(0, len(names), R.BARS_CHUNK):
-        part = names[i:i + R.BARS_CHUNK]
+    if _memo.get("daily", (0,))[0] != (day, etf, len(names)):
+        _memo["daily"] = ((day, etf, len(names)), {}, list(names))
+    _, out, left = _memo["daily"]
+    d = date.fromisoformat(day)
+    while left:
+        if end and time.time() >= end:
+            return None
+        part = left[:R.BARS_CHUNK]
         z = R._download(part, d - timedelta(days=480), d + timedelta(days=1))
         for t in part:
             if isinstance(z.columns, pd.MultiIndex) and t not in z.columns.get_level_values(0):
@@ -605,28 +616,62 @@ def daily_bars(names, day, etf=False):
                 f, ok = (x["Adj Close"] / x["Close"]).to_numpy(float) if etf else 1., (x["Volume"] > 0).to_numpy()
                 out[t] = {k: np.where(ok, x[c].to_numpy(float) * f, np.nan) for k, c in (("o", "Open"), ("h", "High"), ("l", "Low"))}
                 out[t] |= {"c": x["Close"].to_numpy(float) * f, "v": np.where(ok, x["Volume"].to_numpy(float) / f, np.nan)}
+        del left[:R.BARS_CHUNK]
         time.sleep(R.BARS_PAUSE)
-    _memo["daily"] = ((day, etf, len(names)), out)
+    if len(out) < len(names) * .8:                  # 한 묶음이 통째로 빠지면 순위가 틀어짐
+        del _memo["daily"]
+        raise RuntimeError(f"일봉이 덜 옴 {len(out)}/{len(names)}")
     return out
 
 
+def _bars(market, day):
+    """오늘 받은 분봉 {종목: [어디까지 받았는지, 봉(토스 값 그대로), 못 받은 횟수]}. 메모리에만 둠(다시 켜지면 다시 받음)"""
+    if _memo.get("min", (0,))[0] != (market, day):
+        _memo["min"] = ((market, day), {})
+    return _memo["min"][1]
+
+
 def _live(t, market, day, until):
-    """오늘 분봉(받은 것 뒤만 이어 받음)"""
+    """오늘 until 분째 앞까지의 분봉(받은 것 뒤만 이어 받음). 거래량은 연구 자료의 크기로"""
     import bots.rule_volume as V
-    L = _memo.get("min", (0, {}))
-    if L[0] != (market, day):
-        L = _memo["min"] = ((market, day), {})
-    have = L[1].get(t)
-    if not have or have[-1][0] < until - 1:
-        have = V.minute_bars(t, market, day, until=until, have=have) or have
-        if have:
-            L[1][t] = have
-    return have or []
+    import services.toss_api as toss
+    x = _bars(market, day).setdefault(t, [0, [], 0])
+    if x[0] < until:
+        if not toss.is_enabled():
+            raise RuntimeError("토스 키 없음")
+        v = V.minute_bars(t, market, day, until=until, have=x[1])
+        x[:] = [x[0], x[1], x[2] + 1] if v is None else [until, v, 0]
+    return [(*q[:5], q[5] * (US_VOLUME if market == "US" else 1)) for q in x[1] if q[0] < until]
 
 
-def _first(t, market, day, m, until):
-    """m 분째부터 첫 체결 값(그 봉의 시가)"""
-    return next((x[1] for x in _live(t, market, day, until) if x[0] >= m), None)
+def _pull(names, market, day, until, end, least=None):
+    """모두 until 분째 앞까지 받아 둠(least 가 있으면 거기까지라도 받은 종목은 넘어감). 못 받은 종목은 한 번 더. → 다 끝났는지(end 가 지나면 False)"""
+    L, least = _bars(market, day), least or until
+    left = sorted((t for t in names if t not in L or L[t][0] < least and L[t][2] < 2), key=lambda t: t in L and L[t][2])      # 답이 없는 종목이 앞을 막지 않게
+    while left:
+        if time.time() >= end:
+            return False
+        t = left.pop(0)
+        _live(t, market, day, until)
+        if L[t][0] < least and L[t][2] < 2:
+            left.append(t)
+    return True
+
+
+def _whole(names, market, day, until):
+    """받은 종목 → ({종목: 분봉}, 못 받은 종목). 많이 빠지면 순위가 틀어지므로 멈추고 다시 받음"""
+    L = _bars(market, day)
+    miss = sorted(t for t in names if L[t][0] < until)
+    for t in miss:                                  # 다음 판단 때는 다시 받아 봄
+        L[t][2] = 0
+    if len(miss) > max(2, len(names) * .05) or miss and len(miss) == len(names):
+        raise RuntimeError(f"분봉이 덜 옴 {len(names) - len(miss)}/{len(names)}")
+    return {t: x for t in names if t not in miss and (x := _live(t, market, day, until))}, miss
+
+
+def _first(t, market, day, a, b, until):
+    """a 분째부터 b 분째 앞까지 첫 체결 값(그 봉의 시가)"""
+    return next((x[1] for x in _live(t, market, day, until) if a <= x[0] < b), None)
 
 
 def _hm(hm):
@@ -643,6 +688,7 @@ def _sub_of(market, kind, day):
 
 
 def _store(b, prev, e, day):
+    """장부와 그날 줄을 한 번에 저장(둘 중 하나만 남는 일이 없게)"""
     e["fills"] += fills(b, day)
     e["cash"] = round(b.cash)
     save_book(b)
@@ -658,7 +704,7 @@ def sell_step(market, kind, day, minute, length):
     do_splits(b, sp, day, fx)
     at = IR.RULE[market]["sell"] + 1 if kind == "day" else _hm(RC.EARN["sell" if length == FULL else "half_sell"])
     for t in [t for t in b.main if b.extra["due"].get(t, day) <= day]:
-        px = _first(t, market, day, at if kind == "day" or b.extra["due"][t] == day else 0, min(minute, length))
+        px = _first(t, market, day, at if kind == "day" or b.extra["due"][t] == day else 0, length + 1, min(minute, length))
         if px:
             b.sell_one(t, px, fx, "하루 보유" if kind == "day" else f"{RC.EARN['hold']}거래일")
         else:
@@ -671,85 +717,174 @@ def sell_step(market, kind, day, minute, length):
     return len(b.main)
 
 
-def _buy(b, picks, market, day, m, until, why, hold):
-    """고른 종목을 m 분째부터 첫 값에"""
+def _choose(e, names, market, m, why, hold):
+    """고른 종목을 그날 줄에 적어 둠. 사는 것은 m 분째 봉이 끝난 뒤(_fill). at · px = 계산이 끝난 시각과 그때의 값"""
+    import services.toss_api as toss
+    at = datetime.now(R.KST if market == "KR" else R.ET).strftime("%H:%M:%S")
+    now = toss.get_prices(names, timeout=3) or {}
+    e["pick"] = dict(m=m, names=names, why=why, hold=hold, at=at, px={t: (now.get(t) or {}).get("price") for t in names})
+    for k in ("day", "earn"):
+        _memo.pop(f"pick {market} {k}", None)
+
+
+def _fill(b, e, market, day, minute):
+    """적어 둔 종목을 사고 e["pick"] 을 지움. 아직 값이 다 안 나왔으면 False(다음에 다시). 저장은 부르는 쪽이 장부와 함께"""
+    p = e["pick"]
+    m, stop, L = p["m"], p["m"] + WAIT, _bars(market, day)
+    if minute <= m:
+        return False
+    px = {t: _first(t, market, day, m, stop, min(minute, stop + 1)) for t in p["names"]}
+    if minute <= stop + 10 and not all(px[t] or L[t][0] > stop for t in px):
+        return False
     fx, due = _fx(market), date.fromisoformat(day)
-    for _ in range(hold):
+    for _ in range(p["hold"]):
         due = MH.next_trading_day(market, due)
-    for t in picks:
-        px = _first(t, market, day, m, until)
-        if px and b.buy_one(t, px, fx, why):
+    for t, v in px.items():
+        if v and b.buy_one(t, v, fx, p["why"]):
             b.extra["due"][t] = str(due)
+            now = p["px"].get(t)
+            e.setdefault("real", []).append([t, p["at"], now, v, now and round((now / v - 1) * 100, 3)])
+    e["fills"] += fills(b, day)
+    del e["pick"]
+    if "k" not in e or e["k"] == IR.RULE[market]["buy"][-1]:
+        e["status"] = "done"
+    return True
 
 
-def _wait_minute(market, m, most=120):
-    """m 분째 봉이 끝날 때까지"""
-    end = time.time() + most
-    while time.time() < end and _minute(market, datetime.now(R.KST))[1] < m + 1:
-        time.sleep(3)
+def fill_step(market, kind, day, minute):
+    b, prev, e = _sub_of(market, kind, day)
+    if not _fill(b, e, market, day, minute):
+        R._mem["retry"][f"intra fill {market} {kind}"] = time.time() + 5
+        return 0
+    _store(b, prev, e, day)
+    return len(b.main)
+
+
+def _picked(market, kind, day):
+    """적어 두고 아직 안 산 것이 있는지(서버가 다시 켜져도 DB 에서 이어짐)"""
+    job = f"pick {market} {kind}"
+    if _memo.get(job) != day:
+        if (_sub_of(market, kind, day)[2] or {}).get("pick"):
+            return True
+        _memo[job] = day
+    return False
+
+
+def pre_step(market, day, minute, length):
+    """일봉과 분봉을 몇 종목씩 미리 받아 둠"""
+    b, prev, e = _sub_of(market, "day", day)
+    if e["status"] != "skip" and length == FULL and len(b.main) < b.n:
+        end = time.time() + R.STEP_SEC
+        D = daily_bars(e["pool"], prev, market == "KR", end)
+        if D is None or not _pull(D, market, day, minute, end, 1):
+            return 0
+        for x in _bars(market, day).values():
+            x[2] = 0
+    _memo[f"pre {market}"] = day
+    return 1
 
 
 def day_step(market, day, minute, length):
-    """하루 보유: 판단할 분봉이 끝날 때마다 점수를 매겨 다음 분에 삼. 늦게 불려도 그 분까지의 봉만 씀"""
-    b, prev, e = _sub_of(market, "day", day)
+    """하루 보유: 판단할 분봉이 끝날 때마다 점수를 매김. 늦게 불려도 그 분까지의 봉만 씀"""
+    end, (b, prev, e), plan = time.time() + HOLD, _sub_of(market, "day", day), IR.RULE[market]["buy"]
     if e["status"] == "skip" or length != FULL:     # 반일장 오후에는 사지 않음
         if e["status"] != "skip":
             e.update(status="skip", why="반일장")
             _store(b, prev, e, day)
         _memo[f"buy {market}"] = day
         return 0
-    last = max(k for k in IR.RULE[market]["buy"] if k < minute)
-    todo = [k for k in IR.RULE[market]["buy"] if e.get("k", -1) < k <= last]
-    D, model = daily_bars(e["pool"], prev, market == "KR"), IR.load_model(os.path.join(os.path.dirname(__file__), f"intraday_{market.lower()}.json"))
-    done = [t for t, w, *_ in e["fills"] if w == "사기"]
-    if len(b.main) < b.n:
-        bars = {t: x for t in D if (x := _live(t, market, day, minute))}
+    if e.get("pick"):
+        return 0
+    last = max(k for k in plan if k < minute)
+    todo = [k for k in plan if e.get("k", -1) < k <= last]
+    if todo and len(b.main) < b.n:
+        D = daily_bars(e["pool"], prev, market == "KR", end)
+        if D is None or not _pull(D, market, day, last + 1, end):
+            return 0                                # 덜 받음: 다음 차례에 이어서
+        bars, miss = _whole(D, market, day, last + 1)
+        if miss:
+            e["why"] = f"분봉을 못 받음 {', '.join(miss)}"
+        model = IR.load_model(os.path.join(os.path.dirname(__file__), f"intraday_{market.lower()}.json"))
         for k in todo:
-            got = [t for t, _ in IR.pick(model, market, k, D, bars, held=list(b.main), done=done)]
+            if len(b.main) >= b.n:
+                break
+            got = [t for t, _ in IR.pick(model, market, k, D, bars, held=list(b.main), done=[t for t, w, *_ in e["fills"] if w == "사기"])]
+            e["k"] = k
             if got:
-                _wait_minute(market, k + 1)
-                _buy(b, got, market, day, k + 1, max(minute, k + 2), f"{k}분째 점수", 1)
-    e["k"] = last
-    if last == IR.RULE[market]["buy"][-1]:
-        e["status"] = "done"
+                _choose(e, got, market, k + 1, f"{k}분째 점수", 1)
+                if time.time() >= end or not _fill(b, e, market, day, minute):
+                    break
+    if not e.get("pick"):
+        e["k"] = last
+        if last == plan[-1]:
+            e["status"] = "done"
     _store(b, prev, e, day)
-    _memo[f"last {market}"] = (day, last)
+    _memo[f"last {market}"] = (day, e["k"])
     return len(b.main)
 
 
 def earn_step(day, minute):
-    """미국 실적 급등주: 10시 1분에 공시 목록을 직접 이어 받고 나서 고름"""
-    b, prev, e = _sub_of("US", "earn", day)
-    if e["status"] != "skip":
+    """미국 실적 급등주: 10시 1분에 공시 목록을 직접 이어 받고 나서 고름. 받을 것이 많으면 여러 차례로 나눔"""
+    end, (b, prev, e) = time.time() + HOLD, _sub_of("US", "earn", day)
+    if e["status"] != "wait" or e.get("pick"):
+        _memo["earn"] = day
+        return 0
+    w = _memo.get("earn work")
+    if not w or w["day"] != day:
         R.scan_8k()
-    ciks, ok = R.earn_reports(day)
-    if e["status"] == "skip":
-        pass
-    elif not ok:
-        if minute < _hm(RC.EARN["signal"]) + 9:     # 이 뒤로는 scan_8k 가 다음 날 것을 봄
-            raise RuntimeError("실적 공시 목록을 다 못 봄")
-        e.update(status="skip", why="실적 공시 목록을 다 못 봄")
-    else:
+        ciks, ok = R.earn_reports(day)
+        if not ok:
+            if minute < _hm(RC.EARN["signal"]) + 9:     # 이 뒤로는 scan_8k 가 다음 날 것을 봄
+                raise RuntimeError("실적 공시 목록을 다 못 봄")
+            e.update(status="skip", why="실적 공시 목록을 다 못 봄")
+            _store(b, prev, e, day)
+            _memo["earn"] = day
+            return 0
         U, best = R.D["Universe"], {}
         for u in U.query.filter(U.market == "US", U.cik.in_(sorted(ciks)), U.cap_rank <= RC.EARN["rank"]):
             if u.cik not in best or (u.turnover or 0) > (best[u.cik].turnover or 0):       # 종류가 둘인 회사는 거래가 많은 쪽
                 best[u.cik] = u
         rank_ = {u.ticker: u.cap_rank for u in best.values()}
-        C, m, L = closes(list(rank_), prev), _hm(RC.EARN["buy"]), []
-        for t, (c, to, last) in C.items():
-            x = [q for q in _live(t, "US", day, m) if q[0] < m] if last == prev and to > 0 else []
-            if x:
-                L.append((t, c, x[-1][4], sum(q[4] * q[5] for q in x), to, rank_[t]))
-        got = RC.earn_pick(L, list(b.main))
-        if got:
-            _wait_minute("US", m)
-            if not all([_first(t, "US", day, m, m + 1) for t in got]):
-                _wait_minute("US", m + RC.EARN["wait_min"] - 1, 400)
-            _buy(b, got, "US", day, m, m + RC.EARN["wait_min"], "실적 발표 뒤 급등", RC.EARN["hold"])
-        e.update(status="done", seen=len(L))
+        w = _memo["earn work"] = dict(day=day, rank=rank_, left=sorted(rank_), C={})
+    while w["left"]:
+        if time.time() >= end:
+            return 0
+        part = w["left"][:R.BARS_CHUNK]
+        C = closes(part, prev)
+        if len(part) >= 5 and not C:
+            raise RuntimeError("일봉을 하나도 못 받음")
+        w["C"].update(C)
+        del w["left"][:R.BARS_CHUNK]
+    m = _hm(RC.EARN["buy"])
+    C = {t: x for t, x in w["C"].items() if x[2] == prev and x[1] >= RC.EARN["to20"]}      # 거래대금이 모자란 종목은 어차피 못 고르므로 분봉도 안 받음
+    if not _pull(C, "US", day, m, end):
+        return 0
+    bars, miss = _whole(C, "US", day, m)
+    got = RC.earn_pick([(t, C[t][0], x[-1][4], sum(q[4] * q[5] for q in x), C[t][1], w["rank"][t]) for t, x in bars.items()], list(b.main))
+    e.update(seen=len(bars), **({"why": f"분봉을 못 받음 {', '.join(miss)}"} if miss else {}))
+    if got:
+        _choose(e, got, "US", m, "실적 발표 뒤 급등", RC.EARN["hold"])
+    if not got or _fill(b, e, "US", day, minute):
+        e["status"] = "done"
     _store(b, prev, e, day)
     _memo["earn"] = day
-    return len(e["fills"])
+    _memo.pop("earn work")
+    return len(bars)
+
+
+def end_step(market, day, length):
+    """장이 끝났는데 못 한 일이 남은 장중 봇의 줄을 닫음"""
+    n = 0
+    for kind in ("day", "earn"):
+        b, prev, e = _sub_of(market, kind, day)
+        if e and e["status"] == "wait":
+            e.pop("pick", None)
+            e.update(status="done" if e["fills"] else "skip", why="반일장" if kind == "day" and length != FULL else "장 안에 계산이나 값 받기를 다 못 함")
+            _store(b, prev, e, day)
+            n += 1
+    _memo.pop("daily", None)
+    _memo.pop("min", None)
+    return n
 
 
 def urgent(now):
@@ -762,8 +897,12 @@ def urgent(now):
         if k is None or k < 0 or k > n + 30:
             continue
         kinds = {BOOKS[b][s][0] for b in ON for s in BOOKS[b] if BOOKS[b][s][1] == m}
-        if "day" in kinds and k < n and ok(f"intra buy {m}") and _memo.get(f"buy {m}") != day:
-            z = IR.RULE[m]["buy"]
+        z = IR.RULE[m]["buy"]
+        for kind in kinds & {"day", "earn"}:
+            job = f"intra fill {m} {kind}"
+            if k > 0 and ok(job) and _picked(m, kind, day):
+                return job, lambda: fill_step(m, kind, day, k), {}
+        if "day" in kinds and k < n and ok(f"intra buy {m}") and _memo.get(f"buy {m}") != day and not _picked(m, "day", day):
             if k > z[0] and _memo.get(f"last {m}") != (day, max(x for x in z if x < k)):
                 return f"intra buy {m}", lambda: day_step(m, day, k, n), {}
         if "earn" in kinds and _hm(RC.EARN["buy"]) <= k < 90 and _memo.get("earn") != day and ok("intra earn"):
@@ -784,6 +923,10 @@ def urgent(now):
             return job, run, {}
         if _memo.get(f"skip {m}") != day and ok(f"skip {m}"):
             return once(f"skip {m}", lambda: skip_day(m, day, False))
+        if "day" in kinds and z[0] - PRE <= k <= z[0] and _memo.get(f"pre {m}") != day and ok(f"intra pre {m}"):
+            return f"intra pre {m}", lambda: pre_step(m, day, k, n), {}
+        if kinds & {"day", "earn"} and k >= n + 15 and _memo.get(f"end {m}") != day and ok(f"end {m}"):
+            return once(f"end {m}", lambda: end_step(m, day, n))
         if not kinds & {"lead", "small"}:
             continue
         if OPEN_FROM <= k < OPEN_END and _memo.get(f"open {m}") != day and ok(f"open {m}"):
@@ -792,7 +935,7 @@ def urgent(now):
                 return f"open {m}", lambda: open_step(m, day, k), {}
             _memo[f"open {m}"] = day
         if k >= 12 and _memo.get(f"open {m}") == day and _memo.get(f"slip {m}") != day and ok(f"slip {m}"):
-            return once(f"slip {m}", lambda: slip_step(m, day))
+            return f"slip {m}", lambda: slip_step(m, day), {}
         if k >= OPEN_END and _memo.get(f"late {m}") != day and ok(f"late {m}"):
             return once(f"late {m}", lambda: skip_day(m, day, True), f"open {m}")
     return None
@@ -811,7 +954,8 @@ def report(limit=400):
         for sub, e in json.loads(r.orders_json).items():
             days.append({"bot": label(r.bot_key, sub), "day": e["for"], "status": {"wait": "주문 대기", "done": "체결", "skip": "건너뜀"}[e["status"]], "why": e.get("why"),
                          "check": e.get("check"), "eq": e.get("eq"), "cash": e.get("cash"),
-                         "orders": {k: e[k] for k in ("sell", "buy", "dip") if e.get(k)} if e["status"] == "wait" else None})
+                         "orders": {k: e[k] for k in ("sell", "buy", "dip", "pick") if e.get(k)} if e["status"] == "wait" else None,
+                         "timing": [dict(zip(("ticker", "calc_done", "price_then", "book_price", "diff_pct"), x)) for x in e.get("real", ())] or None})
             trades += [{"bot": label(r.bot_key, sub), "day": e["for"], "ticker": t, "side": w, "shares": n, "price": round(px, 4), "why": why, "key": r.bot_key} for t, w, n, px, why in e["fills"]]
     trades = trades[:limit]
     nm = dict(q(U.ticker, U.name).filter(U.ticker.in_({x["ticker"] for x in trades}))) if trades else {}

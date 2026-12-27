@@ -20,6 +20,7 @@ import bots.rule_data as R
 import bots.rule_trader as T
 import bots.rule_volume as V
 import models as M
+import services.toss_api as toss
 
 kst = lambda *a: datetime(2026, 12, *a, tzinfo=R.KST)
 et = lambda *a: datetime(2026, 12, *a, tzinfo=R.ET)
@@ -306,7 +307,6 @@ def test_launch_starts_fresh_and_off_bots_stay_off(flow, monkeypatch):
 
 # ── 5분 뒤 값 ────────────────────────────────────────────────────────────
 def test_five_minute_price_is_logged_once(flow, monkeypatch):
-    import services.toss_api as toss
     monkeypatch.setattr(toss, "is_enabled", lambda: True)
     monkeypatch.setattr(V, "minute_bars", lambda t, m, d, until=None, have=None: [(0, 100., 1, 1, 1, 9), (5, 102. if t == "AAA" else 49., 1, 1, 1, 9)])
     flow["ready"]()
@@ -319,7 +319,7 @@ def test_five_minute_price_is_logged_once(flow, monkeypatch):
     assert {x.ticker: x.diff_pct for x in M.RuleSlippageLog.query} == {"AAA": 2., "BBB": -2.} and M.RuleSlippageLog.query.count() == 2
 
 
-# ── 장중 봇 (꺼 둔 계산도 맞게 도는지) ───────────────────────────────────
+# ── 장중 봇 ──────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("market", ["US", "KR"])
 def test_daily_bars_dividend_basis(flow, monkeypatch, market):
     """미국 주식은 배당 배수 없이 그대로, 한국 ETF 는 배당까지 반영하고 거래량은 같은 배수로 나눔. 부르는 쪽(day_step)까지 함께 봄"""
@@ -328,7 +328,8 @@ def test_daily_bars_dividend_basis(flow, monkeypatch, market):
     monkeypatch.setattr(R, "_download", lambda part, *a, **k: pd.concat({t: x for t in part}, axis=1))
     monkeypatch.setattr(R, "BARS_PAUSE", 0)
     monkeypatch.setattr(T, "ON", ("rule_us_intraday", "rule_kr_intraday"))
-    monkeypatch.setattr(T, "_live", lambda *a: [(0, 1., 1., 1., 1., 1.)])
+    monkeypatch.setattr(toss, "is_enabled", lambda: True)
+    monkeypatch.setattr(V, "minute_bars", lambda *a, **k: [(0, 1., 1., 1., 1., 1.)])
     got = []
     monkeypatch.setattr(IR, "pick", lambda mod, m, k, daily, bars, **kw: got.append(daily) or [])
     b = next(T.load_book(k, s) for k, s in T.subs(market, ("day",), "2026-12-23"))
@@ -346,15 +347,21 @@ def test_daily_bars_dividend_basis(flow, monkeypatch, market):
 def intra(flow, monkeypatch):
     monkeypatch.setattr(T, "ON", ("rule_us_intraday", "rule_kr_intraday"))
     monkeypatch.setattr(T, "us_pool", lambda *a: ["AAA", "BBB", "CCC"])
-    monkeypatch.setattr(T, "daily_bars", lambda names, day, etf: dict.fromkeys(names, {}))
-    monkeypatch.setattr(T, "_wait_minute", lambda *a: None)
-    monkeypatch.setattr(T, "_live", lambda t, m, day, until: [(k, 10. + k / 100, 0, 0, 10. + k / 100, 1e6) for k in range(until)])
+    monkeypatch.setattr(T, "daily_bars", lambda names, day, etf, end=None: dict.fromkeys(names, {}))
+    flow["asked"], flow["no_trade"], flow["down"] = [], {}, set()            # no_trade = {종목: 거래가 없던 분}, down = 토스가 답하지 않는 종목
+
+    def minute_bars(t, market, day, until=None, have=None):
+        flow["asked"].append((t, until, bool(have)))
+        return None if t in flow["down"] else [(k, 10. + k / 100, 0, 0, 10. + k / 100, 1e6) for k in range(until) if k not in flow["no_trade"].get(t, ())]
+    monkeypatch.setattr(V, "minute_bars", minute_bars)
+    monkeypatch.setattr(toss, "is_enabled", lambda: True)
+    monkeypatch.setattr(toss, "get_prices", lambda names, timeout=None: {t: {"price": 14.} for t in names})
     M.db.session.add(M.RuleUniverse(market="KR_ETF", ticker="091160.KS", name="KODEX 반도체", cap_rank=1))
     M.db.session.commit()
     monkeypatch.setattr(R, "scan_8k", lambda *a: {})
     monkeypatch.setattr(R, "earn_reports", lambda day: (set(), True))
     flow["picks"] = []
-    monkeypatch.setattr(IR, "pick", lambda mod, m, k, daily, bars, held=(), done=(): flow["picks"].append((m, k, sorted(held))) or [(t, 1.) for t in list(daily)[:1] if t not in held and t not in done])
+    monkeypatch.setattr(IR, "pick", lambda mod, m, k, daily, bars, held=(), done=(): flow["picks"].append((m, k, sorted(held))) or [(t, 1.) for t in [t for t in daily if t in bars][:1] if t not in held and t not in done])
     flow["ready"]()
     go(flow, kst(23, 19))
     return flow
@@ -371,14 +378,17 @@ def test_us_day_hold_buys_1546_and_sells_1001(intra):
     assert "intra sell US day" in go(intra, et(24, 10, 2))
     f = T.entry("dry:rule_us_intraday", "2026-12-23")[1]["day"]["fills"]
     assert f == [["AAA", "팔기", q, 10.31, "하루 보유"]]
-    go(intra, et(24, 12, 58))
-    assert len(intra["picks"]) == 1                          # 반일장(12-24) 오후에는 사지 않음
+    for at in ((12, 58), (13, 20), (15, 47)):
+        go(intra, et(24, *at))
+    e = T.entry("dry:rule_us_intraday", "2026-12-23")[1]["day"]
+    assert len(intra["picks"]) == 1 and e["why"] == "반일장" and not T.load_book("dry:rule_us_intraday", "day").main      # 반일장(12-24) 오후에는 사지 않음
 
 
 def test_kr_intraday_checks_every_ten_minutes(intra):
     assert "intra buy KR" not in go(intra, kst(24, 13, 0))
     go(intra, kst(24, 13, 1))
-    assert intra["picks"] == [("KR", 240, [])]
+    assert intra["picks"] == [("KR", 240, [])] and not T.load_book("dry:rule_kr_intraday", "day").main
+    go(intra, kst(24, 13, 2))                                # 다음 분 봉이 끝나면 그 봉의 첫 값에
     b = T.load_book("dry:rule_kr_intraday", "day")
     assert b.main["091160.KS"][1] == pytest.approx(12.41) and b.bc == pytest.approx(.00065)
     go(intra, kst(24, 13, 5))
@@ -415,6 +425,174 @@ def test_earnings_calls_scan_first_then_reports(intra, monkeypatch):
     assert T.load_book("dry:rule_us_intraday", "earn").main
     go(intra, et(24, 12, 57))                                # 반일장은 12시 55분
     assert T.entry("dry:rule_us_intraday", "2026-12-23")[1]["earn"]["fills"] == [["EEE", "팔기", b.main["EEE"][0], 12.05, "20거래일"]]
+
+
+def book(sub, key="dry:rule_us_intraday"):
+    return T.load_book(key, sub)
+
+
+def line(sub, day="2026-12-22", key="dry:rule_us_intraday"):
+    return T.entry(key, day)[1][sub]
+
+
+def restart():
+    T._memo.clear()
+    M.db.session.expire_all()
+
+
+def earn_ready(intra, monkeypatch, names):
+    monkeypatch.setattr(R, "earn_reports", lambda day: (set(range(1, len(names) + 1)), True))
+    monkeypatch.setattr(T, "closes", lambda L, day: {t: (9., 3e7, day) for t in L})
+    M.db.session.add_all([M.RuleUniverse(market="US", ticker=t, cik=i + 1, cap_rank=900 + i, turnover=5) for i, t in enumerate(names)])
+    M.db.session.commit()
+
+
+def test_earnings_pick_is_saved_and_bought_later(intra, monkeypatch):
+    """기다리지 않고 고른 것만 저장 → 다음에 이어서 삼. 다시 켜져도 이어지고, 두 번 사지 않음"""
+    monkeypatch.setattr(T.time, "sleep", lambda s: pytest.fail("장중 일은 기다리지 않음"))
+    earn_ready(intra, monkeypatch, ["EEE", "FFF"])
+    intra["no_trade"] = {"FFF": range(31, 34)}
+    go(intra, et(23, 10, 1))
+    assert not book("earn").main and line("earn")["pick"]["names"] == ["EEE", "FFF"] and line("earn")["status"] == "wait"
+    restart()
+    monkeypatch.setattr(R, "scan_8k", lambda *a: pytest.fail("다시 고르지 않음"))
+    go(intra, et(23, 10, 2))
+    assert not book("earn").main                             # 10시 5분까지는 첫 체결을 기다림
+    go(intra, et(23, 10, 5))
+    b = book("earn")
+    assert {t: p[1] for t, p in b.main.items()} == {"EEE": 10.31, "FFF": 10.34} and line("earn")["status"] == "done" and "pick" not in line("earn")
+    for _ in range(2):
+        restart()
+        go(intra, et(23, 10, 6))
+        go(intra, et(23, 10, 40))
+    assert len(line("earn")["fills"]) == 2 and book("earn").main == b.main and book("earn").cash == b.cash
+    x = next(d for d in T.report()["days"] if d["timing"])["timing"][0]
+    assert x["ticker"] == "EEE" and x["price_then"] == 14. and x["book_price"] == 10.31 and x["diff_pct"] == pytest.approx(35.79, abs=.01) and len(x["calc_done"]) == 8
+
+
+def test_no_trade_for_five_minutes_means_no_buy(intra, monkeypatch):
+    earn_ready(intra, monkeypatch, ["EEE", "FFF"])
+    intra["no_trade"] = {"FFF": range(31, 36)}
+    go(intra, et(23, 10, 1))
+    go(intra, et(23, 10, 7))
+    assert list(book("earn").main) == ["EEE"] and line("earn")["status"] == "done"
+
+
+def test_crash_between_pick_and_save_buys_once(intra, monkeypatch):
+    """장부와 그날 줄은 한 번에 저장: 도중에 죽으면 둘 다 없던 일이 되고 다음에 한 번만 삼"""
+    go(intra, et(23, 15, 46))
+    assert not book("day").main and line("day")["pick"]["m"] == 376 and line("day")["k"] == 375
+    real = T.save_entry
+
+    def die(*a):
+        raise SystemError
+    monkeypatch.setattr(T, "save_entry", die)
+    with pytest.raises(SystemError):
+        T.fill_step("US", "day", "2026-12-23", 377)
+    M.db.session.rollback()
+    restart()
+    assert not book("day").main and line("day")["pick"]
+    monkeypatch.setattr(T, "save_entry", real)
+    go(intra, et(23, 16, 3))                                 # 다시 켜졌을 때 장이 끝났어도 값은 15시 46분 것
+    assert book("day").main["AAA"][1] == 13.76 and len(intra["picks"]) == 1
+    restart()
+    go(intra, et(23, 16, 20))
+    assert len(line("day")["fills"]) == 1 and line("day")["status"] == "done"
+
+
+def test_bars_come_early_then_only_the_rest(intra):
+    assert "intra pre US" not in go(intra, et(23, 14, 59))
+    intra["asked"].clear()
+    assert "intra pre US" in go(intra, et(23, 15, 0)) and intra["asked"] == [(t, 330, False) for t in ("AAA", "BBB", "CCC")]
+    go(intra, et(23, 15, 20))
+    assert len(intra["asked"]) == 3 and not intra["picks"]
+    go(intra, et(23, 15, 46))
+    assert intra["asked"][3:6] == [(t, 376, True) for t in ("AAA", "BBB", "CCC")] and intra["picks"] == [("US", 375, [])]
+    T._memo.clear()
+    intra["asked"].clear()
+    assert "intra pre KR" in go(intra, kst(24, 12, 15)) and intra["asked"] == [("091160.KS", 195, False)]
+    for m in (1, 11, 21):
+        go(intra, kst(24, 13, m))
+    assert [x for x in intra["asked"][1:]][0] == ("091160.KS", 241, True) and all(x[2] for x in intra["asked"][1:])
+
+
+def test_long_work_is_cut_and_continued(intra, monkeypatch):
+    """한 번에 붙잡는 시간을 넘으면 놓고, 다음 차례에 남은 종목만 이어서"""
+    now = [1000.]
+    monkeypatch.setattr(T.time, "time", lambda: now[0])
+    real = V.minute_bars
+    monkeypatch.setattr(V, "minute_bars", lambda *a, **k: now.__setitem__(0, now[0] + 25) or real(*a, **k))
+    R._mem["retry"].clear()
+    for asked, picks in ((2, 0), (3, 1)):
+        T.day_step("US", "2026-12-23", 376, 390)
+        assert len(intra["asked"]) == asked and len(intra["picks"]) == picks
+    assert line("day")["pick"]["names"] == ["AAA"]
+
+
+def test_missing_bars_stop_the_pick(intra, monkeypatch):
+    monkeypatch.setattr(T, "us_pool", lambda *a: [])
+    e = {**line("day"), "pool": [f"P{i}" for i in range(60)]}
+    T.save_entry("dry:rule_us_intraday", "2026-12-22", "day", e)
+    M.db.session.commit()
+    intra["down"] = {f"P{i}" for i in range(4)}
+    with pytest.raises(RuntimeError):
+        T.day_step("US", "2026-12-23", 376, 390)
+    assert not intra["picks"] and [x[0] for x in intra["asked"]].count("P0") == 2         # 못 받은 종목은 한 번 더
+    intra["down"] = {"P0"}
+    T.day_step("US", "2026-12-23", 376, 390)
+    assert intra["picks"] and line("day")["why"] == "분봉을 못 받음 P0" and line("day")["pick"]["names"] == ["P1"]
+    intra["down"] = set()
+    go(intra, et(23, 16, 20))
+    assert list(book("day").main) == ["P1"]
+
+
+def test_silent_names_do_not_block_the_rest(intra, monkeypatch):
+    """답이 늦는 종목 몇 개가 매번 앞에서 시간을 다 쓰지 않음"""
+    e = {**line("day"), "pool": [f"P{i:02d}" for i in range(60)]}
+    T.save_entry("dry:rule_us_intraday", "2026-12-22", "day", e)
+    M.db.session.commit()
+    intra["down"], now, real = {"P00", "P01", "P02"}, [1000.], V.minute_bars
+    monkeypatch.setattr(T.time, "time", lambda: now[0])
+    monkeypatch.setattr(V, "minute_bars", lambda t, *a, **k: now.__setitem__(0, now[0] + (20 if t in intra["down"] else .5)) or real(t, *a, **k))
+    n = 0
+    while not intra["picks"]:
+        t0, n = now[0], n + 1
+        T.day_step("US", "2026-12-23", 376, 390)
+        assert now[0] - t0 <= T.HOLD + 20 and n < 8
+    assert line("day")["why"] == "분봉을 못 받음 P00, P01, P02"
+
+
+def test_only_us_volume_is_scaled(intra):
+    assert T._live("AAA", "US", "2026-12-23", 3)[0][5] == pytest.approx(1e6 / .82) and T._live("AAA", "US", "2026-12-23", 3)[0][1] == 10.
+    assert T._live("AAA", "US", "2026-12-23", 5)[0][5] == pytest.approx(1e6 / .82) and len(T._live("AAA", "US", "2026-12-23", 2)) == 2
+    assert T._live("091160.KS", "KR", "2026-12-23", 3)[0][5] == 1e6
+
+
+def test_newly_added_bots_calculate_only_their_own_books(flow, monkeypatch):
+    """켜 두던 두 봇이 이미 계산한 날에 세 봇을 더하면 새 장부만 같은 날로 시작하고, 있던 장부 · 주문은 그대로"""
+    flow["ready"]()
+    flow["to20"] = 1e12
+    monkeypatch.setattr(T, "us_pool", lambda *a: ["AAA"])
+    M.db.session.add(M.RuleUniverse(market="KR_ETF", ticker="091160.KS", name="KODEX 반도체", cap_rank=1))
+    M.db.session.commit()
+    for _ in range(T.MAX_TRY):                               # 전에 여러 번 실패한 뒤 됐어도 새 봇이 막히지 않음
+        T._note("US", "2026-12-24", "x", 5)
+    go(flow, kst(27, 12))
+    snap = lambda: ({(r.bot_key, r.sub_key): r.holdings_json for r in M.RuleSubBook.query}, {(r.bot_key, r.check_date): r.orders_json for r in M.RuleState.query})
+    a, z = snap()
+    assert set(a) == {("dry:rule_us_lead", "us"), ("dry:rule_kr_small", "kr")} and len(z) == 2
+    monkeypatch.setattr(T, "ON", T.RULE_KEYS)
+    restart()
+    assert T.skip_day("US", "2026-12-28", False) == 0        # 아직 시작하지 않은 봇을 '쉬었다'고 적지 않음
+    go(flow, kst(27, 12))
+    b, y = snap()
+    new = {("dry:rule_hybrid", "us"), ("dry:rule_hybrid", "kr"), ("dry:rule_us_intraday", "day"), ("dry:rule_us_intraday", "earn"), ("dry:rule_kr_intraday", "day")}
+    assert set(b) - set(a) == new and all(b[k] == v for k, v in a.items()) and all(y[k] == v for k, v in z.items())
+    assert {T.load_book(*k).extra["as_of"] for k in b} == {"2026-12-24"} and T.entry("dry:rule_kr_intraday", "2026-12-24")[1]["day"]["pool"] == ["091160.KS"]
+    restart()
+    n = len(flow["calls"])
+    go(flow, kst(27, 13))
+    assert len(flow["calls"]) == n and snap() == (b, y)
 
 
 # ── 자료 함수 ────────────────────────────────────────────────────────────
