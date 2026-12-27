@@ -136,8 +136,8 @@ def new_book(kind, market, cash):
         b = SlowSmall(cash)
     else:
         b = Slots(cash, RB.Lead().bc if market == "US" else KR_ETF_COST)
-    # 규칙 밖의 것: 매긴 날, 다음 점검일, 점검 결과를 아직 사고팔지 못함, 산 날, 이미 맞춘 분할, 마지막으로 종가가 있던 날, 팔 날
-    b.extra = dict(as_of=None, next=None, todo=False, bought={}, split=[], seen={}, due={}, start=cash)
+    # 규칙 밖의 것: 매긴 날, 다음 점검일, 점검 결과를 아직 사고팔지 못함, 산 날, 이미 맞춘 분할, 마지막으로 종가가 있던 날, 팔 날, 평균 매수가(화면용)
+    b.extra = dict(as_of=None, next=None, todo=False, bought={}, split=[], seen={}, due={}, cost={}, start=cash)
     return b
 
 
@@ -159,8 +159,32 @@ def load_book(key, sub):
             if k in z and hasattr(b, k):
                 setattr(b, k, set(z[k]) if isinstance(getattr(b, k), set) else [tuple(x) if isinstance(x, list) else x for x in z[k]] if isinstance(z[k], list) else z[k])
         b.cash, b.extra = r.cash_krw, {**b.extra, **z["extra"]}
+        if "cost" not in z["extra"]:                # 평균 매수가를 적기 전에 산 것
+            b.extra["cost"] = _old_cost(key, sub, {**b.main, **b.dips})
     b.key, b.sub, b.kind, b.market = key, sub, kind, market
     return b
+
+
+def paid(cost, t, w, q, px):
+    """사고판 것 하나를 cost = {종목: [주수, 평균 매수가]} 에 더함(나눠 사면 가중평균). → 판 것이면 그 종목의 평균 매수가"""
+    n, a = cost.get(t, (0, 0.))
+    if w == "사기":
+        cost[t] = [n + q, (n * a + q * px) / (n + q)]
+        return None
+    if n > q:
+        cost[t] = [n - q, a]
+    else:
+        cost.pop(t, None)
+    return a or None
+
+
+def _old_cost(key, sub, have):
+    """지난 체결에서 평균 매수가를 되짚음. 그 사이 분할이 있었으면 지금 주수에 맞춤"""
+    cost = {}
+    for r in R.D["State"].query.filter_by(bot_key=key).order_by(R.D["State"].check_date):
+        for t, w, q, px, _ in json.loads(r.orders_json).get(sub, {}).get("fills", []):
+            paid(cost, t, w, q, px)
+    return {t: [p[0], cost[t][1] * cost[t][0] / p[0]] for t, p in have.items() if t in cost and p[0]}
 
 
 def save_book(b):
@@ -170,7 +194,7 @@ def save_book(b):
         r = T(bot_key=b.key, sub_key=b.sub)
         s.add(r)
     have = {**b.main, **b.dips}
-    for k in ("bought", "seen", "due"):
+    for k in ("bought", "seen", "due", "cost"):
         b.extra[k] = {t: v for t, v in b.extra[k].items() if t in have}
     b.extra["split"] = [x for x in b.extra["split"] if x.split("|")[0] in have]
     r.cash_krw, r.updated_at = b.cash, R._utcnow()
@@ -200,15 +224,19 @@ def subs(market, kinds, trade_day):
     return [(ledger(bot, trade_day), sub) for bot in ON for sub, (kind, m, _) in BOOKS[bot].items() if m == market and kind in kinds]
 
 
-def fills(b, day):
-    """이번에 사고판 것 → [[종목, 사기/팔기, 주수, 값, 까닭], …]. 산 날도 적어 둠"""
-    out = [[t, w, q, px, why] for _, w, t, q, px, why in b.log]
-    for t, w, *_ in out:
+def fills(b, day, e):
+    """이번에 사고판 것을 그날 줄에 더함: [종목, 사기/팔기, 주수, 값, 까닭]. 산 날과 평균 매수가도 적어 둠(e["avg"] = 판 종목의 평균 매수가)"""
+    for _, w, t, q, px, why in b.log:
+        e["fills"].append([t, w, q, px, why])
+        a = paid(b.extra["cost"], t, w, q, px)
+        if a:
+            e.setdefault("avg", {})[t] = a
         if w == "사기":
             b.extra["bought"].setdefault(t, day)
             b.extra["seen"][t] = day
+        elif a and t not in b.extra["cost"]:        # 다 판 날 다시 산 종목은 산 날도 새로
+            b.extra["bought"].pop(t, None)
     b.log = []
-    return out
 
 
 def _fx(market):
@@ -252,6 +280,8 @@ def do_splits(b, sp, day, fx):
                     q = int(box[t][0] + 1e-9)
                     b.cash += (box[t][0] - q) * box[t][1] * fx
                     box[t][0] = q
+                    if t in b.extra["cost"]:
+                        b.extra["cost"][t] = [q, b.extra["cost"][t][1] / r]
                     if not q:
                         del box[t]
             b.extra["split"].append(f"{t}|{at}")
@@ -274,7 +304,7 @@ def _moved(b, e, listed):
     M = {t: t[:-1] + ("S" if t[-1] == "Q" else "Q") for t in {*b.main, *e["sell"], *e["buy"], *b.want} if t not in listed}
     M = {a: z for a, z in M.items() if z in listed}
     for a, z in M.items():
-        for d in (b.main, b.want, e["to20"], *(b.extra[k] for k in ("bought", "seen", "due"))):
+        for d in (b.main, b.want, e["to20"], *(b.extra[k] for k in ("bought", "seen", "due", "cost"))):
             if a in d:
                 d[z] = d.pop(a)
         if a in b.sell:
@@ -369,7 +399,7 @@ def us_close(day):
         chk = _begin(b, day)
         if b.kind == "lead":
             o = b.after_close({**{t: v[0] for t, v in C.items()}, **_mark_prices(b, C)}, ranked, dips, bad, up5, chk, fx)
-            e = dict(check=chk, sell=o["sell"], buy=o["buy"], dip=o["dip"])
+            e = dict(check=chk, sell=o["sell"], buy=o["buy"], dip=o["dip"], px={t: C[t][0] for t in o["buy"]})
         else:
             b.after_close(_mark_prices(b, C), fx)
             e = dict(pool=pool) if b.kind == "day" else {}
@@ -398,7 +428,8 @@ def kr_close(day):
         chk = _begin(b, day)
         if b.kind == "small":
             o = b.after_close(_mark_prices(b, C), ranked, chk)
-            e = dict(check=chk, sell=o["sell"], buy=o["buy"], to20={t: round(C[t][1]) for t in {*o["sell"], *o["buy"], *b.want} if t in C})
+            e = dict(check=chk, sell=o["sell"], buy=o["buy"], to20={t: round(C[t][1]) for t in {*o["sell"], *o["buy"], *b.want} if t in C},
+                     px={t: C[t][0] for t in {*o["buy"], *b.want} if t in C})
         else:
             b.after_close(_mark_prices(b, C), 1.)
             U = R.D["Universe"]
@@ -535,7 +566,8 @@ def open_step(market, day, minute):
             base = {t: (q["upper"] + q["lower"]) / 2 for t, q in quotes.items() if t in P and q["upper"] and q["lower"]}
             b.at_open(P, e["to20"], {t for t, v in base.items() if P[t] >= v * 1.29}, {t for t, v in base.items() if P[t] <= v * .71}, gone)
         b.extra["todo"] = False
-        e.update(status="done", fills=fills(b, day), cash=round(b.cash))
+        fills(b, day, e)
+        e.update(status="done", cash=round(b.cash))
         why = [f"시가 없음 {', '.join(sorted(late))}"] if late else []
         if odd:
             why.append(f"분할 확인 필요 {', '.join(sorted(odd))}")
@@ -689,7 +721,7 @@ def _sub_of(market, kind, day):
 
 def _store(b, prev, e, day):
     """장부와 그날 줄을 한 번에 저장(둘 중 하나만 남는 일이 없게)"""
-    e["fills"] += fills(b, day)
+    fills(b, day, e)
     e["cash"] = round(b.cash)
     save_book(b)
     save_entry(b.key, prev, b.sub, e)
@@ -744,7 +776,7 @@ def _fill(b, e, market, day, minute):
             b.extra["due"][t] = str(due)
             now = p["px"].get(t)
             e.setdefault("real", []).append([t, p["at"], now, v, now and round((now / v - 1) * 100, 3)])
-    e["fills"] += fills(b, day)
+    fills(b, day, e)
     del e["pick"]
     if "k" not in e or e["k"] == IR.RULE[market]["buy"][-1]:
         e["status"] = "done"

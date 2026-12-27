@@ -11303,6 +11303,21 @@ def _bot_account(u, fx=None):
     return dict(acc)
 
 
+# 실험실 새 화면 (4-1): 새 규칙 봇의 장부를 읽기만 함. 시작 전에는 소유자만 미리 봄
+import bots.rule_view as rule_view
+rule_view.init(prices=lambda L: _fetch_current_prices(L), history=lambda s, n: _fetch_benchmark_history(s, n), colors=BOT_COLORS)
+
+
+@app.route("/api/bots/lab")
+@app.route("/api/bots/lab/<slug>")
+def lab_api(slug=None):
+    """새 실험실 화면의 자료 (전체 · 봇 하나). 시작 전에는 소유자가 아니면 404."""
+    data = (rule_view.detail(slug) if slug else rule_view.overview()) if rule_view.launched() or _is_toss_owner() else None
+    resp = jsonify(data or {"error": "Not Found"})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200 if data else 404
+
+
 @app.route("/ai-bots")
 def ai_bots_page():
     authed = bool(current_user.is_authenticated)
@@ -11313,7 +11328,8 @@ def ai_bots_page():
             is_admin = bool(_is_toss_owner())
         except Exception:
             is_admin = False
-    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin)
+    new_lab = rule_view.launched() or (request.args.get("preview") == "1" and _is_toss_owner())      # 새 실험실 (시작 전에는 소유자 미리 보기)
+    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin, new_lab=new_lab)
 
 
 def _intraday_status():

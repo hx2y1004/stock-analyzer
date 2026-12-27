@@ -20,6 +20,9 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="/static/css/style.css?v=267" />
   <link rel="stylesheet" href="/static/css/nav_glass.css?v=2" />
+{%- if new_lab %}
+  <link rel="stylesheet" href="/static/css/lab.css?v=1" />
+{%- endif %}
   <script src="/static/js/nav_glass.js?v=2"></script>
   <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" integrity="sha384-JZigAjwiaZtkUbA44CWkPaT3iBb/mU5pO6QOANp+OqHd4q+1+7MG1kzp2OOP9ZfP" crossorigin="anonymous"></script>
   <script>
@@ -62,6 +65,9 @@
     </div>
 
     <div id="abQuantPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabQuant"{% if not lab %} hidden{% endif %}>
+{%- if new_lab %}
+    {% include "_lab.html" %}
+{%- else %}
     <section class="ab-head">
       <div class="ab-head-l">
         <h1 class="ab-title">AI 봇 검증</h1>
@@ -107,6 +113,7 @@
 
     <section class="card ab-compare" id="abCompare" aria-labelledby="abCmpTitle"></section>
     <section class="card ab-pm" id="abPm" aria-labelledby="abPmTitle" hidden></section>
+{%- endif %}
     </div>
 
     <div id="arenaPane" class="ar-pane" role="tabpanel" aria-labelledby="arTabArena"{% if lab %} hidden{% endif %}>
@@ -215,7 +222,7 @@
   <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=19"></script>
   <script src="/static/js/ui.js?v=3"></script>
-  <script src="/static/js/ai_bots.js?v=75"></script>
+  {% if new_lab %}<script src="/static/js/lab.js?v=1"></script>{% else %}<script src="/static/js/ai_bots.js?v=75"></script>{% endif %}
   <script>window.SA_ARENA_BOOT = { authenticated: {{ arena_authenticated | tojson }}, is_admin: {{ arena_is_admin | tojson }} };</script>
   <script src="/static/js/arena.js?v=18"></script>
 </body>
