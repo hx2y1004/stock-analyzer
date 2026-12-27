@@ -238,13 +238,14 @@ def _download(part, start, end, actions=False):
 
 
 def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
-    """→ dict(names, cal, C 배당 · 분할 반영 종가(날 × 종목, 거래 없던 날은 앞 값), close 오늘 종가, days 종가가 있던 날 수, to20 20일 평균 거래대금,
+    """→ dict(names, cal, C 종가(날 × 종목, 거래 없던 날은 앞 값), close 오늘 종가, days 종가가 있던 날 수, to20 20일 평균 거래대금,
     to252 1년 평균 거래대금(없던 날은 0), last 마지막으로 종가가 있던 날, traded).
-    as_of(YYYY-MM-DD, 그날 포함)까지. 하루 거래가 전체의 1/5 도 안 되는 날(휴장일에 섞인 봉)은 버림"""
+    as_of(YYYY-MM-DD, 그날 포함)까지. 하루 거래가 전체의 1/5 도 안 되는 날(휴장일에 섞인 봉)은 버림.
+    종가는 분할만 반영한 값(야후 Close) — 연구가 미국 · 한국 주식에 쓴 기준. rule_core 설명의 '배당 · 분할 반영'은 잘못 적힌 것이라 Adj Close 로 바꾸지 말 것"""
     import pandas as pd
     end = date.fromisoformat(as_of) if as_of else date.today()
     start = end - timedelta(days=days or (BARS_DAYS if rows > 60 else 100))
-    adj, raw, vol = {}, {}, {}
+    px, vol = {}, {}
     for i in range(0, len(tickers), BARS_CHUNK):
         while D["bot_lock"]():                    # 봇 배치가 돌면 비켜 줌
             time.sleep(5)
@@ -260,7 +261,7 @@ def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
                 x = x[x["Close"].notna()]
                 if len(x) >= min_days:
                     ix = pd.to_datetime(x.index).tz_localize(None).normalize()
-                    adj[t], raw[t], vol[t] = (pd.Series(x[k].to_numpy(np.float64), ix) for k in ("Adj Close", "Close", "Volume"))
+                    px[t], vol[t] = (pd.Series(x[k].to_numpy(np.float64), ix) for k in ("Close", "Volume"))
             except KeyError:
                 pass
         del z
@@ -268,15 +269,15 @@ def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
         _peak()
         if i + BARS_CHUNK < len(tickers):
             time.sleep(BARS_PAUSE)
-    A = pd.DataFrame(adj)
+    A = pd.DataFrame(px)
     if A.empty:
         raise RuntimeError("일봉을 하나도 못 받음")
     A = A[A.notna().sum(axis=1) >= max(1, A.shape[1] / 5)].sort_index()
-    R, V = (pd.DataFrame(x).reindex(index=A.index, columns=A.columns) for x in (raw, vol))
+    V = pd.DataFrame(vol).reindex(index=A.index, columns=A.columns)
     seen = A.notna().sum().to_numpy()
-    out = dict(to252=(R * V).iloc[-252:].fillna(0).mean().to_numpy(), last=[str(A[t].last_valid_index().date()) for t in A.columns], names=list(A.columns), cal=[str(d.date()) for d in A.index[-rows:]], days=seen, close=R.ffill().iloc[-1].to_numpy(),
-               to20=(R * V).iloc[-20:].mean().where((R * V).iloc[-20:].notna().sum() >= 15).to_numpy(),
-               traded=(R.iloc[-1].notna() & (V.iloc[-1] > 0)).to_numpy(), C=A.ffill().iloc[-rows:].to_numpy())
+    out = dict(to252=(A * V).iloc[-252:].fillna(0).mean().to_numpy(), last=[str(A[t].last_valid_index().date()) for t in A.columns], names=list(A.columns), cal=[str(d.date()) for d in A.index[-rows:]], days=seen, close=A.ffill().iloc[-1].to_numpy(),
+               to20=(A * V).iloc[-20:].mean().where((A * V).iloc[-20:].notna().sum() >= 15).to_numpy(),
+               traded=(A.iloc[-1].notna() & (V.iloc[-1] > 0)).to_numpy(), C=A.ffill().iloc[-rows:].to_numpy())
     _peak()
     return out
 

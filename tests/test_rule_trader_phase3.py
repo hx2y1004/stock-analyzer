@@ -320,11 +320,33 @@ def test_five_minute_price_is_logged_once(flow, monkeypatch):
 
 
 # ── 장중 봇 (꺼 둔 계산도 맞게 도는지) ───────────────────────────────────
+@pytest.mark.parametrize("market", ["US", "KR"])
+def test_daily_bars_dividend_basis(flow, monkeypatch, market):
+    """미국 주식은 배당 배수 없이 그대로, 한국 ETF 는 배당까지 반영하고 거래량은 같은 배수로 나눔. 부르는 쪽(day_step)까지 함께 봄"""
+    cal, t = pd.bdate_range("2026-12-01", "2026-12-22"), "AAA" if market == "US" else "091160.KS"
+    x = pd.DataFrame({"Open": 99., "High": 104., "Low": 96., "Close": 100., "Adj Close": 80., "Volume": 1000.}, cal)
+    monkeypatch.setattr(R, "_download", lambda part, *a, **k: pd.concat({t: x for t in part}, axis=1))
+    monkeypatch.setattr(R, "BARS_PAUSE", 0)
+    monkeypatch.setattr(T, "ON", ("rule_us_intraday", "rule_kr_intraday"))
+    monkeypatch.setattr(T, "_live", lambda *a: [(0, 1., 1., 1., 1., 1.)])
+    got = []
+    monkeypatch.setattr(IR, "pick", lambda mod, m, k, daily, bars, **kw: got.append(daily) or [])
+    b = next(T.load_book(k, s) for k, s in T.subs(market, ("day",), "2026-12-23"))
+    T.save_entry(b.key, "2026-12-22", b.sub, {"for": "2026-12-23", "status": "wait", "pool": [t], "fills": []})
+    M.db.session.commit()
+    T._memo.clear()
+    T.day_step(market, "2026-12-23", IR.RULE[market]["buy"][0] + 1, T.FULL)
+    f = 1. if market == "US" else .8
+    d = {k: float(v[-1]) for k, v in got[0][t].items()}
+    assert d == pytest.approx({"o": 99 * f, "h": 104 * f, "l": 96 * f, "c": 100 * f, "v": 1000 / f}) and len(got[0][t]["c"]) == len(cal)
+    assert T.daily_bars(["X"], "2026-12-22", market == "US").keys() == {"X"}              # 종목 수가 같아도 두 시장의 일봉이 섞이지 않음
+
+
 @pytest.fixture
 def intra(flow, monkeypatch):
     monkeypatch.setattr(T, "ON", ("rule_us_intraday", "rule_kr_intraday"))
     monkeypatch.setattr(T, "us_pool", lambda *a: ["AAA", "BBB", "CCC"])
-    monkeypatch.setattr(T, "daily_bars", lambda names, day: dict.fromkeys(names, {}))
+    monkeypatch.setattr(T, "daily_bars", lambda names, day, etf: dict.fromkeys(names, {}))
     monkeypatch.setattr(T, "_wait_minute", lambda *a: None)
     monkeypatch.setattr(T, "_live", lambda t, m, day, until: [(k, 10. + k / 100, 0, 0, 10. + k / 100, 1e6) for k in range(until)])
     M.db.session.add(M.RuleUniverse(market="KR_ETF", ticker="091160.KS", name="KODEX 반도체", cap_rank=1))

@@ -586,10 +586,11 @@ def slip_step(market, day):
 
 
 # ── 장중 봇 (아직 꺼 둠) ─────────────────────────────────────────────────
-def daily_bars(names, day):
-    """day 까지의 일봉 → intraday_rule 에 넣을 {종목: {o,h,l,c,v}}(배당 · 분할 반영, 320일). 그날 거래가 없던 종목은 뺌"""
+def daily_bars(names, day, etf=False):
+    """day 까지의 일봉 → intraday_rule 에 넣을 {종목: {o,h,l,c,v}}(320일). 그날 거래가 없던 종목은 뺌.
+    연구와 같은 기준: 미국 주식은 분할만 반영한 값 그대로, 한국 ETF(etf)는 배당까지 반영하고 거래량은 같은 배수로 나눔"""
     import pandas as pd
-    if _memo.get("daily", (0,))[0] == (day, len(names)):
+    if _memo.get("daily", (0,))[0] == (day, etf, len(names)):
         return _memo["daily"][1]
     out, d = {}, date.fromisoformat(day)
     for i in range(0, len(names), R.BARS_CHUNK):
@@ -601,11 +602,11 @@ def daily_bars(names, day):
             x = z[t] if isinstance(z.columns, pd.MultiIndex) else z
             x = x[x["Close"].notna()].iloc[-320:]
             if len(x) and str(x.index[-1].date()) == day and x["Volume"].iloc[-1] > 0:
-                f, ok = (x["Adj Close"] / x["Close"]).to_numpy(float), (x["Volume"] > 0).to_numpy()
+                f, ok = (x["Adj Close"] / x["Close"]).to_numpy(float) if etf else 1., (x["Volume"] > 0).to_numpy()
                 out[t] = {k: np.where(ok, x[c].to_numpy(float) * f, np.nan) for k, c in (("o", "Open"), ("h", "High"), ("l", "Low"))}
                 out[t] |= {"c": x["Close"].to_numpy(float) * f, "v": np.where(ok, x["Volume"].to_numpy(float) / f, np.nan)}
         time.sleep(R.BARS_PAUSE)
-    _memo["daily"] = ((day, len(names)), out)
+    _memo["daily"] = ((day, etf, len(names)), out)
     return out
 
 
@@ -699,7 +700,7 @@ def day_step(market, day, minute, length):
         return 0
     last = max(k for k in IR.RULE[market]["buy"] if k < minute)
     todo = [k for k in IR.RULE[market]["buy"] if e.get("k", -1) < k <= last]
-    D, model = daily_bars(e["pool"], prev), IR.load_model(os.path.join(os.path.dirname(__file__), f"intraday_{market.lower()}.json"))
+    D, model = daily_bars(e["pool"], prev, market == "KR"), IR.load_model(os.path.join(os.path.dirname(__file__), f"intraday_{market.lower()}.json"))
     done = [t for t, w, *_ in e["fills"] if w == "사기"]
     if len(b.main) < b.n:
         bars = {t: x for t in D if (x := _live(t, market, day, minute))}

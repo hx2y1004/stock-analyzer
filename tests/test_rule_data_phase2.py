@@ -165,10 +165,29 @@ def test_panel_values(env, monkeypatch):
     P = R.panel(["A", "GAP", "NEW", "GONE", "HOLI", *[f"X{i}" for i in range(50)]], "2026-12-24")
     n, at = len(cal), {t: i for i, t in enumerate(P["names"])}
     assert "GONE" not in at and P["C"].shape == (261, 54) and P["cal"][-1] == "2026-12-24"        # 한 종목에만 있는 날은 버림
-    assert P["C"][-1, at["A"]] == n / 2 and P["close"][at["A"]] == n                          # 배당 반영 값과 실제 종가
+    assert P["C"][-1, at["A"]] == P["close"][at["A"]] == n                                   # 배당은 반영하지 않음(Adj Close = 절반)
     assert P["to20"][at["A"]] == pytest.approx(np.mean(np.arange(n - 19, n + 1)) * 100)
-    assert P["C"][-1, at["GAP"]] == (n - 1) / 2 and not P["traded"][at["GAP"]] and P["traded"][at["A"]]
+    assert P["C"][-1, at["GAP"]] == n - 1 and not P["traded"][at["GAP"]] and P["traded"][at["A"]]
     assert P["days"][at["NEW"]] == 70 and np.isnan(P["C"][0, at["NEW"]])
+
+
+def test_stock_inputs_ignore_dividends(env, monkeypatch):
+    """미국 · 한국 주식: 점수에 넣는 값은 분할만 반영한 종가(연구와 같은 기준). 배당 배수가 얼마든 결과가 같아야 함"""
+    cal = pd.bdate_range("2025-10-01", "2026-12-24")
+    for i in range(10):
+        M.db.session.add_all([M.RuleUniverse(market="US", ticker=f"U{i}", name="x", cap_rank=i + 1, cik=i + 1, shares_outstanding=1e6),
+                              M.RuleUniverse(market="KR", ticker=f"{i:06d}.KS", name="x", cap_rank=i + 1, shares_outstanding=1e3 * (i + 1))])
+    M.db.session.commit()
+    def fake(part, start, end, actions=False):
+        c = pd.Series(np.linspace(50, 100, len(cal)), cal)
+        x = pd.DataFrame({"Close": c, "Adj Close": c * np.linspace(.8, 1, len(cal)), "Volume": 1e6})
+        return pd.concat({t: x[(x.index >= pd.Timestamp(start)) & (x.index < pd.Timestamp(end))] for t in part}, axis=1)
+    monkeypatch.setattr(R, "_download", fake)
+    want = np.linspace(50, 100, len(cal))[-261:]
+    us, kr = R.us_inputs("2026-12-24")[0]["C"], R.kr_inputs("2026-12-24")[0]["C"]
+    seen = kr[:, np.isfinite(kr[-1])]                       # 한국은 시총 아래 30% 만 1년치를 받음
+    assert us.shape[1] == 10 and seen.shape[1] == 3
+    assert np.allclose(us, want[:, None]) and np.allclose(seen, want[:, None])
 
 
 # ── 재무 ─────────────────────────────────────────────────────────────────
