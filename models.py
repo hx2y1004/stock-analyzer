@@ -876,3 +876,83 @@ class ArenaOAuthToken(db.Model):
     last_used_at       = db.Column(db.DateTime, nullable=True)
     created_at         = db.Column(db.DateTime, default=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint("parent_id", "rotation_slot", name="uq_arena_oauth_parent_slot"),)
+
+
+# ── 실험실 새 규칙 봇 (2단계 자료 받기) ─────────────────────────────────────────────
+# 날짜는 모두 'YYYY-MM-DD' 문자열. 채우는 곳은 bots/rule_data.py (목록 · 재무), 3단계 bots/rule_trader.py (나머지 셋)
+class RuleUniverse(db.Model):
+    """대상 종목. market = US | KR(보통주) | KR_ETF. cap_rank 가 비어 있으면 지금 목록에서 빠진 종목"""
+    __tablename__ = "rule_universe"
+    id                 = db.Column(db.Integer, primary_key=True)
+    market             = db.Column(db.String(8), nullable=False)
+    ticker             = db.Column(db.String(20), nullable=False)
+    name               = db.Column(db.String(120))
+    cik                = db.Column(db.Integer, index=True)       # 미국만
+    price              = db.Column(db.Float)
+    shares_outstanding = db.Column(db.Float)                     # 시총 ÷ 주가 (여러 종류 주식은 회사 전체)
+    market_cap         = db.Column(db.Float)                     # 그 시장 돈 (달러 · 원)
+    cap_rank           = db.Column(db.Integer)                   # US · KR 시총 순위, KR_ETF 는 20일 거래대금 순위
+    turnover           = db.Column(db.Float)                     # 하루 거래대금 (US · KR 어림, KR_ETF 20일 평균)
+    fund_at            = db.Column(db.DateTime)                  # 재무를 마지막으로 받은 때 (비어 있으면 받을 차례)
+    updated_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("market", "ticker", name="uq_rule_universe"),)
+
+
+class RuleFund(db.Model):
+    """SEC 보고서(10-Q · 10-K) 한 장 안의 숫자. *_ytd = 올해 누적, *_prev_ytd = 작년 같은 누적, *_q = 그 분기 석 달"""
+    __tablename__ = "rule_fund"
+    id              = db.Column(db.Integer, primary_key=True)
+    cik             = db.Column(db.Integer, nullable=False, index=True)
+    accn            = db.Column(db.String(25), nullable=False)   # 접수번호
+    form            = db.Column(db.String(8))
+    filed_date      = db.Column(db.String(10), nullable=False)
+    period_end      = db.Column(db.String(10), nullable=False)   # 가까운 달 말일
+    fiscal_quarters = db.Column(db.Integer)                      # 순이익 누적의 분기 수
+    rev_ytd         = db.Column(db.Float)
+    rev_prev_ytd    = db.Column(db.Float)
+    ni_ytd          = db.Column(db.Float)
+    ni_prev_ytd     = db.Column(db.Float)
+    total_assets    = db.Column(db.Float)
+    rev_q           = db.Column(db.Float)
+    rev_q_prev      = db.Column(db.Float)
+    ni_q            = db.Column(db.Float)
+    ni_q_prev       = db.Column(db.Float)
+    updated_at      = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("cik", "accn", name="uq_rule_fund"),)
+
+
+class RuleState(db.Model):
+    """장 마감 뒤 만든 다음 장 주문 (같은 날 다시 돌려도 1행)"""
+    __tablename__ = "rule_state"
+    id              = db.Column(db.Integer, primary_key=True)
+    bot_key         = db.Column(db.String(40), nullable=False)
+    check_date      = db.Column(db.String(10), nullable=False)
+    orders_json     = db.Column(db.Text)
+    next_check_date = db.Column(db.String(10))
+    updated_at      = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("bot_key", "check_date", name="uq_rule_state"),)
+
+
+class RuleSubBook(db.Model):
+    """봇 하나를 둘로 나눈 장부 (혼합의 미국 · 한국, 미국 장중의 하루 보유 · 실적 급등주)"""
+    __tablename__ = "rule_sub_book"
+    id            = db.Column(db.Integer, primary_key=True)
+    bot_key       = db.Column(db.String(40), nullable=False)
+    sub_key       = db.Column(db.String(20), nullable=False)
+    cash_krw      = db.Column(db.Float, default=0.0)
+    holdings_json = db.Column(db.Text)
+    updated_at    = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("bot_key", "sub_key", name="uq_rule_sub_book"),)
+
+
+class RuleSlippageLog(db.Model):
+    """체결로 친 값과 5분 뒤 값의 차이"""
+    __tablename__ = "rule_slippage_log"
+    id         = db.Column(db.Integer, primary_key=True)
+    trade_date = db.Column(db.String(10), nullable=False, index=True)
+    bot_key    = db.Column(db.String(40), nullable=False)
+    ticker     = db.Column(db.String(20), nullable=False)
+    ref_price  = db.Column(db.Float)
+    price_5m   = db.Column(db.Float)
+    diff_pct   = db.Column(db.Float)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
