@@ -90,9 +90,9 @@
 .hs-chip:hover { background: var(--glass-on); }
 .hs-chip:active { background: rgba(49, 130, 246, 0.36); }
 .hs-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* 홈 본문의 검색 카드는 헤더 검색과 겹쳐 숨긴다. main.js 가 #tickerInput 등을 쓰므로 지우지 않는다. 종목 상세(.stock-mode)는 그대로 */
-body.home-mode .search-section { display: none; }
-body.home-mode .market-dashboard { padding-top: var(--page-gap); }
+/* 본문의 검색 카드는 헤더 검색 · 하단 독과 겹쳐 홈(sa-v301)과 종목 상세(sa-v304) 모두 숨긴다. main.js 가 #tickerInput 등을 쓰므로 마크업은 지우지 않는다 */
+body.home-mode .search-section, body.stock-mode .search-section { display: none; }
+body.home-mode .market-dashboard, body.stock-mode .result { padding-top: var(--page-gap); }
 @keyframes hs-in { from { opacity: 0; transform: scaleX(0.86); } }
 @keyframes hs-drop { from { opacity: 0; transform: translateY(-6px); } }
 
