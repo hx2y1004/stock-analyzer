@@ -45,14 +45,15 @@ def full_days(market, now):
     return out[::-1]
 
 
-def minute_bars(ticker, market, day, until=None):
+def minute_bars(ticker, market, day, until=None, have=None):
     """→ [(개장 뒤 몇 분째, 시, 고, 저, 종, 거래량), …] 정규장만, 거래가 있던 분만. 개장까지 닿지 못하면 None.
-    한국은 15시 30분 봉(종가 단일가)까지, 미국은 16시 전까지(연구 자료와 같은 범위). until = 이 분보다 앞까지만"""
+    한국은 15시 30분 봉(종가 단일가)까지, 미국은 16시 전까지(연구 자료와 같은 범위). until = 이 분보다 앞까지만, have = 앞서 받은 봉(그 뒤만 이어 받음)"""
     import services.toss_api as toss
     tz, d = R.KST if market == "KR" else R.ET, date.fromisoformat(day)
     lo, hi = (datetime(d.year, d.month, d.day, *w, tzinfo=tz) for w in MH.session_window(market, d))
     hi = lo + timedelta(minutes=until) if until else hi + timedelta(minutes=int(market == "KR"))
     got, before, reach = {}, hi.isoformat(), False
+    stop = lo + timedelta(minutes=have[-1][0]) if have else lo
     for _ in range(5):
         rows, nxt = toss._get_candles_page(toss.to_toss_symbol(ticker), before=before, interval="1m")
         time.sleep(PAUSE)
@@ -61,13 +62,16 @@ def minute_bars(ticker, market, day, until=None):
             t = datetime.fromisoformat(str(x["timestamp"]).replace("Z", "+00:00"))
             at[t if t.tzinfo else t.replace(tzinfo=tz)] = [toss._f(x.get(k)) for k in ("openPrice", "highPrice", "lowPrice", "closePrice", "volume")]
         got.update(at)
-        reach = bool(at) and min(at) <= lo
+        reach = bool(at) and min(at) <= stop
         if reach or not at:
             break
         old, before = before, nxt or min(at).isoformat()
         if before == old:
             break
     v = [(int((t - lo).total_seconds() // 60), *x) for t, x in sorted(got.items()) if lo <= t < hi and None not in x and x[4] > 0]
+    if have and reach:
+        new = {x[0] for x in v}
+        v = [x for x in have if x[0] not in new] + v
     return v if v and (reach or v[0][0] < 5) else None
 
 

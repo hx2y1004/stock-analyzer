@@ -86,7 +86,8 @@ from analysis import theme_news
 from analysis import insight_guard
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
-                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog, RuleUniverse, RuleFund)
+                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog, RuleUniverse, RuleFund,
+                    RuleState, RuleSubBook, RuleSlippageLog)
 from auth import auth_bp
 
 # ── DB URL (로컬: SQLite, Railway: PostgreSQL) ─────────────────────────────────
@@ -10328,6 +10329,7 @@ with app.app_context():
 # 실험실 새 규칙 봇의 자료 받기 (2단계): 테마 뉴스와 같은 순환 스레드에서 한 번에 일 하나 (새 스레드 · 화면 · 주문 없음, 새 표에만 씀)
 import bots.rule_data as rule_data
 rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, "Universe": RuleUniverse, "Fund": RuleFund,
+                "State": RuleState, "SubBook": RuleSubBook, "Slip": RuleSlippageLog, "fx": lambda: (_get_usd_krw_rate(), _FX_CACHE["rate"])[1],
                 "bot_lock": lambda: bot_engine._RUN_LOCK.locked()})
 
 
