@@ -346,7 +346,7 @@ console.log(JSON.stringify({ ok: shapeSpark(x, 104, 40), flat: shapeSpark({ line
 
 @need_node
 def test_levels():
-    """지지 · 저항: 위아래 가까운 2개씩 · 새 고점/저점이 확인되기 전에는 그대로."""
+    """지지 · 저항: 위아래 가까운 2개씩 · 새 고점/저점이 확인되기 전에는 그대로 · 최근 고점/저점 · 확실히 넘거나 깨야 이름이 바뀜."""
     js = r"""
 global.window = {}; eval(require('fs').readFileSync('static/js/level.js', 'utf8'));
 const w = JSON.parse(require('fs').readFileSync(0, 'utf8'));
@@ -359,8 +359,16 @@ console.log(JSON.stringify(w.map(([H, L, C]) => window.ChartLevel.current(H, L, 
     for (H, L, C), r in zip(ws, many):
         assert len(r["up"]) <= 2 and len(r["down"]) <= 2
         assert r["up"] == sorted(r["up"]) and r["down"] == sorted(r["down"], reverse=True)
-        assert all(v > C[-1] for v in r["up"]) and all(v <= C[-1] for v in r["down"])
+        half = max(max(H[i], C[i - 1]) - min(L[i], C[i - 1]) for i in range(len(C) - 60, len(C))) / 2
+        assert all(v > C[-1] - half for v in r["up"]) and all(v < C[-1] + half for v in r["down"])      # 종가가 선에 걸친 동안은 예전 이름 그대로
     assert sum(len(r["up"]) + len(r["down"]) for r in many) > 60
+    # 여러 번 모인 저점 100 이 깨져 74 까지 내렸다가 다시 100 부근으로 올라온 모양
+    was = [(0, 112)] + [(12 * i, 112 if i % 2 else 100) for i in range(1, 8)] + [(100, 74)]
+    recent, still, over = _node(js, [path(*was, (110, 90), (118, 80), (130, 100.2), (142, 90), (150, 99.8)), path(*was, (126, 100.2)), path(*was, (128, 104))])
+    line, top = pytest.approx(100 * 0.995), pytest.approx(112.5, abs=0.2)
+    assert recent == {"up": [pytest.approx(100.2 * 1.005), top], "down": [pytest.approx(90 * 0.995), pytest.approx(80 * 0.995)]}      # 걸친 선 대신 바로 위의 최근 고점, 아래는 최근 저점 둘
+    assert still == {"up": [line, top], "down": [pytest.approx(74 * 0.995)]}              # 살짝 넘은 것은 아직 저항
+    assert over == {"up": [top], "down": [line, pytest.approx(74 * 0.995)]}               # 확실히 넘어야 지지
 
 
 @need_node
@@ -395,7 +403,7 @@ def test_screen_parts():
     for k, name in (("level", "지지·저항"), ("pattern", "패턴")):
         assert f'<button type="button" class="ind-chip" data-ind="{k}" aria-pressed="false">{name}</button>' in index
     at = [index.index(f"/static/js/{f}?v=") for f in ("level.js", "pattern.js", "chart.js")]
-    assert at == sorted(at) and "level.js?v=1" in index and "pattern.js?v=4" in index and "chart.js?v=20" in index
+    assert at == sorted(at) and "level.js?v=2" in index and "pattern.js?v=4" in index and "chart.js?v=20" in index
     assert "level: false, pattern: false" in chart and "function closedCount(data)" in chart and "closedCount(data);" in chart
     assert len(SC.PRESETS) == 10 and SC.PRESETS[-1]["key"] == "chart_shape" and SC.PRESETS[-1]["sort"] == "shape"
     assert "function shapeSpark(x, w, h)" in scr and "지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요." in scr
