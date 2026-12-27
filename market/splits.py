@@ -91,6 +91,13 @@ def _adjust_level(v, r, price):
     return v / r, True
 
 
+def _paper():
+    """모의 보유 조회. 새 규칙 봇의 계좌는 뺌 — 장부가 이미 분할을 맞추고 계좌는 그 값을 베끼므로 두 번 맞추지 않게"""
+    H = D["PaperHolding"]
+    rule = [u.id for k, u in ((D["bot_users"]() or {}) if D.get("bot_users") else {}).items() if k.startswith("rule_")]
+    return H.query.filter(~H.user_id.in_(rule)) if rule else H.query
+
+
 def _done(acct, hid, ticker, sdate):
     S = D["AppliedStockSplit"]
     return S.query.filter_by(account_type=acct, holding_id=hid, ticker=ticker, split_date=sdate).first() is not None
@@ -351,7 +358,7 @@ def apply_tickers(tickers, force=False, user_id=None):
                         price = None
                     if fx is None and not (t.endswith(".KS") or t.endswith(".KQ")):
                         fx = M["fx"]() if M.get("fx") else 1400.0
-                    q = M["PaperHolding"].query.filter_by(ticker=t)
+                    q = _paper().filter_by(ticker=t)
                     if user_id is not None:
                         q = q.filter_by(user_id=user_id)
                     for h in q.all():
@@ -403,7 +410,7 @@ def _notify(x, r):
 def held_tickers(market=None):
     """보유·진행 중인 모든 종목 (모의·봇·신호·실제)."""
     M = D
-    ts = {t for (t,) in M["PaperHolding"].query.with_entities(M["PaperHolding"].ticker).all()}
+    ts = {t for (t,) in _paper().with_entities(M["PaperHolding"].ticker).all()}
     ts |= {t for (t,) in M["Holding"].query.with_entities(M["Holding"].ticker).all()}
     S = M["AiSignal"]
     ts |= {t for (t,) in S.query.filter(S.status.in_(["PENDING", "ACTIVE"])).with_entities(S.ticker).all()}

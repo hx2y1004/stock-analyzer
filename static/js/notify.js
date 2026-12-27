@@ -88,6 +88,7 @@
       return { cat: 'bot', tone: 'down', badge: L === '손절' ? '손절' : '청산', title, body: L && L !== '손절' ? `${L} · ${body}` : body };
     }
     if (k === 'signal_cancel') return { cat: 'bot', tone: 'slate', badge: '신호 취소', title: title.replace(/\s*신호 취소$/, ''), body };
+    if (k === 'rule_trade') return { cat: 'bot', tone: 'slate', badge: '봇 매매', title, body };
     if (k === 'bot_risk') return { cat: 'bot', tone: 'slate', badge: '봇 리스크', title, body };
     if (TREND_KINDS[k]) {
       const t = title.match(TREND_TITLE);
@@ -340,11 +341,12 @@
     catch (e) { box.innerHTML = `<div class="notify-empty">${e.code === 401 ? '로그인이 필요합니다' : '불러오지 못했습니다'}</div>`; return; }
     const sub = d.subscription;
     const nBots = d.strategies.length;
+    const rule = !!d.rule_bots;                 // 새 규칙 봇: 하루 한 통, 신뢰도 없음
     box.innerHTML = `
       <div class="sub-card sub-master">
         <div class="sub-row">
-          <label class="sub-row-t" for="subEnabled"><b>AI 봇 신호 알림 받기</b><span>고른 봇이 조건에 맞는 신호를 내면 바로 알려 드려요</span></label>
-          ${subSwitch('subEnabled', sub.enabled, 'AI 봇 신호 알림 받기')}
+          <label class="sub-row-t" for="subEnabled"><b>${rule ? '봇 매매 알림 받기' : 'AI 봇 신호 알림 받기'}</b><span>${rule ? '고른 봇이 그날 사고판 것을 하루 한 번 묶어서 알려 드려요' : '고른 봇이 조건에 맞는 신호를 내면 바로 알려 드려요'}</span></label>
+          ${subSwitch('subEnabled', sub.enabled, rule ? '봇 매매 알림 받기' : 'AI 봇 신호 알림 받기')}
         </div>
       </div>
       <div class="sub-card sub-dep" role="group" aria-labelledby="subBotsT">
@@ -369,12 +371,12 @@
           </label>`).join('')}
         </div>
       </div>
-      <div class="sub-card sub-dep">
+      ${rule ? '' : `<div class="sub-card sub-dep">
         <div class="sub-card-h"><label for="subConf">최소 신뢰도</label><span class="sub-chip"><strong id="subConfVal">${sub.min_confidence}</strong>점 이상</span></div>
         <input type="range" class="sub-range" id="subConf" min="50" max="95" step="5" value="${sub.min_confidence}" />
         <div class="sub-ticks">${SUB_PRESETS.map((v) => `<button type="button" class="sub-tick" data-v="${v}" style="--p:${((v - 50) / 45 * 100).toFixed(2)}%">${v}</button>`).join('')}</div>
         <div class="sub-hint">AI 봇은 AI 확신도와 정량 점수를 합친 값, 기준선 봇은 정량 점수입니다.</div>
-      </div>
+      </div>`}
       <div class="sub-card">
         <div class="sub-row">
           <label class="sub-row-t" for="subDisc"><b>핵심 공시 · 수주 · 내부자 매수</b><span>보유(실제·모의투자) · 관심종목에 한국 DART 공급계약·자사주·유상증자, 미국 SEC Form 4 장내 매수·8-K 가 올라오면 알려 드려요. 봇 신호 알림과 따로 켜고 끕니다.</span></label>
@@ -396,7 +398,7 @@
       <div class="sub-card sub-push" id="pushBox">
         <div class="sub-card-h"><span>이 기기 푸시 알림</span><span class="push-state" id="pushState">확인 중...</span></div>
         <div class="sub-push-row">
-          <div class="sub-hint" id="pushHint">앱을 닫아 두어도 이 기기로 알림이 옵니다. 위에서 고른 봇 · 범위 · 신뢰도 조건을 따릅니다.</div>
+          <div class="sub-hint" id="pushHint">앱을 닫아 두어도 이 기기로 알림이 옵니다. 위에서 고른 봇 · 범위${rule ? '' : ' · 신뢰도'} 조건을 따릅니다.</div>
           <div class="sub-push-btns">
             <button type="button" class="sub-btn sm push-test" id="pushTest" hidden>테스트 발송</button>
             <button type="button" class="sub-btn sm push-toggle" id="pushToggle" hidden>푸시 켜기</button>
@@ -404,7 +406,7 @@
         </div>
         <div class="sub-msg" id="pushMsg" role="status"></div>
       </div>
-      <p class="sub-disclaimer">장 마감 후 하루 한 번 만들어지는 가상 신호입니다. 알고리즘 검증용 모의 데이터이며 실제 투자 권유가 아닙니다.</p>`;
+      <p class="sub-disclaimer">${rule ? '가상 계좌의 매매입니다.' : '장 마감 후 하루 한 번 만들어지는 가상 신호입니다.'} 알고리즘 검증용 모의 데이터이며 실제 투자 권유가 아닙니다.</p>`;
     root.querySelector('.sub-foot').hidden = false;
     initPush(box);
     // 마스터 스위치 → 하위 3개 카드 dim (inert 로 키보드 초점도 막음)
@@ -425,7 +427,7 @@
       conf.style.setProperty('--fill', `${(conf.value - conf.min) / (conf.max - conf.min) * 100}%`);
       box.querySelectorAll('.sub-tick').forEach((t) => t.classList.toggle('on', t.dataset.v === conf.value));
     };
-    conf.oninput = paintConf; paintConf();
+    if (conf) { conf.oninput = paintConf; paintConf(); }
     box.querySelectorAll('.sub-tick').forEach((t) => { t.onclick = () => { conf.value = t.dataset.v; paintConf(); }; });
     root.querySelector('#subSave').onclick = async () => {
       const msg = root.querySelector('#subMsg');
@@ -436,9 +438,9 @@
       const disc = box.querySelector('#subDisc').checked;
       try {
         const r = await api('/api/signal-subscription', { method: 'PUT', body: JSON.stringify({
-          enabled, strategies: bots, scope: scopeEl ? scopeEl.value : 'all', min_confidence: Number(conf.value), disclosure_alerts: disc,
+          enabled, strategies: bots, scope: scopeEl ? scopeEl.value : 'all', min_confidence: conf ? Number(conf.value) : sub.min_confidence, disclosure_alerts: disc,
           trend_entry_alerts: box.querySelector('#subTrendEntry').checked, trend_exit_alerts: box.querySelector('#subTrendExit').checked }) });
-        const on = [r.subscription.enabled ? '봇 신호' : '', r.subscription.disclosure_alerts ? '보유·관심종목 공시' : '',
+        const on = [r.subscription.enabled ? (rule ? '봇 매매' : '봇 신호') : '', r.subscription.disclosure_alerts ? '보유·관심종목 공시' : '',
           r.subscription.trend_entry_alerts ? '추세 막 진입 요약' : '', r.subscription.trend_exit_alerts ? '추세 50일선 이탈' : ''].filter(Boolean);
         msg.textContent = on.length ? `저장했습니다. ${on.join(' · ')} 알림을 보내 드립니다.` : '알림을 모두 껐습니다.';
         msg.className = 'sub-msg ok';

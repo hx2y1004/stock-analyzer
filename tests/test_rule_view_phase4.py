@@ -16,6 +16,7 @@ from test_rule_data_phase2 import env  # noqa: F401
 from test_rule_trader_phase3 import et, flow, go, intra, kst  # noqa: F401
 
 import bots.rule_data as R
+import bots.rule_launch as LA
 import bots.rule_trader as T
 import bots.rule_view as RV
 import models as M
@@ -145,6 +146,21 @@ def test_intraday_orders(intra, view):
     assert d["positions"][0]["plan"] == "12/24 매도" and [p["name"] for p in d["parts"]] == ["하루 보유", "실적 급등주"]
 
 
+def test_half_day_sell_time(intra, view):
+    """실적 급등주는 반일장(12-24)이면 뉴욕 12:55, 보통 날이면 15:55 에 팖"""
+    for due, day, at in (("2026-12-24", "2026-12-24", "12:55"), ("2026-12-28", "2026-12-28", "15:55")):
+        b = T.load_book("dry:rule_us_intraday", "earn")
+        b.main["AAA"] = [10, 100., 0]
+        b.extra["due"], b.extra["cost"], b.extra["bought"] = {"AAA": due}, {"AAA": [10, 100.]}, {"AAA": "2026-12-01"}
+        T.save_book(b)
+        z = T.entry(b.key, "2026-12-22")[1]["earn"]
+        T.save_entry(b.key, "2026-12-22", "earn", {**z, "for": day})
+        M.db.session.commit()
+        view["today"] = day
+        o = RV.detail("us-intraday")["orders"][1]
+        assert (o["day"], [(r["ticker"], r["side"], r["why"]) for r in o["rows"]]) == (day, [("AAA", "sell", f"뉴욕 {at} 매도")])
+
+
 def _now(monkeypatch, at):
     monkeypatch.setattr(RV, "datetime", type("Clock", (datetime,), dict(now=staticmethod(lambda tz=None: at.astimezone(tz)))))
 
@@ -258,9 +274,9 @@ def test_only_the_owner_sees_the_preview(web, monkeypatch):
     r = c.get("/api/bots/lab/us-lead")
     assert (r.status_code, r.headers["Cache-Control"]) == (200, "no-store") and c.get("/api/bots/lab/none").status_code == 404
     who["owner"] = False                                      # 시작한 뒤에는 모두에게
-    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2999-01-01")
+    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2026-12-01")  # 날짜가 지나도 전환을 마치기 전에는 그대로
     assert c.get("/api/bots/lab").status_code == 404 and page("&preview=1") == now
-    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2026-12-01")
+    monkeypatch.setitem(LA._s, "rec", dict(done="2026-12-01", date="2026-12-01"))
     assert c.get("/api/bots/lab").status_code == 200 and mark in page("")
 
 

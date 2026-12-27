@@ -1,4 +1,4 @@
-"""실험실 새 규칙 봇을 숨긴 채 돌리기 (3단계). 가상 장부만 — 계좌 · 신호 · 화면 · 순위 · 알림에는 아무것도 쓰지 않음.
+"""실험실 새 규칙 봇. 가상 장부만 다룸 — 시작 전에는 숨긴 장부, 시작한 뒤에는 정식 장부(계좌 · 알림 · 전환은 rule_launch).
 
 순환 스레드가 rule_data.tick 을 거쳐 부름(새 스레드 없음, 봇 작업 중이면 안 부름). 하루의 차례:
   장 마감 계산(calc) : 두 시장이 모두 쉴 때. 미국은 그날 SEC 접수 목록까지 받은 뒤. 장부를 종가로 매기고 다음 장 주문을 적음
@@ -144,8 +144,22 @@ def new_book(kind, market, cash):
 FIELDS = ("eq", "main", "dips", "sell", "dsell", "buy", "dip", "i", "want")
 
 
+def launch_day():
+    """정식으로 시작하는 날. 비어 있으면 None. 미뤄진 날은 rule_launch 가 적어 둠"""
+    import bots.rule_launch as L
+    return L.day()
+
+
 def ledger(bot, trade_day):
-    return bot if RULE_LAUNCH_DATE and str(trade_day) >= RULE_LAUNCH_DATE else DRY + bot
+    d = launch_day()
+    return bot if d and str(trade_day) >= d else DRY + bot
+
+
+def _commit(books):
+    """저장. 정식으로 시작한 뒤에는 계좌도 같은 순간에 장부 값으로"""
+    import bots.rule_launch as L
+    L.mirror(books)
+    R.D["db"].session.commit()
 
 
 def load_book(key, sub):
@@ -404,7 +418,7 @@ def us_close(day):
             b.after_close(_mark_prices(b, C), fx)
             e = dict(pool=pool) if b.kind == "day" else {}
         _finish(b, day, e, C)
-    R.D["db"].session.commit()
+    _commit(B)
     return len(B)
 
 
@@ -435,7 +449,7 @@ def kr_close(day):
             U = R.D["Universe"]
             e = dict(pool=[u.ticker for u in U.query.filter(U.market == "KR_ETF", U.cap_rank.isnot(None)).order_by(U.cap_rank)])
         _finish(b, day, e, C)
-    R.D["db"].session.commit()
+    _commit(B)
     return len(B)
 
 
@@ -576,7 +590,7 @@ def open_step(market, day, minute):
         n += len(e["fills"])
         save_book(b)
         save_entry(b.key, prev, b.sub, e)
-    R.D["db"].session.commit()
+    _commit([b for b, _ in B])
     return n
 
 
@@ -725,7 +739,7 @@ def _store(b, prev, e, day):
     e["cash"] = round(b.cash)
     save_book(b)
     save_entry(b.key, prev, b.sub, e)
-    R.D["db"].session.commit()
+    _commit([b])
 
 
 def sell_step(market, kind, day, minute, length):
@@ -923,6 +937,10 @@ def urgent(now):
     """시각이 정해진 일 하나 (이름, 함수, {}) 또는 None"""
     if not _enabled():
         return None
+    import bots.rule_launch as L
+    z = L.step(now)
+    if z:
+        return z
     ok = lambda job: time.time() >= R._mem["retry"].get(job, 0)
     for m in ("US", "KR"):
         day, k, n = _minute(m, now)
@@ -970,7 +988,7 @@ def urgent(now):
             return f"slip {m}", lambda: slip_step(m, day), {}
         if k >= OPEN_END and _memo.get(f"late {m}") != day and ok(f"late {m}"):
             return once(f"late {m}", lambda: skip_day(m, day, True), f"open {m}")
-    return None
+    return L.mail(now)
 
 
 # ── 소유자 확인 화면 ─────────────────────────────────────────────────────
@@ -978,11 +996,13 @@ def report(limit=400):
     """날마다 사고판 것(봇 · 날 · 종목 · 주수 · 값 · 까닭)과 쉬어 간 날. 외부 호출 없음"""
     if not R.D.get("State"):
         return None
+    import bots.rule_launch as L
+    mine = (lambda c: c.in_(RULE_KEYS)) if L.launched() else (lambda c: c.like(DRY + "%"))
     U, S, P = R.D["Universe"], R.D["State"], R.D["Slip"]
     q = R.D["db"].session.query
     trades, days = [], []
     label = lambda key, sub: NAMES[key.removeprefix(DRY)] + (f" ({SUBS[sub]})" if len(BOOKS[key.removeprefix(DRY)]) > 1 else "")
-    for r in S.query.filter(S.bot_key.like(DRY + "%")).order_by(S.check_date.desc(), S.bot_key).limit(200):
+    for r in S.query.filter(mine(S.bot_key)).order_by(S.check_date.desc(), S.bot_key).limit(200):
         for sub, e in json.loads(r.orders_json).items():
             days.append({"bot": label(r.bot_key, sub), "day": e["for"], "status": {"wait": "주문 대기", "done": "체결", "skip": "건너뜀"}[e["status"]], "why": e.get("why"),
                          "check": e.get("check"), "eq": e.get("eq"), "cash": e.get("cash"),
@@ -991,14 +1011,14 @@ def report(limit=400):
             trades += [{"bot": label(r.bot_key, sub), "day": e["for"], "ticker": t, "side": w, "shares": n, "price": round(px, 4), "why": why, "key": r.bot_key} for t, w, n, px, why in e["fills"]]
     trades = trades[:limit]
     nm = dict(q(U.ticker, U.name).filter(U.ticker.in_({x["ticker"] for x in trades}))) if trades else {}
-    late = {(x.trade_date, x.bot_key, x.ticker): x.diff_pct for x in P.query.filter(P.bot_key.like(DRY + "%")).order_by(P.id.desc()).limit(1000)}
+    late = {(x.trade_date, x.bot_key, x.ticker): x.diff_pct for x in P.query.filter(mine(P.bot_key)).order_by(P.id.desc()).limit(1000)}
     for x in trades:
         x["name"], x["after_5min_pct"] = nm.get(x["ticker"]), late.get((x["day"], x.pop("key"), x["ticker"]))
     books = []
-    for r in R.D["SubBook"].query.filter(R.D["SubBook"].bot_key.like(DRY + "%")).order_by(R.D["SubBook"].bot_key):
+    for r in R.D["SubBook"].query.filter(mine(R.D["SubBook"].bot_key)).order_by(R.D["SubBook"].bot_key):
         z = json.loads(r.holdings_json)
         books.append({"bot": label(r.bot_key, r.sub_key), "as_of": z["extra"]["as_of"], "next_check": z["extra"]["next"], "eq": round(z["eq"]), "start": z["extra"]["start"], "cash": round(r.cash_krw),
                       "holdings": {t: {"shares": p[0], "last": round(p[1], 4), "since": z["extra"]["bought"].get(t)} for t, p in {**z["main"], **z["dips"]}.items()},
                       "to_buy": {t: round(w[0]) for t, w in (z.get("want") or {}).items()}})
-    return {"launch_date": RULE_LAUNCH_DATE, "on": [NAMES[k] for k in ON], "off": [NAMES[k] for k in RULE_KEYS if k not in ON],
+    return {"launch_date": launch_day(), "launch": L.status(), "on": [NAMES[k] for k in ON], "off": [NAMES[k] for k in RULE_KEYS if k not in ON],
             "calc": R.state().get("calc"), "books": books, "days": days, "trades": trades}

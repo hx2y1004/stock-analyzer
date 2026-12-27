@@ -9648,7 +9648,7 @@ def leaderboard():
             "total_assets_krw": round(total_krw),
             "reset_count":      u.reset_count or 0,
             "is_bot":           is_bot,
-            "bot_key":          u.provider_id if is_bot else None,
+            "bot_key":          rule_launch.slug(u.provider_id) if is_bot else None,
         })
 
     # 정렬 + 랭크 부여
@@ -9845,8 +9845,14 @@ bot_trader.init({
     "macro_cached": lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime"),
     "bull": lambda m: market_regime.get_bull(m),          # 강세장 완화 → 방어 국면 현금 버퍼 -10%p
 })
+# 실험실 전환 (4-2): 시작일이 비어 있으면 아무 일도 하지 않음. 이미 바꿨으면 옛 봇을 은퇴 목록에 넣고 시작
+import bots.rule_launch as rule_launch
+import bots.bot_scalp as _launch_scalp
+rule_launch.init(AiCache=AiCache, User=User, PaperHolding=PaperHolding, BotStrategy=BotStrategy, AiSignal=AiSignal, BotPosition=BotPosition,
+                 Sub=UserSignalSubscription, engine=bot_engine, trader=bot_trader, scalp=_launch_scalp, notifier=notifier)
 with app.app_context():
     try:
+        rule_launch.boot()
         bot_engine.seed_strategies()
         bot_trader.ensure_accounts()          # 전략마다 1억 원 봇 계좌
         # v2 PR 2: ⚡ 초단기 모멘텀(intraday_scalp) 표시명 동기화 + 1억 1회 리셋 (ai_cache bot_v2_reset_intraday_scalp 로 멱등)
@@ -9978,12 +9984,13 @@ def _on_roi_batch(market, data):
         except Exception as e:
             db.session.rollback()
             app.logger.warning(f"[KRWARN] 시장경보 수집 실패: {e}")
+    old_bots = not rule_launch.launched()     # 옛 봇을 닫은 뒤에는 AI 실증 집계 ② · ③ 만 멈춤
     try:
-        res = bot_report.on_batch(market, data)
+        res = bot_report.on_batch(market, data) if old_bots else None
     except Exception as e:                    # ROI 실패도 아래 단계는 진행, 끝에서 다시 올려 기존 'ROI 스냅샷 실패' 로그 유지
         db.session.rollback()
         err = e
-    if market == "KR":
+    if market == "KR" and old_bots:
         try:
             bot_report.record_warning_shadow(market)
         except Exception as e:
@@ -10005,7 +10012,8 @@ def _on_roi_batch(market, data):
 
 
 bot_engine.D["roi_batch"] = _on_roi_batch
-bot_engine.D["weekly_tick"] = bot_report.weekly_tick
+bot_engine.D["weekly_tick"] = lambda: None if rule_launch.launched() else bot_report.weekly_tick()
+rule_launch.D.update(report=bot_report, last_price=_latest_prices)
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
@@ -10799,6 +10807,9 @@ def watchlist_quotes():
 
 # ── 신호 알림 구독 ─────────────────────────────────────────────────────────────
 def _strategies_public():
+    if rule_launch.launched():
+        return [{"key": s, "name": rule_view.T.NAMES[k], "emoji": "", "kind": "rule", "use_ai": False, "color": BOT_COLORS.get(rule_view.OLD[k])}
+                for s, k in rule_launch.SLUG.items()]
     return [{"key": s.key, "name": s.name, "emoji": s.emoji, "kind": s.kind, "use_ai": s.use_ai}
             for s in _live_strategies(enabled_only=True)]
 
@@ -10812,7 +10823,11 @@ def signal_subscription_get():
             "trend_entry_alerts": bool(sub.trend_entry_alerts), "trend_exit_alerts": bool(sub.trend_exit_alerts)}
            if sub else {"enabled": False, "strategies": [], "scope": "all", "min_confidence": 70, "disclosure_alerts": False,
                         "trend_entry_alerts": False, "trend_exit_alerts": False})
-    return jsonify({"subscription": cfg, "strategies": _strategies_public(),
+    extra = {}
+    if rule_launch.launched():                   # 옛 봇 알림을 켜 둔 사람도 새 봇을 골라야 받음. 신뢰도 칸은 없음
+        cfg["strategies"] = [k for k in cfg["strategies"] if k in rule_launch.SLUG]
+        cfg["enabled"], extra = cfg["enabled"] and bool(cfg["strategies"]), {"rule_bots": True}
+    return jsonify({**extra, "subscription": cfg, "strategies": _strategies_public(),
                     "scopes": [{"key": "all", "label": "전체 종목"}, {"key": "portfolio", "label": "보유 종목 (실제 + 모의투자)"},
                                {"key": "watchlist", "label": "관심종목"}]})
 
@@ -11027,7 +11042,7 @@ BOT_COLORS = {"aggressive_momentum": "#f59e0b", "balanced_swing": "#3b82f6",
 def _live_strategies(enabled_only=False):
     """화면 · API 목록용 전략 행: 은퇴 전략(conservative_value 등) 제외, DEFAULT_STRATEGIES 순서 (초단기 모멘텀 = 3번째)."""
     q = BotStrategy.query.filter_by(enabled=True) if enabled_only else BotStrategy.query
-    rows = [r for r in q.all() if r.key not in bot_engine.RETIRED_KEYS]
+    rows = [r for r in q.all() if r.key not in bot_engine.RETIRED_KEYS and r.kind != "rule"]
     return sorted(rows, key=lambda r: (bot_engine.strategy_order(r.key), r.id))
 
 
@@ -11580,7 +11595,7 @@ def _display_holding_days(sig, pos):
 
 @app.route("/api/ai-bots/<key>")
 def ai_bots_detail(key):
-    if key in bot_engine.RETIRED_KEYS:
+    if key in bot_engine.RETIRED_KEYS or key.startswith("rule_"):       # 새 규칙 봇은 /api/bots/lab
         return jsonify({"error": "retired"}), 404
     st = BotStrategy.query.filter_by(key=key).first_or_404()
     is_scalp = st.kind == "scalp"
@@ -11844,6 +11859,10 @@ def stock_bots(ticker):
                         "entry_price": sig.entry_price, "target_price": sig.target_price, "stop_price": sig.stop_price,
                         "pnl_pct": sig.pnl_pct} if sig else None),
         })
+    if rule_launch.launched():                    # 새 규칙 봇은 장부의 보유로
+        bots += [{"key": rule_launch.slug(k), "name": rule_view.T.NAMES[k], "emoji": "", "color": BOT_COLORS.get(rule_view.OLD[k]), "signal": None,
+                  "holding": {"entry_price": a, "quantity": n, "currency": "KRW" if ticker.endswith((".KS", ".KQ")) else "USD", "opened_at": d}}
+                 for k, n, a, d in rule_launch.holding(ticker)]
     return jsonify({"ticker": ticker, "bots": bots})
 
 
