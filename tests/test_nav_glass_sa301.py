@@ -67,11 +67,13 @@ def test_quick_chips_only_when_empty():
     assert ".hs-quick[hidden] { display: none; }" in RULES
 
 
-def test_home_search_card_hidden_but_kept(client):
+def test_body_search_card_hidden_but_kept(client):
     home, stock = (client.get(p).get_data(as_text=True) for p in ("/", "/stock/AAPL"))
     assert '<body class="pg-home home-mode">' in home and '<body class="pg-home stock-mode">' in stock
-    assert "body.home-mode .search-section { display: none; }" in RULES
-    assert not re.search(r"stock-mode[^{]*\{[^}]*display: none", RULES)                  # 종목 상세의 이동 바 · 검색은 그대로
+    assert "body.home-mode .search-section, body.stock-mode .search-section { display: none; }" in RULES       # 종목 상세도 숨김 (sa-v304)
+    assert "body.home-mode .market-dashboard, body.stock-mode .result { padding-top: var(--page-gap); }" in RULES
+    for html in (home, stock):                                                          # 대신 쓰는 헤더 검색 · 하단 독
+        assert 'id="hsOpen"' in html and 'id="hsForm"' in html and 'id="saDock"' in html
     for html in (home, stock):                                                          # main.js 가 시작할 때 바로 쓰는 요소들
         for part in ('class="search-section"', 'id="tickerInput"', 'id="analyzeBtn"', 'id="autocompleteList"', 'class="search-back"', "quickSearch('AAPL')"):
             assert part in html, part
@@ -92,5 +94,5 @@ def test_transition_is_short():
 def test_versions():
     for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
         s = _read("templates", f"{t}.html")
-        assert int(re.search(r"nav_glass\.css\?v=(\d+)", s).group(1)) >= 2 and int(re.search(r"nav_glass\.js\?v=(\d+)", s).group(1)) >= 2
-    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 301
+        assert int(re.search(r"nav_glass\.css\?v=(\d+)", s).group(1)) >= 3 and int(re.search(r"nav_glass\.js\?v=(\d+)", s).group(1)) >= 2
+    assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", _read("static", "service-worker.js")).group(1)) >= 304
