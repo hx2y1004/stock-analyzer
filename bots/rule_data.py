@@ -27,6 +27,7 @@ US_EXCH = {"NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "TEX"}      # TEX = 
 PREF = re.compile(r"-P[A-Z]?$")                 # 우선주
 ETF_TOP = 100
 FORMS = ("10-Q", "10-K", "10-QT", "10-KT")      # 정정(/A)은 넣지 않음
+RETRY = {"open": 300, "intra": 60}
 TICK_GAP, STEP_SEC, SCAN_GAP, POLL_GAP = 5, 8, 600, 3600
 FUND_KEEP_DAYS = 900                            # 이보다 오래된 보고서는 저장하지 않음(가속 · 4분기 계산에 넉넉)
 BARS_CHUNK, BARS_PAUSE, BARS_DAYS = 40, 1.5, 420
@@ -65,8 +66,8 @@ def save_state(**kw):
 
 
 def _failed(job, e):
-    """실패한 일은 30분 뒤에 다시. 자료는 직전 것을 그대로 둠"""
-    _mem["retry"][job] = time.time() + 1800
+    """실패한 일은 30분 뒤에 다시(때를 다투는 장중 일은 더 빨리). 자료는 직전 것을 그대로 둠"""
+    _mem["retry"][job] = time.time() + RETRY.get(job.split(" ")[0], 1800)
     log(f"{job} 실패: {type(e).__name__}: {str(e)[:200]}")
     save_state(errors={**state().get("errors", {}), job: f"{_utcnow().isoformat(timespec='minutes')}Z {type(e).__name__}: {str(e)[:150]}"})
 
@@ -231,18 +232,20 @@ def refresh_etf():
 
 
 # ── 일봉 표: 40종목씩 받아 필요한 칸만 남김 ──────────────────────────────
-def _download(part, start, end):
+def _download(part, start, end, actions=False):
     import yfinance as yf
-    return yf.download(part, start=str(start), end=str(end), interval="1d", group_by="ticker", auto_adjust=False, threads=True, progress=False)
+    return yf.download(part, start=str(start), end=str(end), interval="1d", group_by="ticker", auto_adjust=False, actions=actions, threads=True, progress=False)
 
 
 def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
-    """→ dict(names, cal, C 배당 · 분할 반영 종가(날 × 종목, 거래 없던 날은 앞 값), close 오늘 종가, days 종가가 있던 날 수, to20 20일 평균 거래대금, traded).
-    as_of(YYYY-MM-DD, 그날 포함)까지. 하루 거래가 전체의 1/5 도 안 되는 날(휴장일에 섞인 봉)은 버림"""
+    """→ dict(names, cal, C 종가(날 × 종목, 거래 없던 날은 앞 값), close 오늘 종가, days 종가가 있던 날 수, to20 20일 평균 거래대금,
+    to252 1년 평균 거래대금(없던 날은 0), last 마지막으로 종가가 있던 날, traded).
+    as_of(YYYY-MM-DD, 그날 포함)까지. 하루 거래가 전체의 1/5 도 안 되는 날(휴장일에 섞인 봉)은 버림.
+    종가는 분할만 반영한 값(야후 Close) — 연구가 미국 · 한국 주식에 쓴 기준. rule_core 설명의 '배당 · 분할 반영'은 잘못 적힌 것이라 Adj Close 로 바꾸지 말 것"""
     import pandas as pd
     end = date.fromisoformat(as_of) if as_of else date.today()
     start = end - timedelta(days=days or (BARS_DAYS if rows > 60 else 100))
-    adj, raw, vol = {}, {}, {}
+    px, vol = {}, {}
     for i in range(0, len(tickers), BARS_CHUNK):
         while D["bot_lock"]():                    # 봇 배치가 돌면 비켜 줌
             time.sleep(5)
@@ -258,7 +261,7 @@ def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
                 x = x[x["Close"].notna()]
                 if len(x) >= min_days:
                     ix = pd.to_datetime(x.index).tz_localize(None).normalize()
-                    adj[t], raw[t], vol[t] = (pd.Series(x[k].to_numpy(np.float64), ix) for k in ("Adj Close", "Close", "Volume"))
+                    px[t], vol[t] = (pd.Series(x[k].to_numpy(np.float64), ix) for k in ("Close", "Volume"))
             except KeyError:
                 pass
         del z
@@ -266,15 +269,15 @@ def panel(tickers, as_of=None, rows=261, min_days=60, days=None):
         _peak()
         if i + BARS_CHUNK < len(tickers):
             time.sleep(BARS_PAUSE)
-    A = pd.DataFrame(adj)
+    A = pd.DataFrame(px)
     if A.empty:
         raise RuntimeError("일봉을 하나도 못 받음")
     A = A[A.notna().sum(axis=1) >= max(1, A.shape[1] / 5)].sort_index()
-    R, V = (pd.DataFrame(x).reindex(index=A.index, columns=A.columns) for x in (raw, vol))
+    V = pd.DataFrame(vol).reindex(index=A.index, columns=A.columns)
     seen = A.notna().sum().to_numpy()
-    out = dict(names=list(A.columns), cal=[str(d.date()) for d in A.index[-rows:]], days=seen, close=R.ffill().iloc[-1].to_numpy(),
-               to20=(R * V).iloc[-20:].mean().where((R * V).iloc[-20:].notna().sum() >= 15).to_numpy(),
-               traded=(R.iloc[-1].notna() & (V.iloc[-1] > 0)).to_numpy(), C=A.ffill().iloc[-rows:].to_numpy())
+    out = dict(to252=(A * V).iloc[-252:].fillna(0).mean().to_numpy(), last=[str(A[t].last_valid_index().date()) for t in A.columns], names=list(A.columns), cal=[str(d.date()) for d in A.index[-rows:]], days=seen, close=A.ffill().iloc[-1].to_numpy(),
+               to20=(A * V).iloc[-20:].mean().where((A * V).iloc[-20:].notna().sum() >= 15).to_numpy(),
+               traded=(A.iloc[-1].notna() & (V.iloc[-1] > 0)).to_numpy(), C=A.ffill().iloc[-rows:].to_numpy())
     _peak()
     return out
 
@@ -554,6 +557,21 @@ def poll_index(now=None):
     return n
 
 
+def sec_closed(day, pages=5):
+    """SEC 가 그날 쉬었는지. 여는 날에는 8-K 가 수십 건씩 나오므로 접수 목록에 그날 것이 거의 없으면 쉰 날. 확인하지 못하면 None"""
+    sec, on, lo = D["sec"], 0, datetime(*map(int, day.split("-")), tzinfo=ET)
+    for p in range(pages):
+        r = sec.sec_get(sec.SEC_FEED, params={"action": "getcurrent", "type": RC.EARN["form"], "company": "", "dateb": "", "owner": "include",
+                                              "start": p * 100, "count": 100, "output": "atom"})
+        L = [x["updated"].replace(tzinfo=timezone.utc).astimezone(ET) for x in sec.parse_feed(r.text)] if r is not None else []
+        on += sum(str(t.date()) == day for t in L)
+        if on >= 5:
+            return False
+        if not L or min(L) < lo:
+            return True if L else None
+    return None
+
+
 # ── 미국 실적 공시: 8-K 2.02 를 10분마다 이어 받음 ───────────────────────
 def scan_window(now):
     """지금 모을 매매일과 (시작, 끝) UTC. 전 거래일 뉴욕 16시 ~ 매매일 10시 0분 59초. 그 사이가 아니면 None"""
@@ -621,13 +639,22 @@ def earn_reports(day):
 
 
 # ── 장 마감 계산에 넣을 자료 ─────────────────────────────────────────────
-def us_inputs(as_of):
-    """→ (rule_core.us_day 에 넣을 dict, 종목 이름, 꺾인 종목 집합, panel)"""
+def _enough(want, got, what):
+    """일봉이 덜 오면 순위가 틀어지므로 멈춤(새로 상장해 60일이 안 된 몇 종목은 빠져도 됨)"""
+    miss = set(want) - set(got)
+    if len(miss) > len(want) * .05:
+        raise RuntimeError(f"{what} 일봉이 덜 옴 {len(want) - len(miss)}/{len(want)}")
+
+
+def us_inputs(as_of, extra=()):
+    """→ (rule_core.us_day 에 넣을 dict, 종목 이름, 꺾인 종목 집합, panel). extra = 목록에서 빠졌어도 넣을 종목(지금 가진 것)"""
     U = D["Universe"]
-    L = U.query.filter(U.market == "US", U.cap_rank.isnot(None), U.shares_outstanding.isnot(None)).order_by(U.cap_rank).all()
+    L = U.query.filter(U.market == "US", U.cap_rank.isnot(None) | U.ticker.in_(list(extra)), U.shares_outstanding.isnot(None)).order_by(U.cap_rank.is_(None), U.cap_rank).all()
+    top = [u.ticker for u in L if u.cap_rank and u.cap_rank <= 500]
     info = {u.ticker: (u.cik, u.shares_outstanding) for u in L}
     D["db"].session.rollback()                    # 일봉을 받는 몇 분 동안 DB 연결을 잡고 있지 않게
     P = panel(list(info), as_of)
+    _enough(top, P["names"], "미국")
     F = _fund_dict()
     G = [growth_at(F.get(info[t][0], []), as_of) for t in P["names"]]
     g = np.array([x[:3] for x in G], float)
@@ -642,9 +669,11 @@ def kr_inputs(as_of):
     sh = {u.ticker: u.shares_outstanding for u in L}
     D["db"].session.rollback()
     S = panel(list(sh), as_of, rows=20, min_days=1, days=40)
+    _enough(sh, S["names"], "한국")
     cap = S["close"] * np.array([sh[t] for t in S["names"]])
     small = [t for t, c in zip(S["names"], cap) if c <= np.nanquantile(cap, .3)]
     P = panel(small, as_of, min_days=1)
+    _enough(small, P["names"], "한국 1년")
     at = {t: i for i, t in enumerate(P["names"])}
     C, days = np.full((len(P["C"]), len(cap)), np.nan), np.zeros(len(cap), int)
     for i, t in enumerate(S["names"]):
@@ -714,6 +743,10 @@ def _quiet(now):
 
 def _due(now):
     """지금 할 일 하나 (이름, 함수, 끝나면 저장할 상태)"""
+    import bots.rule_trader as T                                # 숨겨 돌리는 장부: 시각이 정해진 일이 먼저
+    z = T.urgent(now)
+    if z:
+        return z
     s, t = state(), time.time()
     ok = lambda job: t >= _mem["retry"].get(job, 0)
     if ok("8k") and t - _mem["scan"] >= SCAN_GAP and s.get("us_day") and scan_window(now):
@@ -732,6 +765,9 @@ def _due(now):
             return "fund", fund_step, {}
         if ok("check") and s.get("us_day") and s.get("kr_day") and not s.get("check") and not s.get("check_started") and _quiet(now):
             return "check", self_check, None
+    z = T.calc(now)                                             # 장 마감 계산: 목록 · 접수 목록 · 재무를 다 받은 뒤
+    if z:
+        return z
     if ok("volume") and s.get("etf_day") and _quiet(now):
         import bots.rule_volume as V
         if V.waiting():
@@ -785,10 +821,11 @@ def status():
         if r and u.cik not in seen and len(fund) < 20:
             seen.add(u.cik)
             fund.append({"ticker": u.ticker, **{k: r[k] for k in ("form", "filed_date", "period_end", "rev_ytd", "rev_prev_ytd", "ni_ytd", "ni_prev_ytd", "total_assets")}})
+    import bots.rule_trader as T
     import bots.rule_volume as V
     w = scan_window(datetime.now(timezone.utc))
     k8 = (D["ai_cache"].get(f"rule_8k:{w[0]}", use_mem=False) or ({},))[0] if w else {}
-    return {"volume": V.report(), "state": state(), "rss_mb": rss_mb(), "count": {m: n(m) for m in ("US", "KR", "KR_ETF")},
+    return {"dry_run": T.report(), "volume": V.report(), "state": state(), "rss_mb": rss_mb(), "count": {m: n(m) for m in ("US", "KR", "KR_ETF")},
             "fund": {"companies": len(F), "waiting": U.query.filter(U.market == "US", U.cik.isnot(None), U.fund_at.is_(None), U.cap_rank <= FUND_TOP).count(), "missing_reports": state().get("lost")},
             "8k": {"day": w and w[0], "to": k8.get("to"), "gap": k8.get("gap"), "reports": sum(bool(z[2]) for z in k8.get("items", {}).values())},
             "us_top50": [{"rank": u.cap_rank, "ticker": u.ticker, "name": u.name, "cap_b": round(u.market_cap / 1e9, 1), "cik": u.cik} for u in top], "fund_top20": fund}
