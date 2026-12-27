@@ -2859,7 +2859,7 @@ def search():
 
 @app.route("/trading")
 def trading():
-    return render_template("trading.html")
+    return render_template("trading.html", rules_on=rule_launch.launched())      # 새 규칙 봇은 AI 를 쓰지 않으므로 랭킹에서 'AI' 를 뺌
 
 
 @app.route("/portfolio")
@@ -10363,7 +10363,7 @@ screener.init({
     "app": app, "db": db, "Model": ScreenerSnapshot, "AiSignal": AiSignal, "universe": sector_map.universe,
     "Signal": ScreenerSignal, "signals": screener_signals,
     "download_daily": bot_engine.download_daily, "compute_features": bot_engine.compute_features,
-    "bot_lock": lambda: bot_engine._RUN_LOCK.locked(),
+    "bot_lock": lambda: bot_engine._RUN_LOCK.locked(), "rules_on": rule_launch.launched,
     "name_of": lambda t: _stock_name(t, "KR" if t.endswith((".KS", ".KQ")) else "US"),
     "kr_integration": fetch_naver_integration, "kr_per_basis": kr_per_basis,
     "sector_snapshot": lambda m: sector_map.get(m),
@@ -12192,7 +12192,7 @@ def screener_premarket_news_refresh():
 
 @app.route("/api/screener/meta")
 def screener_meta():
-    return jsonify({"presets": screener.PRESETS, "sectors": screener.sectors(), "coverage": screener.coverage("ALL"),
+    return jsonify({"presets": screener.presets(), "sectors": screener.sectors(), "coverage": screener.coverage("ALL"),
                     "sorts": [{"key": "fundamental", "name": "펀더멘탈 점수"}, {"key": "change_pct", "name": "등락률"},
                               {"key": "upside_pct", "name": "목표가 상승여력"}, {"key": "volume_ratio", "name": "거래량 배수"},
                               {"key": "market_cap", "name": "시가총액"}, {"key": "trend", "name": "추세 점수"},

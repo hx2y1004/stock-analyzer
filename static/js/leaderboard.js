@@ -56,8 +56,9 @@ async function loadLeaderboard(metric, btn) {
     const data = await r.json();
     const ranks = data.ranks || [];
     const metricLabel = { total: '전체 누적', '30d': '최근 30일', '7d': '최근 7일' }[metric] || metric;
+    const word = document.querySelector('.lb-bot-filter')?.dataset.bot || 'AI 봇';      // 새 규칙 봇으로 바뀐 뒤에는 '봇' (trading.html)
     const botN = ranks.filter(r => r.is_bot).length;
-    metaEl.textContent = `${metricLabel} 수익률 기준 · ${data.total_participants - botN}명 참여` + (botN ? ` · AI 봇 ${botN}개` : '');
+    metaEl.textContent = `${metricLabel} 수익률 기준 · ${data.total_participants - botN}명 참여` + (botN ? ` · ${word} ${botN}개` : '');
 
     if (!ranks.length) {
       listEl.innerHTML = `<div class="empty-state">아직 ${metricLabel} 랭킹 데이터가 부족합니다. 며칠 후 다시 확인해주세요.</div>`;
@@ -76,7 +77,7 @@ async function loadLeaderboard(metric, btn) {
         : r.profile_image
         ? `<img src="${_lbEsc(r.profile_image)}" class="lb-avatar" onerror="this.style.display='none'"/>`
         : `<div class="lb-avatar lb-avatar-fallback">${_lbEsc((r.nickname || '?')[0].toUpperCase())}</div>`;
-      const botTag = r.is_bot ? ' <span class="lb-bot-tag" title="알고리즘 검증용 가상 봇 계좌">AI BOT</span>' : '';
+      const botTag = r.is_bot ? ` <span class="lb-bot-tag" title="알고리즘 검증용 가상 봇 계좌">${word === '봇' ? 'BOT' : 'AI BOT'}</span>` : '';
       const nameHtml = r.is_bot
         ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_lbEsc(_lbName(r.nickname))}</a>`
         : _lbEsc(r.nickname);

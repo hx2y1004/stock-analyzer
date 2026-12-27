@@ -3,6 +3,8 @@
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 from datetime import date, datetime, timedelta
@@ -28,6 +30,7 @@ import market.splits as SP
 import models as M
 import services.notifier as N
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 S, U, PH, P = M.AiSignal, M.User, M.PaperHolding, M.BotPosition
 q = lambda C, **k: C.query.filter_by(**k)
 
@@ -381,6 +384,49 @@ def test_app_answers(after, monkeypatch):
     r = call(A.signal_subscription_put, "/", method="PUT", json=dict(enabled=True, strategies=["kr-small", "aggressive_momentum"], min_confidence=70))
     assert r["subscription"]["strategies"] == ["kr-small"]
     assert A._live_strategies() == [] and RV.launched()
+
+
+def _screens():
+    """랭킹 화면과 스크리너가 쓰는 글자 · 프리셋"""
+    import screening.screener as SC
+    with A.app.test_client() as c:
+        html = c.get("/trading?tab=ranking").get_data(as_text=True)
+    return html[html.index('<div class="lb-bot-filter"'):html.index('id="lbMeta"')], [p["key"] for p in SC.presets()]
+
+
+def test_words_and_preset_change_only_after_the_switch(world, monkeypatch):
+    """전환 전: 'AI 봇' · 'AI 봇 최근 신호' 그대로. 전환 뒤: 'AI' 를 빼고 그 프리셋을 없앰(예전 링크로 와도 걸러지지 않음)"""
+    import screening.screener as SC
+    box, keys = _screens()
+    assert ['aria-label="AI 봇 표시">' in box, ">AI 봇 포함<" in box, ">AI 봇 성적 자세히 →<" in box, "data-bot=" in box] == [True] * 3 + [False]
+    assert keys == [p["key"] for p in SC.PRESETS] and "ai_signals" in keys
+    monkeypatch.setitem(L._s, "rec", {"done": "2026-12-29"})
+    box, now = _screens()
+    assert 'aria-label="봇 표시" data-bot="봇">' in box and ">봇 포함<" in box and ">봇 성적 자세히 →<" in box and "AI" not in box
+    assert now == [k for k in keys if k != "ai_signals"]
+    with A.app.app_context():
+        o = SC.query({"preset": "ai_signals"})
+        assert o["presets"] == [] and [p["key"] for p in SC.query({"preset": "ai_signals,value"})["presets"]] == ["value"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+@pytest.mark.parametrize("word", [None, "봇"])
+def test_ranking_words(word):
+    """leaderboard.js: 화면에 적힌 말(data-bot)을 따름. 없으면 예전 그대로"""
+    js = """
+const W = %s, el = {lbList: {}, lbMeta: {}};
+global.localStorage = {getItem: () => null, setItem() {}};
+global.document = {readyState: 'complete', addEventListener() {}, getElementById: (i) => el[i], querySelectorAll: () => [],
+  querySelector: (s) => s === '.lb-bot-filter' ? {dataset: W ? {bot: W} : {}} : null};
+global.window = global;
+global.fetch = async () => ({ok: true, json: async () => ({total_participants: 3, ranks: [{rank: 1, is_bot: true, bot_key: 'us-lead', nickname: '봇', return_pct: 1, total_assets_krw: 1e8},
+  {rank: 2, is_bot: false, nickname: '사람', return_pct: 0, total_assets_krw: 1e8}]})});
+(0, eval)(require('fs').readFileSync('static/js/leaderboard.js', 'utf8'));
+loadLeaderboard('total', null).then(() => console.log(JSON.stringify([el.lbMeta.textContent, el.lbList.innerHTML.match(/lb-bot-tag"[^>]*>([^<]*)</)[1]])));
+""" % json.dumps(word)
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, cwd=ROOT, timeout=30)
+    assert r.returncode == 0, r.stderr[-800:]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == ["전체 누적 수익률 기준 · 2명 참여 · " + ("봇 1개" if word else "AI 봇 1개"), "BOT" if word else "AI BOT"]
 
 
 @pytest.mark.parametrize("market", ["KR", "US"])
