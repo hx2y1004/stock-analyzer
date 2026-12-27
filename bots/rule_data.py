@@ -711,7 +711,7 @@ def _due(now):
         U = D["Universe"]
         if D["db"].session.query(U.id).filter(U.market == "US", U.cik.isnot(None), U.fund_at.is_(None), U.cap_rank <= FUND_TOP).first():
             return "fund", fund_step, {}
-        if ok("check") and s.get("us_day") and s.get("kr_day") and not s.get("check") and _quiet(now):
+        if ok("check") and s.get("us_day") and s.get("kr_day") and not s.get("check") and not s.get("check_started") and _quiet(now):
             return "check", self_check, None
     return None
 
@@ -729,6 +729,10 @@ def tick(now=None):
                     return None
                 job, f, mark = z
                 D["db"].session.rollback()
+                if mark is None:                                # 도중에 서버가 꺼져도 켜질 때마다 되풀이하지 않게 '시작함'부터 저장
+                    save_state(check_started=_utcnow().isoformat(timespec="minutes") + "Z")
+                    if not (D["ai_cache"].get("rule_data:state", use_mem=False) or ({},))[0].get("check_started"):
+                        raise RuntimeError("시작 표시를 저장하지 못해 점검하지 않음")
                 r = f()
                 if mark is None:
                     save_state(check=r)

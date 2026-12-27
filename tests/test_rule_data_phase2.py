@@ -430,6 +430,40 @@ def test_tick_does_one_job_at_a_time_and_keeps_going_after_failure(env, monkeypa
     assert R.tick(now) is None and len(done) == n
 
 
+def test_self_check_never_repeats_after_a_crash(env, monkeypatch):
+    """점검 도중 서버가 꺼지면(메모리 부족) 결과 없이 '시작함'만 남고, 다시 켜져도 돌지 않음"""
+    monkeypatch.setattr(R, "TICK_GAP", 0)
+    now, runs = datetime(2026, 12, 26, 12, tzinfo=R.KST), []
+    monkeypatch.setattr(R, "poll_index", lambda: 0)
+    monkeypatch.setattr(R, "scan_8k", lambda: None)
+    saved = lambda: json.loads(env["ai_cache"].d["rule_data:state"])
+
+    class Killed(BaseException):
+        """프로세스가 그 자리에서 사라짐: 뒤의 저장이 하나도 안 됨"""
+
+    def die():
+        runs.append(saved().get("check_started"))
+        raise Killed
+
+    def boot():
+        R._mem.update(last=0.0, scan=0.0, poll=0.0, retry={}, state=None, peak=None)
+    monkeypatch.setattr(R, "self_check", die)
+    R.save_state(us_day="2026-12-24", kr_day="2026-12-24", etf_day="2026-12-24")
+    with pytest.raises(Killed):
+        for _ in range(5): R.tick(now)
+    assert len(runs) == 1 and runs[0] and "check" not in saved()                              # 돌기 전에 이미 저장돼 있었음
+    for _ in range(3):
+        boot()
+        for _ in range(5): R.tick(now)
+    assert len(runs) == 1 and saved()["check_started"] == runs[0]
+    env["ai_cache"].d.clear()                                                                 # 표시를 저장하지 못하면 아예 시작하지 않음
+    boot()
+    R.save_state(us_day="2026-12-24", kr_day="2026-12-24", etf_day="2026-12-24")
+    monkeypatch.setattr(env["ai_cache"], "put", lambda *a, **k: None)
+    for _ in range(5): R.tick(now)
+    assert len(runs) == 1
+
+
 def test_closed_day_and_quiet_hours():
     f = lambda m, *a: R._closed_day(m, datetime(*a, tzinfo=ET if m == "US" else R.KST), 90)
     assert f("US", 2026, 12, 23, 17, 29) == "2026-12-22" and f("US", 2026, 12, 23, 17, 30) == "2026-12-23"
