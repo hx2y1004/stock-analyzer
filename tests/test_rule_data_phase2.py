@@ -313,30 +313,93 @@ IDX = """Form Type   Company Name      CIK         Date Filed  File Name
 """
 
 
-def test_poll_index_never_asks_for_a_missing_file(env):
+class Edgar:
+    """하루 접수 목록이 있는 SEC 폴더. 없는 주소를 부르면(실제로는 403 → 10분 막힘) 바로 틀림"""
+    def __init__(s, days): s.days, s.text = days, {}
+    def __call__(s, url, **k):
+        parts = url.removeprefix(R.DAILY_INDEX).split("/")
+        q = lambda d: f"QTR{(int(d[4:6]) + 2) // 3}"
+        if len(parts) == 1: items = {d[:4] for d in s.days}
+        elif len(parts) == 2: items = {q(d) for d in s.days if d[:4] == parts[0]}
+        else: items = {f"form.{d}.idx" for d in s.days if d[:4] == parts[0] and q(d) == parts[1]}
+        assert items, "없는 폴더를 부름 " + url
+        if parts[-1] == "index.json":
+            return types.SimpleNamespace(text="", json=lambda: {"directory": {"item": [{"name": x} for x in items]}})
+        assert parts[-1] in items, "없는 파일을 부름 " + url
+        return types.SimpleNamespace(text=s.text.get(parts[-1][5:13], ""))
+
+
+@pytest.fixture
+def edgar(env):
     R.save_universe("US", [dict(ticker=t, name=t, price=1.0, cap=9.0, turnover=1.0, rank=n + 1, cik=n + 1) for n, t in enumerate("ABC")])
     M.RuleUniverse.query.update({"fund_at": datetime(2026, 12, 1)})
     M.db.session.commit()
-    base = R.DAILY_INDEX.format(y=2026, q=4)
-    env["sec"].files = {base + "index.json": {"directory": {"item": [{"name": "form.20261223.idx"}]}}, base + "form.20261223.idx": IDX}
-    R.save_state(index="2026-12-22", lost={"2": ["x"]})
-    now = datetime(2026, 12, 25, 12, tzinfo=ET)                                               # 24일 목록은 아직 없음
-    assert R.poll_index(now) == 1 and R.state()["index"] == "2026-12-23"
-    assert [u.ticker for u in M.RuleUniverse.query.filter_by(fund_at=None)] == ["A"]
-    assert not any("20261224" in u for u in env["sec"].calls)
-    env["sec"].files[base + "index.json"]["directory"]["item"].append({"name": "form.20261224.idx"})
-    env["sec"].files[base + "form.20261224.idx"] = IDX.replace("10-Q   ", "10-K   ")
-    R.poll_index(datetime(2026, 12, 27, 12, tzinfo=ET))
-    assert R.state()["index"] == "2026-12-26"                                                 # 성탄절 · 주말은 건너뜀
-    env["sec"].files[base + "index.json"]["directory"]["item"] += [{"name": f"form.202612{n}.idx"} for n in (28, 29, 30, 31)]
-    base27 = R.DAILY_INDEX.format(y=2027, q=1)
-    env["sec"].files[base27 + "index.json"] = {"directory": {"item": [{"name": "form.20270108.idx"}, *({"name": f"form.2027010{n}.idx"} for n in (4, 5, 6, 7))]}}
-    for u in (*(base + f"form.202612{n}.idx" for n in (28, 29, 30, 31)), *(base27 + f"form.2027010{n}.idx" for n in (4, 5, 6, 7, 8))):
-        env["sec"].files[u] = "없음"
+    e = Edgar([])
+    env["sec"].sec_get = e
+    return e
+
+
+def renew():
+    """다시 받을 차례가 된 회사. 보고 나면 다시 받은 것으로"""
+    out = [u.ticker for u in M.RuleUniverse.query.filter_by(fund_at=None)]
     M.RuleUniverse.query.update({"fund_at": datetime(2026, 12, 1)})
     M.db.session.commit()
-    assert R.poll_index(datetime(2027, 1, 8, 12, tzinfo=ET)) == 0 and R.poll_index(datetime(2027, 1, 9, 12, tzinfo=ET)) == 1
-    assert [u.ticker for u in M.RuleUniverse.query.filter_by(fund_at=None)] == ["B"]         # 빠진 보고서가 있던 회사는 금요일마다 다시
+    return out
+
+
+def at(*a):
+    R.poll_index(datetime(*a, tzinfo=ET))
+    return R.state()["index"]
+
+
+def test_poll_index_waits_until_a_later_list_exists(edgar):
+    """그날 것도 뒤 날짜 것도 없으면 기다림. 요청이 막혀도 그대로"""
+    R.save_state(index="2026-12-21")
+    edgar.days, edgar.text = ["20261221", "20261222", "20261223"], {"20261223": IDX}
+    assert at(2026, 12, 23, 22, 30) == "2026-12-22" and not renew()                           # 밤 11시 전에는 그날 것을 찾지 않음
+    assert at(2026, 12, 23, 23, 0) == "2026-12-23" and renew() == ["A"]
+    assert at(2026, 12, 24, 23, 30) == at(2026, 12, 27, 12) == "2026-12-23"
+    R.D["sec"].sec_get = lambda *a, **k: None
+    assert at(2026, 12, 29, 12) == "2026-12-23"
+
+
+def test_poll_index_passes_days_when_only_sec_was_closed(edgar):
+    """2026-12-24: 증시는 열고 SEC 는 쉼. 28일 것이 나오면 넘어감. 콜럼버스데이 · 재향군인의 날도 같음"""
+    R.save_state(index="2026-12-23", lost={"2": ["x"]})
+    edgar.days, edgar.text = ["20261223", "20261228"], {"20261228": IDX.replace("10-Q   ", "10-K   ")}
+    assert at(2026, 12, 28, 23, 5) == "2026-12-28"
+    assert renew() == ["A", "B"]                                                               # B = 빠진 보고서가 있던 회사, 금요일마다 다시(쉰 금요일에도)
+    for before, wait, after in (("2026-10-09", "2026-10-11", "2026-10-13"), ("2026-11-10", "2026-11-10", "2026-11-12")):
+        y, m, d = map(int, after.split("-"))
+        R.save_state(index=before)
+        edgar.days = [before.replace("-", "")]
+        assert at(y, m, d, 12) == wait                                                         # 쉰 날 다음 날 낮: 아직 모름
+        edgar.days.append(after.replace("-", ""))
+        assert at(y, m, d, 23, 30) == after
+
+
+def test_poll_index_reads_days_when_only_the_market_was_closed(edgar):
+    """2026-04-03 성금요일: 증시는 쉬고 SEC 는 접수함 → 그날 보고서도 봐야 함"""
+    R.save_state(index="2026-04-02")
+    edgar.days, edgar.text = ["20260402", "20260403", "20260406"], {"20260403": IDX}
+    assert at(2026, 4, 5, 12) == "2026-04-04" and renew() == ["A"]
+
+
+def test_poll_index_across_quarters(edgar):
+    """분기의 마지막 날이 빠졌을 때는 다음 분기 목록까지 봄. 다음 분기(해) 폴더가 아직 없으면 부르지 않고 기다림"""
+    R.save_state(index="2026-12-30")
+    edgar.days = ["20261229", "20261230"]
+    assert at(2027, 1, 3, 12) == "2026-12-30"                                                 # 31일 것이 없고 2027 폴더도 아직 없음
+    edgar.days = ["20261229", "20261230", "20261231"]
+    assert at(2027, 1, 4, 12) == "2026-12-31"                                                 # 1월 1일: 새 해 폴더가 없으면 기다림
+    edgar.days, edgar.text = ["20261229", "20261230", "20270104"], {"20270104": IDX}
+    R.save_state(index="2026-12-30")
+    assert at(2027, 1, 4, 23, 10) == "2027-01-04" and renew() == ["A"]                         # 31일을 SEC 가 쉬었어도 새 분기 목록을 보고 넘어감
+    R.save_state(index="2026-09-29")
+    edgar.days = ["20260929"]
+    assert at(2026, 10, 1, 12) == "2026-09-29"                                                # 해는 같고 분기 폴더만 아직 없음
+    edgar.days = ["20260929", "20261001"]
+    assert at(2026, 10, 1, 23, 30) == "2026-10-01"
 
 
 # ── 8-K 2.02 ─────────────────────────────────────────────────────────────

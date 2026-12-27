@@ -2,6 +2,7 @@
 
 tick() 을 스크리너 순환 스레드가 부름(새 스레드 없음, 봇 작업 _RUN_LOCK 이 잡혀 있으면 안 부름). 한 번에 일 하나씩:
   미국 8-K 2.02 이어 받기(10분) → 장 마감 목록(미국 · 한국 · 한국 ETF) → 새 보고서 찾기 → 재무 채우기 → 메모리 점검(처음 1번)
+  → 토스 분봉 · 일봉 거래량 비교(처음 1번, rule_volume)
 미국 시총은 시세(야후)의 회사 전체 시총 — SEC 신고 주식 수는 주식 종류가 여럿인 회사 · 외국 회사에서 빠지거나 몇 배 틀림.
 규칙의 숫자는 여기 적지 않고 rule_core 에서 읽음.
 """
@@ -33,7 +34,7 @@ UA = {"User-Agent": "Mozilla/5.0"}
 CONCEPT = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
 FILINGS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 FRAME = "https://data.sec.gov/api/xbrl/frames/us-gaap/Assets/USD/CY{y}Q{q}I.json"
-DAILY_INDEX = "https://www.sec.gov/Archives/edgar/daily-index/{y}/QTR{q}/"
+DAILY_INDEX = "https://www.sec.gov/Archives/edgar/daily-index/"     # 해/QTR분기/form.날짜.idx
 _LOCK = threading.Lock()
 _mem = {"last": 0.0, "scan": 0.0, "poll": 0.0, "retry": {}, "state": None}
 
@@ -502,31 +503,49 @@ def parse_index(text):
     return out
 
 
+def _listed(d, memo):
+    """d 가 든 분기에 이미 나온 하루 목록의 날짜들(YYYYMMDD) → 집합, 요청이 막혔으면 None.
+    없는 폴더 · 파일을 바로 부르면 403(그 뒤 10분 막힘)이라 위 폴더부터 봄. 새 분기 폴더는 첫 목록이 나올 때 생김"""
+    y, q = d.year, (d.month + 2) // 3
+    if (y, q) not in memo:
+        for path, want in (("", str(y)), (f"{y}/", f"QTR{q}"), (f"{y}/QTR{q}/", None)):
+            r = D["sec"].sec_get(DAILY_INDEX + path + "index.json")
+            if r is None:
+                return None
+            names = {x["name"] for x in r.json()["directory"]["item"]}
+            if want and want not in names:
+                names = set()
+                break
+        memo[y, q] = {m.group(1) for m in (re.match(r"form\.(\d{8})\.idx", x) for x in names) if m}
+    return memo[y, q]
+
+
 def poll_index(now=None):
-    """아직 안 본 날의 접수 목록에서 새 보고서를 낸 회사를 찾아 다시 받을 차례로. 그날 목록은 뉴욕 밤 10시쯤 나옴"""
+    """아직 안 본 날의 접수 목록에서 새 보고서를 낸 회사를 찾아 다시 받을 차례로. 그날 목록은 뉴욕 밤 10시쯤 나옴.
+    SEC 와 증시는 쉬는 날이 달라(성금요일은 SEC 만 엶, 콜럼버스데이 · 재향군인의 날은 SEC 만 쉼) 달력 대신 목록으로 가림:
+    그날 것이 없는데 더 뒤 날짜 것이 있으면 SEC 가 쉰 날, 뒤 날짜 것도 없으면 아직 안 나온 것"""
     now = (now or datetime.now(timezone.utc)).astimezone(ET)
     last = now.date() if now.hour >= 23 else now.date() - timedelta(days=1)
     done = state().get("index")
     d = date.fromisoformat(done) + timedelta(days=1) if done else last - timedelta(days=4)
-    names, sec, n = {}, D["sec"], 0
+    memo, n, U = {}, 0, D["Universe"]
     while d <= last:
-        if d.weekday() < 5 and MH.is_trading_day("US", d):
-            base = DAILY_INDEX.format(y=d.year, q=(d.month + 2) // 3)
-            if base not in names:                               # 없는 파일을 바로 부르면 403 이라 목록부터 봄
-                r = sec.sec_get(base + "index.json")
+        if d.weekday() < 5:
+            day, ck = f"{d:%Y%m%d}", set()
+            have = _listed(d, memo)
+            if have is None:
+                return n
+            if day in have:
+                r = D["sec"].sec_get(f"{DAILY_INDEX}{d.year}/QTR{(d.month + 2) // 3}/form.{day}.idx")
                 if r is None:
                     return n
-                names[base] = {x["name"] for x in r.json()["directory"]["item"]}
-            f = f"form.{d:%Y%m%d}.idx"
-            if not names[base] & {f, f + ".gz"}:
-                return n                                        # 아직 안 나옴
-            r = sec.sec_get(base + f)
-            if r is None:
-                return n
-            ck = parse_index(r.text)
+                ck = parse_index(r.text)
+            elif max(have, default="") < day:                   # 이 분기에는 뒤 날짜 것이 없음 → 다음 분기까지 봄
+                nxt = date(d.year + d.month // 10, (d.month + 2) // 3 % 4 * 3 + 1, 1)
+                if nxt > last or not _listed(nxt, memo):
+                    return n                                    # 아직 안 나옴(또는 요청이 막힘)
             if d.weekday() == 4:                                # SEC 자료에 없던 보고서가 나중에 채워졌는지 한 주에 한 번
                 ck |= {int(c) for c in state().get("lost") or {}}
-            U = D["Universe"]
             for i in range(0, len(ck), 500):
                 n += U.query.filter(U.market == "US", U.cik.in_(sorted(ck)[i:i + 500])).update({"fund_at": None}, synchronize_session=False)
             D["db"].session.commit()
@@ -713,6 +732,10 @@ def _due(now):
             return "fund", fund_step, {}
         if ok("check") and s.get("us_day") and s.get("kr_day") and not s.get("check") and not s.get("check_started") and _quiet(now):
             return "check", self_check, None
+    if ok("volume") and s.get("etf_day") and _quiet(now):
+        import bots.rule_volume as V
+        if V.waiting():
+            return "volume", lambda: V.step(now), {}
     return None
 
 
@@ -736,7 +759,7 @@ def tick(now=None):
                 r = f()
                 if mark is None:
                     save_state(check=r)
-                elif mark:
+                elif mark or job in state().get("errors", {}):
                     save_state(errors={k: v for k, v in state().get("errors", {}).items() if k != job}, **mark)
                     log(f"{job} {r}종목")
                 return job, r
@@ -762,9 +785,10 @@ def status():
         if r and u.cik not in seen and len(fund) < 20:
             seen.add(u.cik)
             fund.append({"ticker": u.ticker, **{k: r[k] for k in ("form", "filed_date", "period_end", "rev_ytd", "rev_prev_ytd", "ni_ytd", "ni_prev_ytd", "total_assets")}})
+    import bots.rule_volume as V
     w = scan_window(datetime.now(timezone.utc))
     k8 = (D["ai_cache"].get(f"rule_8k:{w[0]}", use_mem=False) or ({},))[0] if w else {}
-    return {"state": state(), "rss_mb": rss_mb(), "count": {m: n(m) for m in ("US", "KR", "KR_ETF")},
+    return {"volume": V.report(), "state": state(), "rss_mb": rss_mb(), "count": {m: n(m) for m in ("US", "KR", "KR_ETF")},
             "fund": {"companies": len(F), "waiting": U.query.filter(U.market == "US", U.cik.isnot(None), U.fund_at.is_(None), U.cap_rank <= FUND_TOP).count(), "missing_reports": state().get("lost")},
             "8k": {"day": w and w[0], "to": k8.get("to"), "gap": k8.get("gap"), "reports": sum(bool(z[2]) for z in k8.get("items", {}).values())},
             "us_top50": [{"rank": u.cap_rank, "ticker": u.ticker, "name": u.name, "cap_b": round(u.market_cap / 1e9, 1), "cik": u.cik} for u in top], "fund_top20": fund}
