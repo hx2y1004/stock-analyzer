@@ -1,0 +1,22 @@
+{#- 5개 메인 화면 공통 (sa-v300): 하단 플로팅 유리 독 + 헤더 확장 검색의 결과 목록. 모양 nav_glass.css · 동작 nav_glass.js.
+    폭 900px 이하에서만 보이고, 그보다 넓으면 상단 .nav 를 쓴다. 종목 상세(/stock/…)는 상단 메뉴와 같이 '홈'이 켜진다. -#}
+{%- set tabs = [
+  ('/', '홈', '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
+  ('/screener', '발굴', '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>'),
+  ('/ai-bots', 'AI 봇', '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2M2 13v3M22 13v3"/>'),
+  ('/trading', '모의투자', '<path d="M7 4v3M7 15v4M17 5v4M17 16v3"/><rect x="4.5" y="7" width="5" height="8" rx="1"/><rect x="14.5" y="9" width="5" height="7" rx="1"/>'),
+  ('/portfolio', '내 자산', '<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/><path d="M16.5 14h.01"/>'),
+] -%}
+{%- set paths = tabs | map(attribute=0) | list -%}
+{%- set at = paths.index(request.path) if request.path in paths else 0 %}
+<nav class="sa-glass-dock" id="saDock" aria-label="주요 메뉴" style="--sa-i: {{ at }}">
+  <span class="sa-dock-ind" aria-hidden="true"></span>
+  {%- for path, label, icon in tabs %}
+  <a href="{{ path }}" class="sa-dock-link{% if loop.index0 == at %} active{% endif %}"{% if loop.index0 == at %} aria-current="page"{% endif %}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">{{ icon | safe }}</svg><span class="sa-dock-label">{{ label }}</span></a>
+  {%- endfor %}
+</nav>
+<div class="hs-scrim" id="hsScrim" hidden></div>
+<div class="hs-panel" id="hsPanel" hidden>
+  <div class="hs-list" id="hsList" role="listbox" aria-label="검색 결과"></div>
+  <p class="hs-msg" id="hsMsg" role="status" hidden></p>
+</div>
