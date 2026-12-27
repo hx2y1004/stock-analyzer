@@ -27,7 +27,7 @@ US_EXCH = {"NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "TEX"}      # TEX = 
 PREF = re.compile(r"-P[A-Z]?$")                 # 우선주
 ETF_TOP = 100
 FORMS = ("10-Q", "10-K", "10-QT", "10-KT")      # 정정(/A)은 넣지 않음
-RETRY = {"open": 300, "intra": 60}
+RETRY = {"open": 300, "intra": 60, "launch": 120}
 TICK_GAP, STEP_SEC, SCAN_GAP, POLL_GAP = 5, 8, 600, 3600
 FUND_KEEP_DAYS = 900                            # 이보다 오래된 보고서는 저장하지 않음(가속 · 4분기 계산에 넉넉)
 BARS_CHUNK, BARS_PAUSE, BARS_DAYS = 40, 1.5, 420

@@ -15,11 +15,12 @@ import bots.intraday_rule as IR
 import bots.rule_book as RB
 import bots.rule_core as RC
 import bots.rule_data as R
+import bots.rule_launch as LA
 import bots.rule_trader as T
 import market.market_hours as MH
 
 D = {}                                          # prices = 현재가 묶음 조회, history = 일봉 종가, colors = 옛 봇 색
-SLUG = {k.removeprefix("rule_").replace("_", "-"): k for k in T.RULE_KEYS}      # 주소에 쓰는 이름
+SLUG = LA.SLUG                                  # 주소에 쓰는 이름
 CORE = ("rule_us_lead", "rule_kr_small", "rule_hybrid")
 OLD = {"rule_us_lead": "trend_long", "rule_kr_small": "aggressive_momentum", "rule_hybrid": "baseline_quant",
        "rule_us_intraday": "regime_longshort", "rule_kr_intraday": "intraday_scalp"}    # 색을 물려받는 옛 봇
@@ -42,7 +43,7 @@ def _today():
 
 
 def launched():
-    return bool(T.RULE_LAUNCH_DATE) and _today() >= T.RULE_LAUNCH_DATE
+    return LA.launched()                        # 전환을 마쳤는지
 
 
 # ── 읽기 ─────────────────────────────────────────────────────────────────
@@ -92,7 +93,7 @@ def _load():
 
 def snapshot():
     """잠깐 다시 쓰는 자료. 누가 새로 읽는 동안에는 기다리지 않고 앞의 것을 줌"""
-    k, m = (launched(), T.RULE_LAUNCH_DATE), _memo.get("m")
+    k, m = launched(), _memo.get("m")
     old = m[1] if m and m[0] == k else None
     if old and time.time() - m[2] <= KEEP or not _lock.acquire(blocking=not old):
         return old
@@ -240,7 +241,7 @@ def _orders(b, rows, z):
         return dict(day=e["for"], when="시가", rows=[_row("sell" if w == "팔기" else "buy", t, q, px, fx, b, why, cond=why == "급락") for _, w, t, q, px, why in L], note="" if L else "사고팔 것 없음")
     wait = e["status"] == "wait"
     day = e["for"] if wait else nxt
-    at = _where(b.market) + ("{}:{:02d}".format(*_clock(b.market, IR.RULE[b.market]["sell"])) if b.kind == "day" else RC.EARN["sell"])
+    at = _where(b.market) + ("{}:{:02d}".format(*_clock(b.market, IR.RULE[b.market]["sell"])) if b.kind == "day" else RC.EARN["half_sell" if MH.session_window("US", date.fromisoformat(day))[1] < (16, 0) else "sell"])
     out = [_row("sell", t, p[0], v := _price(t, p, z["px"], b.market), fx, b, f"{at} 매도") for t, p in b.main.items() if b.extra["due"].get(t, day) <= day]
     here = str(datetime.now(R.KST if b.market == "KR" else R.ET).date())
     if wait and e["for"] == here:                   # 오늘 이미 산 것. 제목이 다음 날로 넘어가면 보유 · 매매 이력에만

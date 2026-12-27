@@ -52,6 +52,10 @@ def env(monkeypatch):
     old, mem = dict(R.D), dict(R._mem)
     if "sqlalchemy" not in app.extensions:
         M.db.init_app(app)
+    import bots.rule_launch as L                            # 다른 시험이 app 을 불러와도 전환은 시험이 켤 때만
+    keep = dict(L.D), dict(L._s)
+    L.D.clear()
+    L.init()
     R.D.clear()
     R._mem.update(last=0.0, scan=0.0, poll=0.0, retry={}, state=None, peak=None)
     R.init({"app": app, "db": M.db, "ai_cache": Cache(), "sec": Sec(), "Universe": M.RuleUniverse, "Fund": M.RuleFund, "bot_lock": lambda: False})
@@ -64,6 +68,9 @@ def env(monkeypatch):
     R.D.clear()
     R.D.update(old)
     R._mem.update(mem)
+    L.D.clear()
+    L.D.update(keep[0])
+    L._s.update(keep[1])
 
 
 # ── 새 표 ────────────────────────────────────────────────────────────────

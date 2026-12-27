@@ -577,6 +577,8 @@ def load_strategies(include_retired=False):
     for row in rows:
         if row.kind == SCALP_KIND:
             continue
+        if row.kind == "rule":                       # 새 규칙 봇은 rule_trader 가 따로 돌림
+            continue
         retired = row.key in RETIRED_KEYS
         if retired and not include_retired:
             continue
