@@ -279,14 +279,14 @@ def test_split_keeps_value_and_the_dip_price_check():
 
 def test_costs_are_taken_on_both_sides():
     b = RB.Small(2e6)
-    assert (b.bc, b.sc) == (0.0005, 0.0025) and RB.Lead().bc == RB.Lead().sc == 0.001
+    assert (b.bc, b.sc) == (0.004, 0.004) and RB.Lead().bc == RB.Lead().sc == 0.001
     b.after_close(flat(1000), ["T00"], True)
     b.at_open(flat(1000))
     q = b.main["T00"][0]
-    assert b.cash == pytest.approx(2e6 - q * 1000 * 1.0005)
+    assert b.cash == pytest.approx(2e6 - q * 1000 * 1.004)
     b.after_close(flat(1000), [], True)
     b.at_open(flat(1000))
-    assert b.cash == pytest.approx(2e6 - q * 1000 * (0.0005 + 0.0025))
+    assert b.cash == pytest.approx(2e6 - q * 1000 * (0.004 + 0.004))
 
 
 @pytest.mark.parametrize("seed", range(6))

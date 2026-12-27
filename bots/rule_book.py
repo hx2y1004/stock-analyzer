@@ -71,8 +71,8 @@ class Lead(Book):
 
 
 class Small(Book):
-    """조용한 소형주: 20종목, 120거래일마다. 하루 거래대금의 5% 까지 나눠 사고파는 것은 daily_limit 으로 부르는 쪽에서"""
-    def __init__(s, cash=1e8, buy_cost=.0005, sell_cost=.0025): super().__init__(cash, 20, buy_cost, sell_cost)
+    """조용한 소형주: 20종목, 120거래일마다. 비용은 왕복 0.80%(살 때 0.40%, 팔 때 0.40%). 하루 거래대금의 5% 까지 나눠 사고파는 것은 daily_limit 으로 부르는 쪽에서"""
+    def __init__(s, cash=1e8, buy_cost=.004, sell_cost=.004): super().__init__(cash, 20, buy_cost, sell_cost)
 
     def after_close(s, close, ranked, check):
         s._mark(close, 1); s.buy = []
@@ -95,5 +95,5 @@ class Small(Book):
 
 
 def daily_limit(left, to20, price, selling=False):
-    """조용한 소형주를 하루에 사고팔 수 있는 주수: 20일 평균 거래대금의 5%. 팔 때는 적어도 1주. 못 채우면 다음 날 이어서(20거래일까지)"""
+    """조용한 소형주를 하루에 사고팔 수 있는 주수: 20일 평균 거래대금의 5%. 팔 때는 적어도 1주. 못 채우면 다음 날 이어서(살 때는 20거래일까지, 팔 때는 다 팔 때까지)"""
     return min(left, max(int(to20 * .05 // price), int(selling)))

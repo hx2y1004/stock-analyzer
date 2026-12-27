@@ -145,6 +145,7 @@ python -m pytest tests -q                 # 전체 실행 (파일마다 test_all
 | | `BOT_INTRADAY_AI_CAP` (기본 15, 시장별), `BOT_INTRADAY_NEWS_TIMEOUT` (기본 4초) | (선택) 장중 돌파 신규 AI 평가 하루 상한 · 뉴스 조회 제한 시간 |
 | | `BOT_MIN_TURNOVER_KR`, `BOT_MIN_TURNOVER_US` | (선택) 최소 20일 평균 거래대금 (기본 국내 30억 원 · 미국 $5M) |
 | 로그 | `LOG_LEVEL` | 기본 `INFO`(배치·스케줄러 진행: `[BOT]`·`[TRENDS]`·`[SCREENER]`·`[SECTORMAP]`·`[AI]`·`[intraday]` 등). `DEBUG` 면 요청별 세부 진단까지, `WARNING` 이면 경고 이상만 |
+| 새 규칙 봇 자료 | `RULE_DATA` | `0`이면 실험실 새 규칙 봇의 자료 받기(종목 목록 · SEC 재무 · 8-K 2.02) 중단. 기본 켜짐 (키 없음, SEC 는 기존 `SEC_USER_AGENT` 사용) |
 | 섹터맵 · 스크리너 · 추세 셋업 | `SECTORMAP_SCHEDULER`, `SCREENER_SCHEDULER`, `TRENDS_SCHEDULER` | `0`이면 각각의 백그라운드 갱신 끔 (추세 셋업은 첫 워밍업만 끄고, 장 마감 확정·장중 돌파는 봇 배치·섹터맵이 계속 갱신. 스크리너를 끄면 선행지표 수집 · 테마 뉴스 순환도 멈춤) |
 | 화면 | `LOGO_URL_TEMPLATE` | (선택) 회사 로고 이미지 주소 템플릿(`{symbol}` 자리에 티커). 비우면 기본 CDN, 실패 시 이니셜 배지 |
 | 알림 | `NOTIFY_PROVIDERS` | 기본 `inapp` (사이트 안 알림) |

@@ -86,7 +86,7 @@ from analysis import theme_news
 from analysis import insight_guard
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
-                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog)
+                    BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog, RuleUniverse, RuleFund)
 from auth import auth_bp
 
 # ── DB URL (로컬: SQLite, Railway: PostgreSQL) ─────────────────────────────────
@@ -10325,8 +10325,31 @@ with app.app_context():
         theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)
     except Exception as e:
         app.logger.warning(f"[THEME] 테이블 생성 실패: {e}")
+# 실험실 새 규칙 봇의 자료 받기 (2단계): 테마 뉴스와 같은 순환 스레드에서 한 번에 일 하나 (새 스레드 · 화면 · 주문 없음, 새 표에만 씀)
+import bots.rule_data as rule_data
+rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, "Universe": RuleUniverse, "Fund": RuleFund,
+                "bot_lock": lambda: bot_engine._RUN_LOCK.locked()})
+
+
+def _slow_tick():
+    try:
+        theme_news.tick()
+    finally:
+        rule_data.tick()
+
+
+@app.route("/api/debug/rule-data")
+def debug_rule_data():
+    """새 규칙 봇 자료 상태: 시총 상위 50 · 큰 회사 재무 · 장 마감 계산 메모리. 소유자 전용 (외부인에겐 404), 외부 호출 없음."""
+    if not _is_toss_owner():
+        return jsonify({"error": "Not Found"}), 404
+    resp = jsonify(rule_data.status())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 screener.init({
-    "theme_tick": theme_news.tick,
+    "theme_tick": _slow_tick,
     "app": app, "db": db, "Model": ScreenerSnapshot, "AiSignal": AiSignal, "universe": sector_map.universe,
     "Signal": ScreenerSignal, "signals": screener_signals,
     "download_daily": bot_engine.download_daily, "compute_features": bot_engine.compute_features,
