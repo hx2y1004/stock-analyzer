@@ -73,7 +73,7 @@ def test_home_search_box_kept(client):
 def test_files_and_versions():
     for t in PAGES:
         s = _read("templates", f"{t}.html")
-        css, glass, js, body = (s.index(x) for x in ("/static/css/style.css?v=", "/static/css/nav_glass.css?v=1", "/static/js/nav_glass.js?v=1", "<body"))
+        css, glass, js, body = (s.index(x) for x in ("/static/css/style.css?v=", "/static/css/nav_glass.css?v=", "/static/js/nav_glass.js?v=", "<body"))
         assert css < glass < js < body                                                  # 덮어쓰는 순서 · 첫 화면 전에 실행
     sw = _read("static", "service-worker.js")
     assert int(re.search(r"CACHE_VERSION = 'sa-v(\d+)'", sw).group(1)) >= 300

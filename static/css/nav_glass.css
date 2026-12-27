@@ -1,4 +1,4 @@
-/* sa-v300 유리 내비게이션: 하단 플로팅 독(≤900px) · 상단 유리 메뉴(>900px) · 헤더 확장 검색 · 화면 전환.
+/* sa-v300 · v301 유리 내비게이션: 하단 플로팅 독(≤900px) · 상단 유리 메뉴(>900px) · 헤더 확장 검색 · 화면 전환.
    style.css 다음에 불러온다. 폭별 규칙은 이 파일에만 두고(style.css 의 width 미디어쿼리 수는 테스트로 고정) 색 번짐은 쓰지 않는다. */
 :root {
   --glass-bg: rgba(20, 25, 35, 0.94);
@@ -81,6 +81,18 @@
 .hs-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .hs-sub { flex: none; color: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .hs-msg { margin: 0; padding: 14px 12px; color: var(--text2); font-size: 13px; text-align: center; }
+/* 빠른 선택: 입력칸이 비어 있을 때 */
+.hs-quick { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 10px; }
+.hs-quick[hidden] { display: none; }
+.hs-quick-label { flex: 0 0 100%; color: var(--text2); font-size: 12px; }
+.hs-chip { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.08);
+  color: var(--text); font-size: 13.5px; font-weight: 600; text-decoration: none; transition: background-color 0.15s; }
+.hs-chip:hover { background: var(--glass-on); }
+.hs-chip:active { background: rgba(49, 130, 246, 0.36); }
+.hs-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 홈 본문의 검색 카드는 헤더 검색과 겹쳐 숨긴다. main.js 가 #tickerInput 등을 쓰므로 지우지 않는다. 종목 상세(.stock-mode)는 그대로 */
+body.home-mode .search-section { display: none; }
+body.home-mode .market-dashboard { padding-top: var(--page-gap); }
 @keyframes hs-in { from { opacity: 0; transform: scaleX(0.86); } }
 @keyframes hs-drop { from { opacity: 0; transform: translateY(-6px); } }
 
@@ -114,9 +126,10 @@
 .sa-glass-dock { view-transition-name: sa-dock; }
 .sa-dock-ind { view-transition-name: sa-dock-ind; }
 ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0.18s; }
-::view-transition-group(sa-dock-ind) { animation-duration: 0.42s; animation-timing-function: var(--spring); }
+::view-transition-group(sa-dock-ind) { animation-duration: 0.2s; animation-timing-function: var(--spring); }
+/* 전환이 끝날 때까지 새 화면을 누를 수 없으므로 가장 긴 것도 0.2초 */
 html[data-sa-nav]::view-transition-old(root), html[data-sa-nav]::view-transition-new(root) {
-  animation-duration: 0.3s; animation-timing-function: var(--ease-ui); animation-fill-mode: both; mix-blend-mode: normal; }
+  animation-duration: 0.2s; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); animation-fill-mode: both; mix-blend-mode: normal; }
 html[data-sa-nav="next"]::view-transition-old(root) { animation-name: sa-out-left; }
 html[data-sa-nav="next"]::view-transition-new(root) { animation-name: sa-in-right; }
 html[data-sa-nav="prev"]::view-transition-old(root) { animation-name: sa-out-right; }
@@ -138,5 +151,6 @@ html[data-sa-nav="prev"]::view-transition-new(root) { animation-name: sa-in-left
 @media (forced-colors: active) {
   .sa-glass-dock, .header-inner > .nav, .hs-panel, .hs-box { border: 1px solid CanvasText; background: Canvas; }
   .sa-dock-ind, .nav-link.active { border: 2px solid Highlight; background: Canvas; }
+  .hs-chip { border: 1px solid LinkText; }
   .hs-item[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
