@@ -38,3 +38,6 @@ holdings_import_*.sql
 # SSH 개인키 (Oracle Cloud 프록시 VM — 절대 커밋 금지)
 *.key
 ssh-key-*
+
+# 연구 저장소의 정답지 · 표본 (받은 시세 자료 — 커밋 금지)
+site_bot/
