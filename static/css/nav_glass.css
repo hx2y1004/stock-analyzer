@@ -1,0 +1,142 @@
+/* sa-v300 유리 내비게이션: 하단 플로팅 독(≤900px) · 상단 유리 메뉴(>900px) · 헤더 확장 검색 · 화면 전환.
+   style.css 다음에 불러온다. 폭별 규칙은 이 파일에만 두고(style.css 의 width 미디어쿼리 수는 테스트로 고정) 색 번짐은 쓰지 않는다. */
+:root {
+  --glass-bg: rgba(20, 25, 35, 0.94);
+  --glass-blur: blur(22px) saturate(165%);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --glass-on: rgba(49, 130, 246, 0.24);
+  --glass-on-rim: inset 0 0 0 1px rgba(120, 175, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --dock-b: max(14px, env(safe-area-inset-bottom, 0px));
+  --dock-h: 58px;
+  --spring: cubic-bezier(0.34, 1.36, 0.5, 1);
+}
+/* 흐림을 쓸 수 있을 때만 더 비치게. color-mix 를 모르는 브라우저는 위 94% 값 그대로 */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in oklab, red, blue)) {
+  :root { --glass-bg: color-mix(in oklab, #141923 74%, transparent); }
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root { --spring: linear(0, 0.036 4%, 0.253 12%, 0.72 25%, 0.92 32%, 1.03 40%, 1.066 48%, 1.056 57%, 1.013 75%, 0.998 88%, 1); }
+}
+
+/* ── ① 하단 플로팅 독 ── */
+.sa-glass-dock { display: none; position: fixed; left: 0; right: 0; bottom: var(--dock-b); z-index: 90; margin-inline: auto;
+  width: min(430px, calc(100vw - 24px)); height: var(--dock-h); padding: 5px; box-sizing: border-box; border-radius: 999px;
+  grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), var(--glass-rim);
+  transition: width 0.42s var(--spring), height 0.42s var(--spring), opacity 0.16s ease-out;
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+/* 켜진 탭 알약: 자리는 --sa-i(0~4), 손가락을 따라가는 몫은 --sa-drag */
+.sa-dock-ind { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 5); border-radius: 999px;
+  background: var(--glass-on); box-shadow: var(--glass-on-rim); transform: translateX(calc((var(--sa-i, 0) + var(--sa-drag, 0)) * 100%));
+  transition: transform 0.46s var(--spring); }
+.sa-dock-link { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0;
+  border-radius: 999px; color: var(--text2); text-decoration: none; transition: color 0.16s ease-out; -webkit-touch-callout: none; }
+.sa-dock-link svg { flex: none; }
+.sa-dock-link.active { color: #fff; }
+.sa-dock-link:active svg { transform: scale(0.9); }
+.sa-dock-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sa-dock-label { max-height: 14px; font-size: 10.5px; font-weight: 600; line-height: 14px; white-space: nowrap;
+  transition: max-height 0.24s var(--ease-ui), opacity 0.16s ease-out, margin 0.24s var(--ease-ui); }
+.sa-glass-dock.is-compact { width: min(256px, calc(100vw - 24px)); height: 46px; }
+.sa-glass-dock.is-compact .sa-dock-label { max-height: 0; margin-top: -3px; opacity: 0; }
+.sa-dragging .sa-dock-ind { transition: none; }
+
+/* 손가락을 따라 본문이 살짝 밀린다 (nav_glass.js 가 헤더 · 고정 요소를 뺀 본문에만 붙임) */
+.sa-swipe { translate: var(--sa-dx, 0) 0; transition: translate 0.22s var(--ease-ui); }
+.sa-dragging .sa-swipe { transition: none; }
+
+/* ── ② 헤더 확장 검색 ── */
+.header-inner { position: relative; }
+.hs-open { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0;
+  border-radius: 10px; background: transparent; color: var(--text2); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.hs-open:hover { background: var(--bg3); color: var(--text); }
+.hs-open:focus-visible, .hs-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.header-inner > .logo, .header-inner > .nav, .header-right > :not(.hs-form) { transition: opacity 0.16s ease-out; }
+.sa-searching .header-inner > .logo, .sa-searching .header-inner > .nav, .sa-searching .header-right > :not(.hs-form),
+.sa-searching .sa-glass-dock { opacity: 0; visibility: hidden; transition: opacity 0.16s ease-out, visibility 0s 0.16s; }   /* 돌아올 때는 바로 보여야 버튼에 초점이 간다 */
+.hs-form { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 0 var(--page-pad);
+  animation: hs-in 0.22s var(--ease-ui); transform-origin: right center; }
+.hs-form[hidden] { display: none; }
+.hs-box { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 720px; height: 40px; padding: 0 4px 0 13px; box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; background: rgba(255, 255, 255, 0.07); box-shadow: var(--glass-rim); color: var(--text2); }
+.hs-box:focus-within { border-color: var(--accent); }
+.hs-box > svg { flex: none; }
+.hs-input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text);
+  font: inherit; font-size: 16px; }        /* 16px 미만이면 iOS 가 화면을 확대한다 */
+.hs-input::placeholder { color: var(--text3); }
+.hs-cancel { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--text2);
+  font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.hs-cancel:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.hs-scrim { position: fixed; inset: 0; z-index: 95; background: rgba(5, 8, 13, 0.5); }
+.hs-scrim[hidden], .hs-panel[hidden], .hs-msg[hidden] { display: none; }
+/* 헤더 안에 두면 헤더의 흐림에 막혀 뒤 화면이 흐려지지 않는다 → body 바로 아래에 둔다. top · max-height 는 JS 가 잰다 */
+.hs-panel { position: fixed; top: 56px; left: 0; right: 0; z-index: 950; margin: 6px auto 0; width: min(720px, calc(100vw - 2 * var(--page-pad)));
+  max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 6px; border-radius: 18px; background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), var(--glass-rim); animation: hs-drop 0.16s var(--ease-ui); }
+.hs-item { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 5px 10px; box-sizing: border-box; border-radius: 12px;
+  color: var(--text); text-decoration: none; }
+.hs-item:hover, .hs-item[aria-selected="true"] { background: var(--glass-on); }
+.hs-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.hs-sub { flex: none; color: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hs-msg { margin: 0; padding: 14px 12px; color: var(--text2); font-size: 13px; text-align: center; }
+@keyframes hs-in { from { opacity: 0; transform: scaleX(0.86); } }
+@keyframes hs-drop { from { opacity: 0; transform: translateY(-6px); } }
+
+/* ── ③ 폭별 ── */
+@media (max-width: 900px) {
+  html { overscroll-behavior-x: none; }
+  body { padding-bottom: calc(var(--dock-b) + var(--dock-h) + 14px); }
+  .sa-glass-dock { display: grid; }
+  .header-inner { display: flex; justify-content: space-between; }
+  .header-inner > .nav { display: none; }
+  .logo-text { display: inline; }                         /* 메뉴가 빠져 자리가 생긴 좁은 화면에서도 이름을 보인다 */
+  .header-right .notify-bell { width: 36px; height: 36px; }
+  .header-right .notify-bell svg { width: 18px; height: 18px; }
+  /* 화면 아래에 붙던 것들은 독 위로 */
+  .sc-basket { bottom: calc(var(--dock-b) + var(--dock-h) + 8px); }
+  .sc-toast, .tr-toast, .ar-toast, .badge-toast { bottom: calc(var(--dock-b) + var(--dock-h) + 14px); }
+  .has-basket .sc-toast { bottom: calc(var(--dock-b) + var(--dock-h) + 72px); }
+}
+@media (min-width: 901px) {
+  .header-inner > .nav { gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3), var(--glass-rim); }
+  .nav-link { padding: 6px 16px; border-radius: 999px; }
+  .nav-link:hover { background: rgba(255, 255, 255, 0.07); }
+  .nav-link.active, .nav-link.active:hover { background: var(--glass-on); color: #fff; box-shadow: var(--glass-on-rim); }
+  .nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+}
+
+/* ── ④ 화면 전환 (지원 브라우저만). 메인 메뉴 5개 사이가 아니면 nav_glass.js 가 건너뛴다 ── */
+@view-transition { navigation: auto; }
+.header { view-transition-name: sa-header; }
+.sa-glass-dock { view-transition-name: sa-dock; }
+.sa-dock-ind { view-transition-name: sa-dock-ind; }
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0.18s; }
+::view-transition-group(sa-dock-ind) { animation-duration: 0.42s; animation-timing-function: var(--spring); }
+html[data-sa-nav]::view-transition-old(root), html[data-sa-nav]::view-transition-new(root) {
+  animation-duration: 0.3s; animation-timing-function: var(--ease-ui); animation-fill-mode: both; mix-blend-mode: normal; }
+html[data-sa-nav="next"]::view-transition-old(root) { animation-name: sa-out-left; }
+html[data-sa-nav="next"]::view-transition-new(root) { animation-name: sa-in-right; }
+html[data-sa-nav="prev"]::view-transition-old(root) { animation-name: sa-out-right; }
+html[data-sa-nav="prev"]::view-transition-new(root) { animation-name: sa-in-left; }
+@keyframes sa-out-left { to { transform: translateX(-100%); } }
+@keyframes sa-in-right { from { transform: translateX(100%); } }
+@keyframes sa-out-right { to { transform: translateX(100%); } }
+@keyframes sa-in-left { from { transform: translateX(-100%); } }
+
+/* ── ⑤ 접근성 ── */
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+  .sa-glass-dock, .sa-dock-ind, .sa-dock-link, .sa-dock-label, .sa-swipe, .hs-open,
+  .header-inner > .logo, .header-inner > .nav, .header-right > :not(.hs-form) { transition: none !important; }
+  .hs-form, .hs-panel { animation: none; }
+  .sa-dock-link:active svg { transform: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+@media (forced-colors: active) {
+  .sa-glass-dock, .header-inner > .nav, .hs-panel, .hs-box { border: 1px solid CanvasText; background: Canvas; }
+  .sa-dock-ind, .nav-link.active { border: 2px solid Highlight; background: Canvas; }
+  .hs-item[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

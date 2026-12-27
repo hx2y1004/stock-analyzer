@@ -4,7 +4,7 @@
  *
  * 캐시 버전을 올리면 사용자는 다음 방문 시 새 자산을 받습니다.
  */
-const CACHE_VERSION = 'sa-v299';
+const CACHE_VERSION = 'sa-v300';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const RUNTIME_MAX   = 50;    // 런타임 캐시 최대 항목 수 (넘으면 오래된 것부터 삭제)
@@ -35,7 +35,9 @@ const PRECACHE_URLS = [
   '/trading',
   '/portfolio',
   '/static/css/style.css',
+  '/static/css/nav_glass.css',
   '/static/js/main.js',
+  '/static/js/nav_glass.js',
   '/static/js/logo.js',
   '/static/js/hsort.js',
   '/static/manifest.json',
@@ -81,9 +83,9 @@ self.addEventListener('fetch', (event) => {
 
   // 핵심 정적 자산(JS/CSS): network-first (배포 시 즉시 반영되도록)
   // 오프라인이거나 네트워크 실패 시에만 캐시 사용
-  // /static/js/* 전체와 style.css/manifest 포함
+  // /static/js/* · /static/css/* 전체와 manifest 포함
   if (url.pathname.startsWith('/static/js/')
-      || url.pathname === '/static/css/style.css'
+      || url.pathname.startsWith('/static/css/')
       || url.pathname === '/static/manifest.json') {
     event.respondWith(
       fetch(req)
