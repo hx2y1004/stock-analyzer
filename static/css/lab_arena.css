@@ -65,7 +65,30 @@
 .la-title .la-acts .ab-ghost-btn { height: 32px; padding: 0 10px; font-size: 12.5px; }
 .la-root .ar-up { color: var(--up); }
 .la-root .ar-down { color: var(--down); }
-.la-root .ar-subtabs[hidden] { display: none; }
+.la-root .ar-subtabs[hidden], .la-tools[hidden] { display: none; }
+.la-root .ar-subtabs { overflow-y: hidden; scrollbar-width: none; }
+.la-root .ar-subtabs::-webkit-scrollbar { display: none; }
+.la-root .ar-ins-strategy { overflow-wrap: anywhere; word-break: keep-all; line-height: 1.45; }
+
+/* 보유: 필터 · 정렬 줄 + 표 안에서만 스크롤 (머리글 고정) */
+.la-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.la-sort { margin-left: auto; height: 30px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg3); color: var(--text); font: inherit; font-size: 12.5px; color-scheme: dark; cursor: pointer; }
+.la-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.la-adds { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0 0 8px; color: var(--text3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.la-adds span { color: var(--text2); }
+.la-scroll { max-height: 400px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.la-scroll::-webkit-scrollbar { width: 8px; }
+.la-scroll::-webkit-scrollbar-track { background: transparent; }
+.la-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--border-strong); }
+.la-scroll thead th { position: sticky; top: 0; z-index: 2; background: #181E2B; box-shadow: inset 0 -1px 0 var(--border); }
+
+/* 규칙 카드 */
+.la-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+.la-rule { min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg3); }
+.la-rule h4 { margin: 0 0 7px; color: var(--text); font-size: 13px; font-weight: 700; }
+.la-rule ul { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0 0 0 14px; color: var(--text2); font-size: 12.5px; line-height: 1.5; }
+.la-rule li { overflow-wrap: anywhere; word-break: keep-all; }
+.la-rule li::marker { color: var(--text3); }
 .la-asof { margin: 0 0 6px; font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
 .la-tbl th:first-child, .la-tbl td:first-child { position: sticky; left: 0; background: var(--bg2); }
 .la-watch .c-stock { width: 44%; }
