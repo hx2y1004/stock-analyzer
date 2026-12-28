@@ -63,12 +63,17 @@
   }
   const withNow = (pts, today, v) => pts.length && num(v) != null ? [...pts.filter((p) => p[0] < today), [today, num(v)]] : pts;
   const BENCH = [['SPY', 'S&P 500 (원화)', '#9085e9', 2], ['KODEX200', '코스피 200', '#f472b6', 1]];
+  /* 서버 자료는 시작일부터라 0% 로 본 직전 마감이 빠져 있음 → 시작일 전날에 0% 를 붙임 (커스텀 봇과 같은 자리) */
+  const from0 = (b, L) => {
+    const d0 = b.start && dayOf(Date.parse(`${b.start}T00:00:00Z`) / 1000 - 118800);
+    return d0 && L && L.length && d0 < L[0][0] ? [[d0, 0], ...L] : L;
+  };
   function linesOf(ov, f, curves, days = 0) {
     const today = ov.today || dayOf(Date.now() / 1000), from = days ? dayOf(Date.parse(`${today}T00:00:00Z`) / 1000 - days * 86400) : '';
     const cutTo = (L) => (L || []).filter((p) => p[0] >= from && num(p[1]) != null);
-    const L = botsOf(ov, f).map((b) => ({ id: keyOf(b), name: b.name, color: colorOf(ov, b), dash: 0, data: cutTo(b.type === 'rule' ? b.data : withNow((curves[b.id] || {}).pts || [], today, b.return_pct)) })).filter((x) => x.data.length);
+    const L = botsOf(ov, f).map((b) => ({ id: keyOf(b), name: b.name, color: colorOf(ov, b), dash: 0, data: cutTo(b.type === 'rule' ? from0(b, b.data) : withNow((curves[b.id] || {}).pts || [], today, b.return_pct)) })).filter((x) => x.data.length);
     if (L.length) BENCH.forEach(([k, name, color, dash]) => {                                   // 지수는 규칙 봇 응답에 들어 있는 것 (반반 지수는 두 지수를 섞은 것이라 뺌)
-      const all = ov.rule_bots.map((b) => b.index).filter((x) => x && String(x.name).startsWith(k) && !/반반/.test(x.name)).map((x) => cutTo(x.data)).sort((a, b) => b.length - a.length);
+      const all = ov.rule_bots.filter(({ index: x }) => x && String(x.name).startsWith(k) && !/반반/.test(x.name)).map((b) => cutTo(from0(b, b.index.data))).sort((a, b) => b.length - a.length);
       if (all.length && all[0].length) L.push({ id: `i:${k}`, name, color, dash, data: all[0] });
     });
     return L;

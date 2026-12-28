@@ -142,6 +142,15 @@ def test_chart_lines():
     assert re.findall(r'is-off" data-l="([^"]+)" aria-pressed="false"', z["legend"]) == ["i:SPY"] and re.findall(r'is-sel" data-l="([^"]+)"', z["legend"]) == ["n:7"]
 
 
+def test_chart_lines_start_at_zero():
+    """시작 직후: 점이 하나뿐인 봇도 시작일 전날의 0% 에서 이어짐. 기간을 자르면 붙이지 않음"""
+    z = node("""const ix = { name: 'SPY(원화)', data: [['2026-12-28', -0.35], ['2026-12-29', -0.03]] }, ov = (o) => ({ today: '2026-12-29', nocode_bots: [], rule_bots: [rule({ data: [['2026-12-29', 0.91]], index: ix, ...o })] });
+      const f = (o, d) => L.linesOf(ov(o), 'all', {}, d).map((x) => x.data);
+      out.a = f({}); out.late = f({ start: '2026-10-01', data: [['2026-10-01', 1], ['2026-12-29', 2]] }, 7)[0]; out.none = f({ start: null })[0]; out.empty = f({ data: [], index: { name: 'SPY', data: [] } });""")
+    assert z["a"] == [[["2026-12-27", 0], ["2026-12-29", 0.91]], [["2026-12-27", 0], ["2026-12-28", -0.35], ["2026-12-29", -0.03]]]
+    assert z["late"] == [["2026-12-29", 2]] and z["none"] == [["2026-12-29", 0.91]] and z["empty"] == []
+
+
 KV = r'<dt class="ar-b1-k"[^>]*>([^<]+)</dt><dd class="ar-b1-v [^"]*">(.*?)</dd>'
 kv = lambda h: {k: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", v)).strip() for k, v in re.findall(KV, h, re.S)}
 def test_rule_book_detail():
