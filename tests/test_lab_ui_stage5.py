@@ -161,11 +161,11 @@ def test_rule_book_detail():
     assert kv(z["live"]) == {"규칙 장부 수익률": "+2.20%", "아레나 실체결 수익률": "+1.40%", "평균 체결가 괴리": "+6.8bps", "미체결률": "11.11%"}
     assert kv(z["pair"])["아레나 실체결 수익률"] == "하루 보유 +1.40%실적 급등주 —"
     assert all(t in z["hold"] for t in ("A&amp;B", "10주", "$420.00", "$431.10", "+2.41%", "6,250,950원", "+147,103원", "비중 6.2%", "70,000원")) and "la-part" not in z["hold"]
-    assert z["hold"].count("ar-pos-table") == 1 and z["hold"].count('<td class="c-stop ar-num ar-muted">') == 2 and "직접 관리" not in z["hold"] and "여유" not in z["hold"]      # 장부에는 손절가가 없음 → —
+    assert z["hold"].count("ar-pos-table") == 1 and "c-stop" not in z["hold"] and "손절" not in z["hold"]      # 손절가도 산 날도 없으면 4열
     assert all(t in z["trades"] for t in ("매수", "매도", "-3.20%", "26.12.24", "&lt;i&gt;10위")) and "전체" not in z["trades"]
     part = lambda h: [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<h3 class="la-part">(.*?)</h3>', h)]
-    assert part(z["h2"]) == ["미국 몫 보탠 수익률 +1.50%p", "한국 몫 보탠 수익률 -0.40%p"] and z["h2"].index("A&amp;B") < z["h2"].index("한국 몫") < z["h2"].index("보유 중인 종목이 없습니다")
-    assert z["t2"].count("/stock/") == 31 and z["t2"].count("최근 30건만 표시") == 1 and "없습니다" not in z["t2"] and [x.split(" 보탠")[0] for x in part(z["day"])] == ["하루 보유", "실적 급등주"]
+    assert part(z["t2"]) == ["미국 몫 보탠 수익률 +1.50%p", "한국 몫 보탠 수익률 -0.40%p"] and "la-part" not in z["h2"] and re.sub(r"<[^>]+>", " ", z["h2"]).split("종목")[0].split() == ["보탠", "수익률", "미국", "+1.50%p", "한국", "-0.40%p"]
+    assert z["t2"].count("/stock/") == 31 and z["t2"].count("최근 30건만 표시") == 1 and "없습니다" not in z["t2"] and "하루 보유" in z["day"] and "보유 중인 종목이 없습니다" in z["day"]
     assert "보유 중인 종목이 없습니다" in z["none"] and "최근 매매가 없습니다" in z["none"]
 
 
@@ -202,7 +202,7 @@ def test_stack_position_table():
     clean(*z.values())
     text = lambda h: re.sub(r"<[^>]+>", "", h)
     assert re.findall(r'<th scope="col" class="(c-\w+)', z["a"]) == re.findall(r'<td class="(c-\w+)', z["a"]) == ["c-stock", "c-px", "c-val", "c-pnl", "c-stop"]
-    assert 'class="ar-table-wrap ar-stack-wrap"><table class="ar-table ar-stack ar-pos-table"' in z["a"] and 'data-logo="NVDA|sm"' in z["a"]
+    assert 'class="ar-table-wrap ar-stack-wrap la-scroll"><table class="ar-table ar-stack ar-pos-table"' in z["a"] and 'data-logo="NVDA|sm"' in z["a"]
     cells = [text(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", z["a"], re.S)]
     assert cells == ["Nvidia (엔비디아)NVDA US · 40주평단 $100.00 · 손절 $90.00", "$125.00평단 $100.00", "25,000,000원비중 25.0% · 손절 $90.00", "25,000,000원+5,000,000원+25.00%", "$90.00여유 28.0%"]
     assert 'title="손절 $90.00 · 추적 발동가 $110.00 · 익절 $140.00 · 최고가 $130.00"' in z["a"]
@@ -210,6 +210,75 @@ def test_stack_position_table():
     assert 'c-stop ar-num ar-muted' in z["none"] and ">직접 관리<" in z["none"] and "· 40주 (매도대기 15)" in z["none"] and "&lt;b&gt;굵게" in z["none"]
     assert "여유" not in z["nopx"] and "비중 —" in z["nopx"] and "보유 중인 종목이 없습니다" in z["empty"]
     assert "ar-mkt ar-mkt-kr" in z["kr"] and "ar-stock-sub" in z["kr"] and "ar-stock-main" in z["same"] and z["same"].count(">AAA<") == 1
+
+
+def test_hold_filter_sort_and_days():
+    z = node("""Date.now = () => Date.parse('2026-12-29T03:00:00Z');        // 한국 12/29 낮 · 뉴욕 12/28 밤
+      const P = [pos({ ticker: 'AAA', value: 100, ret: 5, since: '2026-12-24', plan: '1/26 점검' }), pos({ ticker: 'BBB', value: 300, ret: null }), pos({ ticker: '000660.KS', currency: 'KRW', value: 200, ret: -4, since: '2026-12-24' })];
+      const d = { eq: 1000, parts: [{ name: '미국', pct: 1 }, { name: '한국', pct: 2 }], positions: P, trades: [] }, one = { ...d, parts: [], positions: P.slice(0, 2) }, two = { ...one, parts: [{ name: '하루 보유', pct: 0 }, { name: '실적 급등주', pct: 0 }], positions: [pos({ part: '하루 보유' }), pos({ part: '실적 급등주' })] };
+      const order = (h) => [...h.matchAll(/\\/stock\\/([\\w.]+)"/g)].map((x) => x[1]);
+      out.order = ['mv', 'up', 'down', 'zzz'].map((s) => order(L.bookHold(d, '', s))); out.us = order(L.bookHold(d, 'US', 'mv')); out.gone = order(L.bookHold(one, 'KR', 'mv')); out.days = L.bookHold(d, '', 'mv');
+      out.stop = L.bookHold({ ...d, positions: [{ ...P[0], stop_loss_price: 400 }, P[1]] }, '', 'mv');
+      out.tools = L.holdTools(d, 'KR', 'up'); out.none = L.holdTools(one, 'KR', 'mv'); out.parts = L.holdTools(two, '실적 급등주', 'mv'); out.single = L.holdTools({ ...one, positions: [P[0]] }, '', 'mv');
+      out.arena = L.holdHtml([{ ticker: 'AAA', name: 'A', qty: 1, avg_price: '1', price: '1', market_value_krw: 1, cost_basis_krw: 1, currency: 'USD', opened_at: Date.parse('2026-12-28T15:00:00Z') / 1000 }], 10, { custom: false }); out.kept = P.map((p) => p.ticker);""")
+    assert z["order"] == [["BBB", "000660.KS", "AAA"], ["AAA", "000660.KS", "BBB"], ["000660.KS", "AAA", "BBB"], ["BBB", "000660.KS", "AAA"]] and z["us"] == ["BBB", "AAA"] and z["gone"] == ["BBB", "AAA"]
+    assert z["kept"] == ["AAA", "BBB", "000660.KS"]
+    clean(z["days"], z["tools"], z["none"], z["parts"], z["stop"], z["arena"])
+    assert ">보유일</th>" in z["days"] and "손절" not in z["days"] and all(t in z["days"] for t in (">D+4<", ">D+5<", ">2026-12-24<", 'title="1/26 점검"')) and z["days"].count("ar-muted") == 1
+    assert ">자동 손절가</th>" in z["stop"] and "보유일" not in z["stop"] and "직접 관리" in z["stop"] and ">D+0<" in z["arena"]
+    chips = lambda k: re.findall(r'aria-pressed="(\w+)">([^<]+)<', z[k])
+    assert chips("tools") == [("false", "전체 3"), ("false", "미국 2"), ("true", "한국 1")] and re.findall(r'value="(\w+)"( selected)?>([^<]+)', z["tools"]) == [("mv", "", "평가금액순"), ("up", " selected", "수익률 높은순"), ("down", "", "수익률 낮은순")]
+    assert chips("none") == [] and "la-sort" in z["none"] and chips("parts") == [("false", "전체 2"), ("false", "하루 보유 1"), ("true", "실적 급등주 1")] and z["single"] == ""
+
+
+def test_tabs():
+    z = node("""const t = (b, o) => L.tabsOf(b, L.linked({ preview: false, arena: [acct(), acct({ key: 'lab-kr-day', id: null })], ...o }, b)).map((x) => x[1]);
+      out.lead = t(rule()); out.pre = t(rule(), { preview: true }); out.small = t(rule({ id: 'kr-small' })); out.wait = t(rule({ id: 'kr-intraday' })); out.bot = L.tabsOf(bot(), []).map((x) => x[1]);""")
+    base = ["보유", "체결내역", "규칙"]
+    assert z["lead"] == [*base, "체결 괴리 비교"] and z["pre"] == z["small"] == z["wait"] == base and z["bot"] == ["보유", "실시간 감시", "체결내역", "규칙"]
+
+
+def test_rule_cards_match_the_code():
+    """화면에 적은 숫자가 실제 규칙과 같은지"""
+    import bots.intraday_rule as IR
+    import bots.rule_book as RB
+    import bots.rule_core as RC
+    import bots.rule_data as R
+    import bots.rule_launch as LA
+    import bots.rule_trader as T
+    z = node("""for (const id of Object.keys(L.RULE_BOTS)) out[id] = [L.RULE_BOTS[id].line, L.rulesHtml(rule({ id }))]; out.un = ['', L.rulesHtml(rule({ id: 'x' }))];""")
+    un = z.pop("un")
+    assert set(z) == set(LA.SLUG) and "규칙 설명이 없습니다" in un[1]
+    n = {k: v[1].count('class="la-rule"') for k, v in z.items()}
+    assert n == {"us-lead": 4, "kr-small": 4, "hybrid": 8, "us-intraday": 8, "kr-intraday": 4} and all(v[0] for v in z.values())
+    txt = {k: v[0] + " " + re.sub(r"<[^>]+>", "\n", v[1]) for k, v in z.items()}
+    E, us, kr, lead, small = RC.EARN, IR.RULE["US"], IR.RULE["KR"], RB.Lead(), RB.Small()
+    fee = lambda b: f"왕복 비용 {(b.bc + b.sc) * 100:.2f}%"
+    day, etf = T.new_book("day", "US", 1), T.new_book("day", "KR", 1)
+    want = {"us-lead": [f"{lead.n}종목 · 종목당 {100 // lead.n}%", f"{RC.CHECK['lead']}거래일마다 점검해 {2 * lead.n}위 밖", fee(lead)],
+            "kr-small": [f"{small.n}종목 · 종목당 {100 // small.n}%", f"{RC.CHECK['small']}거래일(약 반년)마다 점검해 {2 * small.n}위 밖", f"최대 {T.BUY_DAYS}거래일에", fee(small)],
+            "us-intraday": [f"최대 {day.n}종목 · 종목당 이 규칙 자금의 {100 // day.n}%", f"왕복 비용의 {us['times']:.0f}배", f"{E['rank']:,}위 안", f"{E['to20'] / 1e4:,.0f}만 달러", f"{E['rise']:.0%} 이상 오른", f"{E['hold']}거래일 뒤", fee(day)],
+            "kr-intraday": [f"상위 {R.ETF_TOP}개", f"최대 {etf.n}종목 · 종목당 {100 // etf.n}%", fee(etf)]}
+    want["hybrid"] = want["us-lead"] + want["kr-small"]
+    for k, L in want.items():
+        for t in L:
+            assert t in txt[k], (k, t)
+    assert us["buy"] == (375,) and us["sell"] == kr["sell"] == 30 and (kr["buy"][0], kr["buy"][-1], kr["buy"][1] - kr["buy"][0]) == (240, 370, 10) and kr["times"] == 1      # 15:45 · 10:00 / 13:00~15:10 · 9:30
+    assert (E["signal"], E["sell"], E["half_sell"]) == ("10:00", "15:55", "12:55") and all(b.extra["start"] for b in (T.new_book("lead", "US", 1),))
+    assert {s: c[2] for s, c in T.BOOKS["rule_hybrid"].items()} == {"us": 5e7, "kr": 5e7} and {c[2] for c in T.BOOKS["rule_us_intraday"].values()} == {5e7}
+
+
+def test_custom_rule_cards():
+    z = node("""const c = (o, e, x, w) => bot({ strategy_config: { ...L.BASE, ...o, entry: { ...L.BASE.entry, ...e }, exit: { ...L.BASE.exit, ...x }, watchlist: { ...L.BASE.watchlist, ...w } } });
+      const H = (b) => L.rulesHtml(b) + L.headHtml({ nocode_bots: [b], rule_bots: [], runner_enabled: true }, b);
+      out.a = H(c({ sessions: ['regular', 'pre'] }, {}, { stop_loss_pct: 7, take_profit_pct: 30, trailing_activate_pct: 10, trailing_stop_pct: 8, max_hold_days: 20 }, { source: 'manual', manual_tickers: ['NVDA', '<b>굵'], min_avg_turnover_20d: 50000000 }));
+      out.b = H(c({ market: 'KR', sessions: ['regular'] }, { anchor: 'vwap' }, { force_close_eod: true, trailing_stop_pct: 5 }, { source: 'top_turnover' })); out.c = H(c({}, {}, { stop_loss_pct: 5 })); out.bad = L.rulesHtml(bot({ strategy_config: null })) + L.headHtml({ nocode_bots: [], rule_bots: [], runner_enabled: true }, bot({ strategy_config: null }));""")
+    clean(*z.values())
+    has = lambda k, *L: [t for t in L if t not in z[k]] == []
+    assert z["a"].count('class="la-rule"') == 4
+    assert has("a", "미국 정규장 · 프리마켓", "직접 고른 2종목: NVDA, &lt;b&gt;굵", "$50,000,000 이상", "최대 5종목 · 종목당 20%", "변동폭의 2.5배", "0.4% 더 내려와야", "30% 오르면 익절", "평단보다 10% 오른 뒤부터 최고가에서 8%", "20거래일째", "7% 내리면 손절", '<p class="ar-ins-strategy">미국 정규장 · 프리마켓 · 직접 고른 2종목 · 고점 대비 변동폭 2.5배 눌림 매수 · 손절 7%</p>')
+    assert has("b", "한국 정규장", "거래대금 상위 15종목", "당일 VWAP 위에 있던", "±3%", "산 날 정규장 마감 전에 모두 매도", "가격 손절 없음") and "평단보다" not in z["b"] and "더 내려와야" not in z["b"]
+    assert has("c", "미국 규칙 봇 후보 15종목", "익절 · 만기 조건 없음") and "설정을 읽지 못했습니다" in z["bad"]
 
 
 def test_watch_reasons_and_slim_bar():
