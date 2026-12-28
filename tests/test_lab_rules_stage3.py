@@ -527,6 +527,25 @@ def test_us_day_buy_is_not_carried_to_next_day(monkeypatch, when):
     assert job(side="SELL").status == "filled" and job(side="BUY").status == "unfilled" and [o.side for o in orders()] == ["SELL"]
 
 
+def test_kr_etf_buy_is_not_carried_to_next_day():
+    """한국 장중 ETF: 15:30 을 넘긴 매수는 포기, 매도는 다음 개장(09:01)에 다시"""
+    kst = lambda h, m, d=15: datetime(2026, 12, d, h, m, tzinfo=P2.KST).timestamp()
+    other = "091160.KS"
+    for t in (ETF, other):
+        P2.NXT[t] = P2._nxt(is_etf=True, upper_limit_price="39000", lower_limit_price="21000")
+        P2.t1(t, 30000)
+    CLOCK["t"] = kst(15, 31)
+    give(KDAY, other, 7, "30000")
+    ledger("rule_kr_intraday", "day", [buy(ETF, 30000.), sell(other, 30000.)])
+    run(2)
+    b, s = job(side="BUY"), job(side="SELL")
+    assert b.status == "unfilled" and "정규장 안에 못 삼" in b.last_error and not orders()
+    assert s.status == "deferred_next_open" and s.next_retry_at == kst(9, 1, 16)
+    CLOCK["t"] = kst(9, 1, 16)
+    run(3)
+    assert job(side="SELL").status == "filled" and job(side="BUY").status == "unfilled" and [o.side for o in orders()] == ["SELL"]
+
+
 def test_deferred_buy_is_dropped_when_ledger_sells_first():
     CLOCK["t"] = et(16, 1)
     P2.BARS["AAA"] = (100, 30_000)
