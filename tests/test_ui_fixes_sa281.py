@@ -180,7 +180,7 @@ def test_logo_dark_colour_matches_css():
 def test_strategy_map_colour_follows_sign():
     i = MAIN.index("function _stMap(")
     const = lambda n: re.search(r"^const " + n + r" = .*$", MAIN, re.M).group(0)
-    js = "\n".join([const("_vcSign"), const("_stPct"), _fn(MAIN, "_stFmt"), MAIN[i:MAIN.index("\n}", i) + 2]])
+    js = "\n".join([const("_vcSign"), const("_stPct"), _fn(MAIN, "_curSym"), _fn(MAIN, "_money"), _fn(MAIN, "_stFmt"), MAIN[i:MAIN.index("\n}", i) + 2]])
     js += r"""
 const M = (s) => [{ k: 'stop', v: 100 + s, name: '손절가', pct: s }, { k: 'sup', v: 97.7, name: '지지', pct: -2.3 }, { k: 'up', v: 108, name: '목표가', pct: 8 }];
 const pick = (h) => [...h.matchAll(/st-lab-p([^"]*)">([^<]*)</g)].map((m) => [m[1].trim(), m[2]]);
@@ -216,9 +216,9 @@ def test_css_rules_and_versions():
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
         assert "style.css?v=267" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=185" in pages["index.html"] and "trading.js?v=77" in pages["trading.html"]
+    assert "main.js?v=186" in pages["index.html"] and "trading.js?v=78" in pages["trading.html"]
     assert "ai_bots.js?v=75" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v304'" in _read("static", "service-worker.js")
+    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
 
 
 if __name__ == "__main__":

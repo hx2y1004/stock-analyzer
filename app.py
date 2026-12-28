@@ -68,7 +68,7 @@ from flask import Flask, jsonify, render_template, request, redirect
 from flask_cors import CORS
 from flask_login import LoginManager, login_required, current_user
 
-from analysis.ai_analysis import analyze_signals, tl_entry_ready, trend_long_plan as _tl_plan, TL_V2_KEYS
+from analysis.ai_analysis import analyze_signals, fmt_price, tl_entry_ready, trend_long_plan as _tl_plan, TL_V2_KEYS
 from analysis.indicators import add_all_indicators
 from analysis.valuation import compute_dcf, ttm_from_quarters
 from analysis import macro as macro_mod
@@ -3023,7 +3023,7 @@ def _cloud_ahead(df, ticker, interval):
     일봉은 휴장일을 뺀 거래일, 주봉 · 월봉은 한 칸씩. 분·시간봉은 날짜 없이 값만."""
     last, days = df.index[-1], []
     if interval == "1d":
-        mkt = "KR" if ticker.upper().endswith((".KS", ".KQ")) else "US"
+        mkt = market_hours.market_of(ticker)
         d = last.date()
         for _ in range(26):
             d = market_hours.next_trading_day(mkt, d)
@@ -3067,7 +3067,7 @@ def build_chart_data(ticker, interval):
         idx = df.index
         if getattr(idx, "tz", None) is None:
             idx = idx.tz_localize("UTC")
-        tz_name = "Asia/Seoul" if ticker.upper().endswith((".KS", ".KQ")) else "America/New_York"
+        tz_name = market_hours.TZ[market_hours.market_of(ticker)].key
         df.index = [int(t.timestamp()) for t in idx]
     else:
         df.index = df.index.strftime("%Y-%m-%d")
@@ -3893,15 +3893,15 @@ def extended_hours_flag(current_price, regular_close, live, market_open, is_kore
     return diff >= unit - 1e-9 and diff / regular_close * 100 >= 0.05
 
 
-def last_regular_session_date(is_korean, now=None):
-    """가장 최근에 '끝난' 정규장 날짜 (시장 현지). 휴장일 · 미국 조기 폐장(13:00 ET)을 반영한다."""
-    m = "KR" if is_korean else "US"
+def last_regular_session_date(is_korean, now=None, market=None):
+    """가장 최근에 '끝난' 정규장 날짜 (시장 현지). 휴장일 · 미국 조기 폐장(13:00 ET)을 반영한다. market 은 일본 · 홍콩용."""
+    m = market or ("KR" if is_korean else "US")
     now = market_hours._local(m, now)
     w = market_hours.session_window(m, now.date())
     return market_hours.prev_trading_day(m, now.date(), include=w is not None and (now.hour, now.minute) >= w[1])
 
 
-def regular_session_close(df, is_korean, market_open, now=None):
+def regular_session_close(df, is_korean, market_open, now=None, market=None):
     """일봉에서 '끝난 정규장'의 종가를 찾는다. 토스 일봉은 프리마켓·주간거래 체결로 다음 거래일 봉을 미리 만들 때가 있어
     마지막 봉 종가가 시간외 가격일 수 있다. → (정규장 종가, 그 전 종가, 끝에 시간외 봉이 붙었나, 정규장 봉 시각)"""
     n = len(df)
@@ -3909,8 +3909,8 @@ def regular_session_close(df, is_korean, market_open, now=None):
     if market_open or n == 0:
         return last
     try:
-        sess = last_regular_session_date(is_korean, now)
-        tz = "Asia/Seoul" if is_korean else "America/New_York"
+        sess = last_regular_session_date(is_korean, now, market)
+        tz = market_hours.TZ[market or ("KR" if is_korean else "US")]
         idx = df.index
         if getattr(idx, "tz", None) is not None:
             idx = idx.tz_convert(tz)
@@ -5031,9 +5031,8 @@ def us_market_session(now=None):
 
 
 def _us_session_fields(ticker):
-    """미국 종목이면 {us_session, us_session_kst(현재 구간 KST 'HH:MM~HH:MM' | None)}, 한국 종목은 둘 다 None."""
-    t = (ticker or "").upper()
-    if not t or t.endswith((".KS", ".KQ")):
+    """미국 종목이면 {us_session, us_session_kst(현재 구간 KST 'HH:MM~HH:MM' | None)}, 한국 · 일본 · 홍콩 종목은 둘 다 None."""
+    if not ticker or market_hours.market_of(ticker) != "US":
         return {"us_session": None, "us_session_kst": None}
     try:
         return {"us_session": us_market_session(), "us_session_kst": market_hours.us_session_window()}
@@ -5052,10 +5051,27 @@ def _kr_session_fields(ticker):
         return {"kr_session": None, "kr_session_kst": None}
 
 
+def _asia_market(ticker):
+    """일본 'JP' · 홍콩 'HK' 종목이면 그 시장, 아니면 None. (시세는 Yahoo 15분 지연뿐 · 장외 거래 없음)"""
+    m = market_hours.market_of(ticker)
+    return m if m in market_hours.LUNCH else None
+
+
+def _asia_session_fields(ticker):
+    """일본 · 홍콩 종목이면 {asia_session, asia_session_kst, quote_delay_min}, 그 외 모두 None (sa-v305)."""
+    m = _asia_market(ticker)
+    if not m:
+        return {"asia_session": None, "asia_session_kst": None, "quote_delay_min": None}
+    return {"asia_session": market_hours.asia_session(m), "asia_session_kst": market_hours.asia_session_window(m),
+            "quote_delay_min": market_hours.ASIA_DELAY_MIN}
+
+
 def _cur_session(ticker, now=None):
-    """지금 세션 문자열 (한국 kr_session · 미국 us_session) — 분석 캐시 세션 무효화용."""
+    """지금 세션 문자열 (한국 kr_session · 미국 us_session · 일본/홍콩 asia_session) — 분석 캐시 세션 무효화용."""
     try:
-        t = (ticker or "").upper()
+        t, asia = (ticker or "").upper(), _asia_market(ticker)
+        if asia:
+            return market_hours.asia_session(asia, now)
         return market_hours.kr_session(now) if t.endswith((".KS", ".KQ")) else market_hours.us_session(now)
     except Exception:
         return None
@@ -5064,8 +5080,7 @@ def _cur_session(ticker, now=None):
 def _next_session_fields(ticker, now=None):
     """{next_session_at(ISO), next_session_in(초)} — 2시간 안의 다음 세션 전환 (없으면 None)."""
     try:
-        t = (ticker or "").upper()
-        at, sec = market_hours.next_session_info("KR" if t.endswith((".KS", ".KQ")) else "US", now)
+        at, sec = market_hours.next_session_info(market_hours.market_of(ticker), now)
     except Exception:
         at, sec = None, None
     return {"next_session_at": at, "next_session_in": sec}
@@ -5164,6 +5179,8 @@ def _ext_quote(ticker, now=None, regular_close=None):
     한국: NXT(네이버 overMarketPriceInfo) → KRX 시간외 단일가(16:00↑, 수능일 17:00↑). 미국: 토스 시세 timestamp ≥ 세션 시작
     (timestamp 가 없으면 정규장 종가 regular_close 와 0.05% 이상 다를 때만)."""
     t = (ticker or "").upper()
+    if _asia_market(t):
+        return None
     try:
         if t.endswith((".KS", ".KQ")):
             kr_ses = market_hours.kr_session(now)
@@ -5256,8 +5273,7 @@ def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_clos
 def _is_market_open(ticker: str) -> bool:
     """정규장 개장 여부 (market_hours: 주말·거래소 휴장일·미국 조기폐장 13:00 ET·한국 연초/수능일 개장 시각 반영)."""
     try:
-        t = ticker.upper()
-        return market_hours.is_market_open("KR" if t.endswith((".KS", ".KQ")) else "US")
+        return market_hours.is_market_open(market_hours.market_of(ticker))
     except Exception:
         return False
 
@@ -5271,8 +5287,7 @@ def _position_for(ticker, stock_data, current_price, ai_result):
         ).first()
         if holding:
             # ticker 기준 정확한 통화
-            correct_currency = "KRW" if (ticker.endswith(".KS") or ticker.endswith(".KQ")) else \
-                               holding.currency or "USD"
+            correct_currency = _currency_for_ticker(ticker, holding.currency or "USD")
             # 이름이 티커로 저장된 경우 stock_data 또는 STOCK_DB에서 교정
             correct_name = holding.name
             if (not correct_name) or correct_name == ticker:
@@ -5317,7 +5332,7 @@ def _position_for(ticker, stock_data, current_price, ai_result):
 def _portfolio_weight(holding, current_price, currency):
     """내 포트폴리오 안에서 이 종목의 평가금 비중(%). 외부 시세는 부르지 않는다.
     이 종목은 분석 현재가, 다른 종목은 스크리너 스냅샷 가격(섹터맵이 장중 15분마다 갱신)을 쓰고,
-    스냅샷에 없으면 매입가로 본다. 통화가 섞여 있으면 USD를 환율(10분 캐시)로 원화 환산한다."""
+    스냅샷에 없으면 매입가로 본다. 통화가 섞여 있으면 환율로 원화 환산한다."""
     try:
         rows = Holding.query.filter_by(user_id=holding.user_id).all()
         if not rows:
@@ -5327,12 +5342,12 @@ def _portfolio_weight(holding, current_price, currency):
         others = [h.ticker for h in rows if h.id != holding.id]
         snap = dict(db.session.query(ScreenerSnapshot.ticker, ScreenerSnapshot.price)
                     .filter(ScreenerSnapshot.ticker.in_(others), ScreenerSnapshot.price.isnot(None)).all())
-        curs = {("KRW" if (h.ticker.endswith(".KS") or h.ticker.endswith(".KQ")) else (h.currency or "USD")) for h in rows}
-        fx = _get_usd_krw_rate() if len(curs) > 1 else 1.0
+        curs = {_currency_for_ticker(h.ticker, h.currency or "USD") for h in rows}
+        rates = {c: _paper_rate(c) for c in curs} if len(curs) > 1 else {}
         total = mine = 0.0
         estimated = 0
         for h in rows:
-            cur = "KRW" if (h.ticker.endswith(".KS") or h.ticker.endswith(".KQ")) else (h.currency or "USD")
+            cur = _currency_for_ticker(h.ticker, h.currency or "USD")
             if h.id == holding.id:
                 price = current_price or h.purchase_price
             else:
@@ -5340,7 +5355,7 @@ def _portfolio_weight(holding, current_price, currency):
                 if not price:
                     price = h.purchase_price
                     estimated += 1
-            v = float(price or 0) * float(h.quantity or 0) * (fx if (cur == "USD" and len(curs) > 1) else 1.0)
+            v = float(price or 0) * float(h.quantity or 0) * rates.get(cur, 1.0)
             total += v
             if h.id == holding.id:
                 mine = v
@@ -5358,7 +5373,7 @@ def _portfolio_weight(holding, current_price, currency):
 # 현재가는 화면이 따로 폴링해 갱신하므로 5분 지연돼도 표시 가격은 최신이다.
 _ANALYZE_CACHE = {}                 # (ticker, interval) → (ts, body, ctx, ses, open)  — sa-v235 세션 · 개장 여부 추가
 _ANALYZE_TTL = 300
-_ANALYZE_VER = "v24"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
+_ANALYZE_VER = "v25"      # 응답 필드가 바뀌면 올린다 → 재시작 전 DB 에 남은 옛 형식 본문을 쓰지 않음
 _ANALYZE_CACHE_MAX_BYTES = 40 * 1024 * 1024
 _ANALYZE_LOCK = threading.Lock()
 
@@ -5410,7 +5425,8 @@ def _analyze_cache_fresh(hit, ticker):
 
 def _analyze_response(base_body, position_data, ticker=None):
     # 분석 본문은 5분 캐시라, 미국 · 한국 세션과 다음 세션 전환 시각은 응답 때마다 새로 계산해 최상위에 붙인다
-    sess = json.dumps({**_us_session_fields(ticker), **_kr_session_fields(ticker), **_next_session_fields(ticker)},
+    sess = json.dumps({**_us_session_fields(ticker), **_kr_session_fields(ticker), **_asia_session_fields(ticker),
+                       **_next_session_fields(ticker)},
                       ensure_ascii=False)[1:-1]
     body = (base_body[:-1] + ', "position": ' + json.dumps(position_data, cls=NumpyEncoder, ensure_ascii=False)
             + (", " + sess if ticker else "") + "}")
@@ -6278,7 +6294,7 @@ def analyze():
         is_last_bar_today = False
         try:
             last_ts = df.index[-1]
-            market_tz = "Asia/Seoul" if is_korean else "America/New_York"
+            market_tz = market_hours.TZ[market_hours.market_of(ticker)]
             if hasattr(last_ts, "tz"):
                 last_ts_local = (
                     last_ts.tz_localize(market_tz) if last_ts.tz is None
@@ -6348,7 +6364,8 @@ def analyze():
         price_change     = round(current_price - prev_close, 2) if (current_price and prev_close) else None
         price_change_pct = round((price_change / prev_close) * 100, 2) if (price_change and prev_close) else None
         # 정규장 종가: 장이 닫혀 있을 때 일봉 끝에 시간외 봉(토스 프리마켓·주간거래)이 붙어 있으면 그 앞 봉
-        regular_close, regular_prev, extended_bar, regular_bar_ts = regular_session_close(df, is_korean, is_market_open_now)
+        regular_close, regular_prev, extended_bar, regular_bar_ts = regular_session_close(
+            df, is_korean, is_market_open_now, market=market_hours.market_of(ticker))
         if extended_bar:
             # 마지막 봉 종가(=시간외 가격)와 토스 실시간가가 같아 '실시간 아님'으로 빠지던 경우도 시간외 가격으로 본다
             if not realtime_useful:
@@ -6359,6 +6376,9 @@ def analyze():
             price_change_pct = round((price_change / prev_close) * 100, 2) if (price_change and prev_close) else None
         is_extended_hours_price = extended_hours_flag(
             current_price, regular_close, bool(realtime_source) or extended_bar, is_market_open_now, is_korean, toss_session)
+        asia_market = _asia_market(ticker)
+        if asia_market:
+            is_extended_hours_price = is_realtime = False      # 일본 · 홍콩: 장외 시세 없음 · 15분 지연 시세뿐
 
         # 한국 종목: 전일 종가·정규장 종가는 KRX 공식값(네이버 closePrice − 전일 대비)으로 맞춘다.
         # 토스 일봉은 대체거래소(NXT) 시간외 체결이 섞여 전날 봉 종가가 KRX 종가와 다를 수 있어
@@ -6723,6 +6743,7 @@ def analyze():
             "is_market_open": is_market_open_now,
             **_us_session_fields(ticker),        # 미국 23시간 세션 (한국 종목은 None) — 응답 최상위에도 새로 붙음
             **_kr_session_fields(ticker),        # 한국 장외 세션 (sa-v235, 미국 종목은 None)
+            **_asia_session_fields(ticker),      # 일본 · 홍콩 장 상태 (sa-v305, 그 외는 None)
             "data_timestamp": data_timestamp,
             "fetched_at": datetime.utcnow().isoformat() + "Z",
             "realtime_source": realtime_source,  # "toss" | "naver" | "yfinance" | null
@@ -6759,6 +6780,7 @@ def analyze():
             "sector": info.get("sector"),
             "industry": info.get("industry"),
             "currency": "KRW" if is_korean else info.get("currency", "USD"),   # 한국 종목은 Yahoo info 가 비어도 원화 (sa-v235)
+            "financial_currency": info.get("financialCurrency"),        # 재무제표 통화 (홍콩 상장사는 위안 · 달러가 많음)
             "exchange": info.get("exchange"),
             "business_summary": (
                 # 한국 종목인데 영문 summary 만 있으면 자동 번역
@@ -7316,6 +7338,11 @@ def _krw_rate(cur, usd_rate=None):
     if cur == "USD":
         return usd_rate or _get_usd_krw_rate()
     return _fx_to_krw(cur)
+
+
+def _paper_rate(cur, usd_rate=None):
+    """모의투자 · 비중 계산용: 통화 1단위 → 원화 (엔 · 홍콩 달러 포함). 모르는 통화는 1.0."""
+    return _krw_rate(cur, usd_rate) or 1.0
 
 
 _FX_OTHER_LAST = {}                                     # 통화 → 마지막 성공 환율 (sa-v221)
@@ -8476,7 +8503,7 @@ def _build_badge_context(user, dashboard_summary, positions, holdings_count):
             continue
         if t.currency == "KRW":
             kr_tickers.add(t.ticker)
-        else:
+        elif t.currency == "USD":
             us_tickers.add(t.ticker)
 
     # 현재 보유 한/미 여부
@@ -8649,12 +8676,9 @@ def trading_dashboard():
             value_native = (cp or 0) * h.quantity
             cost_native  = h.purchase_price * h.quantity
             # KRW 환산
-            if cur == "KRW":
-                value_krw = value_native
-                cost_krw  = cost_native
-            else:
-                value_krw = value_native * fx
-                cost_krw  = cost_native  * fx
+            rate = _paper_rate(cur, fx)
+            value_krw = value_native * rate
+            cost_krw  = cost_native  * rate
             pnl_krw = value_krw - cost_krw
             pnl_pct = ((cp or 0) - h.purchase_price) / h.purchase_price * 100 if h.purchase_price else 0
             positions_value_krw += value_krw
@@ -8719,6 +8743,7 @@ def trading_dashboard():
         "unrealized_pnl_krw":  round(unrealized_pnl_krw),
         "realized_pnl_krw":    round(realized_pnl_krw),
         "exchange_rate":       round(fx, 2),
+        "fx_rates":            {c: round(_paper_rate(c, fx), 4) for c in {p["currency"] for p in positions} - {"KRW", "USD"}},
         "positions":           positions,
         "stats": {
             "total_trades": tx_count,
@@ -8743,7 +8768,7 @@ def realtime_price():
     if not ticker:
         return jsonify({"error": "ticker 필요"}), 400
     price = _fetch_current_price(ticker)
-    currency = "KRW" if (ticker.endswith(".KS") or ticker.endswith(".KQ")) else "USD"
+    currency = _currency_for_ticker(ticker)
     # 정규장 시간인지 (모달의 '실시간' / '장 마감 종가' 배지) — market_hours: 주말 · 거래소 휴장일 · 조기폐장 반영
     market_open = _is_market_open(ticker)
     # sa-v235: 장외 세션 체결 근거가 있는 시세만 ext_* 로 (ref = 화면이 가진 정규장 종가, 유효한 양수만)
@@ -8758,6 +8783,8 @@ def realtime_price():
         "market_open": market_open,
         "us_session": _us_session_fields(ticker)["us_session"],   # 미국 23시간 세션 (한국 종목은 None)
         "kr_session": _kr_session_fields(ticker)["kr_session"],   # 한국 장외 세션 (미국 종목은 None)
+        "asia_session": _asia_session_fields(ticker)["asia_session"],   # 일본 · 홍콩 장 상태 (그 외 None)
+        "krw_rate": round(_paper_rate(currency), 4) if currency not in ("KRW", "USD") else None,   # 엔 · 홍콩 달러 1단위 → 원
         "ext_price": round(float(ext["price"]), 6) if ext else None,
         "ext_base_price": ref if ext else None,       # 등락 기준 = 마지막 정규장 종가 (한 · 미 공통, sa-v278)
         "ext_session": ext.get("session") if ext else None,
@@ -8782,19 +8809,21 @@ def paper_buy(user, ticker, name, qty, price, fee_rate=PAPER_FEE_RATE, note=None
     price 는 호출 측이 정한 체결가(사용자: 서버 실시간가, 봇: 신호 체결가). → (Transaction, None) | (None, 오류 문구)"""
     if user.cash_balance is None:
         user.cash_balance = INITIAL_CAPITAL_KRW
-    currency = "KRW" if (ticker.endswith(".KS") or ticker.endswith(".KQ")) else "USD"
+    currency = _currency_for_ticker(ticker)
     if name == ticker:
         name = _stock_db_name(ticker, name)
-    fx = fx or _get_usd_krw_rate()
+    existing = PaperHolding.query.filter_by(user_id=user.id, ticker=ticker).first()
+    if existing and (existing.currency or "USD") != currency:      # sa-v305 전에 달러로 계산돼 산 일본 · 홍콩 보유분
+        return None, "예전에 달러로 계산돼 담긴 보유분이 있습니다. 먼저 모두 매도한 뒤 다시 매수해 주세요"
+    rate = _paper_rate(currency, fx)
     amount_native = price * qty
-    amount_krw    = amount_native * (fx if currency == "USD" else 1)
+    amount_krw    = amount_native * rate
     fee_krw       = round(amount_krw * fee_rate)
     total_krw     = amount_krw + fee_krw
     if user.cash_balance < total_krw:
         return None, f"현금 부족 (필요 {round(total_krw):,}원, 보유 {round(user.cash_balance):,}원)"
 
     user.cash_balance -= total_krw
-    existing = PaperHolding.query.filter_by(user_id=user.id, ticker=ticker).first()
     if existing:
         new_qty = existing.quantity + qty
         avg     = (existing.purchase_price * existing.quantity + price * qty) / new_qty
@@ -8808,7 +8837,7 @@ def paper_buy(user, ticker, name, qty, price, fee_rate=PAPER_FEE_RATE, note=None
     tx = Transaction(
         user_id=user.id, ticker=ticker, name=name,
         type="buy", price=price, quantity=qty,
-        currency=currency, exchange_rate=(fx if currency == "USD" else 1.0),
+        currency=currency, exchange_rate=rate,
         fee_krw=fee_krw, amount_krw=round(amount_krw),
         realized_pnl_krw=0, note=note,
     )
@@ -8828,14 +8857,14 @@ def paper_sell(user, ticker, qty, price, fee_rate=PAPER_FEE_RATE, note=None, fx=
     if qty > holding.quantity:
         return None, f"보유 수량 초과 (보유 {holding.quantity}, 매도 시도 {qty})"
     currency = holding.currency or "USD"
-    fx = fx or _get_usd_krw_rate()
+    rate = _paper_rate(currency, fx)
     amount_native = price * qty
-    amount_krw    = amount_native * (fx if currency == "USD" else 1)
+    amount_krw    = amount_native * rate
     fee_krw       = round(amount_krw * fee_rate)
     proceeds_krw  = amount_krw - fee_krw
     # 실현 손익 = (매도가 - 매입가) * 수량 (KRW 환산)
     pnl_native = (price - holding.purchase_price) * qty
-    pnl_krw    = pnl_native * (fx if currency == "USD" else 1)
+    pnl_krw    = pnl_native * rate
     user.cash_balance += proceeds_krw
     hold_name = holding.name
     if qty >= holding.quantity:
@@ -8845,7 +8874,7 @@ def paper_sell(user, ticker, qty, price, fee_rate=PAPER_FEE_RATE, note=None, fx=
     tx = Transaction(
         user_id=user.id, ticker=ticker, name=hold_name or ticker,
         type="sell", price=price, quantity=qty,
-        currency=currency, exchange_rate=(fx if currency == "USD" else 1.0),
+        currency=currency, exchange_rate=rate,
         fee_krw=fee_krw, amount_krw=round(amount_krw),
         realized_pnl_krw=round(pnl_krw), note=note,
     )
@@ -8981,11 +9010,10 @@ def paper_auto_exits(market, quotes=None):
     """장중 5분 체크(bot_engine 스케줄러)에서 호출: 목표가·손절가가 예약된 사용자 모의 보유 종목만 시세 확인 → 전량 자동 매도.
     예약이 하나도 없으면 쿼리 1번 후 바로 끝 (시세 조회 없음). quotes 는 테스트용 {ticker: 현재가}.
     중복 체결 방지: 체결 직전에 행을 잠그고(PostgreSQL FOR UPDATE) 예약·수량을 다시 확인한 뒤 예약을 지우고 매도한다."""
-    is_kr = lambda t: t.upper().endswith((".KS", ".KQ"))
     rows = (PaperHolding.query
             .filter((PaperHolding.target_price.isnot(None)) | (PaperHolding.stop_loss_price.isnot(None)))
             .with_entities(PaperHolding.id, PaperHolding.ticker).all())
-    rows = [r for r in rows if is_kr(r.ticker) == (market == "KR")]
+    rows = [r for r in rows if market_hours.market_of(r.ticker) == market]
     if not rows:
         return {"checked": 0, "closed": 0}
     tickers = sorted({r.ticker for r in rows})
@@ -9049,7 +9077,7 @@ def paper_auto_exits(market, quotes=None):
             pnl_pct = (px / h.purchase_price - 1) * 100 if h.purchase_price else 0.0
             ticker, name, qty, cur = h.ticker, h.name, h.quantity, h.currency or "USD"
             h.target_price = h.stop_loss_price = None          # 같은 예약으로 두 번 팔지 않게 먼저 지운다
-            fmt = (lambda v: f"{round(v):,}원") if cur == "KRW" else (lambda v: f"${v:,.2f}")
+            fmt = lambda v: fmt_price(v, cur)
             tx, err = paper_sell(user, ticker, qty, float(px), fx=fx, commit=False,
                                  note=f"[자동 {kind}] {'목표가' if kind == '익절' else '손절가'} {fmt(level)} 도달")
             if err:
@@ -9061,7 +9089,7 @@ def paper_auto_exits(market, quotes=None):
             db.session.rollback()
             app.logger.warning(f"[paper_exit] {r.ticker} 실패: {e}")
     for uid, ticker, name, kind, pnl_pct, px, pnl_krw, cur, qty in closed:
-        fmt_px = f"{round(px):,}원" if cur == "KRW" else f"${px:,.2f}"
+        fmt_px = fmt_price(px, cur)
         label = ticker if cur != "KRW" else name
         try:
             notifier.notify_user(uid, "paper_exit", f"[모의투자 자동 {kind}] {label} {pnl_pct:+.1f}% 체결",
@@ -9147,7 +9175,7 @@ def _coach_stats_block(txs):
         if t.type == "buy":
             lots.setdefault(t.ticker, []).append([t.quantity, t.price, t.timestamp])
             continue
-        fxk = (t.exchange_rate or 1.0) if t.currency == "USD" else 1.0
+        fxk = (t.exchange_rate or 1.0) if t.currency != "KRW" else 1.0
         remain = t.quantity
         q = lots.get(t.ticker) or []
         while remain > 1e-9 and q:
@@ -9374,7 +9402,7 @@ def portfolio_review():
     for h in holdings:
         cp = prices.get(h.ticker) or h.purchase_price
         cur = h.currency or "USD"
-        value_krw = cp * h.quantity * (fx if cur == "USD" else 1)
+        value_krw = cp * h.quantity * _paper_rate(cur, fx)
         pnl_pct = ((cp - h.purchase_price) / h.purchase_price * 100) if h.purchase_price else 0
         rows.append({"name": h.name, "ticker": h.ticker, "currency": cur,
                      "value": value_krw, "pnl_pct": pnl_pct})
@@ -9557,7 +9585,7 @@ def _realtime_total_map(users):
         holders.add(h.user_id)
         cp = prices.get(h.ticker) or 0
         val_native = cp * h.quantity
-        val_krw = val_native if (h.currency or "USD") == "KRW" else val_native * fx
+        val_krw = val_native * _paper_rate(h.currency or "USD", fx)
         pos_value[h.user_id] = pos_value.get(h.user_id, 0.0) + val_krw
 
     out = {}
@@ -10080,7 +10108,7 @@ def _alert_rsi_fetch(tickers, live):
                 continue
             px = (live or {}).get(t)
             if px:
-                today = datetime.now(market_hours.TZ["KR" if stock_alerts.is_kr(t) else "US"]).date()
+                today = datetime.now(market_hours.TZ[market_hours.market_of(t)]).date()
                 if c.index[-1].date() >= today:
                     c.iloc[-1] = px
                 else:
@@ -10100,7 +10128,34 @@ stock_alerts.init({
     "radar_receivers": notifier.disclosure_receivers,
 })
 bot_engine.D["stock_alerts"] = stock_alerts.check_prices          # 장중 5분 (시장별 정규장 · _RUN_LOCK 안)
-bot_engine.D["stock_alert_events"] = stock_alerts.check_events    # 30분 주기 (루프 매 회차 호출, 주기 안 되면 바로 끝)          # 예전 8-K Item 1.01(material_8k) → 수주·계약(contract)
+_ASIA_SLOT = {}                          # 시장 → 마지막으로 확인한 5분 칸
+
+
+def _asia_exits_tick(now=None):
+    """일본 · 홍콩 모의투자 자동 청산 · 가격 알림. 봇 스케줄러의 5분 체크는 한 · 미 장중에만 불리므로 그 시장 시간에 맞춰 5분마다 여기서 한다."""
+    for m in market_hours.LUNCH:
+        n = market_hours._local(m, now)
+        slot = (n.date(), n.hour, n.minute // 5)
+        # 시세가 15분 늦으므로 개장 20분 뒤 ~ 마감 20분 뒤에 확인한다 (개장 직후에는 어제 종가가 온다)
+        if _ASIA_SLOT.get(m) == slot or not market_hours.is_market_open(m, n - timedelta(minutes=20)):
+            continue
+        _ASIA_SLOT[m] = slot
+        for job in (paper_auto_exits, stock_alerts.check_prices):
+            try:
+                job(m)
+            except Exception as e:
+                db.session.rollback()
+                app.logger.warning(f"[asia] {m} {job.__name__} 실패: {e}")
+
+
+def _stock_alert_events():
+    try:
+        return stock_alerts.check_events()
+    finally:
+        _asia_exits_tick()
+
+
+bot_engine.D["stock_alert_events"] = _stock_alert_events    # 30분 주기 (루프 매 회차 호출, 주기 안 되면 바로 끝)          # 예전 8-K Item 1.01(material_8k) → 수주·계약(contract)
 bot_engine.D["disclosures_tick"] = disclosures.tick
 bot_engine.start_scheduler()
 

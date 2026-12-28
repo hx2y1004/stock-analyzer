@@ -13,9 +13,12 @@ const fmtKRW = (v) => v == null ? '—' : Math.round(v).toLocaleString('ko-KR') 
 const fmtNative = (v, cur) => {
   if (v == null) return '—';
   if (cur === 'KRW') return Math.round(v).toLocaleString('ko-KR') + '원';
-  return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (cur === 'JPY') return '¥' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return (cur === 'HKD' ? 'HK$' : '$') + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 const fmtPct = (v) => v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+const curOf = (t) => (isKR(t) ? 'KRW' : /\.T$/i.test(t || '') ? 'JPY' : /\.HK$/i.test(t || '') ? 'HKD' : 'USD');
+const CUR_KO = { KRW: '원화', USD: '달러', JPY: '엔화', HKD: '홍콩 달러' };
 const isKR = (t) => /\.(KS|KQ)$/i.test(t || '');
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,6 +34,11 @@ function parseServerTime(s) {
 const pad2 = (n) => String(n).padStart(2, '0');
 const fmtDateTime = (d) => d ? `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` : '—';
 const fx = () => (dashboardData && dashboardData.exchange_rate) || 1380;
+// 통화 1단위 → 원. 엔 · 홍콩 달러는 서버가 준 환율만 쓴다 (아직 없으면 0 → 시세 대기로 처리)
+const _fxSeen = {};
+const fxOf = (cur) => (cur === 'KRW' ? 1 : cur === 'USD' ? fx()
+  : (dashboardData && dashboardData.fx_rates && dashboardData.fx_rates[cur]) || _fxSeen[cur] || 0);
+function _noteFx(d) { if (d && d.krw_rate > 0) _fxSeen[d.currency] = d.krw_rate; }
 
 let _toastT;
 function toast(msg, kind) {
@@ -63,12 +71,9 @@ function _setupPosSort() {
   slot.innerHTML = SAHoldSort.controlHTML('posSort', _posSort, '보유 종목');
   SAHoldSort.bind(document.getElementById('posSort'), _posSort, _POS_SORT_KEY, () => { if (dashboardData) renderPositions(dashboardData.positions || []); });
 }
-function _convCur(val, fromCur, toCur, rate) {
+function _convCur(val, fromCur, toCur) {
   if (val == null) return null;
-  if (fromCur === toCur) return val;
-  if (fromCur === 'USD' && toCur === 'KRW') return val * rate;
-  if (fromCur === 'KRW' && toCur === 'USD') return val / rate;
-  return val;
+  return fromCur === toCur ? val : val * fxOf(fromCur) / fxOf(toCur);
 }
 function _fmtCur(val, cur) {
   if (val == null) return '—';
@@ -258,13 +263,13 @@ function renderSummary(d) {
   setPnl('psUnrealized', d.unrealized_pnl_krw || 0);
   setPnl('psRealized', d.realized_pnl_krw || 0);
 
-  // 현금 · 원화 주식 · 달러 주식 비중 바
+  // 현금 · 원화 주식 · 달러(엔 · 홍콩 달러가 섞이면 해외) 주식 비중 바
   const pos = d.positions || [];
   const krw = pos.filter(p => p.currency === 'KRW').reduce((a, p) => a + (p.value_krw || 0), 0);
   const usd = pos.filter(p => p.currency !== 'KRW').reduce((a, p) => a + (p.value_krw || 0), 0);
   const cash = Math.max(0, d.cash_krw || 0);
   const tot = cash + krw + usd;
-  const seg = [['cash', '현금', cash], ['krw', '원화 주식', krw], ['usd', '달러 주식', usd]].filter(s => s[2] > 0);
+  const seg = [['cash', '현금', cash], ['krw', '원화 주식', krw], ['usd', pos.some(p => !['KRW', 'USD'].includes(p.currency)) ? '해외 주식' : '달러 주식', usd]].filter(s => s[2] > 0);
   const pctOf = (v) => tot > 0 ? v / tot * 100 : 0;
   document.getElementById('psAlloc').innerHTML = tot > 0 ? `
     <div class="ps-alloc-bar" role="img" aria-label="${seg.map(s => `${s[1]} ${pctOf(s[2]).toFixed(1)}%`).join(', ')}">
@@ -369,8 +374,7 @@ function renderPositions(positions) {
     el.innerHTML = '<div class="empty-state">보유 종목이 없습니다. 위에서 매수해보세요!</div>';
     return;
   }
-  const rate = fx();
-  const toKrw = (v, cur) => (v == null ? null : cur === 'USD' ? v * rate : v);
+  const toKrw = (v, cur) => _convCur(v, cur, 'KRW');
   const hasPx = (p) => p.current_price != null;
   const sorted = window.SAHoldSort ? SAHoldSort.sort(positions, _posSort, {
     value: (p) => (hasPx(p) ? toKrw(p.current_price * p.quantity, p.currency) : null),
@@ -386,7 +390,7 @@ function renderPositions(positions) {
         <span role="columnheader">종목</span><span role="columnheader">수량 · 매입→현재</span><span role="columnheader">평가금액</span>
         <span role="columnheader">손익 · 수익률</span><span role="columnheader">손절 ↔ 익절</span><span role="columnheader" class="pft-h-acts">관리</span>
       </div>
-      ${sorted.map((p) => _tptRowHTML(p, rate)).join('')}
+      ${sorted.map((p) => _tptRowHTML(p)).join('')}
     </div>`;
   // 표의 행도 누르면 종목 상세로 (버튼은 각자 동작)
   el.querySelectorAll('.tpt-row').forEach((row) => {
@@ -428,12 +432,12 @@ function _tptExit(p) {
   return '<span class="tpt-none">—</span>';
 }
 
-function _tptRowHTML(p, rate) {
+function _tptRowHTML(p) {
   const cls = p.pnl_pct > 0 ? 'up' : p.pnl_pct < 0 ? 'down' : 'flat';
   const tk = escapeHtml(p.ticker), nm = escapeHtml(p.name);
   const href = `/stock/${encodeURIComponent(p.ticker)}`;
-  const value = _convCur((p.current_price || 0) * p.quantity, p.currency, _posCur, rate);
-  const pnl = _convCur(((p.current_price || 0) - p.purchase_price) * p.quantity, p.currency, _posCur, rate);
+  const value = _convCur((p.current_price || 0) * p.quantity, p.currency, _posCur);
+  const pnl = _convCur(((p.current_price || 0) - p.purchase_price) * p.quantity, p.currency, _posCur);
   const logo = window.renderStockLogo ? renderStockLogo(p.ticker, p.name, 'sm') : '';
   const note = p.note ? `<span class="tpt-note" title="메모 · ${escapeHtml(p.note)}" aria-label="메모 있음">${_NOTE_SVG}</span>` : '';
   // 모바일 카드 2단 스트립 오른쪽: 손절 · 익절 가격 요약 (PC 는 숨김 — 게이지 칸이 대신 보여 줌).
@@ -627,8 +631,8 @@ async function openQuickBuy() {
       inp.dataset.symbol = sym; inp.dataset.name = nm;
     }
     const q = await fetchQuote(sym);
-    _qbHint(`${nm} (${sym}) · ${isKR(sym) ? '원화' : '달러'} 종목`);
-    openBuyModalForHolding(sym, nm, isKR(sym) ? 'KRW' : 'USD', q.price || 0, q.market_open);
+    _qbHint(`${nm} (${sym}) · ${CUR_KO[curOf(sym)]} 종목`);
+    openBuyModalForHolding(sym, nm, curOf(sym), q.price || 0, q.market_open);
   } finally {
     _qbBusy = false; _qbLoading(false);
   }
@@ -638,6 +642,7 @@ async function fetchQuote(ticker) {
   try {
     const r = await fetch(`/api/realtime-price?ticker=${encodeURIComponent(ticker)}`);
     const d = await r.json();
+    _noteFx(d);
     if (d && d.price) return d;
   } catch (e) {}
   return { price: await fetchCurrentPrice(ticker), market_open: null };
@@ -665,7 +670,8 @@ function startPricePolling(kind, ticker) {
       if (r.status === 401) { stopPricePolling(); return; }   // 로그아웃 · 세션 만료: 2초마다 401 반복 방지
       const d = await r.json();
       // 한국은 장외 체결 근거(ext_price)가 있을 때만 프리 · 애프터 라벨 (가격은 d.price 그대로)
-      const extSes = d && (d.us_session || (d.ext_price != null ? d.kr_session : null));
+      _noteFx(d);
+      const extSes = d && (d.asia_session || d.us_session || (d.ext_price != null ? d.kr_session : null));
       if (d && d.price) _setTradePrice(kind, d.price, d.market_open, extSes);
     } catch (e) { /* 무시 */ }
   };
@@ -682,8 +688,9 @@ function _setTradePrice(kind, price, marketOpen, usSession) {
   document.getElementById(kind + 'PriceView').textContent = price ? fmtNative(price, cur) : '—';
   const st = document.getElementById(kind + 'PriceState');
   const ext = marketOpen !== true && TT_EXT_LABEL[usSession] ? usSession : '';
-  st.className = 'tt-state ' + (ext ? `ext ses-${ext}` : marketOpen === true ? 'live' : marketOpen === false ? 'closed' : '');
-  st.textContent = !price ? '불러오는 중' : ext ? TT_EXT_LABEL[ext] : marketOpen === true ? '실시간' : marketOpen === false ? '장 마감 종가' : '현재가';
+  const late = (cur === 'JPY' || cur === 'HKD') && (marketOpen === true || usSession === 'closing');   // 일본 · 홍콩은 15분 지연 시세뿐
+  st.className = 'tt-state ' + (late ? 'closed' : ext ? `ext ses-${ext}` : marketOpen === true ? 'live' : marketOpen === false ? 'closed' : '');
+  st.textContent = !price ? '불러오는 중' : late ? '15분 지연 시세' : ext ? TT_EXT_LABEL[ext] : marketOpen === true ? '실시간' : marketOpen === false ? '장 마감 종가' : '현재가';
   // 야간장 안내 1줄 (호가가 얇아 스프레드가 넓음)
   const night = document.getElementById(kind + 'NightNote');
   if (night) night.hidden = !(price && ext === 'overnight');
@@ -691,7 +698,12 @@ function _setTradePrice(kind, price, marketOpen, usSession) {
 }
 
 // ── 매수 모달 ──────────────────────────────────────────────────────────────
-function _priceKRW(price, cur) { return cur === 'KRW' ? price : price * fx(); }
+function _priceKRW(price, cur) { return price * fxOf(cur); }
+function _fxRowHTML(cur, krw) {
+  if (cur === 'KRW') return '';
+  const [n, unit] = cur === 'JPY' ? [100, '100엔'] : [1, cur === 'HKD' ? '1홍콩 달러' : '1달러'];
+  return `<div class="ts-row"><span>원화 환산 (${unit} ${(fxOf(cur) * n).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원)</span><span>${fmtKRW(krw)}</span></div>`;
+}
 function _maxBuyQty() {
   const cur = document.getElementById('buyCurrency').value;
   const price = parseFloat(document.getElementById('buyPrice').value) || 0;
@@ -710,7 +722,7 @@ function openBuyModalForHolding(ticker, name, currency, price, marketOpen, prefi
   document.getElementById('buyAnalyzeLink').href = '/stock/' + encodeURIComponent(ticker);
   document.getElementById('buyNote').placeholder = currency === 'KRW'
     ? '예: 실적 개선 기대로 매수. 78,000원 도달 시 절반 익절 예정'
-    : '예: AI 수요 기대로 매수. $150 도달 시 절반 익절 예정';
+    : `예: AI 수요 기대로 매수. ${fmtNative(currency === 'JPY' ? 5000 : 150, currency)} 도달 시 절반 익절 예정`;
   document.getElementById('buyQty').value = '';
   document.getElementById('buyNote').value = prefill.memo || '';
   document.getElementById('buyError').textContent = '';
@@ -750,19 +762,19 @@ function updateBuySummary() {
   document.querySelectorAll('#tradeBuyModal [data-pct]').forEach((b) => { b.disabled = !(price > 0 && maxQ > 0); });
   document.getElementById('buySummary').innerHTML = `
     <div class="ts-row"><span>매수 금액 (${cur})</span><span>${fmtNative(amount, cur)}</span></div>
-    ${cur === 'USD' ? `<div class="ts-row"><span>원화 환산 (1달러 ${fx().toLocaleString('ko-KR')}원)</span><span>${fmtKRW(amountKrw)}</span></div>` : ''}
+    ${_fxRowHTML(cur, amountKrw)}
     <div class="ts-row"><span>수수료 (0.1%)</span><span>${fmtKRW(fee)}</span></div>
     <div class="ts-row total"><span>총 차감액</span><span>${fmtKRW(total)}</span></div>
     <div class="ts-row ${remain < 0 ? 'warn' : ''}"><span>매수 후 현금</span><span>${fmtKRW(remain)}</span></div>`;
   // 유효성: 빈 값 · 0 이하 · 소수 · 현금 초과 · 시세 없음 → 버튼 비활성 + 이유
   const ex = _exitCalc('buy', price, cur, null);
   let why = '';
-  if (!(price > 0)) why = '시세를 불러오는 중입니다';
+  if (!(price > 0 && fxOf(cur) > 0)) why = '시세를 불러오는 중입니다';
   else if (ex.error) why = ex.error;
   else if (raw === '') why = '';
   else if (!_validQty(qty)) why = '수량은 1주 이상의 정수로 입력해 주세요';
   else if (remain < 0) why = `보유 현금을 ${fmtKRW(-remain)} 넘습니다 (최대 ${maxQ}주)`;
-  const ok = price > 0 && _validQty(qty) && remain >= 0 && !ex.error;
+  const ok = price > 0 && fxOf(cur) > 0 && _validQty(qty) && remain >= 0 && !ex.error;
   const btn = document.getElementById('buySubmit');
   if (!btn.dataset.busy) btn.disabled = !ok;
   document.getElementById('buyError').textContent = why;
@@ -843,15 +855,15 @@ function updateSellSummary() {
   if (pos) pnl = amountKrw - _priceKRW(pos.purchase_price * qty, cur);
   document.getElementById('sellSummary').innerHTML = `
     <div class="ts-row"><span>매도 금액 (${cur})</span><span>${fmtNative(amount, cur)}</span></div>
-    ${cur === 'USD' ? `<div class="ts-row"><span>원화 환산 (1달러 ${fx().toLocaleString('ko-KR')}원)</span><span>${fmtKRW(amountKrw)}</span></div>` : ''}
+    ${_fxRowHTML(cur, amountKrw)}
     <div class="ts-row"><span>수수료 (0.1%)</span><span>${fmtKRW(fee)}</span></div>
     <div class="ts-row total"><span>받을 금액</span><span>${fmtKRW(amountKrw - fee)}</span></div>
     ${pnl != null && qty > 0 ? `<div class="ts-row ${pnl >= 0 ? 'up' : 'warn'}"><span>예상 손익</span><span>${pnl >= 0 ? '+' : ''}${fmtKRW(pnl)}</span></div>` : ''}`;
   let why = '';
-  if (!(price > 0)) why = '시세를 불러오는 중입니다';
+  if (!(price > 0 && fxOf(cur) > 0)) why = '시세를 불러오는 중입니다';
   else if (raw !== '' && !_validQty(qty)) why = '수량은 1주 이상의 정수로 입력해 주세요';
   else if (qty > _sellMaxQty) why = `보유 수량(${_sellMaxQty}주)을 넘습니다`;
-  const ok = price > 0 && _validQty(qty) && qty <= _sellMaxQty;
+  const ok = price > 0 && fxOf(cur) > 0 && _validQty(qty) && qty <= _sellMaxQty;
   const btn = document.getElementById('sellSubmit');
   if (!btn.dataset.busy) btn.disabled = !ok;
   document.getElementById('sellError').textContent = why;
@@ -1344,7 +1356,7 @@ async function openBuyFromUrl() {
       if (hit) name = hit.name;
     } catch (e) {}
     const quote = await fetchQuote(sym);
-    openBuyModalForHolding(sym, name, isKR(sym) ? 'KRW' : 'USD', quote.price || 0, quote.market_open, prefill);
+    openBuyModalForHolding(sym, name, curOf(sym), quote.price || 0, quote.market_open, prefill);
   } finally {
     _qbLoading(false);
   }

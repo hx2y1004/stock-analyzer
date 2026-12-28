@@ -1298,8 +1298,7 @@ function renderAuthArea() {
 
 // ── 종목 추가 모달 ─────────────────────────────────────────────────────────
 function _currencyFromTicker(ticker) {
-  // 한국 주식: .KS(코스피) 또는 .KQ(코스닥)
-  return /\.(KS|KQ)$/i.test(ticker) ? 'KRW' : 'USD';
+  return /\.(KS|KQ)$/i.test(ticker) ? 'KRW' : /\.T$/i.test(ticker) ? 'JPY' : /\.HK$/i.test(ticker) ? 'HKD' : 'USD';
 }
 
 function _updateAddCurrencyLabel(cur) {
@@ -1589,7 +1588,7 @@ function renderPositionCard(position, stock) {
     const price  = stock ? (stock.current_price ?? stock.price) : null;
     const fmtP_ = (v) => v == null ? '—' : cur === 'KRW'
       ? Math.round(v / 10) * 10 + '원'
-      : '$' + Number(v).toFixed(2);
+      : _money(v, cur);
     // 최근 analysis 가 있으면 진입 추천가 노출 (윈도우 변수에서 가져오거나 stock 안에서)
     const analysis = (window._lastAnalysis) || null;
     let recBlock = '';
@@ -1610,7 +1609,7 @@ function renderPositionCard(position, stock) {
   const cur = position.currency || 'USD';
   const fmtP = (v, noRound = false) => v == null ? '—' : cur === 'KRW'
     ? (noRound ? Math.round(Number(v)) : Math.round(v / 10) * 10).toLocaleString('ko-KR') + '원'
-    : '$' + Number(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    : _money(v, cur);
   const rec      = position.recommendation;
   const pct      = rec ? rec.return_pct : null;
   const pctStr   = pct != null ? `${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(2)}%` : '—';
@@ -1968,8 +1967,22 @@ function showError(msg, opts = {}) {
   document.getElementById('loading').classList.add('hidden');
 }
 
+// 외화 표시: 달러 $ · 엔 ¥(소수는 있을 때만) · 홍콩 달러 HK$
+function _curSym(cur) {
+  const s = { JPY: '¥', HKD: 'HK$', CNY: 'CN¥', '': '' }[cur];
+  return s == null ? '$' : s;
+}
+// 재무제표 통화: 홍콩 상장사는 위안 · 달러로 공시하는 곳이 많다 (모르면 기호 없이)
+const _finCur = (stock) => (stock && stock.currency === 'HKD' ? stock.financial_currency || '' : (stock || {}).currency);
+function _money(v, cur) {
+  const n = Number(v);
+  const s = cur === 'JPY' ? Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 1 })
+    : Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${n < 0 ? '-' : ''}${_curSym(cur)}${s}`;
+}
 function fmt(num, currency = 'USD', noRound = false) {
   if (num == null) return '—';
+  if (currency === 'JPY' || currency === 'HKD') return _money(num, currency);
   if (currency === 'KRW') {
     const v = noRound ? num : Math.round(num / 10) * 10;
     return v.toLocaleString('ko-KR') + '원';
@@ -2046,6 +2059,7 @@ function _hasExtRow(stock) {
 }
 function _stockPollMs(stock) {
   if (!stock) return 0;
+  if (stock.asia_session) return stock.asia_session === 'closed' ? 0 : 60000;   // 일본 · 홍콩: 지연 시세라 1분
   if (stock.is_market_open) return 1000;                          // 정규장: 기존 1초
   if (_US_EXT_SESSIONS[stock.us_session]) return 10000;           // 미국 시간외: 10초
   if (_KR_EXT_SESSIONS[stock.kr_session]) return _hasExtRow(stock) ? 30000 : 60000;   // 한국 장외
@@ -2053,7 +2067,7 @@ function _stockPollMs(stock) {
 }
 function _copyTopSession(data) {
   if (!data || !data.stock) return;
-  for (const k of ['us_session', 'us_session_kst', 'kr_session', 'kr_session_kst', 'next_session_at', 'next_session_in']) {
+  for (const k of ['us_session', 'us_session_kst', 'kr_session', 'kr_session_kst', 'asia_session', 'asia_session_kst', 'next_session_at', 'next_session_in']) {
     if (k in data) data.stock[k] = data[k];
   }
 }
@@ -2285,7 +2299,7 @@ function _freshnessHtml(stock) {
     if (!(stock.is_extended_hours_price && stock.regular_close)) return '';
     return stock.currency === 'KRW'
       ? Math.round(stock.regular_close).toLocaleString('ko-KR') + '원'
-      : '$' + Number(stock.regular_close).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      : _money(stock.regular_close, stock.currency);
   };
   const extTitle = '현재가는 정규장 이후(또는 이전) 시간외 체결가를 반영했습니다. 차트 일봉은 정규장 종가 기준이라 다를 수 있어요.';
   // sa-v236 시안 A: 장외 1줄이 보이면 세션명은 그 줄 배지에만 — 여기는 시간 · 갱신 주기 메타만 (배지 없음)
@@ -2298,7 +2312,17 @@ function _freshnessHtml(stock) {
     return `<span class="fx-meta">${meta.join(SEP)}</span>`;
   }
   let badge;
-  const ses = stock.us_session;
+  const ses = stock.us_session, asia = stock.asia_session;
+  if (asia) {
+    // 일본 · 홍콩: 장외 거래 없음 · 지연 시세 → 장중 / 점심 휴장 / 장 마감 (마감 뒤 30분은 종가가 늦게 들어오는 구간)
+    const delay = `${stock.quote_delay_min || 15}분 지연`;
+    badge = `<span class="s-badge fx-ses ${asia === 'regular' ? 'ses-premarket' : 'ses-off'}">${asia === 'regular' ? `장중 · ${delay}` : asia === 'lunch' ? '점심 휴장' : '장 마감'}</span>`;
+    if (stock.asia_session_kst) meta.push(`<span title="현재 구간 (한국 시간)">KST ${_esc(stock.asia_session_kst)}</span>`);
+    if (asia === 'lunch' || asia === 'closing') meta.push(`<span>${delay}</span>`);
+    if (asia === 'closed') meta.push(`<span>${_formatBarTimestamp(stock.data_timestamp)} 기준</span>`);
+    else meta.push(`<span class="fx-rate">${_rateTxt(_stockPollMs(stock))}</span>`);
+    return `${badge}<span class="fx-meta">${meta.join(SEP)}</span>`;
+  }
   if (ses && _US_SESSION_LABEL[ses]) {
     // 미국: 세션 배지(컬러 도트) · 현재 구간 KST · (시간외 체결가면) 정규장 종가 · 갱신 주기
     const k = (ses === 'maintenance' || ses === 'closed') ? 'off' : ses;
@@ -2394,7 +2418,7 @@ function startStockPricePolling(stock) {
       const d = await r.json();
       if (!d) return;
       // 정규장 ↔ 장외가 바뀌면 폴링을 멈추고 조용히 재분석 (상단 기준가 · 세션 표시를 서버 기준으로)
-      if ((wasOpen && d.market_open === false) || (!wasOpen && d.market_open === true)) {
+      if ((d.asia_session && d.asia_session !== stock.asia_session) || (wasOpen && d.market_open === false) || (!wasOpen && d.market_open === true)) {
         stopStockPricePolling();
         _silentRefreshAnalysis();
         return;
@@ -2837,8 +2861,7 @@ function renderDrawdowns(stock) {
 // ── DCF 밸류에이션 ──────────────────────────────────────
 function _vlFootball(stock) {
   const vr = stock.valuation_ranges || {};
-  const krw = stock.currency === 'KRW';
-  const f = (v) => _stFmt(v, krw);
+  const f = (v) => _stFmt(v, stock.currency);
   const cur = vr.current || stock.current_price;
   const rows = [];
   if (vr.dcf) rows.push({ k: vr.dcf.label || 'DCF 적정가', lo: vr.dcf.low, mid: vr.dcf.mid, hi: vr.dcf.high, sub: [`보수 ${f(vr.dcf.low)}`, `기본 ${f(vr.dcf.mid)}`, `낙관 ${f(vr.dcf.high)}`] });
@@ -2872,12 +2895,12 @@ function _vlFootball(stock) {
     </section>`;
 }
 
-// 큰 금액: 원화 조·억 / 달러 B·M
-function _bigMoney(v, krw) {
+// 큰 금액: 원화 조·억 / 외화 B·M
+function _bigMoney(v, krw, cur) {
   if (v == null || !isFinite(v)) return '—';
   const a = Math.abs(v), sg = v < 0 ? '-' : '';
   if (krw) return a >= 1e12 ? `${sg}${(a / 1e12).toFixed(1)}조원` : `${sg}${Math.round(a / 1e8).toLocaleString('ko-KR')}억원`;
-  return a >= 1e9 ? `${sg}$${(a / 1e9).toFixed(1)}B` : `${sg}$${(a / 1e6).toFixed(0)}M`;
+  return a >= 1e9 ? `${sg}${_curSym(cur)}${(a / 1e9).toFixed(1)}B` : `${sg}${_curSym(cur)}${(a / 1e6).toFixed(0)}M`;
 }
 
 function renderDcf(stock) {
@@ -2902,7 +2925,7 @@ function renderDcf(stock) {
   }
   empty?.classList.add('hidden');
   const krw = stock.currency === 'KRW';
-  const f = (v) => _stFmt(v, krw);
+  const f = (v) => _stFmt(v, stock.currency);
   const a = d.assumptions || {};
   const pb = d.model === 'pb_roe';
   const up = (v) => (v == null ? '' : `${v > 0 ? '+' : ''}${v.toFixed(1)}%`);
@@ -2955,7 +2978,7 @@ function renderDcf(stock) {
     ['적정 PBR', a.fair_pb + '배'], ['현재 PBR', a.pbr_now != null ? a.pbr_now + '배' : '—'], ['주당순자산', f(a.bvps)],
     ['베타 (조정)', `${a.beta}${a.beta_raw ? ` (원본 ${a.beta_raw})` : ''}`], ['무위험이자율', `${a.risk_free_pct}%${a.rf_source === '미 10년 국채' ? ' (미 10년 국채)' : ' (기본 가정)'}`],
   ] : [
-    ['기준 매출', a.base_revenue != null ? `${_bigMoney(a.base_revenue, krw)} (${a.base_revenue_source || '연간'})` : '—'],
+    ['기준 매출', a.base_revenue != null ? `${_bigMoney(a.base_revenue, krw, _finCur(stock))} (${a.base_revenue_source || '연간'})` : '—'],
     ['WACC (할인율)', a.wacc_pct != null ? a.wacc_pct + '%' : '—'],
     ['자기자본비용', a.cost_equity_pct != null ? a.cost_equity_pct + '%' : '—'],
     ['베타 (조정)', a.beta != null ? `${a.beta}${a.beta_raw ? ` (원본 ${a.beta_raw})` : ''}` : '—'],
@@ -2972,7 +2995,7 @@ function renderDcf(stock) {
     ['법인세율', a.tax_rate_pct != null ? a.tax_rate_pct + '%' : '—'],
     ['터미널 비중', a.terminal_share_pct != null ? a.terminal_share_pct + '%' : '—'],
     ['비지배지분 차감', a.minority_interest ? f(a.minority_interest) : '없음'],
-    [a.net_debt != null && a.net_debt < 0 ? '순현금' : '순부채', a.net_debt != null ? _bigMoney(Math.abs(a.net_debt), krw) : '—'],
+    [a.net_debt != null && a.net_debt < 0 ? '순현금' : '순부채', a.net_debt != null ? _bigMoney(Math.abs(a.net_debt), krw, _finCur(stock)) : '—'],
     ['발행주식수', a.shares ? `${Math.round(a.shares).toLocaleString('ko-KR')}주` : '—'],
   ];
 
@@ -3838,7 +3861,8 @@ function _fjQuarterCard(stock) {
     if (v == null) return '—';
     const a = Math.abs(v), sg = v < 0 ? '-' : '';
     if (krw) return a >= 1e12 ? `${sg}${(a / 1e12).toFixed(1)}조` : a >= 1e8 ? `${sg}${Math.round(a / 1e8).toLocaleString()}억` : `${sg}${a.toLocaleString()}`;
-    return a >= 1e9 ? `${sg}$${(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${sg}$${Math.round(a / 1e6)}M` : `${sg}$${a.toLocaleString()}`;
+    const c = _curSym(_finCur(stock));
+    return a >= 1e9 ? `${sg}${c}${(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${sg}${c}${Math.round(a / 1e6)}M` : `${sg}${c}${a.toLocaleString()}`;
   };
   const qlab = (p) => { if (!p) return ''; const [y, m] = p.split('-').map(Number); return `${String(y).slice(2)}.Q${Math.ceil(m / 3)}`; };
   // 확정 실적만 (발표 전 추정치는 제외)
@@ -3899,15 +3923,14 @@ function toggleCoDesc() {
 }
 
 // ── 매매 전략 탭: 가격 구간 맵 · 매도 전략 2장 ─────────────────────────────
-function _stFmt(v, krw) {
+function _stFmt(v, ccy) {
   if (v == null || !isFinite(v)) return '—';
-  return krw ? Math.round(v).toLocaleString('ko-KR') + '원'
-             : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return ccy === 'KRW' ? Math.round(v).toLocaleString('ko-KR') + '원' : _money(v, ccy);
 }
 const _stPct = (p) => (p == null || !isFinite(p) ? '' : `${p > 0 ? '+' : ''}${p.toFixed(1)}%`);
 
 // 가격 구간 맵. marks: [{k: stop|sup|up, v, name, pct}] · zones: [[k, 아래, 위]]
-function _stMap(cur, marks, zones, krw, cls) {
+function _stMap(cur, marks, zones, ccy, cls) {
   const vals = [cur, ...marks.map((m) => m.v), ...zones.flatMap((z) => [z[1], z[2]])];
   const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.08 || cur * 0.02;
   const a = lo - pad, b = hi + pad, x = (v) => ((v - a) / (b - a) * 100);
@@ -3920,12 +3943,12 @@ function _stMap(cur, marks, zones, krw, cls) {
     row = (px - lastX < 22 && row === 0) ? 1 : 0;
     lastX = px;
     return `<div class="st-lab st-lab-${m.k} st-row${row} st-al-${side(px)}" style="left:${px.toFixed(2)}%">
-      <span class="st-lab-n">${m.name}</span><b>${_stFmt(m.v, krw)}</b><span class="st-lab-p${_vcSign(m.pct)}">${_stPct(m.pct)}</span></div>`;
+      <span class="st-lab-n">${m.name}</span><b>${_stFmt(m.v, ccy)}</b><span class="st-lab-p${_vcSign(m.pct)}">${_stPct(m.pct)}</span></div>`;
   }).join('');
   const stop = marks.find((m) => m.k === 'stop');
   return `
-    <div class="st-map ${cls}${/st-row1/.test(lab) ? ' st-two' : ''}" role="img" aria-label="${marks.map((m) => `${m.name} ${_stFmt(m.v, krw)}`).join(', ')}, 현재가 ${_stFmt(cur, krw)}">
-      <div class="st-cur-lab st-al-${side(x(cur))}" style="left:${x(cur).toFixed(2)}%"><span>현재가</span><b>${_stFmt(cur, krw)}</b></div>
+    <div class="st-map ${cls}${/st-row1/.test(lab) ? ' st-two' : ''}" role="img" aria-label="${marks.map((m) => `${m.name} ${_stFmt(m.v, ccy)}`).join(', ')}, 현재가 ${_stFmt(cur, ccy)}">
+      <div class="st-cur-lab st-al-${side(x(cur))}" style="left:${x(cur).toFixed(2)}%"><span>현재가</span><b>${_stFmt(cur, ccy)}</b></div>
       <div class="st-track">
         ${stop && stop.v < cur ? `<i class="st-risk" style="${at(stop.v, cur)}"></i>` : ''}
         ${zones.map(([k, p, q]) => `<i class="st-zone st-zone-${k}" style="${at(p, q)}"></i>`).join('')}
@@ -3937,7 +3960,7 @@ function _stMap(cur, marks, zones, krw, cls) {
 }
 
 // 단기 스윙 맵: 손절 · 지지 · 목표가(또는 반등 저항). 목표가 · 손절가 숫자는 종합 판단 카드와 같은 값
-function _swingMap(analysis, plan, krw) {
+function _swingMap(analysis, plan, ccy) {
   const c = plan.current, isRes = plan.mode === 'resistance', tp = Number(analysis.target_price);
   const up = !isRes && tp > c ? { v: tp, pct: (tp / c - 1) * 100 } : { v: plan.upper.low, pct: plan.upper.pct_low };
   return _stMap(c, [
@@ -3945,17 +3968,17 @@ function _swingMap(analysis, plan, krw) {
     { k: 'sup', v: plan.support.high, name: `지지 (${_esc(plan.support.basis || '')})`, pct: plan.support.pct },
     { k: 'up', name: isRes ? '반등 저항' : '목표가', ...up },
   ].filter((m) => m.k !== 'sup' || plan.support.basis !== '손절선'),       // 지지 후보가 없으면 손절가와 같은 자리라 한 번만
-  [['sup', plan.support.low, plan.support.high], [`up st-${plan.mode}`, Math.min(plan.upper.low, up.v), Math.max(plan.upper.high, up.v)]], krw, `st-m-${plan.mode}`);
+  [['sup', plan.support.low, plan.support.high], [`up st-${plan.mode}`, Math.min(plan.upper.low, up.v), Math.max(plan.upper.high, up.v)]], ccy, `st-m-${plan.mode}`);
 }
 
 // 추세 보유 맵: 청산 기준(50일선) · 돌파 기준가(20일 고가) · 현재가. 목표가가 없으므로 위쪽 구간도 없다
-function _trendMap(tl, krw) {
+function _trendMap(tl, ccy) {
   const c = Number(tl.price);
   return _stMap(c, [
     tl.ma50 ? { k: 'stop', v: Number(tl.ma50), name: '청산 기준 (50일선)', pct: tl.dist_ma50_pct }
       : { k: 'stop', v: Number(tl.stop_7pct), name: `손절 -${tl.stop_pct || 7}%`, pct: -Number(tl.stop_pct || 7) },
     tl.high20 ? { k: 'sup', v: Number(tl.high20), name: '20일 고가', pct: tl.dist_high20_pct } : null,
-  ].filter(Boolean), [], krw, 'st-tl');
+  ].filter(Boolean), [], ccy, 'st-tl');
 }
 
 // 단기 스윙의 과거 비율: 손익비 구간별 [구간 위 끝, 목표가에 먼저 닿은 %, 손절가에 먼저 닿은 %] — 나머지는 기간 안에 둘 다 안 닿음
@@ -3974,7 +3997,7 @@ function _rrOdds(rr, cur) {
 
 // 매도 전략 2장 (라디오 묶음 1개). 고르면 _pickSellMode 가 맵 · 종합 판단 카드 · 모의 매수를 같이 바꾼다
 function _sellWays(analysis, stock) {
-  const cur = stock.currency, f = (v) => _stFmt(v, cur === 'KRW'), mode = _sellMode(analysis);
+  const cur = stock.currency, f = (v) => _stFmt(v, cur), mode = _sellMode(analysis);
   const tl = analysis.trend_long_plan, rr = analysis.risk_reward_ratio, od = _rrOdds(rr, cur);
   const below = !!tl && tl.v2_state === 'below_ma50';
   const card = (m, tag, rows, off) => `
@@ -4008,7 +4031,7 @@ function renderStrategy(analysis, stock) {
   const el = document.getElementById('strategyPanel');
   if (!el) return;
   const plan = analysis && analysis.price_plan, tl = analysis && analysis.trend_long_plan;
-  const trend = _sellMode(analysis) === 'trend', krw = stock.currency === 'KRW';
+  const trend = _sellMode(analysis) === 'trend';
   if (!trend && !plan) { el.innerHTML = '<p class="no-data">가격 구간을 계산할 데이터가 부족합니다.</p>'; return; }
   const v = trend ? _tlV2(tl, stock.currency) : null;
   const tags = _tvParts(_trendVol(analysis, stock), trend ? tl.v2_state === 'below_ma50' : plan.stop.broken).concat(trend
@@ -4023,7 +4046,7 @@ function renderStrategy(analysis, stock) {
       </div>
       <a class="st-buy" href="${_esc(pb.href)}" title="${_esc(pb.title)}">이 기준으로 모의 매수<span>${pb.sub || '목표·손절 없이 열림'}</span></a>
     </div>
-    ${trend ? _trendMap(tl, krw) : _swingMap(analysis, plan, krw)}
+    ${trend ? _trendMap(tl, stock.currency) : _swingMap(analysis, plan, stock.currency)}
     ${_sellWays(analysis, stock)}
     <p class="st-note">보유 기간과 비율은 과거 일봉으로 센 값이라 앞으로도 같다는 뜻은 아니에요. 참고용이며 투자 판단의 책임은 본인에게 있어요.</p>`;
   if (had) { const on = el.querySelector('.sw-card[aria-checked="true"]'); if (on) on.focus({ preventScroll: true }); }   // 자동 갱신으로 다시 그려도 초점 유지
@@ -4595,7 +4618,7 @@ function selectAddAC(item) {
   document.getElementById('addTickerInput').value = `${item.name} (${item.symbol})`;
   _updateAddCurrencyLabel(cur);
   const badge = document.getElementById('addTickerBadge');
-  if (badge) badge.textContent = `✅ ${item.symbol} · ${cur === 'KRW' ? '원화(KRW)' : '달러(USD)'}`;
+  if (badge) badge.textContent = `✅ ${item.symbol} · ${{ KRW: '원화', JPY: '엔화', HKD: '홍콩 달러' }[cur] || '달러'}(${cur})`;
   hideAddAC();
   document.getElementById('addPrice').focus();
 }
@@ -4852,7 +4875,7 @@ function _earnEligible(stock) {
 }
 function _eps(v, cur) {
   if (v == null) return '—';
-  return cur === 'KRW' ? `${Math.round(v).toLocaleString('ko-KR')}원` : `$${(+v).toFixed(2)}`;
+  return cur === 'KRW' ? `${Math.round(v).toLocaleString('ko-KR')}원` : _money(v, cur || '');   // 통화를 모르면 기호 없이
 }
 const _ER_SESS = { BMO: '장전', AMC: '장후' };
 const _mmdd = (iso) => (iso ? iso.slice(5).replace('-', '.') : '');

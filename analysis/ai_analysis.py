@@ -542,9 +542,13 @@ def entry_confidence_of(diff_pct):
 
 
 def fmt_price(v, currency):
-    """국내 원화: 정수 · 콤마 + '원' / 그 외: '$X.XX' (종목 상세 카드와 같은 표기)."""
+    """국내 원화: 정수 · 콤마 + '원' / 엔 '¥X' · 홍콩 달러 'HK$X.XX' / 그 외: '$X.XX' (종목 상세 카드와 같은 표기)."""
     if currency == "KRW":
         return f"{int(round(v)):,}원"
+    if currency == "JPY":
+        return f"¥{v:,.1f}".removesuffix(".0")
+    if currency == "HKD":
+        return f"HK${v:,.2f}"
     return f"${v:,.2f}"
 
 

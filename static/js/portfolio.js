@@ -298,7 +298,7 @@
   // ── 리스크 · 배당 (홈에서 옮긴 패널, 금액은 가리기 상태를 따른다) ──
   const ER_SESS = { BMO: '장전', AMC: '장후' };
   const mmdd = (iso) => (iso ? iso.slice(5).replace('-', '.') : '');
-  const eps = (v, cur) => (v == null ? '—' : cur === 'KRW' ? `${Math.round(v).toLocaleString('ko-KR')}원` : `$${(+v).toFixed(2)}`);
+  const eps = (v, cur) => (v == null ? '—' : cur === 'KRW' ? `${Math.round(v).toLocaleString('ko-KR')}원` : `${cur ? curSym(cur) : ''}${(+v).toFixed(2)}`);
   const SEC_COLORS = ['#38BDF8', '#34D399', '#A78BFA', '#FBBF24'];
   const secColor = (name, i) => (name === '기타' ? '#94A3B8' : SEC_COLORS[i] || '#94A3B8');
 

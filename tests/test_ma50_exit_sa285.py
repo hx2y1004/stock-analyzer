@@ -158,7 +158,7 @@ def _strategy_js():
     fn = lambda n: re.search(r"^function " + n + r"\(.*?^\}", MAIN, re.S | re.M).group(0)
     i, j = MAIN.index("function _paperPlan("), MAIN.index("function renderDrawdowns(")
     k, m = MAIN.index("function _stFmt("), MAIN.index("// ── 수익률 트래커")
-    return "\n".join([fn("fmt"), fn("_esc"), MAIN[i:j], MAIN[k:m]])
+    return "\n".join([fn("_curSym"), fn("_money"), fn("fmt"), fn("_esc"), MAIN[i:j], MAIN[k:m]])
 
 
 @pytest.fixture(scope="module")
@@ -276,8 +276,8 @@ def test_two_cards_css():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v304'" in _read("static", "service-worker.js")
-    assert "main.js?v=185" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert "main.js?v=186" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
         assert "style.css?v=267" in h and "notify.js?v=20" in h and "ui.js?v=3" in h, t
