@@ -1,8 +1,9 @@
-/* 실험실 통합 화면 (통합 5단계, 소유자 전용) — 왼쪽 봇 목록 · 오른쪽 상세. 자료는 /api/arena/v1/lab/* 만, 권한은 서버가 다시 검사.
+/* 실험실 통합 화면 (통합 5단계, 소유자 전용) — 왼쪽 봇 목록 · 오른쪽 상세. 권한은 서버가 다시 검사.
+   규칙 봇 다섯은 장부 /api/bots/lab(시작 전 = 시험 장부, 시작 뒤 = 정식 장부)를 그대로 보여 주고, 아레나 계좌와의 비교는 시작 뒤 연결된 봇에만. 감시 봇은 /api/arena/v1/lab/*.
    글자는 모두 esc() 를 거쳐 넣는다. 실험실 탭이 보일 때 처음 한 번 불러오고, 감시 봇 상세가 보이는 동안만 20초마다 그 봇만 다시 받는다. */
 (function () {
   'use strict';
-  const API = '/api/arena/v1/lab', POLL_MS = 20000;
+  const API = '/api/arena/v1/lab', BOOK = '/api/bots/lab', POLL_MS = 20000;
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (v) => { if (v == null || v === '' || typeof v === 'boolean') return null; const x = Number(v); return isFinite(x) ? x : null; };
@@ -13,40 +14,45 @@
   const money = (v, kr) => { const x = num(v); return x == null ? '—' : kr ? `${int(x)}원` : `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; };
   const gain = (v) => { const x = num(v); return x == null ? '—' : `${x > 0 ? '+' : ''}${int(x)}원`; };
 
+  // 규칙 봇: 시장 표시 · 장부 체결을 따라 하는 아레나 계좌
+  const MKT = { 'us-lead': 'US', 'kr-small': 'KR', hybrid: 'KR+US', 'us-intraday': 'US', 'kr-intraday': 'KR' };
+  const ARENA = { 'us-lead': ['lab-us-lead'], 'us-intraday': ['lab-us-day', 'lab-us-earn'], 'kr-intraday': ['lab-kr-day'] };
+  const linked = (ov, b) => ov.preview ? [] : (ov.arena || []).filter((a) => (ARENA[b.id] || []).includes(a.key));
+
   const S = { ov: null, filter: 'all', key: null, tab: {}, detail: null, seq: 0, ovSeq: 0, edit: null, busy: false, poll: null, started: false };
 
   // ── 목록 ──────────────────────────────────────────────────────────────
-  const keyOf = (b) => b.type === 'nocode' ? `n:${b.id}` : `r:${b.key}`;
-  const nameOf = (b) => b.type === 'rule' ? String(b.name || '').replace(/^실험실 /, '') : b.name;
+  const keyOf = (b) => b.type === 'nocode' ? `n:${b.id}` : `r:${b.id}`;
   const botsOf = (ov, f = 'all') => [...(f === 'nocode' ? [] : ov.rule_bots), ...(f === 'rule' ? [] : ov.nocode_bots)];
-  const statusHtml = (on) => `<span class="la-pill${on ? ' is-on' : ''}">${on ? '노코드 감시 엔진 가동 중' : '감시 전용 (LAB_RUNNER_ENABLED=0 · 신규 매수 정지, 기존 보유 자동 청산 유지)'}</span>`;
-  const chipsHtml = (ov, f) => [['all', '전체', botsOf(ov).length], ['rule', '정식 규칙', ov.rule_bots.length], ['nocode', '노코드 감시', ov.nocode_bots.length]]
+  const statusHtml = (on) => on == null ? '' : `<span class="la-pill${on ? ' is-on' : ''}">${on ? '노코드 감시 엔진 가동 중' : '감시 전용 (LAB_RUNNER_ENABLED=0 · 신규 매수 정지, 기존 보유 자동 청산 유지)'}</span>`;
+  const chipsHtml = (ov, f) => [['all', '전체', botsOf(ov).length], ['rule', '규칙 봇', ov.rule_bots.length], ['nocode', '노코드 감시', ov.nocode_bots.length]]
     .map(([k, n, c]) => `<button type="button" class="ar-chip${k === f ? ' active' : ''}" data-f="${k}" aria-pressed="${k === f}">${n} (${c})</button>`).join('');
   const kind = (b) => b.type === 'nocode' ? '<span class="ar-badge la-kind la-kind-n">감시</span>' : '<span class="ar-badge la-kind">규칙</span>';
-  const mkt = (b) => `<span class="ar-mkt">${esc(b.market)}</span>`;
-  const stateBadge = (b) => b.status === 'running' ? '<span class="ar-badge ar-st-approved">가동 중</span>' : '<span class="ar-badge ar-st-pending">대기</span>';
+  const mkt = (b) => `<span class="ar-mkt">${esc(b.type === 'rule' ? MKT[b.id] : b.market)}</span>`;
+  const stateBadge = (b) => b.preview ? '<span class="ar-badge ar-st-pending" title="정식 시작 전의 시험 장부 · 정식 기록은 시작일에 1억 원부터 새로 시작">시험 중</span>' : '<span class="ar-badge ar-st-approved">가동 중</span>';
   function rowHtml(b, sel) {
-    const ret = b.type === 'nocode' ? b.return_pct : b.arena_return_pct, on = keyOf(b) === sel;
+    const ret = b.type === 'nocode' ? b.return_pct : b.ret, on = keyOf(b) === sel;
     const st = b.type === 'rule' ? stateBadge(b)
       : `<label class="la-switch" title="끄면 새로 사지 않습니다. 보유 종목 매도는 계속합니다"><input type="checkbox" role="switch" data-toggle="${esc(b.id)}" aria-label="${esc(b.name)} 켜기"${b.is_enabled ? ' checked' : ''} /><i aria-hidden="true"></i></label>`;
-    return `<tr class="ar-row${on ? ' is-sel' : ''}" data-key="${esc(keyOf(b))}"><td><div class="la-bot">${kind(b)}<button type="button" class="la-pick" title="${esc(nameOf(b))}"${on ? ' aria-current="true"' : ''}>${esc(nameOf(b))}</button>${mkt(b)}</div></td>
+    return `<tr class="ar-row${on ? ' is-sel' : ''}" data-key="${esc(keyOf(b))}"><td><div class="la-bot">${kind(b)}<button type="button" class="la-pick" title="${esc(b.name)}"${on ? ' aria-current="true"' : ''}>${esc(b.name)}</button>${mkt(b)}</div></td>
       <td class="ar-num ${tone(ret)}">${sign(ret)}</td><td class="la-st">${st}</td></tr>`;
   }
   function listHtml(ov, f, sel) {
-    const L = botsOf(ov, f);
-    return L.length ? `<table class="ar-table la-list"><thead><tr><th>봇</th><th class="ar-num">수익률</th><th class="ar-num">상태</th></tr></thead><tbody>${L.map((b) => rowHtml(b, sel)).join('')}</tbody></table>`
-      : '<div class="ar-empty">아직 감시 봇이 없습니다.</div>';
+    const L = botsOf(ov, f), bad = (ov.errs || []).map((t) => `<p class="la-foot">${esc(t)}</p>`).join('');
+    return L.length ? `<table class="ar-table la-list"><thead><tr><th>봇</th><th class="ar-num">수익률</th><th class="ar-num">상태</th></tr></thead><tbody>${L.map((b) => rowHtml(b, sel)).join('')}</tbody></table>${bad}`
+      : bad || '<div class="ar-empty">아직 감시 봇이 없습니다.</div>';
   }
 
   // ── 정식 규칙 봇 상세 ─────────────────────────────────────────────────
-  const title = (b, extra = '') => `<div class="la-title"><h2 class="card-title">${esc(nameOf(b))}</h2>${kind(b)}${mkt(b)}${extra}</div>`;
+  const title = (b, extra = '') => `<div class="la-title"><h2 class="card-title">${esc(b.name)}</h2>${kind(b)}${mkt(b)}${extra}</div>`;
   const kpi = (k, v, c = '', tip = '') => `<div class="la-kpi"${tip ? ` title="${esc(tip)}"` : ''}><span>${k}</span><b class="${c}">${v}</b></div>`;
   const GAP = '+ 는 아레나가 장부보다 불리하게 체결된 것 (비싸게 사거나 싸게 판 것)';
   const bps = (v) => sign(v, 'bps', 1);
-  const ruleHead = (b) => `${title(b, stateBadge(b))}<div class="la-kpis">${kpi('규칙 장부 수익률', sign(b.ledger_return_pct), tone(b.ledger_return_pct))}${kpi('아레나 실체결 수익률', sign(b.arena_return_pct), tone(b.arena_return_pct))}
-    ${kpi('평균 체결가 괴리', bps(b.avg_gap_bps), '', GAP)}${kpi('미체결률', plain(b.unfilled_pct))}</div>`;
   const empty = (t) => `<div class="ar-empty">${esc(t)}</div>`;
-  const waitHtml = (b) => empty(b.start_date ? `${b.start_date} 시작 · 첫 주문이 나가면 아레나 계좌가 만들어집니다.` : '시작 전입니다. 규칙 봇이 정식으로 시작하면 아레나 계좌가 만들어지고 비교가 쌓입니다.');
+  const wonOf = (v) => num(v) == null ? '—' : `${int(v)}원`;
+  const ruleHead = (b, d) => `${title(b, stateBadge(b))}<div class="la-kpis">${kpi('평가액', wonOf((d || b).eq))}${kpi('수익률', sign(b.ret), tone(b.ret))}${kpi('현금', wonOf(d && d.cash))}${kpi('보유 종목', `${int(d ? d.positions.length : b.holds)}종목`)}</div>`;
+  const compareHead = (a) => `<h3 class="la-part">${esc(String(a.name || '').replace(/^실험실 /, ''))}</h3><div class="la-kpis">${kpi('규칙 장부 수익률', sign(a.ledger_return_pct), tone(a.ledger_return_pct))}${kpi('아레나 수익률', sign(a.arena_return_pct), tone(a.arena_return_pct))}
+    ${kpi('평균 체결가 괴리', bps(a.avg_gap_bps), '', GAP)}${kpi('미체결률', plain(a.unfilled_pct))}</div>`;
   const diffsHtml = (rows) => rows && rows.length ? `<div class="ar-table-wrap"><table class="ar-table la-tbl"><thead><tr><th>날짜</th><th class="ar-num">장부</th><th class="ar-num">아레나</th><th class="ar-num" title="아레나 - 장부">격차</th>
       <th class="ar-num" title="${GAP}">체결가 괴리</th><th class="ar-num">체결 / 미체결</th><th class="ar-num">미체결률</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.trade_date)}</td><td class="ar-num ${tone(r.ledger_return_pct)}">${sign(r.ledger_return_pct)}</td>
       <td class="ar-num ${tone(r.arena_return_pct)}">${sign(r.arena_return_pct)}</td><td class="ar-num ${tone(r.return_gap_pct)}">${sign(r.return_gap_pct, '%p')}</td><td class="ar-num">${bps(r.avg_gap_bps)}</td>
@@ -61,6 +67,23 @@
     const [g, r] = pnl(p), kr = p.currency === 'KRW';
     return `<tr><td>${stock(p.ticker, p.name)}</td><td class="ar-num">${int(p.qty)}주</td><td class="ar-num">${money(p.entry_price, kr)}</td><td class="ar-num">${money(p.price, kr)}</td><td class="ar-num ${tone(g)}">${gain(g)}<br />${sign(r)}</td></tr>`;
   }).join('')}</tbody></table></div>` : empty('보유 종목이 없습니다.');
+
+  /* 장부의 보유 · 매매. 몫이 둘인 봇은 몫마다 나눔 (서버가 준 part 이름 그대로) */
+  const PART = { 한국: '한국 몫', 미국: '미국 몫' };
+  function byPart(d, L, table, none) {
+    if (!d.parts.length) return L.length ? table(L) : empty(none);
+    return d.parts.map((p) => { const M = L.filter((x) => x.part === p.name);
+      return `<section><h3 class="la-part">${esc(PART[p.name] || p.name)} <span title="봇 전체 수익률에 보탠 몫">보탠 수익률 <b class="${tone(p.pct)}">${sign(p.pct, '%p')}</b></span></h3>${M.length ? table(M) : empty(none)}</section>`; }).join('');
+  }
+  const rows3 = (head, L) => `<table class="ar-table la-book"><thead><tr>${head.map((h, i) => `<th${i ? ' class="ar-num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${L.map((c) => `<tr>${c.map((h, i) => `<td${i ? ' class="ar-num"' : ''}>${h}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const two = (a, b) => `<b>${a}</b><div class="cell-sub">${b}</div>`;
+  const bookHold = (d) => byPart(d, d.positions, (L) => rows3(['종목 · 수량', '산 값<br />현재가', '손익률<br />평가금'], L.map((p) => { const kr = p.currency === 'KRW';
+    return [stock(p.ticker, p.name, ` · ${int(p.shares)}주`), two(money(p.avg, kr), money(p.price, kr)), two(`<span class="${tone(p.ret)}">${sign(p.ret)}</span>`, wonOf(p.value))]; })), '보유 종목이 없습니다.');
+  const RECENT = 30;
+  const bookTrades = (d) => byPart(d, d.trades, (L) => rows3(['종목 · 수량', '체결가<br />날짜', '구분 · 손익률<br />까닭'], L.slice(0, RECENT).map((t) => { const sell = t.side === 'sell';
+    return [stock(t.ticker, t.name, ` · ${int(t.shares)}주`), two(money(t.price, t.currency === 'KRW'), esc(String(t.day).slice(2).replace(/-/g, '.'))), two(`${sell ? '매도' : '매수'}${sell ? ` <span class="${tone(t.ret)}">${sign(t.ret)}</span>` : ''}`, esc(t.why))]; })) + (L.length > RECENT ? `<p class="la-foot">최근 ${RECENT}건만 표시</p>` : ''), '최근 매매가 없습니다.');
+  /* 정식 시작 뒤, 아레나 계좌가 연결된 봇만 */
+  const compareHtml = (L) => L.map((a) => `<section>${compareHead(a)}${a.id == null ? empty('첫 주문이 나가면 아레나 계좌가 만들어집니다.') : a.error ? empty(a.error) : `${diffsHtml(a.daily_diffs)}<h4 class="la-part">아레나 보유 종목</h4>${holdHtml(a.positions)}`}</section>`).join('');
 
   // ── 감시 봇 상세 ──────────────────────────────────────────────────────
   const slimHtml = (b) => `<div class="la-slim"><span>수익률 <b class="${tone(b.return_pct)}">${sign(b.return_pct)}</b></span><span><b>${int(b.attempt_no)}</b>회차</span><span>가동 <b>${int(b.active_days)}</b>일</span><span>복제 <b>${int(b.clone_count)}</b>개</span>
@@ -148,11 +171,11 @@
   }
 
   // ── 받기 · 그리기 ─────────────────────────────────────────────────────
-  async function api(path, method, body) {
+  async function api(path, method, body, base = API) {
     const o = { credentials: 'same-origin', method: method || 'GET', headers: {} };
     if (body) { o.body = JSON.stringify(body); o.headers['Content-Type'] = 'application/json'; }
     let r;
-    try { r = await fetch(API + path, o); } catch (e) { throw new Error('서버에 연결하지 못했습니다.'); }
+    try { r = await fetch(base + path, o); } catch (e) { throw new Error('서버에 연결하지 못했습니다.'); }
     const j = await r.json().catch(() => null);
     if (!r.ok || !j) throw new Error((j && j.message) || `요청 실패 (${r.status})`);
     return j;
@@ -172,7 +195,7 @@
     const n = node.querySelector('.ar-table-wrap');
     if (n && x) n.scrollLeft = x;
   }
-  const TABS = { rule: [['diffs', '일일 괴리 비교'], ['hold', '아레나 보유 종목']], nocode: [['bars', '보유 · 위치 바'], ['watch', '실시간 감시']] };
+  const TABS = { rule: [['hold', '보유 종목'], ['trades', '최근 매매']], nocode: [['bars', '보유 · 위치 바'], ['watch', '실시간 감시']] };
   const current = () => S.ov && botsOf(S.ov).find((b) => keyOf(b) === S.key);
   const visible = () => { const p = $('#abQuantPane'); return !!p && !p.hidden && !document.hidden; };
 
@@ -189,36 +212,43 @@
   function paintDetail() {
     const b = current(), d = S.detail, tabs = $('#laTabs'), panel = $('#laPanel');
     if (!b) { put($('#laHead'), ''); tabs.hidden = true; put(panel, empty('왼쪽에서 봇을 골라 주세요.')); return; }
-    const list = TABS[b.type], tab = S.tab[b.type] || list[0][0], waiting = b.type === 'rule' && b.id == null;
-    put($('#laHead'), b.type === 'rule' ? ruleHead(b) : nocodeHead(b) + slimHtml(b));
-    tabs.hidden = waiting;
-    if (tabs.dataset.kind !== b.type) {
-      tabs.dataset.kind = b.type;
+    const rule = b.type === 'rule', cmp = rule && linked(S.ov, b).length ? [['compare', '아레나 비교']] : [], list = [...TABS[b.type], ...cmp];
+    const tab = list.some(([k]) => k === S.tab[b.type]) ? S.tab[b.type] : list[0][0], set = list.map(([k]) => k).join();
+    put($('#laHead'), rule ? ruleHead(b, d && d.book) : nocodeHead(b) + slimHtml(b));
+    tabs.hidden = false;
+    if (tabs.dataset.kind !== set) {
+      tabs.dataset.kind = set;
       tabs.innerHTML = list.map(([k, n]) => `<button type="button" class="ar-subtab" role="tab" id="laTab-${k}" data-t="${k}" aria-controls="laPanel">${n}</button>`).join('');
       tabs.classList.remove('tab-slide');
     }
     tabs.querySelectorAll('.ar-subtab').forEach((t) => { const on = t.dataset.t === tab; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; });
     if (window.SAUi) window.SAUi.slideTabs(tabs);
-    if (waiting) { panel.removeAttribute('aria-labelledby'); put(panel, waitHtml(b)); return; }
     panel.setAttribute('aria-labelledby', `laTab-${tab}`);
     if (!d) return;
-    put(panel, { diffs: () => diffsHtml(d.daily_diffs), hold: () => holdHtml(d.positions), bars: () => barsHtml(d.positions), watch: () => watchHtml(d.watch, b) }[tab]());
+    put(panel, { hold: () => bookHold(d.book), trades: () => bookTrades(d.book), compare: () => compareHtml(d.arena), bars: () => barsHtml(d.positions), watch: () => watchHtml(d.watch, b) }[tab]());
   }
   function merge(agent) {                          // 상세 · 변경 응답의 최신 값을 목록에도
     if (!S.ov || !agent) return;
-    const L = agent.type === 'nocode' ? S.ov.nocode_bots : S.ov.rule_bots, i = L.findIndex((b) => keyOf(b) === keyOf(agent));
+    const L = S.ov.nocode_bots, i = L.findIndex((b) => keyOf(b) === keyOf(agent));
     if (i >= 0) L[i] = { ...L[i], ...agent };
   }
   async function loadDetail(quiet) {
     const b = current(), my = ++S.seq, box = $('#laDetail');
-    if (!b || b.id == null) { S.detail = null; box.removeAttribute('aria-busy'); paintDetail(); return; }
+    if (!b) { S.detail = null; box.removeAttribute('aria-busy'); paintDetail(); return; }
     if (!quiet) box.setAttribute('aria-busy', 'true');
     try {
-      const d = await api(`/agents/${b.id}`);
-      if (my !== S.seq) return;
-      S.detail = d;
-      merge(d.agent);
-      S.ov.runner_enabled = d.runner_enabled;
+      if (b.type === 'rule') {
+        const [book, ...arena] = await Promise.all([api(`/${b.id}`, 'GET', null, BOOK),
+          ...linked(S.ov, b).map((a) => a.id == null ? a : api(`/agents/${a.id}`).then((d) => ({ ...a, ...d.agent, daily_diffs: d.daily_diffs, positions: d.positions }), (e) => ({ ...a, error: e.message })))]);
+        if (my !== S.seq) return;
+        S.detail = { book, arena };
+      } else {
+        const d = await api(`/agents/${b.id}`);
+        if (my !== S.seq) return;
+        S.detail = d;
+        merge(d.agent);
+        S.ov.runner_enabled = d.runner_enabled;
+      }
       paintList(); paintDetail();
     } catch (e) {
       if (my === S.seq && !quiet) { S.detail = null; put($('#laPanel'), empty(e.message)); }
@@ -226,15 +256,12 @@
   }
   async function loadOverview() {
     const my = ++S.ovSeq;
-    try {
-      const d = await api('/overview');
-      if (my !== S.ovSeq) return;
-      S.ov = d;
-    } catch (e) {
-      if (my !== S.ovSeq) return;
-      if (S.ov) toast(e.message); else { put($('#laList'), empty(e.message)); put($('#laPanel'), ''); }
-      return;
-    }
+    const [arena, book] = await Promise.allSettled([api('/overview'), api('', 'GET', null, BOOK)]);
+    if (my !== S.ovSeq) return;
+    const old = S.ov || { runner_enabled: null, preview: true, rule_bots: [], nocode_bots: [], arena: [] }, a = arena.value, z = book.value;
+    S.ov = { runner_enabled: a ? a.runner_enabled : old.runner_enabled, nocode_bots: a ? a.nocode_bots : old.nocode_bots, arena: a ? a.rule_bots : old.arena,
+      preview: z ? z.preview : old.preview, rule_bots: z ? z.bots.map((b) => ({ ...b, type: 'rule', preview: z.preview })) : old.rule_bots,
+      errs: [!z && `규칙 봇: ${book.reason.message}`, !a && `감시 봇: ${arena.reason.message}`].filter(Boolean) };
     if (!current()) { const f = botsOf(S.ov)[0]; S.key = f ? keyOf(f) : null; S.detail = null; }
     paintList(); paintDetail();
     await loadDetail(!!S.detail);
@@ -369,6 +396,6 @@
     document.addEventListener('visibilitychange', wake);
     wake();
   }
-  window.__labArena = { statusHtml, chipsHtml, listHtml, ruleHead, waitHtml, diffsHtml, holdHtml, nocodeHead, slimHtml, barOf, barsHtml, watchHtml, toForm, toConfig, usage, BASE };
+  window.__labArena = { statusHtml, chipsHtml, listHtml, ruleHead, bookHold, bookTrades, compareHtml, linked, diffsHtml, holdHtml, nocodeHead, slimHtml, barOf, barsHtml, watchHtml, toForm, toConfig, usage, BASE };
   if ($('#laRoot')) bind();
 })();

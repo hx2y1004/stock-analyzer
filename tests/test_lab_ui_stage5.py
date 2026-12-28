@@ -79,7 +79,10 @@ def node(body):
     code = """const src = require('fs').readFileSync(0, 'utf8');
     global.window = {}; global.document = { querySelector: () => null, querySelectorAll: () => [] };
     eval(src); const L = window.__labArena; const out = {};
-    const rule = (o) => ({ type: 'rule', id: 1, key: 'lab-us-lead', name: '실험실 실적 주도주', market: 'US', status: 'running', start_date: '2026-12-14', ledger_return_pct: 2.2, arena_return_pct: 1.4, avg_gap_bps: 6.83, unfilled_pct: 11.111, positions_count: 0, max_slots: 10, ...o });
+    const rule = (o) => ({ type: 'rule', id: 'us-lead', name: '실적 주도주', preview: true, ret: 1.4, eq: 101400000, holds: 1, ...o });
+    const acct = (o) => ({ type: 'rule', id: 1, key: 'lab-us-lead', name: '실험실 실적 주도주', ledger_return_pct: 2.2, arena_return_pct: 1.4, avg_gap_bps: 6.83, unfilled_pct: 11.111, daily_diffs: [], positions: [], ...o });
+    const pos = (o) => ({ ticker: 'MSFT', name: 'A&B', part: '', shares: 10, avg: 420, price: 431.1, currency: 'USD', value: 6250950, ret: 2.41, ...o });
+    const trade = (o) => ({ day: '2026-12-24', side: 'buy', ticker: 'MSFT', name: 'A&B', part: '', shares: 10, price: 420, why: '점검', currency: 'USD', ret: null, ...o });
     const bot = (o) => ({ type: 'nocode', id: 7, name: '눌림목 <img src=x onerror=1>', market: 'US', is_enabled: true, attempt_no: 3, return_pct: -1.5, active_days: 4, clone_count: 2, positions_count: 1, max_slots: 5, watch_count: 6, ws_tier_count: 1, strategy_config: L.BASE, ...o });
     """ + body + "\nconsole.log(JSON.stringify(out));"
     r = subprocess.run(["node", "-e", code], input=read("static", "js", "lab_arena.js"), capture_output=True, text=True, encoding="utf-8")
@@ -93,28 +96,63 @@ def clean(*texts):
 
 
 def test_status_filter_and_list():
-    z = node("""const ov = { rule_bots: [rule(), rule({ key: 'lab-kr-day', id: null, market: 'KR', status: 'waiting', arena_return_pct: null, name: '실험실 한국 장중 ETF' })], nocode_bots: [bot(), bot({ id: 8, name: 'B', is_enabled: false, return_pct: 0, market: 'KR' })] };
+    z = node("""const ov = { rule_bots: [rule(), rule({ id: 'kr-small' }), rule({ id: 'hybrid', ret: null }), rule({ id: 'us-intraday' }), rule({ id: 'kr-intraday', preview: false })], nocode_bots: [bot(), bot({ id: 8, name: 'B', is_enabled: false, return_pct: 0, market: 'KR' })] };
       out.off = L.statusHtml(false); out.on = L.statusHtml(true); out.chips = L.chipsHtml(ov, 'nocode');
-      out.all = L.listHtml(ov, 'all', 'n:7'); out.rule = L.listHtml(ov, 'rule', null); out.nocode = L.listHtml(ov, 'nocode', null); out.none = L.listHtml({ rule_bots: [], nocode_bots: [] }, 'nocode', null);""")
+      out.all = L.listHtml(ov, 'all', 'n:7'); out.rule = L.listHtml(ov, 'rule', null); out.nocode = L.listHtml(ov, 'nocode', null); out.none = L.listHtml({ rule_bots: [], nocode_bots: [] }, 'nocode', null);
+      out.err = L.listHtml({ rule_bots: [], nocode_bots: [bot()], errs: ['규칙 봇: 실패'] }, 'all', null); out.unknown = L.statusHtml(null);""")
     clean(*z.values())
+    assert "규칙 봇: 실패" in z["err"] and "눌림목" in z["err"] and z["unknown"] == ""
+    assert re.findall(r'ar-mkt">([^<]+)<', z["rule"]) == ["US", "KR", "KR+US", "US", "KR"]
     assert "감시 전용 (LAB_RUNNER_ENABLED=0 · 신규 매수 정지, 기존 보유 자동 청산 유지)" in z["off"] and "노코드 감시 엔진 가동 중" in z["on"]
-    assert re.findall(r">([^<]+)</button>", z["chips"]) == ["전체 (4)", "정식 규칙 (2)", "노코드 감시 (2)"] and re.search(r'active" data-f="nocode" aria-pressed="true"', z["chips"])
+    assert re.findall(r">([^<]+)</button>", z["chips"]) == ["전체 (7)", "규칙 봇 (5)", "노코드 감시 (2)"] and re.search(r'active" data-f="nocode" aria-pressed="true"', z["chips"])
     keys = lambda k: re.findall(r'data-key="([^"]+)"', z[k])
-    assert keys("all") == ["r:lab-us-lead", "r:lab-kr-day", "n:7", "n:8"] and keys("rule") == keys("all")[:2] and keys("nocode") == keys("all")[2:]
+    assert keys("all") == ["r:us-lead", "r:kr-small", "r:hybrid", "r:us-intraday", "r:kr-intraday", "n:7", "n:8"] and keys("rule") == keys("all")[:5] and keys("nocode") == keys("all")[5:]
     assert z["all"].count("is-sel") == 1 and "눌림목 &lt;img" in z["all"] and "+1.40%" in z["all"] and "-1.50%" in z["all"] and "—" in z["rule"]
-    assert "가동 중" in z["rule"] and "대기" in z["rule"] and "data-toggle" not in z["rule"]                    # 규칙 봇은 읽기 전용
+    assert z["rule"].count("시험 중") == 4 and z["rule"].count("가동 중") == 1 and "data-toggle" not in z["rule"]                    # 규칙 봇은 읽기 전용
     assert re.findall(r'data-toggle="(\d+)"[^>]*?( checked)? />', z["nocode"]) == [("7", " checked"), ("8", "")]
     assert "아직 감시 봇이 없습니다" in z["none"]
 
 
-def test_rule_bot_kpis_and_diffs():
+KPI = r"<span>([^<]+)</span><b class=\"[^\"]*\">([^<]+)</b>"
+
+
+def test_rule_book_detail():
+    """서버가 준 장부 값을 그대로. 몫이 둘이면 몫마다 나눔"""
+    z = node("""const d = { eq: 101234567, cash: 3000000, parts: [], positions: [pos(), pos({ ticker: '005930.KS', name: '삼성전자', currency: 'KRW', avg: null, price: 70000, ret: null })], trades: [trade(), trade({ side: 'sell', ret: -3.2, why: '<i>10위 밖</i>' })], trades_total: 2 };
+      out.head = L.ruleHead(rule(), d); out.early = L.ruleHead(rule({ ret: null, eq: 1e8, holds: 0 }), null); out.hold = L.bookHold(d); out.trades = L.bookTrades(d);
+      const two = { ...d, parts: [{ name: '미국', pct: 1.5 }, { name: '한국', pct: -0.4 }], positions: [pos({ part: '미국' })], trades: [...Array.from({ length: 40 }, () => trade({ part: '한국' })), trade({ part: '미국' })], trades_total: 41 };
+      out.h2 = L.bookHold(two); out.t2 = L.bookTrades(two); out.day = L.bookHold({ ...two, parts: [{ name: '하루 보유', pct: 0 }, { name: '실적 급등주', pct: 0 }], positions: [] });
+      out.none = L.bookHold({ ...d, positions: [] }) + L.bookTrades({ ...d, trades: [], trades_total: 0 });""")
+    clean(*z.values())
+    assert re.findall(KPI, z["head"]) == [("평가액", "101,234,567원"), ("수익률", "+1.40%"), ("현금", "3,000,000원"), ("보유 종목", "2종목")] and "시험 중" in z["head"] and "아레나" not in z["head"]
+    assert re.findall(KPI, z["early"]) == [("평가액", "100,000,000원"), ("수익률", "—"), ("현금", "—"), ("보유 종목", "0종목")]
+    assert all(t in z["hold"] for t in ("A&amp;B", "10주", "$420.00", "$431.10", "+2.41%", "6,250,950원", "70,000원")) and "la-part" not in z["hold"]
+    assert all(t in z["trades"] for t in ("매수", "매도", "-3.20%", "26.12.24", "&lt;i&gt;10위")) and "전체" not in z["trades"]
+    part = lambda h: [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<h3 class="la-part">(.*?)</h3>', h)]
+    assert part(z["h2"]) == ["미국 몫 보탠 수익률 +1.50%p", "한국 몫 보탠 수익률 -0.40%p"] and z["h2"].index("A&amp;B") < z["h2"].index("한국 몫") < z["h2"].index("보유 종목이 없습니다")
+    assert z["t2"].count("/stock/") == 31 and z["t2"].count("최근 30건만 표시") == 1 and "없습니다" not in z["t2"] and [x.split(" 보탠")[0] for x in part(z["day"])] == ["하루 보유", "실적 급등주"]
+    assert "보유 종목이 없습니다" in z["none"] and "최근 매매가 없습니다" in z["none"]
+
+
+def test_arena_numbers_only_after_launch_and_only_for_linked_bots():
+    from services import lab_rules as LR
+    import bots.rule_launch as LA
+    z = node("""const accts = %s.map((k, i) => acct({ key: k, id: i || null })); const ids = %s;
+      out.before = ids.map((id) => L.linked({ preview: true, arena: accts }, { id }).length); out.after = ids.map((id) => L.linked({ preview: false, arena: accts }, { id }).map((a) => a.key));
+      out.html = L.compareHtml([acct(), acct({ name: '실험실 미국 하루 보유', id: null, ledger_return_pct: null, arena_return_pct: null, avg_gap_bps: null, unfilled_pct: null }), acct({ error: '못 받음' })]);""" % (json.dumps([v[0] for v in LR.BOOKS.values()]), json.dumps(list(LA.SLUG))))
+    assert z["before"] == [0] * 5
+    want = {k: [v[0] for rb, v in LR.BOOKS.items() if rb.split("/")[0] == key] for k, key in LA.SLUG.items()}
+    assert z["after"] == [want[k] for k in LA.SLUG] and [len(x) for x in z["after"]] == [1, 0, 0, 2, 1]            # 서버의 계좌 목록과 맞는지
+    clean(z["html"])
+    assert re.findall(KPI, z["html"])[:4] == [("규칙 장부 수익률", "+2.20%"), ("아레나 수익률", "+1.40%"), ("평균 체결가 괴리", "+6.8bps"), ("미체결률", "11.11%")]
+    assert "첫 주문이 나가면" in z["html"] and "못 받음" in z["html"] and "실험실 " not in z["html"]
+
+
+def test_diffs_and_arena_holdings():
     z = node("""const row = (o) => ({ trade_date: '2026-12-24', ledger_return_pct: 2.2, arena_return_pct: 1.4, return_gap_pct: -0.8, avg_gap_bps: 16.5, filled_count: 4, unfilled_count: 1, unfilled_pct: 20, ...o });
-      out.head = L.ruleHead(rule()); out.wait = L.ruleHead(rule({ id: null, status: 'waiting', ledger_return_pct: null, arena_return_pct: null, avg_gap_bps: null, unfilled_pct: null })) + L.waitHtml(rule({ start_date: null }));
       out.d = L.diffsHtml([row(), row({ trade_date: '2026-12-23', arena_return_pct: null, return_gap_pct: null, avg_gap_bps: null, unfilled_pct: null })]); out.none = L.diffsHtml([]);
       out.hold = L.holdHtml([{ ticker: 'MSFT', name: 'A&B', qty: 10, entry_price: '420.0000', price: '431.1000', market_value_krw: 5604300, cost_basis_krw: 5460000, currency: 'USD' }, { ticker: '005930.KS', name: '삼성전자', qty: 3, entry_price: '70000', price: null, market_value_krw: null, cost_basis_krw: 210000, currency: 'KRW' }]);""")
     clean(*z.values())
-    assert re.findall(r"<span>([^<]+)</span><b class=\"[^\"]*\">([^<]+)</b>", z["head"]) == [("규칙 장부 수익률", "+2.20%"), ("아레나 실체결 수익률", "+1.40%"), ("평균 체결가 괴리", "+6.8bps"), ("미체결률", "11.11%")]
-    assert "data-act" not in z["head"] and z["wait"].count("<b class=\"\">—</b>") == 4 and "시작 전입니다" in z["wait"]
     assert all(s in z["d"] for s in ("2026-12-24", "-0.80%p", "+16.5bps", "4 / 1", "20.00%")) and "아직 비교한 날이 없습니다" in z["none"]
     assert all(s in z["hold"] for s in ("A&amp;B", "$420.00", "$431.10", "+144,300원", "+2.64%", "70,000원"))
 
