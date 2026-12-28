@@ -42,6 +42,10 @@ def test_only_the_owner_gets_the_files(page):
             assert not [m for m in MARKS if m in html], (q, kw)
     html = page(login=True, owner=True)
     assert all(html.count(m) == 1 for m in MARKS)
+    assert 'id="abCards"' not in html and 'class="ab-title">AI 봇 검증' not in html and "ai_bots.js" not in html and 'id="arenaPane"' in html      # 소유자에게는 예전 화면을 숨김
+    assert 'id="abCards"' not in page("", login=True, owner=True) and 'id="abCards"' in page("?tab=lab&old=1", login=True)
+    html = page("?tab=lab&old=1", login=True, owner=True)                                             # old=1 이면 다시
+    assert html.count("ai_bots.js") == 1
     pane, arena = html.index('id="abQuantPane"'), html.index('id="arenaPane"')
     assert pane < html.index('id="laRoot"') < html.index('id="abCards"') < arena                       # 실험실 탭 맨 위, 예전 화면은 그 아래 그대로
     assert html.index("js/ui.js") < html.index("js/arena.js") < html.index("js/lab_arena.js")

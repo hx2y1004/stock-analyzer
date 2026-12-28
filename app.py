@@ -11436,7 +11436,8 @@ def ai_bots_page():
         except Exception:
             is_admin = False
     new_lab = rule_view.launched() or (request.args.get("preview") == "1" and _is_toss_owner())      # 새 실험실 (시작 전에는 소유자 미리 보기)
-    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin, new_lab=new_lab)
+    hide_old = is_admin and request.args.get("old") != "1"      # 소유자에게는 예전 봇 화면을 숨김 (?old=1 이면 다시 보임). 다른 사람은 그대로
+    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin, new_lab=new_lab, hide_old=hide_old)
 
 
 def _intraday_status():
