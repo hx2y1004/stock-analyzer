@@ -23,6 +23,8 @@
 시세 규칙(번호는 요청서 기준 해석)
  T4 지정가 관통 체결 · T5 호가(S4) 체결가 · T6 손절(10초 간격 2회 + 거래 발생) · T7 익절 · T9 유동성 등급 ·
  T10 NXT · 상하한가 · T13 체결 근거 기록(quote_source · quote_ts · recv_ts · confirmed_price · best_bid_ask_json · filter_version).
+ 미국 실시간(1티어)이 꺼져 있으면(s3_reasons not_eligible) 토스 확인가 2회 연속으로 자동 청산 STOP_LOSS_S1 · TAKE_PROFIT_S1
+ (정규장 · 프리 · 애프터만, 장외 C등급 제외, 환경변수 ARENA_US_S1_AUTO_EXIT=0 이면 끔).
  -40% 넘는 급락은 손절 전에 splits.guard_drop (에이전트 락 · 행 잠금 바깥, 종목당 5분 쿨다운).
 yfinance 는 어디에서도 부르지 않는다.
 """
@@ -70,6 +72,8 @@ GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
 LIMIT_BAND_PCT = Decimal("0.30")                                             # M6: 지정가 ±30% Fat-Finger 차단
+US_S1_SESSIONS = ("regular", "premarket", "afterhours")                     # s1 자동 청산 허용 세션 (overnight 주간거래 제외)
+S1_LOG_EVERY_SEC = 600
 WATCHLIST_RESYNC_SEC = 60                                                    # M9: 2번 VM 재시작 대비 워치리스트 주기 재전송
 S2_US_EXT_A_HITS = 3                                                         # M5: 미국 A등급 장외 — 연속 엄격 관통 최소 횟수
 S2_US_EXT_A_MIN_SEC = 30                                                     # M5: 첫 엄격 관통 후 최소 경과(초)
@@ -90,6 +94,7 @@ _S3CNT = {}                        # pos_id → 연속 S1 하회 횟수 (비상 
 _TP = {}                           # pos_id → 연속 S1 도달 횟수 (2티어 익절)
 _S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5 미국 A등급 장외: "strict_hits", "first_strict_ts")
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
+_S1LOG = {}                        # pos_id → 마지막 '확인가 없음' 로그 시각 (s1 자동 청산, 로그 도배 방지)
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
 _STATE = {"dirty": True, "watchlist_sync_ts": 0.0, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
 
@@ -1399,6 +1404,16 @@ def _volume_ok(state, q):
     return v0 is not None and v1 is not None and v1 > v0
 
 
+def exit_mode(market, q):
+    """자동 청산 때 쓸 토스 확인가 경로 → "s3"(1티어 비상 폴백) | "s1"(미국 실시간 꺼짐) | None(1티어 확인가만)."""
+    if D["quotes"].s3_fallback_needed(q) or (q.get("worker_error") and q.get("source") == "toss_s1"):
+        return "s3"
+    if (market == "US" and "not_eligible" in (q.get("s3_reasons") or [])
+            and os.environ.get("ARENA_US_S1_AUTO_EXIT", "1").strip() != "0"):
+        return "s1"
+    return None
+
+
 def process_ticker(ticker, now=None, q=None):
     """한 종목의 미체결 지정가(T4 · S2) · 만료와 자동 손절 · 익절(T6 · T7 · S3-Fallback) 판정. → 처리 건수."""
     now = _now() if now is None else now
@@ -1411,7 +1426,7 @@ def process_ticker(ticker, now=None, q=None):
     if q is None:
         q = D["quotes"].get_quote(ticker, now=now)
     price = q.get("price")
-    fallback = D["quotes"].s3_fallback_needed(q) or (q.get("worker_error") and q.get("source") == "toss_s1")
+    mode = exit_mode(market, q)
     if price is not None and poss:
         if any(p.avg_price and price <= d4(p.avg_price) * GUARD_DROP_RATIO for p in poss):
             if _guard_drop(ticker, now):                                      # 락 밖
@@ -1423,14 +1438,14 @@ def process_ticker(ticker, now=None, q=None):
     agents = sorted({o.agent_id for o in pend} | {p.agent_id for p in poss})
     for aid in agents:
         try:
-            n += _process_agent_ticker(aid, ticker, market, now, q, fallback)
+            n += _process_agent_ticker(aid, ticker, market, now, q, mode)
         except Exception as e:
             _db().session.rollback()
             log.warning("[ARENA] 판정 실패 agent=%s %s: %s", aid, ticker, e)
     return n
 
 
-def _process_agent_ticker(aid, ticker, market, now, q, fallback):
+def _process_agent_ticker(aid, ticker, market, now, q, mode):
     db = _db()
     A, W, P, O = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder")
     n = 0
@@ -1498,8 +1513,8 @@ def _process_agent_ticker(aid, ticker, market, now, q, fallback):
                 n += 1
         db.session.flush()
         pos = _for_update(P.query.filter_by(agent_id=aid, ticker=ticker)).first()
-        if pos is not None and session != "closed" and price is not None:
-            n += _auto_exit(agent, w, pos, q, now, fallback, is_etf, grade, fx)
+        if pos is not None and (mode == "s1" or (session != "closed" and price is not None)):   # s1 은 세션 · 가격 없음을 안에서 처리
+            n += _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx)
         if n:
             check_kill(agent, w, now, fx)
         db.session.commit()
@@ -1531,26 +1546,48 @@ def _better_fill(o, price, lim):
     return min(price, lim) if o.side == "BUY" else max(price, lim)
 
 
-def _auto_exit(agent, w, pos, q, now, fallback, is_etf, grade, fx):
-    """T6 손절 · T7 익절 · S3-Fallback ④ 비상 손절. 손절 · 익절가가 없으면 아무것도 안 한다 (규칙 12)."""
+def _s1_exit_price(pos, q, now, grade):
+    """s1 모드(미국 실시간 꺼짐) 자동 청산에 쓸 토스 확인가 | None(보류 + 연속 횟수 초기화).
+    session_of("US") 는 overnight 도 extended 로 묶으므로 원시 세션을 직접 본다."""
+    import market.market_hours as mh
+    raw = mh.us_session(datetime.fromtimestamp(now, timezone.utc))
+    px = None
+    if raw in US_S1_SESSIONS and (raw == "regular" or grade != "C"):
+        # get_quote 가 토스를 먼저 물어보므로 출처가 toss_s1 이 아니면 방금 실패한 것 — 락 안에서 토스를 또 부르지 않는다
+        px = q.get("price") if q.get("source") == "toss_s1" else D["quotes"].s1_value(pos.ticker, now)
+        if px is None and now - _S1LOG.get(pos.id, 0) >= S1_LOG_EVERY_SEC:
+            _S1LOG[pos.id] = now
+            log.warning("[ARENA] 자동 청산 보류 %s agent=%s: 60초 안 토스 확인가 없음 (%s)", pos.ticker, pos.agent_id, raw)
+    if px is None:
+        _S3CNT.pop(pos.id, None)
+        _TP.pop(pos.id, None)
+    return px
+
+
+def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
+    """T6 손절 · T7 익절 · S3-Fallback ④ 비상 손절(mode "s3") · 미국 실시간 꺼짐(mode "s1"). 손절 · 익절가가 없으면 아무것도 안 한다 (규칙 12)."""
     stop, tp = d4(pos.stop_loss_price), d4(pos.take_profit_price)
     if stop is None and tp is None:
         return 0
     reason = None
-    if fallback:
-        px = D["quotes"].s1_price(pos.ticker, now) if q.get("source") != "toss_s1" else q.get("price")
+    if mode:
+        if mode == "s1":
+            px, stop_reason, tp_reason = _s1_exit_price(pos, q, now, grade), "STOP_LOSS_S1", "TAKE_PROFIT_S1"
+        else:
+            px = D["quotes"].s1_price(pos.ticker, now) if q.get("source") != "toss_s1" else q.get("price")
+            stop_reason, tp_reason = "S3_EMERGENCY_STOP", "TAKE_PROFIT"
         if px is None:
             return 0
         if stop is not None and px <= stop:
             _S3CNT[pos.id] = _S3CNT.get(pos.id, 0) + 1
             if _S3CNT[pos.id] >= 2:
-                reason = "S3_EMERGENCY_STOP"
+                reason = stop_reason
         else:
             _S3CNT.pop(pos.id, None)
         if reason is None and tp is not None and px >= tp:
             _TP[pos.id] = _TP.get(pos.id, 0) + 1
             if _TP[pos.id] >= 2:
-                reason = "TAKE_PROFIT"
+                reason = tp_reason
         elif tp is not None:
             _TP.pop(pos.id, None)
         q = dict(q, price=px, source="toss_s1")
