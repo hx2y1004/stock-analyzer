@@ -10411,6 +10411,11 @@ import bots.rule_data as rule_data
 rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, "Universe": RuleUniverse, "Fund": RuleFund,
                 "State": RuleState, "SubBook": RuleSubBook, "Slip": RuleSlippageLog, "fx": lambda: (_get_usd_krw_rate(), _FX_CACHE["rate"])[1],
                 "bot_lock": lambda: bot_engine._RUN_LOCK.locked()})
+# 통합 3단계: 저장이 끝난 정식 장부의 체결을 아레나 실험실 계좌로 옮김. 아레나 10초 루프(ARENA_SCHEDULER=1) 끝에서만 돌고 장부는 읽기만 함
+import services.lab_rules as lab_rules
+lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
+                **{n: getattr(_arena_models, "LabRule" + n) for n in ("Cursor", "Job", "DailyDiff")}})
+arena_exchange.D["after_tick"] = lab_rules.tick
 
 
 def _slow_tick():

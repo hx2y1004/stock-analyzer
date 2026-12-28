@@ -963,3 +963,69 @@ class RuleSlippageLog(db.Model):
     price_5m   = db.Column(db.Float)
     diff_pct   = db.Column(db.Float)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+# ── 실험실 · 아레나 통합 3단계: 규칙 봇 장부 → 아레나 실험실 계좌 (services/lab_rules.py 만 씀) ─────────
+class LabRuleCursor(db.Model):
+    """장부 체결을 어디까지 옮겼는지. check_date 는 rule_state 행의 날(= 거래일의 전 거래일)"""
+    __tablename__ = "lab_rule_cursors"
+    id                     = db.Column(db.Integer, primary_key=True)
+    rule_book              = db.Column(db.String(40), nullable=False)
+    check_date             = db.Column(db.String(10), nullable=False)
+    last_mirrored_fill_idx = db.Column(db.Integer, nullable=False, default=-1)
+    updated_at             = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("rule_book", "check_date", name="uq_lab_rule_cursor"),)
+
+
+class LabRuleJob(db.Model):
+    """옮길 체결 하나. 시각은 모두 epoch 초.
+    status: pending · filled · unfilled · deferred_next_open · skipped_delist · skipped_no_position"""
+    __tablename__ = "lab_rule_jobs"
+    id            = db.Column(db.Integer, primary_key=True)
+    rule_book     = db.Column(db.String(40), nullable=False)
+    check_date    = db.Column(db.String(10), nullable=False)
+    fill_idx      = db.Column(db.Integer, nullable=False)
+    for_date      = db.Column(db.String(10), nullable=False)          # 거래일 (멱등 키의 날짜)
+    market        = db.Column(db.String(4), nullable=False)
+    ticker        = db.Column(db.String(20), nullable=False)
+    side          = db.Column(db.String(4), nullable=False)           # BUY · SELL
+    phase         = db.Column(db.Integer, nullable=False, default=0)  # 0 매도 · 1 매수 · 2 급락 매수
+    why           = db.Column(db.String(80))
+    book_qty      = db.Column(db.Float)
+    book_price    = db.Column(db.Float)
+    cash_ratio    = db.Column(db.Float)                               # 급락 매수만: 장부가 그때 남은 현금에서 쓴 비율
+    attempt       = db.Column(db.Integer, nullable=False, default=1)  # 회차 (멱등 키 끝)
+    shrink        = db.Column(db.Integer, nullable=False, default=0)  # 한도 · 현금 거절 뒤 수량을 줄인 횟수
+    idem_key      = db.Column(db.String(80))
+    payload_json  = db.Column(db.Text)                                # 이번 회차에 처음 보낸 본문 (재시작하면 그대로 다시 씀)
+    order_id      = db.Column(db.Integer, index=True)
+    status        = db.Column(db.String(24), nullable=False, default="pending", index=True)
+    next_retry_at = db.Column(db.Float, nullable=False, default=0.0)
+    started_at    = db.Column(db.Float)                               # 이번 장에서 처음 시도한 때
+    created_at    = db.Column(db.Float, nullable=False)
+    updated_at    = db.Column(db.Float)
+    fill_price    = db.Column(db.Float)
+    fill_qty      = db.Column(db.Integer)
+    last_error    = db.Column(db.String(200))
+    __table_args__ = (db.UniqueConstraint("rule_book", "for_date", "ticker", "side", name="uq_lab_rule_job"),)
+
+
+class LabRuleDailyDiff(db.Model):
+    """거래일마다 장부와 아레나 계좌의 차이. avg_gap_bps 는 +가 아레나에 불리한 쪽(비싸게 사거나 싸게 판 것)"""
+    __tablename__ = "lab_rule_daily_diffs"
+    id                = db.Column(db.Integer, primary_key=True)
+    trade_date        = db.Column(db.String(10), nullable=False)
+    rule_book         = db.Column(db.String(40), nullable=False)
+    ledger_return_pct = db.Column(db.Float)
+    ledger_cash_krw   = db.Column(db.Float)
+    ledger_positions  = db.Column(db.Integer)
+    arena_return_pct  = db.Column(db.Float)
+    arena_cash_krw    = db.Column(db.Float)
+    arena_positions   = db.Column(db.Integer)
+    return_gap_pct    = db.Column(db.Float)                           # 아레나 - 장부 (%p)
+    avg_gap_bps       = db.Column(db.Float)
+    filled_count      = db.Column(db.Integer, nullable=False, default=0)
+    unfilled_count    = db.Column(db.Integer, nullable=False, default=0)
+    unfilled_pct      = db.Column(db.Float)
+    updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("trade_date", "rule_book", name="uq_lab_rule_daily_diff"),)
