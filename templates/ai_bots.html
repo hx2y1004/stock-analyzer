@@ -228,11 +228,11 @@
   <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=20"></script>
   <script src="/static/js/ui.js?v=3"></script>
-  {% if new_lab %}<script src="/static/js/lab.js?v=1"></script>{% elif not hide_old %}<script src="/static/js/ai_bots.js?v=75"></script>{% endif %}
+  {% if new_lab %}<script src="/static/js/lab.js?v=2"></script>{% elif not hide_old %}<script src="/static/js/ai_bots.js?v=75"></script>{% endif %}
   <script>window.SA_ARENA_BOOT = { authenticated: {{ arena_authenticated | tojson }}, is_admin: {{ arena_is_admin | tojson }} };</script>
   <script src="/static/js/arena.js?v=18"></script>
 {%- if arena_is_admin %}
-  <script src="/static/js/lab_arena.js?v=2"></script>
+  <script src="/static/js/lab_arena.js?v=3"></script>
 {%- endif %}
 </body>
 </html>

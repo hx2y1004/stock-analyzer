@@ -5,7 +5,7 @@
   scan : rule_state 의 fills 에서 커서 뒤의 것을 할 일(lab_rule_jobs)로 옮김. 커서와 할 일은 한 번에 저장
   work : 매도 → 매수 → 급락 매수 순서로 한 번에 MAX_SEND 건까지 주문. 기다릴 일은 next_retry_at 만 적고 넘어감(sleep 없음)
   diffs: 장 마감 계산이 끝난 날마다 장부와 아레나 계좌의 차이를 lab_rule_daily_diffs 에 한 줄
-시작 전(rule_trader.RULE_LAUNCH_DATE 가 비었거나 전환 전)에는 아무 일도 하지 않고, 숨긴 장부(dry:)는 읽지 않음. 끄기 LAB_RULES_ENABLED=0.
+전환 전에는 아무 일도 하지 않고 숨긴 장부(dry:)는 읽지 않음. 전환한 뒤에도 전환한 날부터의 체결만 따라 하고, 이름이 바뀌어 넘어온 그 전 체결은 건너뜀. 끄기 LAB_RULES_ENABLED=0.
 """
 import json
 import logging
@@ -55,7 +55,7 @@ def init(deps):
 
 
 def start_day():
-    """정식으로 시작한 날. 날짜가 비었거나 아직 전환 전이면 None"""
+    """예전 봇을 끄고 전환한 날. 날짜가 비었거나 아직 전환 전이면 None"""
     return L.day() if T.RULE_LAUNCH_DATE and L.launched() else None
 
 
@@ -495,6 +495,17 @@ def _restat(j):
             setattr(r, k, v)
 
 
+def _base(rb, start):
+    """비교의 0%: 전환한 날 직전 마감의 장부 금액. 그런 줄이 없으면 시작금"""
+    bot, sub = rb.split("/")
+    S = D["State"]
+    for r in S.query.filter(S.bot_key == bot, S.check_date < start).order_by(S.check_date.desc()):
+        eq = (json.loads(r.orders_json or "{}").get(sub) or {}).get("eq")
+        if eq:
+            return eq
+    return _spec(rb)[2]
+
+
 def diffs(agents, start, now):
     """check_date = 거래일 인 줄은 그날 장 마감 계산이 끝났다는 뜻. 그때 한 번 적음"""
     X, s = D["DailyDiff"], D["db"].session
@@ -506,7 +517,7 @@ def diffs(agents, start, now):
         b = D["SubBook"].query.filter_by(bot_key=bot, sub_key=sub).first()
         z = json.loads(b.holdings_json) if b else {}
         if e.get("eq") is not None:
-            r.ledger_return_pct = round((e["eq"] / _spec(rb)[2] - 1) * 100, 4)
+            r.ledger_return_pct = round((e["eq"] / _base(rb, start) - 1) * 100, 4)
         if (z.get("extra") or {}).get("as_of") == day and e.get("status") == "wait" and not e.get("fills"):      # 다음 장 매매가 시작되기 전이면 지금 보유가 곧 그날 마감 보유
             have = {**z["main"], **z["dips"]}
             r.ledger_positions = len(have)

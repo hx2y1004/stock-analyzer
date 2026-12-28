@@ -1,7 +1,8 @@
 """실험실 새 화면의 자료(4단계). 장부(rule_sub_book · rule_state)를 읽기만 함 — 장부 · 신호 · 계좌 표에 아무것도 쓰지 않음.
 
-시작 전에는 숨겨 돌리는 장부를 소유자에게만, 시작한 뒤에는 정식 장부를 모두에게 보여 줌(launched).
-날마다의 금액은 rule_state 의 eq, 마지막 점만 지금 값. 지수는 봇의 첫 줄(1억을 넣은 날) 종가를 0% 로 맞춤.
+전환 전에는 숨겨 돌리는 장부를 소유자에게만, 전환한 뒤에는 정식 장부(같은 장부)를 모두에게 보여 줌(launched).
+날마다의 금액은 rule_state 의 eq, 마지막 점만 지금 값. 수익률의 0% 는 봇의 첫 줄(처음 돈 그대로인 날), 지수는 그날 종가.
+시작일은 그다음 거래일(처음 사고판 날)이고 차트도 그날부터.
 """
 import copy
 import json
@@ -72,6 +73,15 @@ def _series(rows, books, now, today):
     return out
 
 
+def _begin(rows):
+    """→ (0% 로 삼는 날, 화면의 시작일). 시작일은 처음 사고판 날이고 기록상 시작일보다 늦지 않음"""
+    for d, z in rows:
+        L = [e["for"] for e in z.values() if e.get("eq") is not None]
+        if L:
+            return d, max(d, min(*L, T.START_DATE))
+    return None, None
+
+
 def _load():
     """봇마다 {rows, books, now(몫마다 지금 금액), series} 와 현재가 · 환율 · 지수"""
     pre, today = "" if launched() else T.DRY, _today()
@@ -134,7 +144,7 @@ def _bench(z, key, start):
 
 
 # ── 카드 · 차트 · 월별 ───────────────────────────────────────────────────
-def _badge(key, ret, start, z):
+def _badge(key, ret, base, start, z):
     """정상 범위 배지. 미국 봇은 시작할 때의 환율로 되돌린 수익률(근사)로 봄. 90일 전에는 없음"""
     n = (date.fromisoformat(z["today"]) - date.fromisoformat(start)).days
     if n < 90:
@@ -142,7 +152,7 @@ def _badge(key, ret, start, z):
     if key not in FLOOR:
         return "관찰"
     low = FLOOR[key][0 if n < 180 else 1 if n < 365 else 2]
-    fx0 = _at(z["hist"][FX], start)
+    fx0 = _at(z["hist"][FX], base)
     if all(m == "US" for _, m, _ in T.BOOKS[key].values()) and fx0 and z["fx"]:
         ret = ((1 + ret / 100) * fx0 / z["fx"] - 1) * 100
     return "경고" if low is not None and ret < low else None
@@ -168,8 +178,9 @@ def overview():
     z, bots, rows = snapshot(), [], []
     for slug, key in SLUG.items():
         x = z["bots"][key]
-        L, start = x["series"], x["rows"][0][0] if x["rows"] else None
-        idx = _bench(z, key, start) if start else []
+        L, (base, start) = x["series"], _begin(x["rows"])
+        idx = _bench(z, key, base) if base else []
+        shown = lambda P: [p for p in P if p[0] >= start] or P[-1:]
         ret = _pct(L)[-1][1] if L else None
         peak = mdd = 0.
         for _, v in L:
@@ -179,8 +190,8 @@ def overview():
         bots.append(dict(id=slug, name=T.NAMES[key], track="core" if key in CORE else "intraday", color=color, chips=rules(key)["chips"], start=start,
                          ret=ret, eq=round(sum(x["now"].values())), vs=round(ret - idx[-1][1], 2) if idx and ret is not None else None, mdd=round(mdd, 2) if L else None,
                          holds=sum(len(_held(b)) for b in x["books"].values()), trades=sum(len(e["fills"]) for _, r in x["rows"] for e in r.values()),
-                         badge=_badge(key, ret, start, z) if ret is not None else None,
-                         data=_pct(L) if L else [], index=dict(name=INDEX[key], data=[[d, round(v, 3)] for d, v in idx])))
+                         badge=_badge(key, ret, base, start, z) if ret is not None else None,
+                         data=shown(_pct(L)) if L else [], index=dict(name=INDEX[key], data=[[d, round(v, 3)] for d, v in shown(idx)])))
         rows.append(dict(name=T.NAMES[key], color=color, total=ret, months=_months(L) if L else {}))
     for name, sym in (("SPY(원화)", SPY), ("KODEX200", KODEX)):
         L = _index(z, sym, z["first"])

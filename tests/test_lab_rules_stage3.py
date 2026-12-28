@@ -171,6 +171,21 @@ def test_nothing_before_launch(monkeypatch, why):
     assert run(3) == [0, 0, 0] and M.ArenaAgent.query.count() == 0 and not jobs()
 
 
+def test_fills_before_the_switch_are_never_followed(monkeypatch):
+    """전환하면서 이름이 바뀐 장부에는 그 전 체결도 들어 있음. 전환한 날부터의 것만"""
+    P2.t1("AAA", 100), P2.t1("BBB", 100), P2.t1("CCC", 100)
+    spy = Spy(monkeypatch)
+    LR._agents(et(9, 0))
+    ledger("rule_us_lead", "us", [buy("AAA"), sell("BBB")], check="2026-12-11", day=PREV, eq=1e8)
+    assert run(4) == [0, 0, 0, 0] and not jobs() and not M.LabRuleCursor.query.count() and not M.LabRuleDailyDiff.query.count()
+    ledger("rule_us_lead", "us", [sell("AAA"), buy("CCC")], eq=1.02e8)                    # 전환 전에 산 것을 파는 체결은 할 것이 없음
+    run(4)
+    assert [(b["ticker"], b["side"]) for _, b in spy.calls] == [("CCC", "BUY")] and job(side="SELL").status == "skipped_no_position"
+    ledger("rule_us_lead", "us", [], check=DAY, day=NEXT, eq=1.0404e8)
+    LR.diffs(LR._agents(CLOCK["t"]), DAY, CLOCK["t"])
+    assert M.LabRuleDailyDiff.query.one().ledger_return_pct == 2.0                         # 비교의 0% 는 전환한 날 직전 마감
+
+
 def test_old_fills_are_not_bought_but_are_sold():
     LR._agents(et(9, 0))
     give(LEAD, "AAA")
@@ -613,7 +628,7 @@ def test_rule_tests_pass_with_broken_arena(tmp_path):
 def test_daily_diff():
     P2.t1("AAA", 101), P2.t1("BBB", 98), P2.t1("CCC", 100)
     give(UDAY, "BBB", 100)
-    ledger("rule_us_intraday", "day", [sell("BBB", 100.), buy("AAA", 100.), buy("DDD", 100.), sell("EEE", why="상장폐지")])       # DDD 는 시세가 없음
+    ledger("rule_us_intraday", "day", [sell("BBB", 100.), buy("AAA", 100.), buy("DDD", 100.), sell("EEE", why="상장폐지")], eq=5e7)       # DDD 는 시세가 없음
     run(4)
     assert not M.LabRuleDailyDiff.query.count()                          # 장 마감 계산 전
     db.session.add(M.RuleSubBook(bot_key="rule_us_intraday", sub_key="day", cash_krw=3e7,

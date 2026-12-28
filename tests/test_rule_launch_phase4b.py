@@ -122,6 +122,37 @@ def reboot():
     BT.ensure_accounts()
 
 
+def formal():
+    return sum(q_.count() for q_ in (C.query.filter(C.bot_key.in_(T.RULE_KEYS)) for C in (M.RuleState, M.RuleSubBook, M.RuleSlippageLog)))
+
+
+def ledgers(pre):
+    """장부 세 표의 모든 칸(이름은 앞머리를 떼고)"""
+    M.db.session.expire_all()
+    return [sorted(tuple(getattr(x, c.name).removeprefix(pre) if c.name == "bot_key" else getattr(x, c.name) for c in C.__table__.columns)
+                   for C_ in (C,) for x in C_.query.filter(C_.bot_key.in_([pre + k for k in T.RULE_KEYS]))) for C in (M.RuleState, M.RuleSubBook, M.RuleSlippageLog)]
+
+
+def first_day(world):
+    """12-27(일) 저녁 첫 계산 → 12-28 한국 · 미국 매매까지. 숨긴 장부"""
+    M.RuleState.query.delete()                       # 준비하느라 만든 23일 줄을 지우고 처음부터
+    M.RuleSubBook.query.delete()
+    M.db.session.commit()
+    T._memo.clear()
+    assert {"calc KR", "calc US"} <= set(tick(kst(27, 19)))
+    world["quotes"].update({t: dict(open=1000., halted=False, upper=1300., lower=700.) for t in world["kr"]})
+    world["open"].update({"AAA": 101., "BBB": 52.})
+    tick(kst(28, 9, 10))
+    tick(kst(28, 13, 2))
+    tick(kst(28, 15, 12))
+    tick(kst(28, 15, 50))
+    assert "calc KR" in tick(kst(28, 19))
+    for at in (et(28, 9, 40), et(28, 15, 50), et(28, 16, 21)):
+        tick(at)
+    M.db.session.add(M.RuleSlippageLog(trade_date="2026-12-28", bot_key="dry:rule_us_lead", ticker="ZZZ", ref_price=1.25, price_5m=1.5, diff_pct=20.))
+    M.db.session.commit()
+
+
 def same_as_books():
     """계좌 = 장부 (현금 · 종목 · 주수)"""
     for key in T.RULE_KEYS:
@@ -146,16 +177,14 @@ def test_empty_date_does_nothing(world, monkeypatch):
     for at in (kst(28, 19), kst(29, 7), kst(29, 9, 10), et(29, 9, 40)):
         assert not any("launch" in x for x in tick(at))
     untouched()
-    assert T.launch_day() is None and not q(M.AiCache, cache_key=L.KEY).count() and all(r.bot_key.startswith("dry:") for r in M.RuleSubBook.query)
+    assert T.launch_day() is None and not q(M.AiCache, cache_key=L.KEY).count() and M.RuleSubBook.query.count() and not formal()
 
 
 # ── 차례대로 ─────────────────────────────────────────────────────────────
 def test_two_days_around_the_launch(world):
     before = {k: BT.equity(BT.bot_users()[k])[1] for k in L.OLD}
     tick(kst(28, 17))
-    assert T.launch_day() == "2026-12-29" and "calc KR" in tick(kst(28, 19))       # 전날 저녁: 한국 정식 장부 셋
-    assert {r.bot_key for r in M.RuleSubBook.query if not r.bot_key.startswith("dry:")} == {"rule_kr_small", "rule_hybrid", "rule_kr_intraday"}
-    dry = {r.bot_key: r.holdings_json for r in M.RuleSubBook.query if r.bot_key.startswith("dry:")}
+    assert T.launch_day() == "2026-12-29" and "calc KR" in tick(kst(28, 19)) and not formal()       # 전날 저녁에도 정식 장부는 만들지 않음
     tick(et(28, 9, 40))
     untouched()
     assert "launch switch" not in tick(kst(29, 6, 20)) and "배치" in L.status()["waiting"]        # 미국 배치가 끝나기 전
@@ -176,7 +205,7 @@ def test_two_days_around_the_launch(world):
     assert z["bots"]["aggressive_momentum"]["holdings"] and q(M.AiCache, cache_key=L.ARCHIVE).one().expires_at is None
     # 새 봇: 카드 순서, 1억
     rows = M.BotStrategy.query.filter_by(kind="rule").order_by(M.BotStrategy.id).all()
-    assert [x.name for x in rows] == list(T.NAMES.values()) and {users[x.key].cash_balance for x in rows} == {1e8} and users["rule_kr_small"].nickname == "조용한 소형주 봇"
+    assert [x.name for x in rows] == list(T.NAMES.values()) and {users[x.key].cash_balance for x in rows} == {1e8} and not M.RuleSubBook.query.filter(M.RuleSubBook.bot_key.like("dry:%")).count() and users["rule_kr_small"].nickname == "조용한 소형주 봇"
     same_as_books()
     # 한국 시가 → 저녁 계산 → 미국 시가
     world["quotes"].update({t: dict(open=1000., halted=False, upper=1300., lower=700.) for t in world["kr"]})
@@ -194,7 +223,7 @@ def test_two_days_around_the_launch(world):
     tick(et(29, 15, 50))
     same_as_books()
     tick(et(29, 16, 21))
-    assert dry.keys() <= {r.bot_key for r in M.RuleSubBook.query}
+    assert {r.bot_key for C in (M.RuleState, M.RuleSubBook) for r in C.query} == set(T.RULE_KEYS)
     tick(kst(30, 9, 40))
     tick(kst(30, 19))
     same_as_books()
@@ -221,30 +250,32 @@ def test_both_parts_holding_the_same_name_become_one_row(world):
 
 # ── 안전장치 ─────────────────────────────────────────────────────────────
 def postponed(to):
-    assert T.launch_day() == to and not L.launched() and all(r.bot_key.startswith("dry:") for r in M.RuleSubBook.query) and all(r.bot_key.startswith("dry:") for r in M.RuleState.query)
+    assert T.launch_day() == to and not L.launched() and not formal()
     untouched()
 
 
 def test_crash_in_the_middle_starts_over(world, monkeypatch):
-    tick(kst(28, 19))
+    first_day(world)
     us_batch()
+    book = ledgers("dry:")
     cash = {k: u.cash_balance for k, u in BT.bot_users().items()}
-    for name in ("sync", "ensure_accounts"):         # 판 뒤에 꺼짐 · 새 계좌를 만들다 꺼짐
-        real = getattr(BT, name)
+    for mod, name in ((BT, "sync"), (BT, "ensure_accounts"), (L, "_rename"), (L, "_mirror"), (L, "_past")):         # 판 뒤 · 새 계좌를 만들다 · 장부 이름을 바꾼 뒤 · 계좌를 맞춘 뒤 · 자산 기록 뒤에 꺼짐
+        real = getattr(mod, name)
 
         def boom(*a):
             real(*a)
             raise KeyboardInterrupt
         with monkeypatch.context() as m:
-            m.setattr(BT, name, boom)
+            m.setattr(mod, name, boom)
             with pytest.raises(KeyboardInterrupt):
                 tick(kst(29, 7))
         reboot()
         untouched()
+        assert not formal() and ledgers("dry:") == book and not M.AssetSnapshot.query.filter(M.AssetSnapshot.date == date(2026, 12, 24)).count()
         assert cash == {k: u.cash_balance for k, u in BT.bot_users().items()} and not q(M.AiCache, cache_key=L.ARCHIVE).count() and BT.D["db"] is A.db
         assert BE._RUN_LOCK.acquire(blocking=False) is True and BE._RUN_LOCK.release() is None
     tick(kst(29, 7, 5))
-    assert L.launched() and M.Transaction.query.filter_by(type="sell").count() == 2
+    assert L.launched() and M.Transaction.query.filter_by(type="sell").count() == 2 and ledgers("") == book
     reboot()                                         # 끝난 뒤에는 다시 켜져도 꺼진 채, 다시 하지 않음
     assert L.launched() and not BE.load_strategies() and not {x.key for x in q(M.BotStrategy, enabled=True)} & set(L.OLD) and not any("launch" in x for x in tick(kst(29, 7, 10)))
     same_as_books()
@@ -259,8 +290,8 @@ def test_failed_korean_calculation_postpones(world):
     postponed("2026-12-30")
     assert "한국 첫 주문이 없음" in L.status()["log"][-1][2]
     R.save_state(kr_day="2026-12-31")
-    tick(kst(29, 9, 1))                              # 그날 숨긴 장부는 까닭을 남기고 쉼
-    assert T.entry("dry:rule_kr_small", "2026-12-28")[1]["kr"]["why"] == "정식 시작을 미룬 날"
+    tick(kst(29, 9, 1))
+    assert "정식" not in json.dumps([r.orders_json for r in M.RuleState.query], ensure_ascii=False)
     tick(kst(29, 19))                                # 저녁에 새 날짜로 다시 준비
     us_batch("2026-12-29")
     assert "launch switch" in tick(kst(30, 7)) and L.launched() and T.launch_day() == "2026-12-30"
@@ -282,16 +313,116 @@ def test_failed_switch_postpones_past_a_holiday(world, monkeypatch):
     assert "종가를 못 받음" in L.status()["log"][-1][2]
 
 
-@pytest.mark.parametrize("const, now, to", [("2026-12-15", kst(28, 7), "2026-12-29"), ("2026-12-29", kst(29, 3), "2026-12-30"), ("2026-12-29", kst(29, 11), "2026-12-30"),
-                                            ("2026-12-29", et(29, 11), "2026-12-30"), ("2026-12-31", kst(28, 11), "2027-01-04"), ("2026-12-30", kst(28, 11), "2026-12-30")])
+@pytest.mark.parametrize("const, now, to", [("2026-12-15", kst(28, 9), "2026-12-29"), ("2026-12-29", kst(29, 8, 50), "2026-12-30"), ("2026-12-29", kst(29, 11), "2026-12-30"),
+                                            ("2026-12-29", et(29, 11), "2027-01-04"), ("2026-12-31", kst(28, 11), "2027-01-04"), ("2026-12-30", kst(28, 11), "2026-12-30")])
 def test_dates_that_arrive_late(world, monkeypatch, const, now, to):
-    """지난 날 · 오늘 · 장중에 병합 · 쉬는 날. 바로 바뀌지 않음"""
+    """지난 때 · 장중에 병합 · 쉬는 날. 바로 바뀌지 않음 (et(29, 11) 은 한국의 30일 새벽 1시라 30일)"""
     monkeypatch.setattr(T, "RULE_LAUNCH_DATE", const)
     us_batch()
     tick(now)
-    if to == "2026-12-30" and now == et(29, 11):     # 한국은 이미 30일 새벽
-        to = "2027-01-04"
-    postponed(to)
+    postponed("2026-12-30" if now == et(29, 11) else to)
+
+
+@pytest.mark.parametrize("at", [kst(29, 3), kst(29, 6, 30), kst(29, 8, 29), kst(29, 8, 49)])
+def test_deployed_on_the_morning_itself(world, monkeypatch, at):
+    """당일 아침에 날짜가 배포돼도 그날 바꿈"""
+    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", None)
+    first_day(world)
+    us_batch()
+    book = ledgers("dry:")
+    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2026-12-29")
+    reboot()
+    tick(at)
+    assert T.launch_day() == "2026-12-29" and L.launched() == (at >= kst(29, 6))
+    tick(max(at, kst(29, 6, 30)))
+    assert L.launched() and T.launch_day() == "2026-12-29" and ledgers("") == book
+    same_as_books()
+
+
+def test_the_book_goes_on_after_the_switch(world, monkeypatch):
+    """전환 앞뒤의 장부는 이름만 다르고 원 단위까지 같음. 그 뒤 첫 매매는 전환하지 않았을 때와 같음"""
+    first_day(world)
+    us_batch()
+    book, shown = ledgers("dry:"), []
+    view = lambda: shown.append([{**RV._load(), "bots": {k: (v["rows"], v["now"], v["series"]) for k, v in RV._load()["bots"].items()}}, {s: json.dumps(RV.detail(s), sort_keys=True) for s in RV.SLUG}, RV.overview()])
+    for k, v in dict(prices=lambda ts: dict.fromkeys(ts, 100.), history=lambda s_, n: [dict(date=d, close=c) for d, c in (("2026-12-24", 100.), ("2026-12-28", 101.))], colors={}).items():
+        monkeypatch.setitem(RV.D, k, v)
+    monkeypatch.setattr(RV, "_today", lambda: "2026-12-29")
+    RV._memo.clear()
+    view()
+    b = {x["id"]: x for x in shown[0][2]["bots"]}
+    assert {x["start"] for x in b.values()} == {"2026-12-28"} and all(x["index"]["data"][0][0] == "2026-12-28" for x in b.values())
+    assert [b[k]["data"][0][0] for k in ("kr-small", "us-lead")] == ["2026-12-28", "2026-12-29"]        # 미국은 28일 종가 계산이 29일 저녁이라 아직 지금 값만
+    assert b["us-lead"]["index"]["data"][0][1] == 2.01 and all(list(x["months"]) == ["2026-12"] for x in shown[0][2]["monthly"]["rows"])
+    M.db.session.commit()
+    keep = [(C, [{c.name: getattr(x, c.name) for c in C.__table__.columns} for x in C.query]) for C in (M.RuleState, M.RuleSubBook)]
+    assert "launch switch" in tick(kst(29, 7)) and L.launched()
+    assert ledgers("") == book and not M.RuleState.query.filter(M.RuleState.bot_key.like("dry:%")).count()
+    lead = T.load_book("rule_us_lead", "us")
+    assert lead.main["AAA"][0] and lead.extra["cost"]["AAA"][1] == 101. and lead.extra["bought"]["AAA"] == "2026-12-28" and lead.cash < 1e8 and lead.extra["next"] > "2027"
+    same_as_books()
+    assert q(PH, user_id=BT.bot_users()["rule_us_lead"].id).count() == 2
+    view()
+    assert shown[1][:2] == shown[0][:2] and {**shown[1][2], "preview": True} == shown[0][2]        # 화면의 값도 그대로
+    # 자산 기록: 처음 돈(12-24) 부터 이어짐
+    u = BT.bot_users()["rule_kr_small"]
+    past = {a.date: a for a in q(M.AssetSnapshot, user_id=u.id)}
+    e = json.loads(q(M.RuleState, bot_key="rule_kr_small", check_date="2026-12-28").one().orders_json)["kr"]
+    assert past[date(2026, 12, 24)].total_assets_krw == 1e8 == past[date(2026, 12, 24)].cash_krw and past[date(2026, 12, 28)].total_assets_krw == e["eq"]
+
+    def play():
+        world["quotes"].update({t: dict(open=1010., halted=False, upper=1300., lower=700.) for t in world["kr"]})
+        for at in (kst(29, 9, 10), kst(29, 13, 2), kst(29, 15, 12), kst(29, 15, 50), kst(29, 19), et(29, 9, 40), et(29, 15, 50), et(29, 16, 21)):
+            tick(at)
+        z = [(r_.bot_key.removeprefix("dry:"), r_.sub_key, r_.cash_krw, r_.holdings_json) for r_ in M.RuleSubBook.query.order_by(M.RuleSubBook.id)]
+        return z, [{k: {a: b for a, b in v.items() if a != "real"} for k, v in json.loads(r_.orders_json).items()} for r_ in M.RuleState.query.order_by(M.RuleState.bot_key, M.RuleState.check_date)]
+    mine = play()
+    same_as_books()
+    assert mine[0][0][2:] and any(e_["for"] == "2026-12-29" and e_["fills"] for x in mine[1] for e_ in x.values()) and not M.RuleSubBook.query.filter(M.RuleSubBook.bot_key.like("dry:%")).count()
+    for C, rows in keep:                             # 같은 장부로, 전환하지 않은 세상을 다시 돌림
+        C.query.delete()
+        M.db.session.add_all(C(**x) for x in rows)
+    M.db.session.commit()
+    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", None)
+    monkeypatch.setitem(L._s, "rec", {})
+    monkeypatch.setattr(L, "rec", lambda: {})
+    T._memo.clear()
+    assert play() == mine
+
+
+def test_missed_morning_keeps_trading_and_tries_again(world):
+    """그날 시간을 넘기면 숨긴 장부는 쉬지 않고 매매하고, 다음 날 아침 그 장부 그대로 바꿈"""
+    first_day(world)
+    assert tick(kst(29, 8, 40)) == [] and "launch plan" in tick(kst(29, 8, 50))       # 미국 배치가 안 끝남
+    postponed("2026-12-30")
+    tick(kst(29, 9, 10))
+    tick(kst(29, 13, 2))
+    tick(kst(29, 15, 12))
+    tick(kst(29, 15, 50))
+    e = T.entry("dry:rule_kr_intraday", "2026-12-28")[1]["day"]
+    assert [x[1] for x in e["fills"]].count("사기") and e["status"] != "skip" and T.entry("dry:rule_kr_small", "2026-12-28")[1]["kr"]["status"] == "done"
+    assert {"calc KR", "calc US"} <= set(tick(kst(29, 19)))
+    for at in (et(29, 9, 40), et(29, 15, 50), et(29, 16, 21)):
+        tick(at)
+    assert T.entry("dry:rule_us_lead", "2026-12-28")[1]["us"]["status"] == "done" and not formal()
+    untouched()
+    us_batch("2026-12-29")
+    book = ledgers("dry:")
+    reboot()
+    assert "launch switch" in tick(kst(30, 7)) and L.launched() and T.launch_day() == "2026-12-30" and ledgers("") == book
+    same_as_books()
+
+
+def test_a_leftover_formal_book_stops_the_switch(world):
+    first_day(world)
+    us_batch()
+    M.db.session.add(M.RuleState(bot_key="rule_us_lead", check_date="2026-12-01", orders_json="{}"))
+    M.db.session.commit()
+    with pytest.raises(RuntimeError, match="이미 있음"):
+        tick(kst(29, 7))
+    M.db.session.rollback()
+    untouched()
+    assert "이미 있음" in L.status()["waiting"]
 
 
 def test_server_down_all_morning(world):
@@ -300,16 +431,33 @@ def test_server_down_all_morning(world):
     reboot()
     tick(kst(29, 10))
     postponed("2026-12-30")
-    assert "서버가 쉼" in L.status()["log"][-1][2] and not any(r.bot_key.startswith("rule_") for r in M.RuleState.query)
+    assert "서버가 쉼" in L.status()["log"][-1][2]
 
 
-def test_clearing_the_date_again(world, monkeypatch):
-    tick(kst(28, 19))
+def test_server_down_for_a_whole_day(world):
+    """하루를 통째로 놓치고 다음 날 아침에 켜지면 그날 바로"""
+    first_day(world)
+    tick(kst(29, 19))
+    us_batch("2026-12-29")
+    reboot()
+    tick(kst(30, 7))
+    assert L.launched() and T.launch_day() == "2026-12-30"
+
+
+@pytest.mark.parametrize("at", [kst(28, 22), kst(29, 6, 30)])
+def test_clearing_the_date_again(world, monkeypatch, at):
+    """전환 전에 날짜를 비우면 없던 일. 숨긴 장부는 그대로 매매를 이어 감"""
+    first_day(world)
+    tick(at)
+    book = ledgers("dry:")
     monkeypatch.setattr(T, "RULE_LAUNCH_DATE", None)
     reboot()
+    us_batch()
     tick(kst(29, 7))
     untouched()
-    assert T.launch_day() is None and not q(M.AiCache, cache_key=L.KEY).count() and all(r.bot_key.startswith("dry:") for r in M.RuleSubBook.query)
+    assert T.launch_day() is None and not q(M.AiCache, cache_key=L.KEY).count() and not formal() and ledgers("dry:") == book
+    tick(kst(29, 9, 10))
+    assert T.entry("dry:rule_kr_small", "2026-12-28")[1]["kr"]["status"] == "done"
 
 
 # ── 함께 바뀌는 곳 ───────────────────────────────────────────────────────

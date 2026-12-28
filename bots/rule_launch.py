@@ -1,8 +1,9 @@
-"""실험실 전환(4단계). 시작일 아침에 옛 봇 다섯을 닫고 새 규칙 봇 다섯의 계좌를 엶. 그 뒤에는 계좌를 장부 값으로 맞추고 하루 한 통 알림을 보냄.
+"""실험실 전환(4단계). 전환하는 날 아침에 옛 봇 다섯을 닫고, 숨겨 돌리던 새 규칙 봇의 장부를 이름만 바꿔 정식 장부로 이어 씀. 그 뒤에는 계좌를 장부 값으로 맞추고 하루 한 통 알림을 보냄.
 
-시작일(rule_trader.RULE_LAUNCH_DATE)이 비어 있으면 아무 일도 하지 않음. 상태는 ai_cache 한 줄(KEY, 만료 없음):
-  const 코드에 적힌 날 · date 실제로 시작할 날(미뤄지면 바뀜) · log 미룬 까닭 · done 전환을 마친 시각 · result 결과
+전환하는 날(rule_trader.RULE_LAUNCH_DATE)이 비어 있으면 아무 일도 하지 않음. 상태는 ai_cache 한 줄(KEY, 만료 없음):
+  const 코드에 적힌 날 · date 실제로 전환할 날(미뤄지면 바뀜) · log 미룬 까닭 · done 전환을 마친 시각 · result 결과
 순환 스레드가 rule_trader.urgent 를 거쳐 부름(새 스레드 없음). 전환은 한 트랜잭션이라 도중에 꺼지면 처음부터 다시 함.
+전환을 마치기 전에는 정식 이름의 장부가 하나도 없고, 미뤄지는 동안 숨긴 장부는 쉬지 않고 매매함.
 """
 import json
 import threading
@@ -18,7 +19,7 @@ D = {}                                          # AiCache · User · PaperHoldin
 KEY, ARCHIVE = "rule_launch", "bot_v23_final"
 OLD = ("aggressive_momentum", "regime_longshort", "trend_long", "baseline_quant", "intraday_scalp")
 SLUG = {k.removeprefix("rule_").replace("_", "-"): k for k in T.RULE_KEYS}      # 주소 · 알림 설정에 쓰는 이름
-FROM, UNTIL = (5, 0), (8, 50)                   # 전환하는 시각(한국). 넘으면 다음 날로 미룸
+FROM, UNTIL = (5, 0), (8, 50)                   # 전환하는 시각(한국). 넘으면 두 시장이 모두 여는 다음 날로 미룸
 BATCH_MAX = 60                                  # 미국 장 마감 배치가 실패해 결과가 없을 때 기다리는 분
 _s = {"rec": None, "wait": "", "mail": 0., "sent": set()}
 
@@ -59,7 +60,7 @@ def launched():
 
 
 def day():
-    """정식으로 시작하는 날(미뤄졌으면 미뤄진 날). 정하지 않았으면 None"""
+    """전환하는 날(미뤄졌으면 미뤄진 날). 정하지 않았으면 None"""
     z, c = rec(), T.RULE_LAUNCH_DATE
     return z["date"] if z.get("done") else None if not c else z["date"] if z.get("const") == c else c
 
@@ -81,35 +82,24 @@ def _both(d):
     return bool(MH.session_window("KR", d) and MH.session_window("US", d))
 
 
-def _after(d):
-    """d 뒤에 두 시장이 모두 여는 첫날"""
-    d += timedelta(days=1)
+def _pick(d, now):
+    """d 부터(지난 날이면 오늘부터) 두 시장이 모두 여는 첫날. 오늘은 UNTIL 전일 때만"""
+    n = now.astimezone(R.KST)
+    d = max(d, n.date() + timedelta(days=(n.hour, n.minute) >= UNTIL))
     while not _both(d):
         d += timedelta(days=1)
     return d
 
 
-def _wipe():
-    """시작하지 못한 날을 위해 만들어 둔 정식 장부를 지움. 한 번도 사고팔지 않은 것이고, 새 날에 1억에서 다시 만듦"""
-    for M in ("State", "SubBook", "Slip"):
-        M = R.D[M]
-        M.query.filter(M.bot_key.in_(T.RULE_KEYS)).delete(synchronize_session=False)
-    for k in ("calc US", "calc KR"):
-        T._memo.pop(k, None)
-
-
 def _set(new, why, now):
-    """시작할 날을 정하거나 미룸"""
+    """전환할 날을 정하거나 미룸. 장부는 건드리지 않음"""
     z = rec()
     old = z.get("date") if z.get("const") == T.RULE_LAUNCH_DATE else None
     z = dict(const=T.RULE_LAUNCH_DATE, date=str(new), log=[*z.get("log", []), [now.astimezone(R.KST).isoformat(timespec="minutes"), str(new), why]][-20:])
-    _wipe()
     _put(KEY, "rule_launch", z)
     R.D["db"].session.commit()
     _s.update(rec=z, wait="")
-    R.log(f"정식 시작 {old or T.RULE_LAUNCH_DATE} → {new} {why}")
-    for m in ("KR", "US") if old else ():           # 숨겨 돌리는 장부가 그날을 쉬는 까닭
-        T._note(m, str(MH.prev_trading_day(m, date.fromisoformat(old))), "정식 시작을 미룬 날")
+    R.log(f"전환하는 날 {old or T.RULE_LAUNCH_DATE} → {new} {why}")
     return str(new)
 
 
@@ -120,10 +110,10 @@ def _why_not(d):
     if not lock or not A.query.filter_by(cache_key=f"bot_run:US:{us}").first() and datetime.utcnow() - lock.created_at < timedelta(minutes=BATCH_MAX):
         return "미국 장 마감 배치가 안 끝남"
     prev = str(MH.prev_trading_day("KR", d))
-    miss = [k for k, s in T.subs("KR", ("small", "day"), d) if (T.entry(k, prev)[1].get(s) or {}).get("status") != "wait"]
+    miss = [k for k, s in T.subs("KR", ("small", "day")) if (T.entry(k, prev)[1].get(s) or {}).get("status") != "wait"]
     if miss:
         z = (R.state().get("calc") or {}).get("KR") or {}
-        return f"한국 첫 주문이 없음: {', '.join(T.NAMES[k] for k in miss)}" + (f" ({z['why']})" if z.get("day") == prev and z.get("why") else "")
+        return f"한국 첫 주문이 없음: {', '.join(T.NAMES[k.removeprefix(T.DRY)] for k in miss)}" + (f" ({z['why']})" if z.get("day") == prev and z.get("why") else "")
     return ""
 
 
@@ -137,14 +127,13 @@ def step(now):
         return ("launch off", _cancel, {}) if z else None
     if z.get("const") != c:
         want = date.fromisoformat(c)
-        if want <= today:
-            return "launch plan", lambda: _set(_after(today), "오늘이거나 지난 날이라 다음 날로", now), {}
-        return "launch plan", lambda: _set(want if _both(want) else _after(want), "" if _both(want) else "쉬는 시장이 있어 다음 날로", now), {}
+        new = _pick(want, now)
+        return "launch plan", lambda: _set(new, "" if new == want else "쉬는 시장이 있어 다음 날로" if want > today else "이미 지난 때라 다음 날로", now), {}
     d = date.fromisoformat(z["date"])
     if today < d:
         return None
     if today > d or (n.hour, n.minute) >= UNTIL:
-        return "launch plan", lambda: _set(_after(today), _s["wait"] or "그날 아침에 서버가 쉼", now), {}
+        return "launch plan", lambda: _set(_pick(today, now), _s["wait"] or "그날 아침에 서버가 쉼", now), {}
     if (n.hour, n.minute) < FROM or time.time() < R._mem["retry"].get("launch switch", 0):
         return None
     why = _why_not(d)
@@ -155,8 +144,7 @@ def step(now):
 
 
 def _cancel():
-    """날짜를 다시 비움"""
-    _wipe()
+    """날짜를 다시 비움. 숨긴 장부는 그대로 이어서 매매함"""
     D["AiCache"].query.filter_by(cache_key=KEY).delete(synchronize_session=False)
     R.D["db"].session.commit()
     _s.update(rec={}, wait="")
@@ -213,6 +201,31 @@ def _archive(users, px, now):
                 roi=D["report"].get_snapshot(), postmortem=D["report"].latest_postmortem(), veto=D["report"].build_veto_scorecard())
 
 
+def _rename():
+    """숨긴 장부의 이름에서 앞머리만 뗌. 보유 · 현금 · 주문 · 지난 체결은 한 글자도 바꾸지 않음"""
+    for M in (R.D[k] for k in ("State", "SubBook", "Slip")):
+        if M.query.filter(M.bot_key.in_(T.RULE_KEYS)).first():
+            raise RuntimeError("정식 이름의 장부가 이미 있음")
+        for r in M.query.filter(M.bot_key.in_([T.DRY + k for k in T.RULE_KEYS])):
+            r.bot_key = r.bot_key.removeprefix(T.DRY)
+    R.D["db"].session.flush()
+
+
+def _past(users):
+    """전환 전 날들의 총자산을 계좌의 자산 기록으로(랭킹의 7 · 30일 수익률이 처음부터 이어지게)"""
+    A, s = D["trader"].D["AssetSnapshot"], R.D["db"].session
+    for key in T.RULE_KEYS:
+        eq = {k: v[2] for k, v in T.BOOKS[key].items()}
+        cash = dict(eq)
+        for r in R.D["State"].query.filter_by(bot_key=key).order_by(R.D["State"].check_date):
+            z = {k: e for k, e in json.loads(r.orders_json).items() if e.get("eq") is not None}
+            if z:
+                eq.update({k: e["eq"] for k, e in z.items()})
+                n, c = sum(eq.values()), sum(cash.values())
+                s.add(A(user_id=users[key].id, date=date.fromisoformat(r.check_date), total_assets_krw=n, cash_krw=c, positions_value_krw=n - c))
+                cash.update({k: e["cash"] for k, e in z.items() if e.get("cash") is not None})      # 줄에는 다음 날 매매까지 마친 현금이 적힘
+
+
 def _switch(now):
     E, BT, db, S, M = D["engine"], D["trader"], R.D["db"], D["AiSignal"], D["BotStrategy"]
     users = BT.bot_users()
@@ -246,7 +259,9 @@ def _switch(now):
         BT.ensure_accounts()
     finally:
         BT.D["db"] = real
+    _rename()
     _mirror(T.RULE_KEYS)
+    _past(BT.bot_users())
     r = {**rec(), "done": now.astimezone(R.KST).isoformat(timespec="minutes"), "result": n}
     _put(KEY, "rule_launch", r)
     db.session.commit()
@@ -295,7 +310,7 @@ def _mirror(keys):
 
 
 def mirror(books):
-    """장부를 저장하는 쪽이 저장 직전에 부름(장부와 계좌가 한 번에 저장됨). 시작 전 · 숨긴 장부면 아무것도 안 함"""
+    """장부를 저장하는 쪽이 저장 직전에 부름(장부와 계좌가 한 번에 저장됨). 전환 전 · 숨긴 장부면 아무것도 안 함"""
     keys = {b.key for b in books} & set(T.RULE_KEYS)
     if keys and launched():
         _mirror(sorted(keys))
