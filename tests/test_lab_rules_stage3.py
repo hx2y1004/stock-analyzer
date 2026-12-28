@@ -505,13 +505,36 @@ def test_after_close_c_grade_waits_for_next_open(monkeypatch, side):
     assert job().status == "filled" and spy.calls[1][0].endswith(f"{DAY}:AAA:{side.lower()}:1") and len(orders()) == 1
 
 
+@pytest.mark.parametrize("when", ["c_grade", "closed", "overnight"])
+def test_us_day_buy_is_not_carried_to_next_day(monkeypatch, when):
+    """미국 하루 보유의 매수만 포기하고, 같은 장부의 매도는 다음 개장에 다시"""
+    CLOCK["t"] = {"c_grade": et(16, 1), "closed": et(20, 0) - 10, "overnight": et(20, 30)}[when]
+    monkeypatch.setattr(EX, "session_of", (lambda real: lambda m, now, nxt=False: "closed" if when == "closed" else real(m, now, nxt))(EX.session_of))
+    P2.BARS["AAA"] = P2.BARS["BBB"] = (100, 30_000)
+    P2.t1("AAA", 100), P2.t1("BBB", 100)
+    give(UDAY, "BBB")
+    ledger("rule_us_intraday", "day", [buy("AAA"), sell("BBB")])
+    run(2)
+    b, s = job(side="BUY"), job(side="SELL")
+    assert b.status == "unfilled" and "정규장 안에 못 삼" in b.last_error and not orders()
+    assert s.status == "deferred_next_open" and s.next_retry_at == et(9, 31, 16)
+    assert LR._stats(UDAY, DAY)["unfilled_count"] == 2
+    monkeypatch.undo()
+    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", DAY)
+    monkeypatch.setitem(L._s, "rec", {"const": DAY, "date": DAY, "done": "x"})
+    CLOCK["t"] = et(9, 31, 16)
+    run(8)
+    assert job(side="SELL").status == "filled" and job(side="BUY").status == "unfilled" and [o.side for o in orders()] == ["SELL"]
+
+
 def test_deferred_buy_is_dropped_when_ledger_sells_first():
     CLOCK["t"] = et(16, 1)
     P2.BARS["AAA"] = (100, 30_000)
     P2.t1("AAA", 100)
-    ledger("rule_us_intraday", "day", [buy("AAA")])
+    ledger("rule_us_intraday", "earn", [buy("AAA")])
     tick()
-    ledger("rule_us_intraday", "day", [sell("AAA")], check=DAY, day=NEXT)
+    assert job().status == "deferred_next_open"
+    ledger("rule_us_intraday", "earn", [sell("AAA")], check=DAY, day=NEXT)
     CLOCK["t"] = et(10, 2, 16)
     run(3)
     assert job(side="BUY").status == "unfilled" and job(side="SELL").status == "skipped_no_position" and not orders()

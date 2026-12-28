@@ -34,6 +34,7 @@ BLOCK_SEC = 600                 # 앞 차례(매도 → 매수 → 급락 매수
 LOOKBACK = 10                   # 며칠 전 장부 행까지 보는지(달력)
 SLOT_BUFFER, EDGE, KR_MARKET_PAD = Decimal("0.985"), Decimal("0.003"), Decimal("0.005")
 MAX_SHRINK = 3
+NO_CARRY = ("rule_us_intraday/day",)       # 못 산 매수를 다음 날로 넘기지 않는 장부: 다음 날 개장 30분 뒤에 파는 규칙이라 넘기면 다른 매매가 됨
 TO_LIMIT = ("market_requires_orderbook", "grade_c_market", "grade_b_extended")
 TO_NEXT_OPEN = ("grade_c_extended", "market_closed")
 TOO_MUCH = ("order_too_large", "insufficient_cash", "insufficient_krw")
@@ -259,6 +260,9 @@ def _cancel(j, agent, now):
 
 
 def _defer(j, now, why):
+    """다음 정규장 개장으로 미룸. NO_CARRY 장부의 매수는 미루지 않고 포기"""
+    if j.side == "BUY" and j.rule_book in NO_CARRY:
+        return _save(j, now, status="unfilled", last_error=f"정규장 안에 못 삼 ({why})")
     _save(j, now, status="deferred_next_open", next_retry_at=_next_open(j.market, now), started_at=None, payload_json=None, idem_key=None, last_error=why)
 
 
@@ -319,7 +323,7 @@ def _step(j, agent, now):
             return 0
     session = EX.session_of(j.market, now)
     if session == "closed" or session != "regular" and (j.status == "deferred_next_open" or MH.us_session(datetime.fromtimestamp(now, timezone.utc)) == "overnight"):
-        _defer(j, now, "정규장이 끝나 다음 개장에 다시")
+        _defer(j, now, "정규장이 끝남")
         return 0
     if j.side == "BUY" and _blocked(j, now):
         _save(j, now, next_retry_at=now + MIN_GAP)
