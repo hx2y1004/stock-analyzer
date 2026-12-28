@@ -1,0 +1,219 @@
+"""실험실 API (통합 4단계) — /api/arena/v1/lab/*. 소유자(_is_toss_owner) 전용, 모든 응답 no-store.
+정식 규칙 봇(장부를 따라 하는 계좌)은 보기만 하고, 노코드 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화를 할 수 있음."""
+import json
+import secrets
+
+from flask import Blueprint
+
+from services import arena_api as API, arena_exchange as EX, lab_rules as LR, lab_runner as RUN
+from services.arena_exchange import ArenaError, s4
+
+bp = Blueprint("lab_api", __name__, url_prefix="/api/arena/v1/lab")
+D = {}
+
+
+def init(deps):
+    D.update(deps)
+
+
+@bp.before_request
+def _owner_only():
+    API._admin_required()
+
+
+@bp.errorhandler(ArenaError)
+def _error(e):
+    EX._db().session.rollback()
+    return API._err(e)
+
+
+@bp.after_request
+def _no_store(r):
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+# ── 읽기 ────────────────────────────────────────────────────────────────
+def _agent(agent_id, nocode=False):
+    a = EX.M("ArenaAgent").query.get(agent_id)
+    if a is None or not EX.is_lab(a) or not (RUN.is_nocode(a) or a.rule_book in LR.BOOKS):
+        raise ArenaError(404, "not_found", "실험실 봇이 없습니다")
+    if nocode and not RUN.is_nocode(a):
+        raise ArenaError(409, "rule_bot", "정식 규칙 봇은 장부를 따라 하는 계좌라 바꿀 수 없습니다")
+    return a
+
+
+def _return_pct(a):
+    """→ (총자산, 수익률 %)"""
+    w = EX.M("ArenaWallet").query.get(a.id)
+    init = int(w.initial_krw or 0) if w else 0
+    eq = EX.equity_krw(a.id, w) if init else None
+    return eq, round((eq / init - 1) * 100, 4) if init else None
+
+
+def _count(a):
+    return EX.M("ArenaPosition").query.filter_by(agent_id=a.id).count()
+
+
+def _diffs(rule_book, limit):
+    X = D["DailyDiff"]
+    keys = ("trade_date", "ledger_return_pct", "arena_return_pct", "return_gap_pct", "ledger_cash_krw", "arena_cash_krw", "ledger_positions",
+            "arena_positions", "avg_gap_bps", "filled_count", "unfilled_count", "unfilled_pct")
+    return [{k: getattr(r, k) for k in keys} for r in X.query.filter_by(rule_book=rule_book).order_by(X.trade_date.desc()).limit(limit)]
+
+
+def _rule_bot(rule_book, a, limit=10):
+    """a = 계좌(시작 전이면 None). key 는 화면용 이름 — 규칙의 내부 이름은 내보내지 않음"""
+    slug, nick = LR.BOOKS[rule_book]
+    rows, start = _diffs(rule_book, limit), LR.start_day()
+    n, bad = sum(r["filled_count"] + r["unfilled_count"] for r in rows), sum(r["unfilled_count"] for r in rows)
+    gaps = [(r["avg_gap_bps"], r["filled_count"]) for r in rows if r["avg_gap_bps"] is not None and r["filled_count"]]
+    eq, ret = _return_pct(a) if a else (None, None)
+    return {"type": "rule", "id": a.id if a else None, "key": slug, "slug": a.slug if a else slug, "name": nick, "market": LR._spec(rule_book)[1],
+            "status": "running" if a and start else "waiting", "start_date": start, "attempt_no": int(a.attempt_no or 1) if a else None,
+            "equity_krw": eq, "ledger_return_pct": next((r["ledger_return_pct"] for r in rows if r["ledger_return_pct"] is not None), None),
+            "arena_return_pct": ret, "avg_gap_bps": round(sum(g * k for g, k in gaps) / sum(k for _, k in gaps), 2) if gaps else None,
+            "unfilled_pct": round(bad / n * 100, 2) if n else None, "positions_count": _count(a) if a else 0, "max_slots": LR._slots(rule_book), "daily_diffs": rows}
+
+
+def _nocode_bot(a, clones=None):
+    A, now = EX.M("ArenaAgent"), EX._now()
+    cfg, snap, (eq, ret) = json.loads(a.strategy_config_json), RUN.snapshot(a.id), _return_pct(a)
+    since = API.round_start_of(a)
+    m = cfg.get("market", "US")
+    return {"type": "nocode", "id": a.id, "slug": a.slug, "name": a.nickname, "is_enabled": a.is_enabled is not False, "attempt_no": int(a.attempt_no or 1),
+            "market": m, "equity_krw": eq, "return_pct": ret, "positions_count": _count(a), "max_slots": (cfg.get("entry") or {}).get("max_slots"),
+            "active_days": RUN.trading_days(m, RUN.datetime.fromtimestamp(EX._epoch(since), LR._tz(m)).date(), LR._today(m, now)) if since else 0,
+            "clone_count": clones.get(a.id, 0) if clones is not None else A.query.filter_by(cloned_from_agent_id=a.id).count(),
+            "cloned_from_agent_id": a.cloned_from_agent_id, "strategy_config": cfg, "watch_count": len(snap["items"]),
+            "ws_tier_count": sum(z["tier"] == "ws" for z in snap["items"])}
+
+
+def _position(p, fx):
+    line, peak, avg = EX.trail_line(p), EX.peak_of(p), EX.d4(p.avg_price)
+    act = EX.d4(p.trailing_activate_pct)
+    return {**EX.position_dict(p, fx=fx), "entry_price": s4(avg), "peak_price": s4(peak) if p.trailing_stop_pct is not None else None,
+            "trailing_stop_pct": s4(p.trailing_stop_pct), "trailing_activate_pct": s4(act), "trailing_stop_price": s4(line),      # 추적이 켜진 뒤에만 값이 있음
+            "trailing_activate_price": s4(avg * (1 + (act or 0) / 100)) if avg and p.trailing_stop_pct is not None else None}
+
+
+@bp.route("/overview")
+def overview():
+    A = EX.M("ArenaAgent")
+    rule = {}
+    for a in A.query.filter(A.agent_type == EX.LAB, A.rule_book.in_(LR.BOOKS), A.cloned_from_agent_id.is_(None)).order_by(A.id):
+        rule.setdefault(a.rule_book, a)
+    clones = {}
+    for (i,) in A.query.filter(A.cloned_from_agent_id.isnot(None)).with_entities(A.cloned_from_agent_id):
+        clones[i] = clones.get(i, 0) + 1
+    return API._resp({"runner_enabled": RUN.enabled(), "rule_bots": [_rule_bot(b, rule.get(b)) for b in LR.BOOKS],
+                      "nocode_bots": [_nocode_bot(a, clones) for a in RUN.nocode_query().all()]})
+
+
+@bp.route("/agents/<int:agent_id>")
+def detail(agent_id):
+    a, P, O, J = _agent(agent_id), EX.M("ArenaPosition"), EX.M("ArenaOrder"), EX.M("ArenaJournal")
+    fx, w = EX._fx_valuation(a.id), EX.M("ArenaWallet").query.get(a.id)
+    out = {"agent": _nocode_bot(a) if RUN.is_nocode(a) else _rule_bot(a.rule_book, a), "runner_enabled": RUN.enabled(), "wallet": EX.wallet_dict(w),
+           "stats": API._stats(a, w, EX._now()), "positions": [_position(p, fx) for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
+           "orders": [API._public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(50)],
+           "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id).order_by(J.id.desc()).limit(50)]}
+    if RUN.is_nocode(a):
+        out["watch"] = RUN.snapshot(a.id)
+    else:
+        out["agent"].pop("daily_diffs")
+        out["daily_diffs"] = _diffs(a.rule_book, 90)
+    return API._resp(out)
+
+
+# ── 바꾸기 (노코드 봇만) ────────────────────────────────────────────────
+def _body(allowed, need_json=True):
+    j = API.request.get_json(silent=True)
+    if j is None and not need_json and not API.request.get_data():
+        j = {}
+    if not isinstance(j, dict):
+        raise ArenaError(400, "bad_json", "JSON 객체 본문이 필요합니다")
+    extra = sorted(k for k in j if k not in allowed)
+    if extra:
+        raise ArenaError(400, "unknown_field", f"알 수 없는 값이 있습니다: {', '.join(extra)[:80]}")
+    if "is_enabled" in j and not isinstance(j["is_enabled"], bool):
+        raise ArenaError(400, "bad_is_enabled", "is_enabled 는 true 또는 false 여야 합니다")
+    return j
+
+
+def _name(v):
+    if not isinstance(v, str) or not 1 <= len(v.strip()) <= 32:
+        raise ArenaError(400, "bad_nickname", "이름은 1~32자여야 합니다")
+    return v.strip()
+
+
+def _create(name, cfg, **kw):
+    a = EX.create_lab_agent(f"lab-nc-{secrets.token_hex(5)}", name, strategy_config=cfg, **kw)
+    return API._resp({"agent": _nocode_bot(a)}, 201)
+
+
+@bp.route("/agents", methods=["POST"])
+def create():
+    j = _body(("name", "strategy_config", "is_enabled", "initial_krw"))
+    krw = j.get("initial_krw", EX.INITIAL_KRW)
+    if isinstance(krw, bool) or not isinstance(krw, int) or not 1_000_000 <= krw <= 10_000_000_000:
+        raise ArenaError(400, "bad_initial_krw", "시작금은 100만~100억 원 사이의 정수여야 합니다")
+    return _create(_name(j.get("name")), RUN.validate_strategy_config(j.get("strategy_config")), initial_krw=krw, is_enabled=j.get("is_enabled", True))
+
+
+@bp.route("/agents/<int:agent_id>/clone", methods=["POST"])
+def clone(agent_id):
+    """설정 · 시작금을 베낀 새 봇. 똑같은 매매를 두 번 하지 않게 꺼진 채로 만듦(is_enabled 로 바꿀 수 있음)"""
+    a, A = _agent(agent_id, nocode=True), EX.M("ArenaAgent")
+    j = _body(("name", "strategy_config", "is_enabled"), need_json=False)
+    cfg = RUN.validate_strategy_config(j["strategy_config"] if "strategy_config" in j else json.loads(a.strategy_config_json))
+    kw = dict(cloned_from_agent_id=a.id, initial_krw=int(EX.M("ArenaWallet").query.get(a.id).initial_krw), is_enabled=j.get("is_enabled", False))
+    if "name" in j:
+        return _create(_name(j["name"]), cfg, **kw)
+    n, base = A.query.filter_by(cloned_from_agent_id=a.id).count(), a.nickname
+    for i in range(n + 1, n + 21):                                      # 이름이 겹치면 다음 번호
+        tail = f" 변형 {i}"
+        try:
+            return _create(base[:32 - len(tail)] + tail, cfg, **kw)
+        except ArenaError as e:
+            if e.code != "agent_exists":
+                raise
+    raise ArenaError(409, "agent_exists", "쓸 수 있는 이름이 없습니다. 이름을 직접 정해 주세요")
+
+
+def _has_run(a):
+    """이번 회차에 주문이나 보유가 있었는지"""
+    O, since = EX.M("ArenaOrder"), API.round_start_of(a)
+    q = O.query.filter(O.agent_id == a.id)
+    return _count(a) > 0 or (q.filter(O.created_at >= since) if since else q).first() is not None
+
+
+@bp.route("/agents/<int:agent_id>", methods=["PATCH"])
+def patch(agent_id):
+    j = _body(("is_enabled", "strategy_config"))
+    if not j:
+        raise ArenaError(400, "empty", "바꿀 값이 없습니다")
+    cfg = RUN.validate_strategy_config(j["strategy_config"]) if "strategy_config" in j else None
+    reset = False
+    with RUN.GUARD:                                                     # 감시 봇이 주문을 넣는 도중에는 바꾸지 않음
+        a = _agent(agent_id, nocode=True)
+        if "is_enabled" in j:
+            a.is_enabled = j["is_enabled"]
+        if cfg is not None and cfg != json.loads(a.strategy_config_json):
+            reset = _has_run(a)
+            a.strategy_config_json = json.dumps(cfg, ensure_ascii=False)
+            RUN.forget(a.id)
+        if reset:
+            EX.reset_lab_agent(a, reason="설정 변경")                    # 설정과 새 회차가 같이 저장됨
+        else:
+            EX._db().session.commit()
+    return API._resp({"agent": _nocode_bot(_agent(agent_id)), "reset": reset})
+
+
+@bp.route("/agents/<int:agent_id>/reset", methods=["POST"])
+def reset(agent_id):
+    with RUN.GUARD:
+        a = _agent(agent_id, nocode=True)
+        r = EX.reset_lab_agent(a, reason="직접 초기화")
+        RUN.forget(agent_id)
+    return API._resp({**r, "agent": _nocode_bot(_agent(agent_id))})
