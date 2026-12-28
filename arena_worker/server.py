@@ -13,7 +13,8 @@ JSON 응답 규격 (PR 1):
        {ok, uptime_sec, rss_mb, ws_connected, ws_reconnects, slots_used, slots_capacity, stale_count,
         watch_count, kis_enabled, us_realtime_verified, filter_version}
   POST /internal/watchlist   body {"items": [{ticker, market?, exchange?, stop_price?, take_profit_price?,
-                                              limit_prices?: [..], holders?, volatility?, ref_price?, grade?}]}
+                                              limit_prices?: [..], holders?, volatility?, ref_price?, grade?,
+                                              trail_price?, non_lab_holders?}]}
        {ok, watch_count, slots_used, added, removed, s3_fallback: [ticker..]}
   GET  /internal/quote?ticker=005930.KS&need_orderbook=0|1
        {ticker, tier, confirmed_price, trade_ts, recv_ts, status, halt_reason, stale_duration_sec,

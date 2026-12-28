@@ -241,7 +241,7 @@ def _arena_cancel_pending(agent_id, ticker, split_at):
 
 def _apply_arena(pos, split_at, sdate, r, price=None):
     """아레나 포지션 1건: 수량 × 비율(정수 내림, 단주는 새 평단으로 현금 정산 — 손익 0), 평단 = 총 원가 ÷ 새 수량,
-    원가(cost_basis_krw)는 단주 몫만 줄임, 손절 · 익절가는 분할 전 기준이면 ÷ 비율."""
+    원가(cost_basis_krw)는 단주 몫만 줄임, 손절 · 익절가는 분할 전 기준이면 ÷ 비율, 추적 익절 최고가는 ÷ 비율."""
     from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
     if _done("arena", pos.id, pos.ticker, sdate) or not pos.opened_at or pos.opened_at >= split_at:
         return None
@@ -274,10 +274,16 @@ def _apply_arena(pos, split_at, sdate, r, price=None):
     nt, t_adj = _adjust_level(float(old_t) if old_t is not None else None, r, px)
     pos.stop_loss_price = Decimal(str(ns)).quantize(q4, ROUND_HALF_UP) if ns is not None else None
     pos.take_profit_price = Decimal(str(nt)).quantize(q4, ROUND_HALF_UP) if nt is not None else None
+    old_pk = pos.peak_price
+    if D.get("arena_peak"):                       # 추적 익절 최고가: DB · 메모리를 같이 정확한 비율로 (이 함수는 에이전트 락 안)
+        D["arena_peak"](pos, split_at, r)
+    elif old_pk is not None:
+        pos.peak_price = (Decimal(str(old_pk)) / rd).quantize(q4, ROUND_HALF_UP)
     detail = {"qty": [old_q, new_int], "pre_split_qty": pre, "avg_price": [str(old_avg), str(new_avg)],
               "stop": [str(old_s) if old_s is not None else None, str(pos.stop_loss_price) if pos.stop_loss_price is not None else None],
               "take_profit": [str(old_t) if old_t is not None else None,
                               str(pos.take_profit_price) if pos.take_profit_price is not None else None],
+              "peak": [str(old_pk) if old_pk is not None else None, str(pos.peak_price) if pos.peak_price is not None else None],
               "cash_in_lieu": str(cash), "currency": pos.currency}
     _record("arena", pos.id, pos.ticker, sdate, r, detail)
     if new_int <= 0:

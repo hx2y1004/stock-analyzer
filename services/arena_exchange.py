@@ -25,7 +25,10 @@
  T10 NXT · 상하한가 · T13 체결 근거 기록(quote_source · quote_ts · recv_ts · confirmed_price · best_bid_ask_json · filter_version).
  미국 실시간(1티어)이 꺼져 있으면(s3_reasons not_eligible) 토스 확인가 2회 연속으로 자동 청산 STOP_LOSS_S1 · TAKE_PROFIT_S1
  (정규장 · 프리 · 애프터만, 장외 C등급 제외, 환경변수 ARENA_US_S1_AUTO_EXIT=0 이면 끔).
- -40% 넘는 급락은 손절 전에 splits.guard_drop (에이전트 락 · 행 잠금 바깥, 종목당 5분 쿨다운).
+ 추적 익절(실험실 계좌만): 최고가 대비 trailing_stop_pct % 내려오면 1티어 TRAILING_STOP · 토스 확인가 2회 연속 TRAILING_STOP_S1.
+ -40% 넘는 급락(평단 · 최고가 · 손절가 중 가장 높은 값 기준)은 청산 판정 전에 splits.guard_drop
+ (에이전트 락 · 행 잠금 바깥, 종목당 5분 쿨다운).
+실험실 계좌(agent_type "lab"): create_lab_agent · reset_lab_agent. 리더보드 · 관리자 · OAuth · 미러에는 나오지 않는다 (not_lab).
 yfinance 는 어디에서도 부르지 않는다.
 """
 from __future__ import annotations
@@ -67,7 +70,9 @@ RESPAWN_FLOOR_KRW = 1_000_000                                                # M
 GRADE_KR = (Decimal("10000000000"), Decimal("1000000000"))                  # A ≥ 100억 · B ≥ 10억
 GRADE_US = (Decimal("50000000"), Decimal("5000000"))                         # A ≥ $50M · B ≥ $5M
 STOP_CONFIRM_SEC = 10
-GUARD_DROP_RATIO = Decimal("0.60")                                           # 평단 대비 -40% 이하
+GUARD_DROP_RATIO = Decimal("0.60")                                           # max(평단, 최고가, 손절가) 대비 -40% 이하
+PEAK_SAVE_RATIO = Decimal("1.005")                                           # 추적 익절 최고가는 0.5% 이상 오를 때만 DB 기록
+LAB = "lab"                                                                  # ArenaAgent.agent_type — 실험실 계좌
 GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
@@ -95,6 +100,7 @@ _TP = {}                           # pos_id → 연속 S1 도달 횟수 (2티어
 _S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5 미국 A등급 장외: "strict_hits", "first_strict_ts")
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _S1LOG = {}                        # pos_id → 마지막 '확인가 없음' 로그 시각 (s1 자동 청산, 로그 도배 방지)
+_PEAK = {}                         # pos_id → {"px" 최고가, "db" 그때의 DB peak_price, "t" 마지막 갱신 시각} — 에이전트 락 안에서만 바꾼다
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
 _STATE = {"dirty": True, "watchlist_sync_ts": 0.0, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
 
@@ -176,6 +182,16 @@ def _for_update(query):
         return query.with_for_update()
     except Exception:
         return query
+
+
+# ── 실험실 계좌 ───────────────────────────────────────
+def is_lab(agent):
+    return getattr(agent, "agent_type", None) == LAB
+
+
+def not_lab(A):
+    """쿼리 조건: 실험실 계좌가 아님 (agent_type 이 비어 있는 예전 행도 포함)."""
+    return A.agent_type.is_distinct_from(LAB)
 
 
 # ── 종목 · 시장 ───────────────────────────────────────
@@ -781,7 +797,7 @@ def _fees(market, side, gross, is_etf):
     return (gross * rate).quantize(Q4, ROUND_HALF_UP), Decimal(0)
 
 
-def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profit=None):
+def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profit=None, trailing=None):
     """체결 1건 반영 (락 · 행 잠금 안). pos 는 매도면 필수, 매수면 None 가능 → 생성. → (pos|None, realized_krw|None)"""
     db = _db()
     P = M("ArenaPosition")
@@ -825,6 +841,10 @@ def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profi
             pos.stop_loss_price = d4(o.stop_price)
         if take_profit is not None:
             pos.take_profit_price = d4(take_profit)
+        if trailing is not None:
+            pos.trailing_stop_pct, pos.trailing_activate_pct = trailing
+        if pos.trailing_stop_pct is not None:
+            _set_peak(pos, max(peak_of(pos) or price, price), now, save=True)
     else:
         proceeds = gross - fee - tax
         if usd:
@@ -839,7 +859,7 @@ def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profi
         pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(dec(o.reserved_amount) or 0))
         pos.cost_basis_krw = int(pos.cost_basis_krw or 0) - basis
         if pos.qty <= 0:
-            _STOP.pop(pos.id, None); _S3CNT.pop(pos.id, None); _TP.pop(pos.id, None)
+            _forget_position(pos.id)
             db.session.delete(pos)
             pos = None
     o.reserved_amount = 0
@@ -932,6 +952,23 @@ def _parse_order(body):
             "amount_krw": amount, "limit_price": limit, "stop": stop, "tp": tp}
 
 
+def _parse_trailing(body, side):
+    """실험실 계좌 주문의 추적 익절 값 → (trailing_stop_pct, trailing_activate_pct|None) | None.
+    trailing_activate_pct = 최고가가 평단보다 이만큼(%) 올라야 추적 시작 (생략하면 체결 직후부터)."""
+    raw = {k: body.get(k) for k in ("trailing_stop_pct", "trailing_activate_pct")}
+    if all(v is None for v in raw.values()):
+        return None
+    if side != "BUY":
+        raise ArenaError(400, "bad_trailing", "추적 익절은 매수 주문에만 지정합니다")
+    vals = {k: (None if v is None or isinstance(v, bool) else dec(v)) for k, v in raw.items()}
+    stop, act = vals["trailing_stop_pct"], vals["trailing_activate_pct"]
+    if stop is None or not stop.is_finite() or not Q4 <= stop < 100:
+        raise ArenaError(400, "bad_trailing", "trailing_stop_pct 는 0 초과 100 미만의 숫자여야 합니다")
+    if raw["trailing_activate_pct"] is not None and (act is None or not act.is_finite() or not 0 <= act <= 1000):
+        raise ArenaError(400, "bad_trailing", "trailing_activate_pct 는 0 이상 1000 이하의 숫자여야 합니다")
+    return d4(stop), d4(act)
+
+
 def _idem_lookup(agent_id, key, h):
     O = M("ArenaOrder")
     o = O.query.filter_by(agent_id=agent_id, idempotency_key=key).first()
@@ -973,9 +1010,12 @@ def place_order(agent, body, idem_key=None, now=None):
     journal = validate_journal(body)
     p = _parse_order(body)
     ticker, market, side = p["ticker"], p["market"], p["side"]
+    p["trailing"] = _parse_trailing(body, side) if is_lab(agent) else None      # 다른 계좌가 보내면 무시
     try:
         _rate_check(agent.id, now)
         if side == "BUY":
+            if getattr(agent, "is_enabled", None) is False:
+                raise ArenaError(403, "agent_disabled", "꺼져 있는 계좌라 신규 매수를 할 수 없습니다 (매도 · 자동 청산은 가능)")
             if agent.kill_switch_on:
                 raise ArenaError(403, "kill_switch", "관리자에 의해 신규 매수가 잠겨 있습니다")
             _cooldown_check(agent.id, ticker, now)
@@ -1160,11 +1200,13 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                     raise ArenaError(400, "insufficient_qty", "매도 가능 수량이 부족합니다 (공매도 불가)", available_qty=max(0, held))
                 pos.reserved_qty = int(pos.reserved_qty or 0) + qty
                 o.reserved_amount = Decimal(qty)
+            ctx = {"take_profit_price": s4(p["tp"]), "stop_loss_price": s4(p["stop"]), "session": session, "grade": grade,
+                   "quote_source": (q or {}).get("source")}
+            if p.get("trailing"):                                             # 나중 체결(_process_agent_ticker)이 다시 읽는다
+                ctx["trailing_stop_pct"], ctx["trailing_activate_pct"] = (s4(x) for x in p["trailing"])
             jr = J(agent_id=agent.id, journal_type="ORDER", ticker=ticker, action=side, headline=journal["headline"],
                    reasoning=journal["reasoning"], invalidation=journal["invalidation"], created_at=_utc_naive(now),
-                   context_snapshot_json=json.dumps({"take_profit_price": s4(p["tp"]), "stop_loss_price": s4(p["stop"]),
-                                                     "session": session, "grade": grade,
-                                                     "quote_source": (q or {}).get("source")}))
+                   context_snapshot_json=json.dumps(ctx))
             db.session.add(jr)
             db.session.add(o)
             db.session.flush()
@@ -1177,7 +1219,8 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                 else:
                     fill_px = marketable_limit_price(o, q, is_etf)
                 if fill_px is not None:
-                    _apply_fill(o, w, pos, qty, fill_px, fx, now, q, is_etf, take_profit=p["tp"])
+                    _apply_fill(o, w, pos, qty, fill_px, fx, now, q, is_etf, take_profit=p["tp"],
+                                trailing=p.get("trailing"))
             if side == "BUY":
                 _COOLDOWN[(agent.id, ticker)] = now
                 check_kill(agent, w, now, fx)
@@ -1314,6 +1357,8 @@ def respawn_agent(agent, now=None):
     with locked(agent.id):
         try:
             a = _for_update(A.query.filter_by(id=agent.id)).first()
+            if is_lab(a):
+                raise ArenaError(403, "lab_agent", "실험실 계좌는 부활 대상이 아닙니다 (reset_lab_agent)")
             if a is None or a.status != "approved":
                 raise ArenaError(409, "not_approved", "승인된 에이전트만 부활할 수 있습니다")
             w = _for_update(W.query.filter_by(agent_id=a.id)).first()
@@ -1359,6 +1404,99 @@ def respawn_agent(agent, now=None):
             "round_started_at": _epoch(now_dt)}
 
 
+LAB_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{0,39}$")
+
+
+def create_lab_agent(slug, nickname, initial_krw=INITIAL_KRW, rule_book=None, strategy_config=None, strategy_summary=None,
+                     model_label=None, cloned_from_agent_id=None, is_enabled=True, now=None):
+    """실험실 계좌 + 지갑 생성 → ArenaAgent. 소유자 · API 키가 없어 외부에서는 접근할 수 없다.
+    시작금은 계좌마다 다를 수 있고 지갑의 krw_cash · initial_krw 와 daily_start_equity_krw 가 같은 값이다."""
+    now_dt = _utc_naive(_now() if now is None else now)
+    slug, nick = str(slug or "").strip(), str(nickname or "").strip()
+    if not LAB_SLUG_RE.match(slug):
+        raise ArenaError(400, "bad_slug", "slug 는 1~40자 영문 소문자 · 숫자 · _ · - 만 가능합니다")
+    if not 1 <= len(nick) <= 32:
+        raise ArenaError(400, "bad_nickname", "닉네임은 1~32자여야 합니다")
+    if rule_book is not None and len(str(rule_book)) > 40:
+        raise ArenaError(400, "bad_rule_book", "rule_book 은 40자 이하여야 합니다")
+    start = _int_field(initial_krw, "initial_krw", required=True)
+    A, W = M("ArenaAgent"), M("ArenaWallet")
+    db = _db()
+    from sqlalchemy import func
+    if A.query.filter((A.slug == slug) | (func.lower(A.nickname) == nick.lower())).first() is not None:
+        raise ArenaError(409, "agent_exists", "이미 쓰는 slug 또는 닉네임입니다")
+    a = A(slug=slug, nickname=nick, display_name=nick, model_label=model_label and str(model_label)[:64], agent_type=LAB,
+          is_builtin=False, owner_user_id=None, owner_email=None, strategy_summary=strategy_summary, status="approved",
+          api_key_hash=None, api_key_issued_once=True, is_active=True, is_enabled=bool(is_enabled), kill_switch_on=False,
+          daily_start_equity_krw=start, approved_at=now_dt, created_at=now_dt, rule_book=rule_book,
+          strategy_config_json=json.dumps(strategy_config, ensure_ascii=False) if strategy_config is not None else None,
+          cloned_from_agent_id=cloned_from_agent_id)
+    try:
+        db.session.add(a)
+        db.session.flush()
+        db.session.add(W(agent_id=a.id, krw_cash=start, usd_cash=0, reserved_krw=0, reserved_usd=0, initial_krw=start,
+                         updated_at=now_dt))
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        if type(e).__name__ == "IntegrityError":                              # 동시에 같은 이름
+            raise ArenaError(409, "agent_exists", "이미 쓰는 slug 또는 닉네임입니다")
+        raise
+    return a
+
+
+def reset_lab_agent(agent, now=None, reason=None):
+    """실험실 계좌를 원래 시작금(initial_krw) · 다음 회차로 초기화 (총자산 하한 없음). 주문 · 일지 · 스냅샷 기록은 남긴다."""
+    now = _now() if now is None else now
+    now_dt = _utc_naive(now)
+    A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
+    db = _db()
+    with locked(agent.id):
+        try:
+            a = _for_update(A.query.filter_by(id=agent.id)).first()
+            if not is_lab(a):
+                raise ArenaError(403, "not_lab_agent", "실험실 계좌만 초기화할 수 있습니다")
+            w = _for_update(W.query.filter_by(agent_id=a.id)).first()
+            if w is None:
+                raise ArenaError(409, "no_wallet", "지갑이 없습니다")
+            poss = _for_update(P.query.filter_by(agent_id=a.id)).all()
+            orders = _for_update(O.query.filter_by(agent_id=a.id, status="PENDING")).all()
+            pos_ids, order_ids = [p.id for p in poss], [o.id for o in orders]
+            for o in orders:
+                o.reserved_amount = 0
+                o.status, o.reject_reason = "CANCELLED", "lab_reset"
+            for p in poss:
+                db.session.delete(p)
+            start = int(w.initial_krw)
+            w.krw_cash, w.usd_cash, w.reserved_krw, w.reserved_usd = start, Decimal("0"), 0, Decimal("0")
+            w.updated_at = now_dt
+            old_no = int(a.attempt_no or 1)
+            a.attempt_no = old_no + 1
+            a.round_started_at = now_dt
+            a.daily_start_equity_krw = start
+            db.session.add(J(agent_id=a.id, journal_type="SYSTEM", ticker=None, action="RESET",
+                             headline=f"실험실 초기화 · {old_no + 1}회차 시작",
+                             reasoning=f"대기 주문 {len(orders)}건 취소 · 보유 {len(poss)}종목 정리 후 시작금 {start:,}원으로 되돌렸습니다."
+                                       + (f" 사유: {str(reason)[:200]}" if reason else ""),
+                             invalidation="새 회차 0.00% 기준 출발", created_at=now_dt))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        for pid in pos_ids:                                                   # 메모리 상태 — 락 안에서
+            _forget_position(pid)
+        for oid in order_ids:
+            _S2.pop(oid, None)
+            _LIMIT_BASE_VOL.pop(oid, None)
+        for k in [k for k in list(_COOLDOWN) if k[0] == a.id]:
+            _COOLDOWN.pop(k, None)
+        with _RATE_LOCK:
+            _RATE.pop(a.id, None)
+        _STATE["dirty"] = True
+        return {"attempt_no": old_no + 1, "initial_krw": start, "cancelled_orders": len(order_ids),
+                "closed_positions": len(pos_ids), "round_started_at": _epoch(now_dt)}
+
+
 def add_journal(agent, body, now=None):
     now = _now() if now is None else now
     j = validate_journal(body)
@@ -1378,6 +1516,56 @@ def journal_dict(j):
     return {"id": j.id, "type": j.journal_type, "ticker": j.ticker, "action": j.action, "headline": j.headline,
             "reasoning": j.reasoning, "invalidation": j.invalidation, "entry_journal_id": j.entry_journal_id,
             "created_at": _epoch(j.created_at), "name": name_of(j.ticker) if j.ticker else ""}
+
+
+# ── 추적 익절 최고가 ──────────────────────────────────────
+def _forget_position(pid):
+    for d in (_STOP, _S3CNT, _TP, _S1LOG, _PEAK):
+        d.pop(pid, None)
+
+
+def peak_of(pos):
+    """추적 익절 최고가 = 메모리 값. DB 값이 메모리가 기준으로 삼은 값과 다르면(다른 스레드의 분할 반영 · 롤백 · 재시작) DB 값."""
+    base, m = d4(pos.peak_price), _PEAK.get(pos.id)
+    return m["px"] if m is not None and m["db"] == base else base
+
+
+def _set_peak(pos, px, now, save=False):
+    """에이전트 락 안에서만. DB 에는 save=True · 0.5% 이상 상승 · 추적이 처음 켜질 때만 쓴다."""
+    old, base, px = peak_of(pos), d4(pos.peak_price), d4(px)
+    m = _PEAK.get(pos.id)
+    t = now if old is None or px > old else (m or {}).get("t")
+    if px != base and (save or base is None or px >= base * PEAK_SAVE_RATIO
+                       or (_trail_active(pos, px) and not _trail_active(pos, base))):
+        pos.peak_price = base = px
+        _STATE["dirty"] = True                                                # 추적선이 움직였으니 2번 VM 감시 목록도 갱신
+    if pos.id is not None:                                                    # 새 포지션은 flush 전이라 id 없음 → DB 값으로 읽힌다
+        _PEAK[pos.id] = {"px": px, "db": base, "t": t}
+
+
+def _trail_active(pos, peak):
+    avg = d4(pos.avg_price)
+    if peak is None or not avg:
+        return False
+    return peak >= avg * (1 + (d4(pos.trailing_activate_pct) or Decimal(0)) / 100)
+
+
+def trail_line(pos):
+    """지금 유효한 추적 익절선 | None (추적 값 없음 · 아직 켜지지 않음 · 환경변수로 끔)."""
+    pct = d4(pos.trailing_stop_pct)
+    if pct is None or os.environ.get("ARENA_TRAILING_STOP_ENABLED", "1").strip() == "0":
+        return None
+    peak = peak_of(pos)
+    return d4(peak * (1 - pct / 100)) if _trail_active(pos, peak) else None
+
+
+def _guard_ref(pos):
+    """급락(액면분할 의심) 판단 기준가 = 평단 · 최고가 · 손절가 중 가장 높은 값."""
+    return max((x for x in (d4(pos.avg_price), peak_of(pos), d4(pos.stop_loss_price)) if x is not None), default=None)
+
+
+def _has_exit(P):
+    return P.stop_loss_price.isnot(None) | P.take_profit_price.isnot(None) | P.trailing_stop_pct.isnot(None)
 
 
 # ── 판정 루프 (nudge · 10초 백업 공용) ─────────────────────────
@@ -1419,7 +1607,7 @@ def process_ticker(ticker, now=None, q=None):
     now = _now() if now is None else now
     O, P = M("ArenaOrder"), M("ArenaPosition")
     pend = O.query.filter_by(ticker=ticker, status="PENDING").all()
-    poss = P.query.filter(P.ticker == ticker, (P.stop_loss_price.isnot(None)) | (P.take_profit_price.isnot(None))).all()
+    poss = P.query.filter(P.ticker == ticker, _has_exit(P)).all()
     if not pend and not poss:
         return 0
     market = market_of(ticker)
@@ -1428,11 +1616,10 @@ def process_ticker(ticker, now=None, q=None):
     price = q.get("price")
     mode = exit_mode(market, q)
     if price is not None and poss:
-        if any(p.avg_price and price <= d4(p.avg_price) * GUARD_DROP_RATIO for p in poss):
+        if any(price <= (_guard_ref(p) or 0) * GUARD_DROP_RATIO for p in poss):
             if _guard_drop(ticker, now):                                      # 락 밖
                 _db().session.expire_all()
-                poss = P.query.filter(P.ticker == ticker, (P.stop_loss_price.isnot(None)) |
-                                      (P.take_profit_price.isnot(None))).all()
+                poss = P.query.filter(P.ticker == ticker, _has_exit(P)).all()
                 pend = O.query.filter_by(ticker=ticker, status="PENDING").all()
     n = 0
     agents = sorted({o.agent_id for o in pend} | {p.agent_id for p in poss})
@@ -1500,14 +1687,17 @@ def _process_agent_ticker(aid, ticker, market, now, q, mode):
             if fill is not None:
                 if o.market == "US" and not fx:
                     continue
-                tp = None
+                tp = trailing = None
                 if o.side == "BUY" and o.journal_id:
                     jr = M("ArenaJournal").query.get(o.journal_id)
                     try:
-                        tp = dec(json.loads(jr.context_snapshot_json or "{}").get("take_profit_price")) if jr else None
+                        ctx = json.loads(jr.context_snapshot_json or "{}") if jr else {}
+                        tp = dec(ctx.get("take_profit_price"))
+                        if is_lab(agent):
+                            trailing = _parse_trailing(ctx, "BUY")
                     except Exception:
-                        tp = None
-                _apply_fill(o, w, pos, o.req_qty, fill, fx, now, q, is_etf, take_profit=tp)
+                        log.warning("[ARENA] 주문 %s 의 익절 · 추적 값을 읽지 못했습니다", o.id)
+                _apply_fill(o, w, pos, o.req_qty, fill, fx, now, q, is_etf, take_profit=tp, trailing=trailing)
                 _S2.pop(o.id, None)
                 _LIMIT_BASE_VOL.pop(o.id, None)
                 n += 1
@@ -1565,11 +1755,23 @@ def _s1_exit_price(pos, q, now, grade):
 
 
 def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
-    """T6 손절 · T7 익절 · S3-Fallback ④ 비상 손절(mode "s3") · 미국 실시간 꺼짐(mode "s1"). 손절 · 익절가가 없으면 아무것도 안 한다 (규칙 12)."""
+    """T6 손절 · 추적 익절 · T7 익절 · S3-Fallback ④ 비상 손절(mode "s3") · 미국 실시간 꺼짐(mode "s1").
+    손절 · 익절 · 추적 값이 모두 없으면 아무것도 안 한다 (규칙 12). 손절선과 추적선은 높은 쪽이 먼저 걸리고 확인 절차(10초 · 2회)는 같다."""
     stop, tp = d4(pos.stop_loss_price), d4(pos.take_profit_price)
-    if stop is None and tp is None:
+    if stop is None and tp is None and pos.trailing_stop_pct is None:
         return 0
-    reason = None
+    reason = trail = None
+
+    def hit(px):
+        """확인가로 최고가를 갱신한 뒤 손절선 · 추적선 판정 → "stop" | "trail" | None."""
+        nonlocal trail
+        if pos.trailing_stop_pct is not None:
+            _set_peak(pos, max(peak_of(pos) or px, px), now)
+            trail = trail_line(pos)
+        if stop is not None and px <= stop:
+            return "stop"
+        return "trail" if trail is not None and px <= trail else None
+
     if mode:
         if mode == "s1":
             px, stop_reason, tp_reason = _s1_exit_price(pos, q, now, grade), "STOP_LOSS_S1", "TAKE_PROFIT_S1"
@@ -1578,10 +1780,11 @@ def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
             stop_reason, tp_reason = "S3_EMERGENCY_STOP", "TAKE_PROFIT"
         if px is None:
             return 0
-        if stop is not None and px <= stop:
+        why = hit(px)
+        if why:
             _S3CNT[pos.id] = _S3CNT.get(pos.id, 0) + 1
             if _S3CNT[pos.id] >= 2:
-                reason = stop_reason
+                reason = stop_reason if why == "stop" else "TRAILING_STOP_S1"
         else:
             _S3CNT.pop(pos.id, None)
         if reason is None and tp is not None and px >= tp:
@@ -1595,22 +1798,23 @@ def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
         if q.get("source") != "worker_t1":
             return 0
         px = q["price"]
-        if stop is not None and px <= stop:                                   # T6
+        why = hit(px)
+        if why:                                                               # T6
             st = _STOP.get(pos.id)
             if st is None:
                 _STOP[pos.id] = {"t": now, "trade_ts": q.get("trade_ts"), "vol": q.get("acml_vol")}
             elif now - st["t"] >= STOP_CONFIRM_SEC and _volume_ok(st, q):
-                reason = "STOP_LOSS"
+                reason = "STOP_LOSS" if why == "stop" else "TRAILING_STOP"
         else:
             _STOP.pop(pos.id, None)
         if reason is None and tp is not None and px >= tp:                    # T7
             reason = "TAKE_PROFIT"
     if reason is None:
         return 0
-    return _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx)
+    return _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail)
 
 
-def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx):
+def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail=None):
     db = _db()
     O, J = M("ArenaOrder"), M("ArenaJournal")
     for o in O.query.filter_by(agent_id=agent.id, ticker=pos.ticker, status="PENDING", side="SELL").all():
@@ -1623,7 +1827,9 @@ def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx):
         return 0
     jr = J(agent_id=agent.id, journal_type="AUTO_EXIT", ticker=pos.ticker, action="SELL",
            headline=f"자동 {reason}", reasoning=f"{reason}: 확인가 {s4(q.get('price'))} (손절 {s4(pos.stop_loss_price)} · "
-                                               f"익절 {s4(pos.take_profit_price)}) · 출처 {q.get('source')}",
+                                               f"익절 {s4(pos.take_profit_price)}"
+                                               + (f" · 최고가 {s4(peak_of(pos))} · 추적선 {s4(trail)}" if trail is not None else "")
+                                               + f") · 출처 {q.get('source')}",
            invalidation="자동 청산", created_at=_utc_naive(now))
     db.session.add(jr)
     o = O(agent_id=agent.id, idempotency_key=f"auto:{reason.lower()}:{pos.id}:{int(now * 1000)}", request_hash="auto",
@@ -1647,21 +1853,21 @@ def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx):
 def active_tickers():
     O, P = M("ArenaOrder"), M("ArenaPosition")
     ts = {t for (t,) in O.query.filter_by(status="PENDING").with_entities(O.ticker).distinct().all()}
-    ts |= {t for (t,) in P.query.filter((P.stop_loss_price.isnot(None)) | (P.take_profit_price.isnot(None)))
-           .with_entities(P.ticker).distinct().all()}
+    ts |= {t for (t,) in P.query.filter(_has_exit(P)).with_entities(P.ticker).distinct().all()}
     return sorted(ts)
 
 
 def backup_check(now=None):
     """10초 백업: 활성 종목 전체를 1회 판정 (nudge 를 놓쳐도 동작)."""
     now = _now() if now is None else now
-    n = 0
-    for t in active_tickers():
+    n, t0, tickers = 0, time.perf_counter(), active_tickers()
+    for t in tickers:
         try:
             n += process_ticker(t, now)
         except Exception as e:
             _db().session.rollback()
             log.warning("[ARENA] backup %s: %s", t, e)
+    _STATE["backup"] = {"at": now, "tickers": len(tickers), "sec": round(time.perf_counter() - t0, 2)}   # 관리자 health 표시용
     return n
 
 
@@ -1680,12 +1886,21 @@ def on_nudge(tickers, now=None):
 
 
 def watchlist_items():
-    """2번 VM watchlist: 보유 · 미체결 종목 (손절선 · 익절가 · 지정가 · 보유 에이전트 수). 손절선 ±5% 근접이면 슬롯 관리자가 1티어로 올린다."""
-    O, P, LC = M("ArenaOrder"), M("ArenaPosition"), M("ArenaLiquidityCache")
+    """2번 VM watchlist: 보유 · 미체결 종목 (손절선 · 추적선 · 익절가 · 지정가 · 보유 에이전트 수 · 그중 실험실이 아닌 수).
+    손절선 · 추적선 5%p 근접이면 슬롯 관리자가 1티어로 올리고, 실험실 계좌만 든 종목은 나머지 보유 중 뒤로 보낸다."""
+    A, O, P, LC = M("ArenaAgent"), M("ArenaOrder"), M("ArenaPosition"), M("ArenaLiquidityCache")
     agg = {}
-    for p in P.query.all():
-        it = agg.setdefault(p.ticker, {"ticker": p.ticker, "market": p.market, "holders": 0, "limit_prices": []})
+
+    def entry(x):
+        return agg.setdefault(x.ticker, {"ticker": x.ticker, "market": x.market, "holders": 0, "non_lab_holders": 0,
+                                         "limit_prices": []})
+    for p, kind in _db().session.query(P, A.agent_type).outerjoin(A, A.id == P.agent_id).all():
+        it = entry(p)
         it["holders"] += 1
+        it["non_lab_holders"] += kind != LAB
+        line = trail_line(p)
+        if line is not None:
+            it["trail_price"] = s4(max(line, dec(it["trail_price"])) if it.get("trail_price") else line)
         if p.stop_loss_price is not None:
             s = d4(p.stop_loss_price)
             it["stop_price"] = s4(max(s, dec(it["stop_price"])) if it.get("stop_price") else s)
@@ -1693,7 +1908,7 @@ def watchlist_items():
             t = d4(p.take_profit_price)
             it["take_profit_price"] = s4(min(t, dec(it["take_profit_price"])) if it.get("take_profit_price") else t)
     for o in O.query.filter_by(status="PENDING").all():
-        it = agg.setdefault(o.ticker, {"ticker": o.ticker, "market": o.market, "holders": 0, "limit_prices": []})
+        it = entry(o)
         if o.limit_price is not None:
             it["limit_prices"].append(s4(o.limit_price))
     for t, it in agg.items():
@@ -1916,3 +2131,17 @@ def start_scheduler(app):
 # ── 액면분할 (market/splits.py 가 부름, 에이전트 락 안에서 실행) ─────────────
 def split_lock(agent_id):
     return locked(agent_id)
+
+
+def split_peak(pos, split_at, r):
+    """액면분할: 최고가를 분할 비율로 정확히 나누고 DB · 메모리를 같은 값으로. 분할 전 가격으로 센 청산 확인 횟수는 버린다.
+    분할 시각 뒤에 찍힌 최고가(병합 뒤 오른 가격)는 이미 새 가격이라 나누지 않는다."""
+    peak, t = peak_of(pos), (_PEAK.get(pos.id) or {}).get("t")
+    _forget_position(pos.id)
+    if peak is None:
+        return
+    if t is None or t < _epoch(split_at):
+        peak = d4(peak / Decimal(str(r)))
+    pos.peak_price = peak
+    _PEAK[pos.id] = {"px": peak, "db": peak, "t": t}
+    _STATE["dirty"] = True

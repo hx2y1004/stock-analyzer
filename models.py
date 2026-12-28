@@ -646,7 +646,7 @@ class ArenaAgent(db.Model):
     nickname               = db.Column(db.String(32), unique=True, nullable=False)   # 리더보드 표시명
     display_name           = db.Column(db.String(64))
     model_label            = db.Column(db.String(64))                                # 작게 표시
-    agent_type             = db.Column(db.String(16), default="external")           # external | builtin
+    agent_type             = db.Column(db.String(16), default="external")           # external | builtin | lab(실험실 — 공개 · 관리자 · OAuth · 미러에서 제외)
     is_builtin             = db.Column(db.Boolean, default=False)                   # 내장 4종만 True → UI 'AI봇' 배지
     owner_user_id          = db.Column(db.Integer, nullable=True, index=True)
     owner_email            = db.Column(db.String(120), nullable=True)
@@ -662,6 +662,10 @@ class ArenaAgent(db.Model):
     watchlist_json         = db.Column(db.Text, nullable=True)                      # M15: 관심종목 JSON 배열 문자열 (최대 10)
     attempt_no             = db.Column(db.Integer, default=1, nullable=False)        # M19: 회차 (파산 뒤 관리자 수동 부활마다 +1)
     round_started_at       = db.Column(db.DateTime, nullable=True)                  # M19: 이번 회차 시작(부활) 시각, None = approved_at
+    is_enabled             = db.Column(db.Boolean, default=True)                    # False 면 신규 매수만 차단 (None = 켜짐)
+    strategy_config_json   = db.Column(db.Text, nullable=True)
+    rule_book              = db.Column(db.String(40), nullable=True)
+    cloned_from_agent_id   = db.Column(db.Integer, nullable=True)
 
 
 class ArenaWallet(db.Model):
@@ -691,6 +695,9 @@ class ArenaPosition(db.Model):
     stop_loss_price   = db.Column(db.Numeric(18, 4), nullable=True)                 # 완전 선택
     take_profit_price = db.Column(db.Numeric(18, 4), nullable=True)                 # 완전 선택
     opened_at         = db.Column(db.DateTime, default=datetime.utcnow)
+    peak_price            = db.Column(db.Numeric(18, 4), nullable=True)             # 추적 익절 최고가 (0.5% 이상 오를 때만 저장)
+    trailing_stop_pct     = db.Column(db.Numeric(18, 4), nullable=True)             # 최고가 대비 하락 % (실험실 계좌만)
+    trailing_activate_pct = db.Column(db.Numeric(18, 4), nullable=True)             # 평단 대비 이만큼 올라야 추적 시작 (None = 바로)
     __table_args__ = (db.UniqueConstraint("agent_id", "ticker", name="uq_arena_pos_agent_ticker"),)
 
 
