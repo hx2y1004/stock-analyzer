@@ -77,11 +77,13 @@ def test_market_of_and_sessions():
 
 
 def test_response_fields(monkeypatch):
-    monkeypatch.setattr(A.market_hours, "asia_session", lambda m, now=None: "regular")
-    for t in ("8031.T", "0700.HK"):
+    # 시각을 평일 11:00 KST(도쿄 · 홍콩 모두 오전장)로 고정 — 세션만 바꾸면 개장 전에 돌릴 때 구간 계산이 실제 시계를 읽어 실패한다
+    local = MH._local
+    monkeypatch.setattr(MH, "_local", lambda m, now=None: local(m, now or kst(11)))
+    for t, window in (("8031.T", "09:00~11:30"), ("0700.HK", "10:30~13:00")):
         assert A._us_session_fields(t) == {"us_session": None, "us_session_kst": None}
         f = A._asia_session_fields(t)
-        assert f["asia_session"] == "regular" and f["quote_delay_min"] == 15
+        assert f == {"asia_session": "regular", "asia_session_kst": window, "quote_delay_min": 15}
         assert A._cur_session(t) == "regular" and A._ext_quote(t) is None
         assert not toss_api.is_eligible(t)
     assert set(A._asia_session_fields("AAPL").values()) == set(A._asia_session_fields("005930.KS").values()) == {None}
