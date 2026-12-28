@@ -1,34 +1,41 @@
-/* 실험실 통합 화면 (통합 5단계, 소유자 전용). 부품은 style.css 의 .ar-* · .ab-* 그대로, 여기에는 2열 배치와 위치 바만. 폭은 화면이 아니라 칸 기준(@container) */
-.la-root { container-type: inline-size; container-name: la; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.la-status { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
-.la-status-l { min-width: 0; font-size: 12.5px; color: var(--text2); }
-.la-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg2); color: var(--text); font-weight: 600; line-height: 1.45; }
+/* 실험실 통합 화면 (소유자 전용). 배치와 부품은 style.css 의 .ar-* · .ab-* 그대로, 여기에는 없는 것만. 폭은 화면이 아니라 칸 기준(@container) */
+.la-root { display: flex; flex-direction: column; gap: var(--card-gap, 16px); min-width: 0; }
+.la-root .ab-head { margin-bottom: 0; }
+.la-root .ab-head-acts { align-items: center; }
+.la-root .ab-head-acts > * { flex: none; }
+.la-root .ab-head-acts > :last-child { margin-left: auto; }
+.la-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 14px; font-size: 12.5px; background: var(--bg2); color: var(--text); font-weight: 600; line-height: 1.45; }
 .la-pill::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
 .la-pill.is-on::before { background: var(--green, #22c55e); }
-.la-acts { display: flex; gap: 8px; margin-left: auto; }
-.la-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--card-gap, 16px); align-items: start; }
-@container la (min-width: 860px) { .la-duo { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
-.la-master, .la-detail { min-width: 0; margin: 0; }
-.la-detail { container-type: inline-size; container-name: la-det; scroll-margin-top: 72px; }
+.la-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 #laPanel:focus { outline: none; }
 .la-root .lg-id-text { min-width: 0; }
 .la-root .lg-id-text a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; text-decoration: none; }
 .la-root .lg-id-text a:hover { text-decoration: underline; }
 .la-foot { margin: 10px 0 0; font-size: 12px; color: var(--text3); }
 
-/* 목록: 한 줄 = 봇 하나 */
+/* 목록: 한 줄 = 봇 하나. 칸이 좁으면 상태를 이름 아래로 */
+#laList { container-type: inline-size; container-name: la-list; }
 .la-list { table-layout: fixed; }
-.la-list th:nth-child(2) { width: 84px; }
-.la-list th:nth-child(3) { width: 72px; }
-.la-list td { padding: 8px 6px; vertical-align: middle; }
-.la-list th { padding-left: 6px; padding-right: 6px; }
-.la-bot { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.la-pick { flex: 0 1 auto; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.la-list th:nth-child(2) { width: 74px; }
+.la-list th:nth-child(3) { width: 112px; }
+.la-list th:nth-child(4) { width: 82px; }
+.la-list .cell-sub { margin-top: 2px; color: var(--text3); font-size: 11.5px; line-height: 1.3; }
+.la-l1, .la-l2 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.la-l2 { padding-left: 14px; gap: 4px; flex-wrap: wrap; }
+.la-l2 .ar-badge { height: 17px; padding: 0 5px; font-size: 10.5px; }
+.la-st-n { display: none; }
+.la-pick { flex: 0 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .la-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
-.la-kind { flex: none; }
 .la-kind-n { color: var(--accent); border-color: var(--accent); background: transparent; }
-.la-list .la-st { text-align: right; }
-.la-switch { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; }
+@container la-list (max-width: 420px) {
+  .la-list .la-st { display: none; }
+  .la-st-n { display: inline-flex; }
+  .la-list th:nth-child(2) { width: 66px; }
+  .la-list th:nth-child(3) { width: 100px; }
+  .la-l2 { padding-left: 0; gap: 3px; }
+}
+.la-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--text2); font-size: 12px; font-weight: 600; cursor: pointer; }
 .la-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .la-switch i { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--border-strong); transition: background-color .15s; }
 .la-switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
@@ -37,25 +44,25 @@
 .la-switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 .la-switch input:disabled + i { opacity: .5; }
 
-@container la (max-width: 460px) {          /* 이름이 잘리지 않게 두 줄로 */
-  .la-bot { flex-wrap: wrap; row-gap: 0; }
-  .la-pick { flex: 1 0 100%; order: -1; }
-}
+/* 차트 범례: 누르면 선을 켜고 끔 */
+.la-leg { min-height: 24px; font-variant-numeric: tabular-nums; }
+.la-leg i { width: 14px; border-top: 2px solid var(--c); }
+.la-leg i.dash { width: 18px; border-top-style: dashed; }
+.la-leg i.is-dot { border-top-style: dotted; }
+.la-leg.is-off { opacity: .45; text-decoration: line-through; }
+.la-leg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.la-root .la-mix-kr { background: #14b8a6; }
+.la-root .la-mix-cash { background: var(--text3); }
+.la-each { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.la-each .ar-b1-vs { overflow-wrap: normal; }
 
 /* 상세 머리 */
 .la-title { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .la-title .card-title { margin: 0; overflow-wrap: anywhere; }
 .la-title .la-acts .ab-ghost-btn { height: 32px; padding: 0 10px; font-size: 12.5px; }
-.la-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr)); gap: 1px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--border); overflow: hidden; }
-.la-kpi { padding: 9px 11px; background: var(--bg3); min-width: 0; }
-.la-kpi span { display: block; font-size: 11.5px; color: var(--text2); white-space: nowrap; }
-.la-kpi b { display: block; margin-top: 2px; font-size: 17px; font-variant-numeric: tabular-nums; }
-.la-slim { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-bottom: 10px; font-size: 12.5px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.la-slim span { white-space: nowrap; }
-.la-slim b { color: var(--text); font-weight: 700; }
 .la-root .ar-up { color: var(--up); }
 .la-root .ar-down { color: var(--down); }
-.la-detail .ar-subtabs[hidden] { display: none; }
+.la-root .ar-subtabs[hidden] { display: none; }
 .la-asof { margin: 0 0 6px; font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
 .la-tbl th:first-child, .la-tbl td:first-child { position: sticky; left: 0; background: var(--bg2); }
 .la-watch { table-layout: fixed; }
@@ -93,7 +100,7 @@ section:first-child > .la-part:first-child { margin-top: 4px; }
 .la-mk { position: absolute; top: 4px; width: 2px; height: 18px; margin-left: -1px; border-radius: 1px; background: var(--c); }
 .la-mk-now { top: 6px; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--bg3); border-radius: 50%; box-shadow: 0 0 0 1px var(--c); box-sizing: border-box; transition: left .3s; }
 .la-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
-@container la-det (min-width: 420px) { .la-keys { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container ar-ins (min-width: 420px) { .la-keys { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .la-key { min-width: 0; }
 .la-key dt { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text2); white-space: nowrap; }
 .la-key dt::before { content: ''; width: 7px; height: 7px; border-radius: 2px; background: var(--c); }
