@@ -507,7 +507,7 @@ def agent_choices(user):
     from services import arena_api as API
     A = M("ArenaAgent")
     rows = A.query.filter(A.owner_user_id == user.id, A.status == "approved", A.is_active.is_(True),
-                          A.is_builtin.isnot(True)).order_by(A.id).all()
+                          A.is_builtin.isnot(True), API.EX.not_lab(A)).order_by(A.id).all()
     out = []
     for a in rows:
         why = None
@@ -619,7 +619,7 @@ def _agent_ok_for_token(agent_id, user_id):
     from services import arena_api as API
     a = M("ArenaAgent").query.get(agent_id)
     return (a is not None and a.owner_user_id == user_id and a.status == "approved" and a.is_active
-            and not a.is_builtin and not API.is_mirror_blocked_for_oauth(a))
+            and not a.is_builtin and not API.EX.is_lab(a) and not API.is_mirror_blocked_for_oauth(a))
 
 
 def _new_token_row(src, family_id, now, parent_id=None, slot=None):

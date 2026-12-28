@@ -591,6 +591,22 @@ with app.app_context():
         except Exception as e:
             print(f"[migration] arena_agents.{_col}: {e}")
 
+    # AI 아레나 실험실 계좌 · 추적 익절 컬럼 — 없을 때만 추가 (PG · SQLite 공통)
+    for _tb, _cols_lab in (("arena_agents", (("is_enabled", "BOOLEAN DEFAULT true"), ("strategy_config_json", "TEXT"),
+                                             ("rule_book", "VARCHAR(40)"), ("cloned_from_agent_id", "INTEGER"))),
+                           ("arena_positions", (("peak_price", "NUMERIC(18,4)"), ("trailing_stop_pct", "NUMERIC(18,4)"),
+                                                ("trailing_activate_pct", "NUMERIC(18,4)")))):
+        try:
+            from sqlalchemy import inspect as _sa_inspect_lab, text as _text_lab
+            _have = {c["name"] for c in _sa_inspect_lab(db.engine).get_columns(_tb)}
+            for _col, _ddl in _cols_lab:
+                if _col not in _have:
+                    with db.engine.begin() as _ce:
+                        _ce.execute(_text_lab(f"ALTER TABLE {_tb} ADD COLUMN {_col} {_ddl}"))
+                    print(f"[migration] {_tb}.{_col} 추가")
+        except Exception as e:
+            print(f"[migration] {_tb} 실험실 컬럼: {e}")
+
     # 추세 셋업 방어선 · 컷오프 값 (2026-12, 추세 셋업 고도화). 없을 때만 추가 — 다음 장 마감 확정 때 채워진다
     try:
         from sqlalchemy import inspect as _sa_inspect6, text as _text_t
@@ -10319,6 +10335,7 @@ with app.app_context():
         app.logger.warning(f"[ARENA] 환율 기준 불러오기 실패: {e}")
 splits.D.update({k: _ARENA_MODELS[k] for k in ("ArenaPosition", "ArenaOrder", "ArenaWallet", "ArenaMirrorPosition")})
 splits.D["arena_lock"] = arena_exchange.split_lock
+splits.D["arena_peak"] = arena_exchange.split_peak
 app.register_blueprint(arena_api.bp)
 arena_exchange.start_scheduler(app)
 

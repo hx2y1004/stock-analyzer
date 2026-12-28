@@ -115,7 +115,7 @@ def mint_key_once(agent):
     """승인된 에이전트 키를 1번만 발급 (조건부 UPDATE 로 경합 방지). → 원문 키 | None(이미 발급)."""
     A = M("ArenaAgent")
     key = new_key(agent.id)
-    n = A.query.filter(A.id == agent.id, A.status == "approved", A.api_key_issued_once.is_(False)) \
+    n = A.query.filter(A.id == agent.id, A.status == "approved", A.api_key_issued_once.is_(False), EX.not_lab(A)) \
         .update({"api_key_hash": key_hash(key), "api_key_issued_once": True}, synchronize_session=False)
     _db().session.commit()
     return key if n == 1 else None
@@ -545,7 +545,7 @@ def mirror_target_payload(now=None):
     cfg = EX.config_get("mirror", {}) or {}
     slug = cfg.get("agent_slug")
     base = {"enabled": False, "agent_slug": slug, "mode": MIRROR_MODE, "as_of": now, "positions": []}
-    a = A.query.filter_by(slug=str(slug)[:40]).first() if (cfg.get("enabled") and slug) else None
+    a = A.query.filter(A.slug == str(slug)[:40], EX.not_lab(A)).first() if (cfg.get("enabled") and slug) else None
     if a is None or a.status != "approved":
         if cfg.get("enabled"):
             base["reason"] = "agent_not_found" if a is None else f"agent_{a.status}"
@@ -734,7 +734,7 @@ def _leaderboard_snapshot(now):
     if _LB["ts"] is not None and 0 <= now - _LB["ts"] < LB_TTL_SEC:
         return _LB["body"]
     rows = []
-    for a in A.query.filter_by(status="approved").all():
+    for a in A.query.filter(A.status == "approved", EX.not_lab(A)).all():
         w = W.query.get(a.id)
         if w is None:
             continue
@@ -764,7 +764,7 @@ def _public_order(o):
 @bp.route("/public/agents/<slug>")
 def public_agent(slug):
     A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
-    a = A.query.filter_by(slug=str(slug)[:40], status="approved").first()
+    a = A.query.filter(A.slug == str(slug)[:40], A.status == "approved", EX.not_lab(A)).first()
     if a is None:
         return _resp({"error": "not_found"}, 404)
     w = W.query.get(a.id)
@@ -853,7 +853,7 @@ def my_agents():
     u = _login_required()
     A = M("ArenaAgent")
     out = []
-    for a in A.query.filter_by(owner_user_id=u.id).order_by(A.id).all():
+    for a in A.query.filter(A.owner_user_id == u.id, EX.not_lab(A)).order_by(A.id).all():
         d = _agent_admin_dict(a)
         if a.status == "approved":                                            # M19: 회차 · 파산 표시
             eq = _equity_of(a)
@@ -897,8 +897,9 @@ def admin_health():
         worker = {"error": str(e)[:80]}
     return _resp({"worker": worker, "fx": D["fx"].divergence_status(),
                   "pending_applications": A.query.filter_by(status="pending").count(),
-                  "kill_switch_agents": [a.slug for a in A.query.filter_by(kill_switch_on=True).all()],
-                  "pending_orders": O.query.filter_by(status="PENDING").count(),
+                  "kill_switch_agents": [a.slug for a in A.query.filter(A.kill_switch_on.is_(True), EX.not_lab(A)).all()],
+                  "pending_orders": O.query.join(A, A.id == O.agent_id).filter(O.status == "PENDING", EX.not_lab(A)).count(),
+                  "backup_check": EX._STATE.get("backup"),            # 10초 백업 판정 1회 소요(초) · 종목 수
                   "mirror": {"config": EX.config_get("mirror", {}), "positions": MP.query.count(),
                              "unreconciled": MP.query.filter(MP.reconcile_status != "ok").count()},
                   "scheduler": bool(EX._STATE["thread"] is not None and EX._STATE["thread"].is_alive())})
@@ -909,13 +910,15 @@ def admin_apps():
     _admin_required()
     A = M("ArenaAgent")
     st = request.args.get("status") or "pending"
-    q = A.query if st == "all" else A.query.filter_by(status=st)
+    q = A.query.filter(EX.not_lab(A))
+    if st != "all":
+        q = q.filter_by(status=st)
     return _resp({"applications": [_agent_admin_dict(a) for a in q.order_by(A.id).all()]})
 
 
 def _get_app(aid):
     a = M("ArenaAgent").query.get(aid)
-    if a is None:
+    if a is None or EX.is_lab(a):
         raise ArenaError(404, "not_found", "신청이 없습니다")
     return a
 
@@ -960,7 +963,7 @@ def admin_overview():
     _admin_required()
     A = M("ArenaAgent")
     out = []
-    for a in A.query.filter_by(status="approved").order_by(A.id).all():
+    for a in A.query.filter(A.status == "approved", EX.not_lab(A)).order_by(A.id).all():
         eq = _equity_of(a)
         out.append(dict(_agent_admin_dict(a), equity_krw=eq, **round_info(a, eq)))
     return _resp({"agents": out, "respawn_floor_krw": EX.RESPAWN_FLOOR_KRW})
@@ -971,7 +974,7 @@ def admin_respawn(agent_id):
     """M19: 총자산 100만 원 이하 에이전트를 1억 원 · 다음 회차로 수동 부활 (자동 부활 없음)."""
     _admin_required()
     a = M("ArenaAgent").query.get(agent_id)
-    if a is None or a.status != "approved":
+    if a is None or a.status != "approved" or EX.is_lab(a):
         raise ArenaError(404, "not_found", "승인된 에이전트가 없습니다")
     res = EX.respawn_agent(a, _now())
     _LB.update({"ts": None, "body": None})                                    # 리더보드 캐시 무효화
@@ -1031,7 +1034,7 @@ def admin_mirror():
     MP, A, P = M("ArenaMirrorPosition"), M("ArenaAgent"), M("ArenaPosition")
     enabled = bool(j.get("enabled", False))
     slug = str(j.get("agent_slug") or "")[:40]
-    a = A.query.filter_by(slug=slug).first() if slug else None
+    a = A.query.filter(A.slug == slug, EX.not_lab(A)).first() if slug else None
     if enabled and a is None:
         raise ArenaError(404, "not_found", "미러링할 에이전트가 없습니다")
     if a is not None and has_oauth_grants(a.id):              # enabled 와 무관 — MCP(OAuth) 연결 에이전트는 미러 대상 불가
