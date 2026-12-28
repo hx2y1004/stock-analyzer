@@ -36,13 +36,13 @@
   }
 
   // ── 누적 수익률 차트: 봇 다섯 + 고른 봇의 기준 지수(점선) ─────────────────
-  // 고른 기간의 첫날을 0% 로 다시 맞춘다
+  // 고른 기간의 첫날을 0% 로 다시 맞춘다 (기간이 시작일보다 앞서면 받은 값 그대로)
   function cut(data, days, today) {
     if (!days || !data.length) return data;
     const d = new Date(`${today}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() - days);
     const from = d.toISOString().slice(0, 10), old = data.filter((p) => p[0] <= from).pop();
-    const base = 1 + (old || data[0])[1] / 100, out = data.filter((p) => p[0] > from).map((p) => [p[0], ((1 + p[1] / 100) / base - 1) * 100]);
+    const base = 1 + (old ? old[1] : 0) / 100, out = data.filter((p) => p[0] > from).map((p) => [p[0], ((1 + p[1] / 100) / base - 1) * 100]);
     return old ? [[from, 0], ...out] : out;
   }
   const dayStr = (t) => typeof t === 'string' ? t : t && t.year ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}` : '';

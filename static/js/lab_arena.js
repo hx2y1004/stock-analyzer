@@ -29,7 +29,7 @@
     .map(([k, n, c]) => `<button type="button" class="ar-chip${k === f ? ' active' : ''}" data-f="${k}" aria-pressed="${k === f}">${n} (${c})</button>`).join('');
   const kind = (b) => b.type === 'nocode' ? '<span class="ar-badge la-kind la-kind-n">감시</span>' : '<span class="ar-badge la-kind">규칙</span>';
   const mkt = (b) => `<span class="ar-mkt">${esc(b.type === 'rule' ? MKT[b.id] : b.market)}</span>`;
-  const stateBadge = (b) => b.preview ? '<span class="ar-badge ar-st-pending" title="정식 시작 전의 시험 장부 · 정식 기록은 시작일에 1억 원부터 새로 시작">시험 중</span>' : '<span class="ar-badge ar-st-approved">가동 중</span>';
+  const stateBadge = (b) => b.preview ? '<span class="ar-badge ar-st-pending" title="예전 봇을 끄기 전의 장부 · 전환한 뒤에도 보유 · 현금 · 기록이 그대로 이어짐">시험 중</span>' : '<span class="ar-badge ar-st-approved">가동 중</span>';
   function rowHtml(b, sel) {
     const ret = b.type === 'nocode' ? b.return_pct : b.ret, on = keyOf(b) === sel;
     const st = b.type === 'rule' ? stateBadge(b)

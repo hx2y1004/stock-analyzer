@@ -281,28 +281,19 @@ def test_waits_for_late_opens_until_thirty_minutes(flow):
     assert e["status"] == "done" and [x[0] for x in e["fills"]] == ["AAA"] and "BBB" in e["why"]
 
 
-def test_launch_starts_fresh_and_off_bots_stay_off(flow, monkeypatch):
+def test_hidden_books_until_the_switch_and_off_bots_stay_off(flow, monkeypatch):
+    """전환하는 날이 지나도 전환을 마치기 전에는 숨긴 장부"""
     flow["ready"]()
-    assert T.RULE_LAUNCH_DATE is None and T.ledger("rule_us_lead", "2099-01-01") == "dry:rule_us_lead"
+    import bots.rule_launch as L
+    for d in (None, "2026-12-20"):
+        monkeypatch.setattr(T, "RULE_LAUNCH_DATE", d)
+        assert T.ledger("rule_us_lead") == "dry:rule_us_lead"
     go(flow, kst(23, 19))
     flow["open"] = {"AAA": 100., "BBB": 50.}
     go(flow, et(23, 9, 40))
     assert {r.bot_key for r in M.RuleSubBook.query} == {"dry:rule_us_lead", "dry:rule_kr_small"}
-    before = {r.bot_key: r.holdings_json for r in M.RuleSubBook.query}
-    monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2026-12-28")
-    monkeypatch.setattr(T, "ON", T.RULE_KEYS)
-    monkeypatch.setattr(T, "us_pool", lambda *a: [])
-    cash = {}
-    for key in T.RULE_KEYS:
-        for sub in T.BOOKS[key]:
-            b = T.load_book(T.ledger(key, "2026-12-28"), sub)
-            assert not b.main and not b.key.startswith("dry:")
-            cash[key] = cash.get(key, 0) + b.cash
-    assert cash == dict.fromkeys(T.RULE_KEYS, 1e8)           # 다섯 봇 모두 1억
-    T._memo.clear()
-    go(flow, kst(26, 19))                                    # 시작일 바로 전 거래일 종가가 첫 점검
-    assert T.load_book("rule_us_lead", "us").buy and T.load_book("rule_us_lead", "us").extra["as_of"] == "2026-12-24"
-    assert before == {r.bot_key: r.holdings_json for r in M.RuleSubBook.query if r.bot_key.startswith("dry:")}
+    monkeypatch.setitem(L._s, "rec", dict(done="x", date="2026-12-24"))
+    assert T.ledger("rule_us_lead") == "rule_us_lead"
 
 
 # ── 5분 뒤 값 ────────────────────────────────────────────────────────────
@@ -332,7 +323,7 @@ def test_daily_bars_dividend_basis(flow, monkeypatch, market):
     monkeypatch.setattr(V, "minute_bars", lambda *a, **k: [(0, 1., 1., 1., 1., 1.)])
     got = []
     monkeypatch.setattr(IR, "pick", lambda mod, m, k, daily, bars, **kw: got.append(daily) or [])
-    b = next(T.load_book(k, s) for k, s in T.subs(market, ("day",), "2026-12-23"))
+    b = next(T.load_book(k, s) for k, s in T.subs(market, ("day",)))
     T.save_entry(b.key, "2026-12-22", b.sub, {"for": "2026-12-23", "status": "wait", "pool": [t], "fills": []})
     M.db.session.commit()
     T._memo.clear()

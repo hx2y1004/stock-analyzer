@@ -1,4 +1,4 @@
-"""실험실 새 규칙 봇. 가상 장부만 다룸 — 시작 전에는 숨긴 장부, 시작한 뒤에는 정식 장부(계좌 · 알림 · 전환은 rule_launch).
+"""실험실 새 규칙 봇. 가상 장부만 다룸 — 전환 전에는 숨긴 장부, 전환을 마치면 그 장부가 이름만 바뀌어 정식 장부(계좌 · 알림 · 전환은 rule_launch).
 
 순환 스레드가 rule_data.tick 을 거쳐 부름(새 스레드 없음, 봇 작업 중이면 안 부름). 하루의 차례:
   장 마감 계산(calc) : 두 시장이 모두 쉴 때. 미국은 그날 SEC 접수 목록까지 받은 뒤. 장부를 종가로 매기고 다음 장 주문을 적음
@@ -20,8 +20,9 @@ import bots.rule_core as RC
 import bots.rule_data as R
 import market.market_hours as MH
 
-RULE_LAUNCH_DATE = None                         # 정식으로 시작하는 날(YYYY-MM-DD). 비어 있으면 언제까지나 숨겨 돌리는 장부만 씀
-DRY = "dry:"                                    # 숨겨 돌리는 장부의 이름 앞머리. 정식 장부는 앞머리가 없어 1억에서 새로 시작
+RULE_LAUNCH_DATE = "2026-12-29"                 # 예전 봇을 끄고 전환하는 날(YYYY-MM-DD). 비어 있으면 언제까지나 숨긴 장부만 씀
+START_DATE = "2026-12-28"                       # 기록상 시작일(처음 사고판 날). 화면 표시에만 씀
+DRY = "dry:"                                    # 숨겨 돌리는 장부의 이름 앞머리. 전환할 때 앞머리만 떼고 그대로 이어 씀
 NAMES = {"rule_us_lead": "실적 주도주", "rule_kr_small": "조용한 소형주", "rule_hybrid": "혼합",
          "rule_us_intraday": "미국 장중 매매", "rule_kr_intraday": "한국 장중 매매"}
 RULE_KEYS = ON = tuple(NAMES)                    # ON = 켜 둔 봇
@@ -145,14 +146,15 @@ FIELDS = ("eq", "main", "dips", "sell", "dsell", "buy", "dip", "i", "want")
 
 
 def launch_day():
-    """정식으로 시작하는 날. 비어 있으면 None. 미뤄진 날은 rule_launch 가 적어 둠"""
+    """예전 봇을 끄고 전환하는 날. 비어 있으면 None. 미뤄진 날은 rule_launch 가 적어 둠"""
     import bots.rule_launch as L
     return L.day()
 
 
-def ledger(bot, trade_day):
-    d = launch_day()
-    return bot if d and str(trade_day) >= d else DRY + bot
+def ledger(bot):
+    """지금 쓰는 장부 이름. 전환을 마치기 전에는 날짜와 상관없이 숨긴 장부"""
+    import bots.rule_launch as L
+    return bot if L.launched() else DRY + bot
 
 
 def _commit(books):
@@ -233,9 +235,9 @@ def save_entry(key, day, sub, e, nxt=None):
     R.D["db"].session.flush()
 
 
-def subs(market, kinds, trade_day):
+def subs(market, kinds):
     """켜 둔 봇의 (장부 이름, 몫)"""
-    return [(ledger(bot, trade_day), sub) for bot in ON for sub, (kind, m, _) in BOOKS[bot].items() if m == market and kind in kinds]
+    return [(ledger(bot), sub) for bot in ON for sub, (kind, m, _) in BOOKS[bot].items() if m == market and kind in kinds]
 
 
 def fills(b, day, e):
@@ -371,7 +373,7 @@ def _finish(b, day, e, C):
 
 
 def _books(market, day):
-    L = [load_book(*x) for x in subs(market, ("lead", "small", "day", "earn"), _next_day(market, day))]
+    L = [load_book(*x) for x in subs(market, ("lead", "small", "day", "earn"))]
     return [b for b in L if (b.extra["as_of"] or "") < day]
 
 
@@ -549,7 +551,7 @@ def open_step(market, day, minute):
     """시가 체결. 시가가 아직 없는 종목이 있으면 개장 30분까지 기다림(값은 늘 그날 시가)"""
     prev, fx = str(MH.prev_trading_day(market, date.fromisoformat(day))), _fx(market)
     B = []
-    for key, sub in subs(market, ("lead", "small"), day):
+    for key, sub in subs(market, ("lead", "small")):
         e = entry(key, prev)[1].get(sub)
         if e and e["status"] == "wait":
             B.append((load_book(key, sub), e))
@@ -598,7 +600,7 @@ def skip_day(market, day, late):
     """그날 사고팔지 않은 까닭을 남김. 점검 결과를 못 쓴 장부는 다음 계산 때 다시 점검(todo 가 남아 있음)"""
     prev, n = str(MH.prev_trading_day(market, date.fromisoformat(day))), 0
     z = (R.state().get("calc") or {}).get(market) or {}
-    for key, sub in subs(market, ("lead", "small", "day", "earn"), day):
+    for key, sub in subs(market, ("lead", "small", "day", "earn")):
         e = entry(key, prev)[1].get(sub)
         if e is None:
             why = z["why"] if z.get("day") == prev and z.get("why") else "장 마감 계산이 돌지 못함(서버가 쉼)"
@@ -620,7 +622,7 @@ def slip_step(market, day):
     import bots.rule_volume as V
     import services.toss_api as toss
     end, prev, T, s, memo = time.time() + HOLD, str(MH.prev_trading_day(market, date.fromisoformat(day))), R.D["Slip"], R.D["db"].session, {}
-    for key, sub in subs(market, ("lead", "small"), day):
+    for key, sub in subs(market, ("lead", "small")):
         have = {t for t, in s.query(T.ticker).filter_by(trade_date=day, bot_key=key)}
         for t, _, _, px, why in (entry(key, prev)[1].get(sub) or {}).get("fills", []):
             if t in have or why == "상장폐지":
@@ -728,7 +730,7 @@ def _hm(hm):
 def _sub_of(market, kind, day):
     """(장부, 오늘 줄의 날, 오늘 줄)"""
     prev = str(MH.prev_trading_day(market, date.fromisoformat(day)))
-    for key, sub in subs(market, (kind,), day):
+    for key, sub in subs(market, (kind,)):
         return load_book(key, sub), prev, entry(key, prev)[1].get(sub) or {"for": day, "status": "skip", "why": "장 마감 계산이 없음", "fills": []}
     return None, prev, None
 
@@ -981,7 +983,7 @@ def urgent(now):
             continue
         if OPEN_FROM <= k < OPEN_END and _memo.get(f"open {m}") != day and ok(f"open {m}"):
             prev = str(MH.prev_trading_day(m, date.fromisoformat(day)))
-            if any((entry(a, prev)[1].get(s) or {}).get("status") == "wait" for a, s in subs(m, ("lead", "small"), day)):
+            if any((entry(a, prev)[1].get(s) or {}).get("status") == "wait" for a, s in subs(m, ("lead", "small"))):
                 return f"open {m}", lambda: open_step(m, day, k), {}
             _memo[f"open {m}"] = day
         if k >= 12 and _memo.get(f"open {m}") == day and _memo.get(f"slip {m}") != day and ok(f"slip {m}"):

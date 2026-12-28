@@ -112,8 +112,8 @@ def test_orders_before_the_open_then_holdings(flow, view):
     assert "점검" in p["AAA"]["plan"] and p["CCC"]["plan"] == "늦어도 12/31 매도"
     assert d["orders"][0]["note"] == "장 마감 뒤에 정해짐" and d["eq"] == d["cash"] + d["hold"] and [t["side"] for t in d["trades"]] == ["buy"] * 3
     b = RV.overview()["bots"][0]
-    assert (b["holds"], b["trades"], b["start"], b["data"][0]) == (3, 3, "2026-12-22", ["2026-12-22", 0.]) and len(b["data"]) == 2
-    assert b["index"]["data"][0] == ["2026-12-22", 0.] and b["index"]["data"][-1][1] == 21. and b["vs"] == round(b["ret"] - 21, 2) and dump() == before
+    assert (b["holds"], b["trades"], b["start"], b["data"][0]) == (3, 3, "2026-12-23", ["2026-12-23", b["ret"]]) and len(b["data"]) == 1        # 시작일 = 처음 사고판 날. 0% 는 그 전날 종가
+    assert b["index"]["data"] == [["2026-12-23", 21.]] and b["vs"] == round(b["ret"] - 21, 2) and dump() == before
 
 
 def test_sells_show_their_profit(flow, view):
@@ -213,7 +213,7 @@ def test_index_in_won_and_half_and_half():
 
 def test_badge_table():
     z = lambda today, fx=1400.: dict(today=today, fx=fx, hist={"KRW=X": [("2026-12-20", 1400.)]})
-    f = lambda key, ret, today, **k: RV._badge(key, ret, "2027-01-01", z(today, **k))
+    f = lambda key, ret, today, **k: RV._badge(key, ret, "2026-12-31", "2027-01-01", z(today, **k))
     d89, d90, d180, d365 = "2027-03-31", "2027-04-01", "2027-06-30", "2028-01-01"
     assert f("rule_us_lead", -50, d89) is None and f("rule_kr_intraday", -50, d89) is None
     assert f("rule_us_lead", -19.1, d90) == "경고" and f("rule_us_lead", -18.9, d90) is None
@@ -293,11 +293,11 @@ def test_lab_js():
       orders: [{ part: '미국', day: '2027-01-04', when: '시가', note: '', rows: [{ side: 'buy', ticker: 'A', name: 'AA', shares: 3, amount: 1000, why: '급락', cond: true, currency: 'USD', price: 1 }] }, { part: '한국', day: null, when: '', rows: [], note: '장중에 고름' }],
       positions: [{ ticker: 'A', name: 'AA', part: '미국', shares: 1, avg: null, price: 2.5, currency: 'USD', value: 100, ret: null, since: null, plan: '1/22 점검' }],
       trades: [{ day: '2027-01-04', side: 'sell', ticker: '005930.KS', name: '삼성', part: '한국', shares: 2, price: 50000, currency: 'KRW', ret: -2, why: '점검' }] };
-    console.log(JSON.stringify({ cut: L.cut([['2027-01-01', 0], ['2027-01-10', 10], ['2027-01-20', 21]], 7, '2027-01-20'), all: L.cut([['a', 1]], 0, ''), early: L.cut([['2027-01-19', 0], ['2027-01-20', 5]], 30, '2027-01-20'),
+    console.log(JSON.stringify({ cut: L.cut([['2027-01-01', 0], ['2027-01-10', 10], ['2027-01-20', 21]], 7, '2027-01-20'), all: L.cut([['a', 1]], 0, ''), late: L.cut([['2027-01-19', 2], ['2027-01-20', 5]], 30, '2027-01-20'), early: L.cut([['2027-01-19', 0], ['2027-01-20', 5]], 30, '2027-01-20'),
       card: L.cardHtml(bot()), warn: L.cardHtml(bot({ badge: '경고', ret: null, vs: null, mdd: null })), detail: L.detailHtml(d),
       months: L.monthsHtml({ months: ['2027-01'], rows: [{ name: 'SPY(원화)', color: null, total: 1, months: {} }] }) }));"""
     z = json.loads(subprocess.run(["node", "-e", code], input=read("static", "js", "lab.js"), capture_output=True, text=True, check=True, encoding="utf-8").stdout)
-    assert [(d, round(v, 6)) for d, v in z["cut"]] == [("2027-01-13", 0), ("2027-01-20", 10)] and z["all"] == [["a", 1]] and z["early"][-1][1] == pytest.approx(5)
+    assert [(d, round(v, 6)) for d, v in z["cut"]] == [("2027-01-13", 0), ("2027-01-20", 10)] and z["all"] == [["a", 1]] and z["early"][-1][1] == pytest.approx(5) and [round(v, 6) for _, v in z["late"]] == [2, 5]
     for s in ("A&lt;b&gt;", "-1.50%", "9,850만원", "지수 대비", "+2.00%p", "MDD", "10종목", "1,234회"):
         assert s in z["card"], s
     assert "승률" not in z["card"] and "ab-lsb" not in z["card"] and "ab-lsb-warn" in z["warn"] and "—" in z["warn"]
