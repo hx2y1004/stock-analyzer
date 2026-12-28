@@ -1,0 +1,69 @@
+{# 실험실 맨 위 통합 화면 (통합 5단계) — 소유자에게만 넣는다. 자료는 /api/arena/v1/lab/*, 그리는 코드는 lab_arena.js #}
+    <section class="la-root" id="laRoot" aria-label="통합 실험실">
+      <div class="la-status">
+        <span class="la-status-l" id="laStatus" role="status"></span>
+        <div class="la-acts">
+          <button type="button" class="ab-ghost-btn" id="laRefresh">새로고침</button>
+          <button type="button" class="ar-primary-btn" id="laNew">+ 새 감시 봇</button>
+        </div>
+      </div>
+      <div class="la-duo">
+        <section class="card la-master" aria-labelledby="laListTitle">
+          <div class="ar-card-head">
+            <h2 class="card-title" id="laListTitle">봇 목록</h2>
+            <div class="ar-chips" id="laFilter" role="group" aria-label="봇 종류"></div>
+          </div>
+          <div id="laList"><div class="ab-muted">불러오는 중...</div></div>
+          <p class="la-foot">소형주 · 혼합은 기존 가상 장부에서 단독 가동 중</p>
+        </section>
+        <section class="card la-detail busy-bar" id="laDetail" aria-label="선택한 봇 상세">
+          <div id="laHead"></div>
+          <div class="ar-subtabs" id="laTabs" role="tablist" aria-label="봇 상세 탭" hidden></div>
+          <div id="laPanel" role="tabpanel" tabindex="-1"><div class="ab-muted">불러오는 중...</div></div>
+        </section>
+      </div>
+    </section>
+
+    <div id="laModal" class="modal-overlay hidden">
+      <div class="modal-box ar-modal la-modal" role="dialog" aria-modal="true" aria-labelledby="laModalTitle">
+        <button type="button" class="modal-close" aria-label="닫기" data-close><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+        <h2 class="modal-title" id="laModalTitle">새 감시 봇</h2>
+        <p class="la-warn" id="laEditNote" hidden>매매한 적이 있는 봇은 설정을 바꾸면 보유 종목과 잔고가 초기화되고 다음 회차(<span id="laNextRound"></span>회차)로 새로 시작합니다.</p>
+        <form id="laForm" class="la-form" novalidate>
+          <fieldset><legend>기본</legend>
+            <label data-for="name">이름<input name="name" maxlength="32" autocomplete="off" /></label>
+            <label data-for="initial_krw">시작금 (원)<input name="initial_krw" inputmode="numeric" /></label>
+            <label>시장<select name="market"><option value="US">미국</option><option value="KR">한국</option></select></label>
+            <div class="la-field"><span>거래 시간</span><div class="la-checks">
+              <label><input type="checkbox" name="s_regular" />정규장</label>
+              <label data-for="s_pre"><input type="checkbox" name="s_pre" />프리마켓</label>
+              <label data-for="s_after"><input type="checkbox" name="s_after" />애프터마켓</label>
+              <label data-for="s_nxt"><input type="checkbox" name="s_nxt" />NXT 장외</label></div></div>
+          </fieldset>
+          <fieldset><legend>감시 종목</legend>
+            <label>고르는 방법<select name="source"><option value="rule_us_pool">미국 규칙 봇 후보</option><option value="top_turnover">거래대금 상위</option><option value="manual">직접 입력</option></select></label>
+            <label data-for="max_candidates">감시 종목 수 (1~15)<input name="max_candidates" inputmode="numeric" /></label>
+            <label data-for="min_avg_turnover_20d"><span>20일 평균 거래대금 하한 (<span id="laCur">달러</span>)</span><input name="min_avg_turnover_20d" inputmode="decimal" placeholder="제한 없음" /></label>
+            <label class="la-wide" data-for="manual_tickers">종목 코드 (쉼표나 줄바꿈으로 구분, 최대 15개)<textarea name="manual_tickers" rows="2" autocapitalize="characters" spellcheck="false"></textarea></label>
+          </fieldset>
+          <fieldset><legend>매수</legend>
+            <label>목표가 기준<select name="anchor"><option value="pullback_from_high">고점 대비 눌림</option><option value="vwap">VWAP (정규장만)</option></select></label>
+            <label data-for="pullback_atr">눌림 폭 (20일 평균 변동폭의 배수)<input name="pullback_atr" inputmode="decimal" /></label>
+            <label data-for="vwap_prefilter_open_pct">시가 대비 허용 범위 (±%)<input name="vwap_prefilter_open_pct" inputmode="decimal" /></label>
+            <label>최대 보유 종목 수 (1~20)<input name="max_slots" inputmode="numeric" /></label>
+            <label>종목당 비중 (%, 1~100)<input name="slot_weight_pct" inputmode="decimal" /></label>
+            <label data-for="extended_slippage_bps">장외 추가 하락 조건 (bps)<input name="extended_slippage_bps" inputmode="decimal" /></label>
+          </fieldset>
+          <fieldset><legend>매도 (하나 이상)</legend>
+            <label>손절 (%)<input name="stop_loss_pct" inputmode="decimal" placeholder="없음" /></label>
+            <label>익절 (%)<input name="take_profit_pct" inputmode="decimal" placeholder="없음" /></label>
+            <label>추적 익절 발동 (%)<input name="trailing_activate_pct" inputmode="decimal" placeholder="바로 시작" /></label>
+            <label>추적 익절 폭 (%)<input name="trailing_stop_pct" inputmode="decimal" placeholder="없음" /></label>
+            <label>최대 보유 거래일<input name="max_hold_days" inputmode="numeric" placeholder="없음" /></label>
+            <div class="la-field"><span>당일 청산</span><div class="la-checks"><label><input type="checkbox" name="force_close_eod" />마감 전 모두 매도</label></div></div>
+          </fieldset>
+          <p class="la-err" id="laErr" role="alert" hidden></p>
+          <div class="sub-actions"><button type="button" class="ab-ghost-btn" data-close>취소</button><button type="submit" class="ar-primary-btn" id="laSave">만들기</button></div>
+        </form>
+      </div>
+    </div>
