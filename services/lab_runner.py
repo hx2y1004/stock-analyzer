@@ -31,6 +31,7 @@ MAX_SEND = 4                    # 한 번에 보내는 주문 수
 MAX_MINUTE, NEAR_PCT = 10, 2.0  # 1분봉: 한 번에 볼 종목 수, 목표가까지 이만큼(%) 가까울 때만
 DAILY_SEC, MINUTE_SEC, SEND_SEC, TIER_SEC = 4, 4, 6, 2      # 한 번에 쓰는 시간 한도(초). 아레나 자동 청산이 밀리지 않게
 MINUTE_AGE = 5                  # 1분봉이 이보다(분) 오래됐으면 매수하지 않음
+VWAP_BARS = 5                   # vwap 봇은 개장 뒤 이만큼(분 · 봉 수 모두) 쌓인 뒤부터 삼
 FRESH = 60                      # 체결 시각이 이보다(초) 오래된 시세로는 사지 않음
 BUY_WAIT, SELL_WAIT, BUY_TRIES = 185, 90, 3
 EOD_MIN = 20                    # 정규장 마감 몇 분 전부터 만기 · 당일 청산을 내는지
@@ -385,6 +386,16 @@ def vwap(bars):
     return sum((b[2] + b[3] + b[4]) / 3 * b[5] for b in bars) / v if v > 0 else None
 
 
+def was_above_vwap(bars):
+    """종가가 그때까지의 누적 VWAP 위였던 분봉이 하나라도 있는지"""
+    pv = v = 0
+    for b in bars:
+        pv, v = pv + (b[2] + b[3] + b[4]) / 3 * b[5], v + b[5]
+        if v > 0 and b[4] > pv / v:
+            return True
+    return False
+
+
 def _tiers(tickers, now):
     """1티어(웹소켓)로 받고 있는 종목. 보유 · 미체결이 있는 종목만 슬롯에 들어가므로 그것만 물어봄(60초 재사용)"""
     held = {t for (t,) in EX.M("ArenaPosition").query.with_entities(EX.M("ArenaPosition").ticker).distinct()}
@@ -450,7 +461,15 @@ def _check(cfg, t, rank, px, ts, now, yielded):
         why = "체결 시각이 오래됨"
     elif s != "regular" and px > target * (1 - cfg["entry"]["extended_slippage_bps"] / 1e4) or px > target:
         why = "목표가 대기"
-    elif s == "regular" and cfg["entry"]["anchor"] != "vwap":           # 최근 1분봉에서도 목표가까지 내려왔는지 확인
+    elif cfg["entry"]["anchor"] == "vwap":                              # 정규장 전용. 위에 있다가 내려온 종목만
+        bars, k = _bars(t, now)
+        if k < VWAP_BARS or len(bars) < VWAP_BARS:
+            why = f"개장 {VWAP_BARS}분 대기"
+        elif not was_above_vwap(bars):
+            why = "VWAP 위에 있던 적 없음"
+        else:
+            go, why = True, "조건 충족"
+    elif s == "regular":                                                # 최근 1분봉에서도 목표가까지 내려왔는지 확인
         bars, k = _bars(t, now)
         if not bars:
             why = "1분봉 대기 (규칙 봇 계산 중)" if yielded else "1분봉 대기"

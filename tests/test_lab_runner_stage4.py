@@ -214,14 +214,46 @@ def test_pullback_needs_a_minute_bar_at_the_target():
 def test_vwap_entry_and_prefilter():
     a = bot(cfg(entry__anchor="vwap", watchlist__manual_tickers=["AAA", "BBB", "CCC"]))
     DAILY.update({t: [(date(2026, 12, 15), 100., 106., 99., 100.)] for t in ("AAA", "BBB", "CCC")})        # 장중에 켜짐: 오늘 일봉으로 시가를 앎
-    MIN["AAA"] = [(0, 100, 102, 99, 102, 100.), (1, 102, 103, 101, 102, 300.)]                              # (101×100 + 102×300) ÷ 400
+    MIN["AAA"] = [(0, 100, 102, 99, 102, 100.), (1, 102, 103, 101, 102, 300.)] + [(i, 101.75, 101.75, 101.75, 101.75, 100.) for i in range(2, 9)]      # (101×100 + 102×300) ÷ 400
     MIN["BBB"], MIN["CCC"] = bars_at(100), None
-    CLOCK["t"] = et(9, 33)
+    CLOCK["t"] = et(9, 38)
     px("AAA", 101.5), px("BBB", 104), px("CCC", 100)
     assert tick() == 1
     assert item(a)["target_price"] == 101.75 and held(a) is not None
     assert item(a, "BBB")["reason"] == "시가에서 멀어 제외" and item(a, "CCC")["reason"] == "1분봉 대기"
     assert {c[0] for c in CALLS["minute"]} == {"AAA", "CCC"} and not held(a, "BBB") and not held(a, "CCC")
+
+
+def test_vwap_waits_five_minutes_and_five_bars():
+    a = bot(cfg(entry__anchor="vwap"))
+    DAILY["AAA"] = [(date(2026, 12, 15), 100., 106., 99., 100.)]
+    MIN["AAA"] = [(0, 100, 104, 100, 104, 100.)] + bars_at(100, 390)[1:]        # 첫 봉이 VWAP 위에서 끝남
+    px("AAA", 100)
+    CLOCK["t"] = et(9, 34, s=10)
+    assert tick() == 0 and item(a)["reason"] == "개장 5분 대기" and item(a)["target_price"]
+    CLOCK["t"] = et(9, 34, s=40)
+    assert tick() == 1 and held(a)                                      # 9:35:00
+    MIN["BBB"] = [b for b in MIN["AAA"] if b[0] not in (1, 2)]          # 거래가 없던 분이 있어 봉이 아직 넷
+    b = bot(cfg(entry__anchor="vwap", watchlist__manual_tickers=["BBB"]), "봇2")
+    DAILY["BBB"] = DAILY["AAA"]
+    px("BBB", 100)
+    CLOCK["t"] = et(9, 36)
+    assert tick() == 0 and item(b, "BBB")["reason"] == "개장 5분 대기"
+    CLOCK["t"] = et(9, 37)
+    assert tick() == 1 and held(b, "BBB")
+
+
+def test_vwap_only_buys_what_came_down_from_above():
+    a = bot(cfg(entry__anchor="vwap", watchlist__manual_tickers=["AAA", "BBB"]))
+    for t in ("AAA", "BBB"):
+        DAILY[t] = [(date(2026, 12, 15), 100., 106., 97., 100.)]
+        px(t, 98)
+    down = [(i, 101 - i * .1, 101 - i * .1, 100 - i * .1, 100 - i * .1, 100.) for i in range(30)]       # 처음부터 내리기만 함
+    MIN["AAA"], MIN["BBB"] = down, down[:10] + [(10, 100, 103, 100, 103, 100.)] + down[11:]              # 11번째 봉만 VWAP 위에서 끝남
+    CLOCK["t"] = et(10, 0)
+    assert tick() == 1 and held(a) is None and held(a, "BBB")
+    assert item(a)["reason"] == "VWAP 위에 있던 적 없음" and not RUN.was_above_vwap(down) and RUN.was_above_vwap(MIN["BBB"])
+    assert not RUN.was_above_vwap(bars_at(100)) and not RUN.was_above_vwap([])
 
 
 def test_vwap_bars_continue_from_have():
