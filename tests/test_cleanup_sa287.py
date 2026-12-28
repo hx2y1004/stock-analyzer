@@ -144,8 +144,8 @@ const grab = (a, b) => { const i = src.indexOf(a); return src.slice(i, src.index
 const window = { _lastAnalysis: { market_position: { return_20d: 3.2, return_60d: -4.1, pos_52w: 80, beta: 1.1 } } };
 const el = { innerHTML: '' }; const document = { getElementById: (id) => (id === 'companyIntro' ? el : null) };
 const sectorKo = (x) => x;
-eval(['_scBand', '_scBadge', '_sgn', 'renderCompanyIntro', '_scDetailHTML', '_fjQuarterCard'].map(fn).join('\n') + '\n' + grab('const _SC_HELP', '// ── 도움말 토글').replace(/^const /gm, 'var ')
-  + `\nconst out = { us: _scDetailHTML(d.sc, { currency: 'USD' }), kr: _scDetailHTML(d.sc, { currency: 'KRW' }), q: _fjQuarterCard({ currency: 'USD', revenue_quarters: d.rev }) };
+eval(['_curSym', '_scBand', '_scBadge', '_sgn', 'renderCompanyIntro', '_scDetailHTML', '_fjQuarterCard'].map(fn).join('\n') + '\n' + grab('const _SC_HELP', '// ── 도움말 토글').replace(/^const /gm, 'var ')
+  + `\nconst _finCur = (s) => s.currency; const out = { us: _scDetailHTML(d.sc, { currency: 'USD' }), kr: _scDetailHTML(d.sc, { currency: 'KRW' }), q: _fjQuarterCard({ currency: 'USD', revenue_quarters: d.rev }) };
   renderCompanyIntro({ business_summary: '요약문' }); out.i1 = el.innerHTML; renderCompanyIntro({ company_overview: { '기업소개': 'AI 소개' } }); out.i2 = el.innerHTML; renderCompanyIntro({}); out.i3 = el.innerHTML;
   console.log(JSON.stringify(out));`);
 """
@@ -232,8 +232,8 @@ def test_quarter_revenue_keys(route, fake, _clean, rows, want):  # noqa: F811
 
 
 def test_versions_and_guardrails():
-    assert "CACHE_VERSION = 'sa-v304'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v24"
-    assert "main.js?v=185" in INDEX and "chart.js?v=20" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v25"
+    assert "main.js?v=186" in INDEX and "chart.js?v=21" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
     assert "ai_bots.js?v=75" in _read("templates", "ai_bots.html")
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
         assert "style.css?v=267" in _read("templates", f"{t}.html"), t

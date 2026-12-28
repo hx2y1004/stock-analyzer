@@ -443,7 +443,7 @@ def test_analyze_cache_session_invalidation(monkeypatch):
     assert got is not None and got[1].startswith("{") and got[2]["current_price"] == 1.0
     assert A._analyze_body_ttl({"is_market_open": False, "regular_close_exact": False}) == 60
     assert A._analyze_body_ttl({"is_market_open": True, "regular_close_exact": False}) == A._ANALYZE_TTL
-    assert A._ANALYZE_VER == "v24"
+    assert A._ANALYZE_VER == "v25"
 
 
 def test_analyze_route_uses_or_skips_cache(monkeypatch):
@@ -548,7 +548,7 @@ def test_session_badge_not_duplicated_sa236():
     if not node:
         pytest.skip("node 없음")
     js = open(os.path.join(ROOT, "static/js/main.js"), encoding="utf-8").read()
-    names = ["_isKrw", "_syncExtLine", "_extFromPoll", "_hasExtRow", "_stockPollMs", "_rateTxt", "_freshnessHtml", "_extTimeKst", "_renderExtRow", "_esc", "fmt", "_formatBarTimestamp"]
+    names = ["_isKrw", "_syncExtLine", "_extFromPoll", "_hasExtRow", "_stockPollMs", "_rateTxt", "_freshnessHtml", "_extTimeKst", "_renderExtRow", "_esc", "_curSym", "_money", "fmt", "_formatBarTimestamp"]
     parts = []
     for n in names:
         i = js.index(f"function {n}(")

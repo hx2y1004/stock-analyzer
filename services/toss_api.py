@@ -179,7 +179,7 @@ def is_eligible(ticker):
     t = (ticker or "").strip().upper()
     if not t:
         return False
-    if t.startswith("^") or "=" in t:   # ^KS11, ^GSPC, KRW=X 등
+    if t.startswith("^") or "=" in t or t.endswith((".T", ".HK")):   # ^KS11, ^GSPC, KRW=X 등 · 도쿄 · 홍콩은 토스에 없음
         return False
     if t.endswith(".KS") or t.endswith(".KQ"):
         return True

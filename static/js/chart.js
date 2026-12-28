@@ -17,8 +17,8 @@
   const RANGE_KEYS = { '5m': ['1D', '3D', '5D', 'ALL'], '10m': ['1D', '3D', '5D', '1M', 'ALL'], '1h': ['5D', '1M', '3M', 'ALL'], day: ['1M', '3M', '6M', '1Y', 'ALL'] };
   const DEFAULT_RANGE = { '5m': 'BARS', '10m': 'BARS', '1h': 'BARS', '1d': '6M', '1wk': '1Y', '1mo': 'ALL' };
   const INTRA_IVS = ['5m', '10m', '1h'];
-  const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570 };   // 정규장 시작 (거래소 현지 분)
-  const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960 };  // 정규장 마감
+  const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570, 'Asia/Tokyo': 540, 'Asia/Hong_Kong': 570 };   // 정규장 시작 (거래소 현지 분)
+  const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960, 'Asia/Tokyo': 930, 'Asia/Hong_Kong': 960 };  // 정규장 마감
   const EXT_COLOR = '#cbd5e1';        // 장외 가격 표시 (sa-v278)
   const BB_LINE = '#f0c35c', BB_MID = 'rgba(240,195,92,0.45)', BB_FILL = 'rgba(215,206,158,0.12)';   // 볼린저 밴드: 위아래 선 · 중심선 · 사이 채움
   // 이동평균선: 긴 기간일수록 굵게, 긴 것부터 그려 짧은 선이 위에 온다
@@ -69,6 +69,7 @@
   const stock = () => window._lastStock || {};
   const isKRW = () => stock().currency === 'KRW' || /\.(KS|KQ)$/i.test(stock().ticker || '');
   const isUSD = () => !isKRW() && (stock().currency || 'USD') === 'USD';
+  const exchTz = () => (isKRW() ? 'Asia/Seoul' : { JPY: 'Asia/Tokyo', HKD: 'Asia/Hong_Kong' }[stock().currency] || 'America/New_York');
   const scheme = () => (S.color === 'auto' ? (isKRW() ? 'kr' : 'us') : S.color);
   const palette = () => COLORS[scheme()];
 
@@ -94,8 +95,9 @@
   function fmtPrice(v) {
     if (v == null || !isFinite(v)) return '—';
     if (isKRW()) return Math.round(v).toLocaleString('ko-KR');
-    const s = Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return isUSD() ? '$' + s : s;
+    const yen = stock().currency === 'JPY';
+    const s = Number(v).toLocaleString('en-US', { minimumFractionDigits: yen ? 0 : 2, maximumFractionDigits: yen ? 1 : 2 });
+    return ({ USD: '$', JPY: '¥', HKD: 'HK$' }[stock().currency || 'USD'] || '') + s;
   }
   function fmtNum(v) {           // MACD 등 통화 단위지만 기호 없이
     if (v == null || !isFinite(v)) return '—';
@@ -322,7 +324,7 @@
 
   // 마감이 확정된 봉까지의 개수: 정규장이 끝나기 전이면 오늘 봉을 뺀다 (지지·저항 · 패턴이 장중에 흔들리지 않게)
   function closedCount(data) {
-    const i = lastIndex(), tz = isKRW() ? 'Asia/Seoul' : 'America/New_York', now = isoOf(tzShift(Math.floor(Date.now() / 1000), tz));
+    const i = lastIndex(), tz = exchTz(), now = isoOf(tzShift(Math.floor(Date.now() / 1000), tz));
     const open = i >= 0 && data.dates[i] === now.slice(0, 10) && +now.slice(11, 13) * 60 + +now.slice(14, 16) < REG_CLOSE[tz];
     return open ? i : i + 1;
   }

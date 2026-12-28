@@ -70,7 +70,7 @@ def test_quick_chips_only_when_empty():
 def test_body_search_card_hidden_but_kept(client):
     home, stock = (client.get(p).get_data(as_text=True) for p in ("/", "/stock/AAPL"))
     assert '<body class="pg-home home-mode">' in home and '<body class="pg-home stock-mode">' in stock
-    assert "body.home-mode .search-section, body.stock-mode .search-section { display: none; }" in RULES       # 종목 상세도 숨김 (sa-v304)
+    assert "body.home-mode .search-section, body.stock-mode .search-section { display: none; }" in RULES       # 종목 상세도 숨김 (sa-v305)
     assert "body.home-mode .market-dashboard, body.stock-mode .result { padding-top: var(--page-gap); }" in RULES
     for html in (home, stock):                                                          # 대신 쓰는 헤더 검색 · 하단 독
         assert 'id="hsOpen"' in html and 'id="hsForm"' in html and 'id="saDock"' in html

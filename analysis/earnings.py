@@ -230,7 +230,7 @@ def build(ticker, dates_df=None, history_df=None, cal=None, today=None):
     summary = {"quarters": len(last4), "beats": beats, "beat_ratio": f"{beats}/{len(last4)}" if last4 else None,
                "avg_surprise_pct": round(sum(sp) / len(sp), 1) if sp else None,
                "beat_streak": beat_streak, "miss_streak": miss_streak}
-    return {"available": True, "ticker": ticker, "currency": "KRW" if kr else "USD",
+    return {"available": True, "ticker": ticker, "currency": "KRW" if kr else "JPY" if ticker.endswith(".T") else None if ticker.endswith(".HK") else "USD",   # 홍콩은 공시 통화가 회사마다 달라 기호 없이
             "next_earnings": nxt, "history": hist, "summary": summary, "source": "yfinance"}
 
 

@@ -14,7 +14,8 @@
     if (!r.ok) throw new Error(d.error || '요청 실패');
     return d;
   }
-  const fmtPx = (v, kr) => (v == null ? '—' : kr ? `${Math.round(v).toLocaleString('ko-KR')}원` : `$${(+v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const isAsia = (t) => /\.(T|HK)$/i.test(t || '');
+  const fmtPx = (v, kr, t) => (v == null ? '—' : kr ? `${Math.round(v).toLocaleString('ko-KR')}원` : `${/\.T$/i.test(t || '') ? '¥' : /\.HK$/i.test(t || '') ? 'HK$' : '$'}${(+v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
   const roundPx = (v, kr) => (kr ? Math.round(v) : Math.round(v * 100) / 100);
   const TYPE = { target: '목표가', stop: '손절가', rsi_low: 'RSI 과매도', rsi_high: 'RSI 과매수', disclosure: '공시', insider_buy: '내부자 매수', earnings: '실적 D-1' };
   const ago = (iso) => {
@@ -105,25 +106,25 @@
       <label class="al-tog"><span class="al-tog-t">${label}<small>${sub}</small></span>
         <input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i aria-hidden="true"></i></label>`;
     body.innerHTML = `
-      <p class="al-cur">현재가 <b>${fmtPx(price, kr)}</b> <span class="al-tk">${esc(ticker)}</span></p>
+      <p class="al-cur">현재가 <b>${fmtPx(price, kr, ticker)}</b> <span class="al-tk">${esc(ticker)}</span></p>
       <div class="al-field">
         <label for="alTarget">목표가 <small>이상 도달 시 · 1회 알림 후 자동 해제</small></label>
-        <div class="al-inrow"><input id="alTarget" type="number" inputmode="decimal" min="0" step="${step}" placeholder="${price ? fmtPx(price * 1.1, kr) : '목표가'}" value="${rule && rule.target_price != null ? rule.target_price : ''}">
+        <div class="al-inrow"><input id="alTarget" type="number" inputmode="decimal" min="0" step="${step}" placeholder="${price ? fmtPx(price * 1.1, kr, ticker) : '목표가'}" value="${rule && rule.target_price != null ? rule.target_price : ''}">
           <span class="al-pct" id="alTargetPct"></span></div>
         <div class="al-chips"><button type="button" data-f="alTarget" data-p="5">+5%</button><button type="button" data-f="alTarget" data-p="10">+10%</button><button type="button" data-f="alTarget" data-p="20">+20%</button><button type="button" class="al-clear" data-f="alTarget">지우기</button></div>
       </div>
       <div class="al-field">
         <label for="alStop">손절가 <small>이하 도달 시 · 1회 알림 후 자동 해제</small></label>
-        <div class="al-inrow"><input id="alStop" type="number" inputmode="decimal" min="0" step="${step}" placeholder="${price ? fmtPx(price * 0.9, kr) : '손절가'}" value="${rule && rule.stop_price != null ? rule.stop_price : ''}">
+        <div class="al-inrow"><input id="alStop" type="number" inputmode="decimal" min="0" step="${step}" placeholder="${price ? fmtPx(price * 0.9, kr, ticker) : '손절가'}" value="${rule && rule.stop_price != null ? rule.stop_price : ''}">
           <span class="al-pct" id="alStopPct"></span></div>
         <div class="al-chips"><button type="button" data-f="alStop" data-p="-5">-5%</button><button type="button" data-f="alStop" data-p="-10">-10%</button><button type="button" data-f="alStop" data-p="-20">-20%</button><button type="button" class="al-clear" data-f="alStop">지우기</button></div>
       </div>
       <div class="al-togs">
         ${tog('alRsiLow', rule && rule.rsi_oversold, 'RSI 과매도', 'RSI(14) 30 이하 · 24시간에 1번')}
         ${tog('alRsiHigh', rule && rule.rsi_overbought, 'RSI 과매수', 'RSI(14) 70 이상 · 24시간에 1번')}
-        ${tog('alDisc', rule && rule.disclosure_enabled, '공시 · 내부자 매수 · 실적', `${kr ? 'DART 주요 공시·임원 장내 매수' : 'SEC 8-K·Form 4 내부자 매수'} · 실적 발표 전날`)}
+        ${tog('alDisc', rule && rule.disclosure_enabled, '공시 · 내부자 매수 · 실적', `${kr ? 'DART 주요 공시·임원 장내 매수 · ' : isAsia(ticker) ? '' : 'SEC 8-K·Form 4 내부자 매수 · '}실적 발표 전날`)}
       </div>
-      <p class="al-note">가격·RSI는 정규장 중 5분마다(${kr ? '한국 09:00~15:30' : '미국 정규장'}), 공시·실적은 30분마다 확인해요. 시세는 최대 몇 분 늦을 수 있어요.</p>
+      <p class="al-note">가격·RSI는 정규장 중 5분마다(${kr ? '한국 09:00~15:30' : isAsia(ticker) ? '현지 정규장, 15분 지연 시세' : '미국 정규장'}), 공시·실적은 30분마다 확인해요. 시세는 최대 몇 분 늦을 수 있어요.</p>
       <div class="al-pushbox"></div>
       <p class="al-msg" role="status"></p>
       <div class="al-foot">
@@ -211,8 +212,8 @@
   function refreshHome() { if (homeEl && homeEl.isConnected && !homeEl.closest('.hidden')) renderHome(homeEl); }
   function badges(r) {
     const kr = r.currency === 'KRW', out = [];
-    if (r.target_price != null) out.push(`<span class="al-b tgt">목표 ${fmtPx(r.target_price, kr)}</span>`);
-    if (r.stop_price != null) out.push(`<span class="al-b stp">손절 ${fmtPx(r.stop_price, kr)}</span>`);
+    if (r.target_price != null) out.push(`<span class="al-b tgt">목표 ${fmtPx(r.target_price, kr, r.ticker)}</span>`);
+    if (r.stop_price != null) out.push(`<span class="al-b stp">손절 ${fmtPx(r.stop_price, kr, r.ticker)}</span>`);
     if (r.rsi_oversold) out.push('<span class="al-b">RSI ≤30</span>');
     if (r.rsi_overbought) out.push('<span class="al-b">RSI ≥70</span>');
     if (r.disclosure_enabled) out.push('<span class="al-b">공시·실적</span>');

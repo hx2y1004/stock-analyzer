@@ -23,6 +23,9 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from analysis.ai_analysis import fmt_price
+from market.market_hours import market_of
+
 D = {}
 KST = ZoneInfo("Asia/Seoul")
 RSI_LOW, RSI_HIGH = 30.0, 70.0
@@ -58,14 +61,13 @@ def is_kr(t):
     return (t or "").upper().endswith((".KS", ".KQ"))
 
 
-def market_of(t):
-    return "KR" if is_kr(t) else "US"
+_CUR = {"KR": "KRW", "US": "USD", "JP": "JPY", "HK": "HKD"}
 
 
 def fmt_px(v, ticker):
     if v is None:
         return "-"
-    return f"{v:,.0f}원" if is_kr(ticker) else f"${v:,.2f}"
+    return fmt_price(v, _CUR[market_of(ticker)])
 
 
 def who(rule):
@@ -78,7 +80,7 @@ def rule_dict(r):
     return {"ticker": r.ticker, "stock_name": r.stock_name, "target_price": r.target_price, "stop_price": r.stop_price,
             "rsi_oversold": bool(r.rsi_oversold), "rsi_overbought": bool(r.rsi_overbought),
             "disclosure_enabled": bool(r.disclosure_enabled), "enabled": bool(r.enabled), "market": market_of(r.ticker),
-            "currency": "KRW" if is_kr(r.ticker) else "USD", "active": has_condition(r),
+            "currency": _CUR[market_of(r.ticker)], "active": has_condition(r),
             "created_at": r.created_at.isoformat() + "Z" if r.created_at else None,
             "updated_at": r.updated_at.isoformat() + "Z" if r.updated_at else None}
 
@@ -341,7 +343,7 @@ def check_events(now=None, force=False):
         est = n.get("eps_estimate")
         for r in [r for r in rules if r.ticker == tk]:
             _fire(out, r, "earnings", f"earn:{tk}:{n['date']}", f"🗓 내일 실적 발표 · {who(r)}",
-                  f"{n['date'][5:].replace('-', '.')}{sess} 발표 예정" + (f" · 예상 EPS {fmt_px(est, tk) if is_kr(tk) else f'${est:.2f}'}" if est is not None else ""))
+                  f"{n['date'][5:].replace('-', '.')}{sess} 발표 예정" + (f" · 예상 EPS {fmt_px(est, tk)}" if est is not None else ""))
     res = deliver(out)
     # 오래된 이력 정리
     try:
