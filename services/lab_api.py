@@ -1,5 +1,5 @@
 """실험실 API (통합 4단계) — /api/arena/v1/lab/*. 소유자(_is_toss_owner) 전용, 모든 응답 no-store.
-정식 규칙 봇(장부를 따라 하는 계좌)은 보기만 하고, 노코드 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화를 할 수 있음."""
+정식 규칙 봇(장부를 따라 하는 계좌)은 보기만 하고, 커스텀 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화 · 삭제를 할 수 있음."""
 import json
 import secrets
 
@@ -10,6 +10,7 @@ from services.arena_exchange import ArenaError, s4
 
 bp = Blueprint("lab_api", __name__, url_prefix="/api/arena/v1/lab")
 D = {}
+DELETED = "deleted"             # 지운 봇의 status. 행과 매매 기록은 남기고 화면 · 감시에서만 뺌
 
 
 def init(deps):
@@ -36,7 +37,7 @@ def _no_store(r):
 # ── 읽기 ────────────────────────────────────────────────────────────────
 def _agent(agent_id, nocode=False):
     a = EX.M("ArenaAgent").query.get(agent_id)
-    if a is None or not EX.is_lab(a) or not (RUN.is_nocode(a) or a.rule_book in LR.BOOKS):
+    if a is None or a.status == DELETED or not EX.is_lab(a) or not (RUN.is_nocode(a) or a.rule_book in LR.BOOKS):
         raise ArenaError(404, "not_found", "실험실 봇이 없습니다")
     if nocode and not RUN.is_nocode(a):
         raise ArenaError(409, "rule_bot", "정식 규칙 봇은 장부를 따라 하는 계좌라 바꿀 수 없습니다")
@@ -84,7 +85,7 @@ def _nocode_bot(a, clones=None):
     return {"type": "nocode", "id": a.id, "slug": a.slug, "name": a.nickname, "is_enabled": a.is_enabled is not False, "attempt_no": int(a.attempt_no or 1),
             "market": m, "equity_krw": eq, "return_pct": ret, "positions_count": _count(a), "max_slots": (cfg.get("entry") or {}).get("max_slots"),
             "active_days": RUN.trading_days(m, RUN.datetime.fromtimestamp(EX._epoch(since), LR._tz(m)).date(), LR._today(m, now)) if since else 0,
-            "clone_count": clones.get(a.id, 0) if clones is not None else A.query.filter_by(cloned_from_agent_id=a.id).count(),
+            "clone_count": clones.get(a.id, 0) if clones is not None else A.query.filter(A.cloned_from_agent_id == a.id, A.status != DELETED).count(),
             "cloned_from_agent_id": a.cloned_from_agent_id, "strategy_config": cfg, "watch_count": len(snap["items"]),
             "ws_tier_count": sum(z["tier"] == "ws" for z in snap["items"])}
 
@@ -104,7 +105,7 @@ def overview():
     for a in A.query.filter(A.agent_type == EX.LAB, A.rule_book.in_(LR.BOOKS), A.cloned_from_agent_id.is_(None)).order_by(A.id):
         rule.setdefault(a.rule_book, a)
     clones = {}
-    for (i,) in A.query.filter(A.cloned_from_agent_id.isnot(None)).with_entities(A.cloned_from_agent_id):
+    for (i,) in A.query.filter(A.cloned_from_agent_id.isnot(None), A.status != DELETED).with_entities(A.cloned_from_agent_id):
         clones[i] = clones.get(i, 0) + 1
     return API._resp({"runner_enabled": RUN.enabled(), "rule_bots": [_rule_bot(b, rule.get(b)) for b in LR.BOOKS],
                       "nocode_bots": [_nocode_bot(a, clones) for a in RUN.nocode_query().all()]})
@@ -126,7 +127,7 @@ def detail(agent_id):
     return API._resp(out)
 
 
-# ── 바꾸기 (노코드 봇만) ────────────────────────────────────────────────
+# ── 바꾸기 (커스텀 봇만) ────────────────────────────────────────────────
 def _body(allowed, need_json=True):
     j = API.request.get_json(silent=True)
     if j is None and not need_json and not API.request.get_data():
@@ -195,7 +196,7 @@ def patch(agent_id):
         raise ArenaError(400, "empty", "바꿀 값이 없습니다")
     cfg = RUN.validate_strategy_config(j["strategy_config"]) if "strategy_config" in j else None
     reset = False
-    with RUN.GUARD:                                                     # 감시 봇이 주문을 넣는 도중에는 바꾸지 않음
+    with RUN.GUARD:                                                     # 커스텀 봇이 주문을 넣는 도중에는 바꾸지 않음
         a = _agent(agent_id, nocode=True)
         if "is_enabled" in j:
             a.is_enabled = j["is_enabled"]
@@ -217,3 +218,38 @@ def reset(agent_id):
         r = EX.reset_lab_agent(a, reason="직접 초기화")
         RUN.forget(agent_id)
     return API._resp({**r, "agent": _nocode_bot(_agent(agent_id))})
+
+
+@bp.route("/agents/<int:agent_id>", methods=["DELETE"])
+def delete(agent_id):
+    """커스텀 봇 지우기 = 보관: 계좌 · 주문 · 일지 · 자산 기록은 그대로 두고 status 만 바꿔 목록 · 상세 · 감시 · 자산 기록에서 뺌.
+    보유 종목이 있으면 409, 미체결 주문은 취소. 이름은 바로 다시 쓸 수 있게 비움(원래 이름은 display_name)"""
+    A, O = EX.M("ArenaAgent"), EX.M("ArenaOrder")
+    a = A.query.get(agent_id)
+    if a is None or a.status == DELETED:
+        raise ArenaError(404, "not_found", "실험실 봇이 없습니다")
+    if not RUN.is_nocode(a):
+        raise ArenaError(400, "not_custom", "커스텀 봇만 삭제할 수 있습니다")
+    held = ArenaError(409, "has_positions", "보유 종목을 먼저 정리(초기화)한 뒤 삭제해 주세요")
+    with RUN.GUARD:                                                     # 이 봇의 새 주문이 끼어들지 않게
+        if _count(a):
+            raise held
+        for (i,) in O.query.filter_by(agent_id=agent_id, status="PENDING").with_entities(O.id).all():
+            try:
+                EX.cancel_order(a, i)
+            except ArenaError as e:                                     # 그새 체결됐으면 아래에서 다시 봄
+                EX._db().session.rollback()
+                if e.code != "not_pending":
+                    raise
+        with EX.locked(agent_id):
+            a = EX._for_update(A.query.filter_by(id=agent_id)).populate_existing().first()
+            if a is None or a.status == DELETED:
+                raise ArenaError(404, "not_found", "실험실 봇이 없습니다")
+            if _count(a):
+                raise held
+            a.display_name = a.nickname
+            a.nickname = f"{a.nickname[:16]} (삭제 {a.id})"
+            a.status, a.is_active, a.is_enabled = DELETED, False, False
+            EX._db().session.commit()
+        RUN.forget(agent_id)
+    return API._resp({"deleted": agent_id})

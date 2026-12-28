@@ -157,7 +157,7 @@ def is_nocode(a):
 
 def nocode_query():
     A = EX.M("ArenaAgent")
-    return A.query.filter(A.agent_type == EX.LAB, A.rule_book.is_(None), A.strategy_config_json.isnot(None)).order_by(A.id)
+    return A.query.filter(A.agent_type == EX.LAB, A.rule_book.is_(None), A.strategy_config_json.isnot(None), A.status == "approved").order_by(A.id)
 
 
 def _bots():

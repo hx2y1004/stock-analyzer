@@ -608,7 +608,7 @@ def make(web, name="눌림목", **kw):
 def test_api_is_owner_only(web):
     i = make(web)["id"]
     P2.ADMIN["on"] = False
-    calls = [("get", "/overview"), ("get", f"/agents/{i}"), ("post", "/agents"), ("post", f"/agents/{i}/clone"), ("patch", f"/agents/{i}"), ("post", f"/agents/{i}/reset")]
+    calls = [("get", "/overview"), ("get", f"/agents/{i}"), ("post", "/agents"), ("post", f"/agents/{i}/clone"), ("patch", f"/agents/{i}"), ("post", f"/agents/{i}/reset"), ("delete", f"/agents/{i}")]
     for user, code in ((P2.FakeUser(2), 403), (None, 401)):
         P2.USER["u"] = user
         for m, u in calls:
@@ -691,6 +691,67 @@ def test_api_rule_bots(web, monkeypatch):
     assert "rule_us" not in r.get_data(as_text=True) and "rule_us" not in json.dumps(d)            # 규칙의 내부 이름은 안 나감
     for m, u, j in (("post", "/clone", {}), ("post", "/reset", {}), ("patch", "", {"is_enabled": False})):
         assert getattr(web, m)(f"{U}/agents/{a.id}{u}", json=j).status_code == 409
+
+
+def test_api_delete_custom(web):
+    a, b = make(web), make(web, name="남는 봇")
+    i, u = a["id"], f"{U}/agents/{a['id']}"
+    c = web.post(f"{u}/clone").get_json()["agent"]["id"]
+    px("AAA", 99)
+    assert tick() == 2 and held(M.ArenaAgent.query.get(i))
+    r = web.delete(u)
+    assert r.status_code == 409 and "보유 종목을 먼저 정리(초기화)한 뒤 삭제해 주세요" in json.dumps(r.get_json(), ensure_ascii=False)
+    assert M.ArenaAgent.query.get(i).status == "approved" and held(M.ArenaAgent.query.get(i))
+    assert web.post(f"{u}/reset").status_code == 200
+    n, w = M.ArenaOrder.query.filter_by(agent_id=i).count(), M.ArenaWallet.query.get(i)
+    RUN._SNAP[i] = {"at": 1, "session": None, "items": [], "dropped": 0}
+    r = web.delete(u)
+    assert (r.status_code, r.get_json()["deleted"], r.headers["Cache-Control"]) == (200, i, "no-store")
+    # 어디에서도 안 보이고 다시 사지 않음
+    assert i not in RUN._SNAP and [x["id"] for x in web.get(f"{U}/overview").get_json()["nocode_bots"]] == [b["id"], c]
+    assert [x.id for x in RUN.nocode_query()] == [b["id"], c]
+    for m, x in (("get", ""), ("patch", ""), ("delete", ""), ("post", "/clone"), ("post", "/reset")):
+        assert getattr(web, m)(u + x, **({} if m == "get" else {"json": {"is_enabled": True} if m == "patch" else {}})).status_code == 404, (m, x)
+    tick(n=3)
+    assert not held(M.ArenaAgent.query.get(i)) and M.ArenaOrder.query.filter_by(agent_id=i).count() == n > 0 and M.ArenaWallet.query.get(i) is not None      # 기록은 남음
+    snaps = M.ArenaEquitySnapshot.query.filter_by(agent_id=i).count()
+    EX.snapshot_15m(CLOCK["t"])
+    assert M.ArenaEquitySnapshot.query.filter_by(agent_id=i).count() == snaps
+    assert make(web)["id"] != i and M.ArenaAgent.query.get(i).display_name == "눌림목"                       # 같은 이름을 바로 다시 씀
+
+
+def test_api_delete_cancels_waiting_orders(web):
+    i = make(web)["id"]
+    px("AAA", 99, fill=101)
+    assert tick() == 1 and [o.status for o in orders()] == ["PENDING"]
+    assert web.delete(f"{U}/agents/{i}").status_code == 200
+    w = M.ArenaWallet.query.get(i)
+    assert [o.status for o in orders()] == ["CANCELLED"] and (int(w.reserved_krw), float(w.reserved_usd)) == (0, 0)
+
+
+def test_api_delete_sees_a_fill_during_the_cancel(web, monkeypatch):
+    """취소하려는 사이에 체결되면 지우지 않음"""
+    i, real = make(web)["id"], EX.cancel_order
+    px("AAA", 99, fill=101)
+    tick()
+
+    def late(a, oid, **kw):
+        real(a, oid, **kw)
+        give(M.ArenaAgent.query.get(i), "BBB")
+        raise EX.ArenaError(409, "not_pending", "이미 FILLED 상태입니다")
+    monkeypatch.setattr(EX, "cancel_order", late)
+    assert web.delete(f"{U}/agents/{i}").status_code == 409 and M.ArenaAgent.query.get(i).status == "approved"
+
+
+def test_api_delete_refuses_rule_bots(web, monkeypatch):
+    monkeypatch.setattr(LR, "start_day", lambda: "2026-12-14")
+    a = LR._agents(CLOCK["t"])["rule_us_lead/us"]
+    P2.mk_agent()
+    out = M.ArenaAgent.query.filter(M.ArenaAgent.agent_type != "lab").first()
+    for x in (a.id, out.id):
+        assert web.delete(f"{U}/agents/{x}").status_code == 400
+    assert web.delete(f"{U}/agents/9999").status_code == 404
+    assert {x.status for x in M.ArenaAgent.query} == {"approved"}
 
 
 # ── 8. 속도 · 연결 ──────────────────────────────────────────────────────

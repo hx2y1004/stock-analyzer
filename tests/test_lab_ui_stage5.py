@@ -72,6 +72,7 @@ def test_files():
     assert css.count("{") == css.count("}")
     assert not re.search(r"rule_us_lead|rule_us_intraday|rule_kr_intraday", js + html)                # 규칙의 내부 이름
     names = set(re.findall(r'name="(\w+)"', html))
+    assert not re.search("노코드|감시 봇", js + html) and all(t in html + js for t in ("+ 새 커스텀<", "새 커스텀 만들기", "커스텀 수정", ">커스텀 삭제<"))
     assert 'id="laRefresh"' not in html and "POLL_MS = 5000" in js and "매매일지" not in html + js
     used = set(re.findall(r"\['(\w+)', '(?:watchlist|entry|exit)', '[가-힣]", js))
     assert len(used) == 12 and used <= names and {"name", "initial_krw", "market", "source", "anchor", "manual_tickers", "force_close_eod", "s_regular", "s_pre", "s_after", "s_nxt"} <= names
@@ -112,7 +113,7 @@ def test_status_filter_and_list():
     assert "규칙 봇: 실패" in z["err"] and "눌림목" in z["err"] and z["unknown"] == ""
     assert re.findall(r'ar-mkt">([^<]+)<', z["rule"]) == ["US", "KR", "KR+US", "US", "KR"]
     assert ">감시 전용<" in z["off"] and "LAB_RUNNER_ENABLED=0" in z["off"] and ">가동 중<" in z["on"]
-    assert re.findall(r">([^<]+)</button>", z["chips"]) == ["전체 (7)", "정식 규칙 (5)", "노코드 감시 (2)"] and re.search(r'active" data-f="nocode" aria-pressed="true"', z["chips"])
+    assert re.findall(r">([^<]+)</button>", z["chips"]) == ["전체 (7)", "정식 규칙 (5)", "커스텀 (2)"] and re.search(r'active" data-f="nocode" aria-pressed="true"', z["chips"])
     keys = lambda k: re.findall(r'data-key="([^"]+)"', z[k])
     assert keys("all") == ["r:us-lead", "r:kr-small", "r:hybrid", "r:us-intraday", "r:kr-intraday", "n:7", "n:8"] and keys("rule") == keys("all")[:5] and keys("nocode") == keys("all")[5:]
     assert z["all"].count("is-sel") == 1 and "눌림목 &lt;img" in z["all"] and "+1.40%" in z["all"] and "-1.50%" in z["all"] and "—" in z["rule"]
@@ -120,7 +121,7 @@ def test_status_filter_and_list():
     state = lambda k: [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<td class="ar-num la-st">(.*?)</td>', z[k])]
     assert state("all") == ["시험 중"] * 4 + ["가동 중"] * 2 + ["꺼짐"] and state("live")[-2:] == ["감시 전용", "꺼짐"] and "data-toggle" not in z["all"]
     assert "괴리" not in z["all"] and z["live"].count("괴리 +6.8bps") == 1                                        # 체결 괴리는 전환한 뒤 연결된 봇에만
-    assert "아직 감시 봇이 없습니다" in z["none"]
+    assert "아직 커스텀 봇이 없습니다" in z["none"] and z["all"].count(">커스텀<") == 2 and z["all"].count(">규칙<") == 5
 
 
 def test_chart_lines():
@@ -159,12 +160,13 @@ def test_rule_book_detail():
     assert "100,000,000원" in z["early"] and "보유 0종목" in z["early"] and "ar-mix" not in z["early"]
     assert kv(z["live"]) == {"규칙 장부 수익률": "+2.20%", "아레나 실체결 수익률": "+1.40%", "평균 체결가 괴리": "+6.8bps", "미체결률": "11.11%"}
     assert kv(z["pair"])["아레나 실체결 수익률"] == "하루 보유 +1.40%실적 급등주 —"
-    assert all(t in z["hold"] for t in ("A&amp;B", "10주", "$420.00", "$431.10", "+2.41%", "6,250,950원", "70,000원")) and "la-part" not in z["hold"]
+    assert all(t in z["hold"] for t in ("A&amp;B", "10주", "$420.00", "$431.10", "+2.41%", "6,250,950원", "+147,103원", "비중 6.2%", "70,000원")) and "la-part" not in z["hold"]
+    assert z["hold"].count("ar-pos-table") == 1 and z["hold"].count('<td class="c-stop ar-num ar-muted">') == 2 and "직접 관리" not in z["hold"] and "여유" not in z["hold"]      # 장부에는 손절가가 없음 → —
     assert all(t in z["trades"] for t in ("매수", "매도", "-3.20%", "26.12.24", "&lt;i&gt;10위")) and "전체" not in z["trades"]
     part = lambda h: [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<h3 class="la-part">(.*?)</h3>', h)]
-    assert part(z["h2"]) == ["미국 몫 보탠 수익률 +1.50%p", "한국 몫 보탠 수익률 -0.40%p"] and z["h2"].index("A&amp;B") < z["h2"].index("한국 몫") < z["h2"].index("보유 종목이 없습니다")
+    assert part(z["h2"]) == ["미국 몫 보탠 수익률 +1.50%p", "한국 몫 보탠 수익률 -0.40%p"] and z["h2"].index("A&amp;B") < z["h2"].index("한국 몫") < z["h2"].index("보유 중인 종목이 없습니다")
     assert z["t2"].count("/stock/") == 31 and z["t2"].count("최근 30건만 표시") == 1 and "없습니다" not in z["t2"] and [x.split(" 보탠")[0] for x in part(z["day"])] == ["하루 보유", "실적 급등주"]
-    assert "보유 종목이 없습니다" in z["none"] and "최근 매매가 없습니다" in z["none"]
+    assert "보유 중인 종목이 없습니다" in z["none"] and "최근 매매가 없습니다" in z["none"]
 
 
 def test_arena_numbers_only_after_launch_and_only_for_linked_bots():
@@ -191,21 +193,23 @@ def test_diffs_and_arena_holdings():
     assert all(s in z["hold"] for s in ("A&amp;B", "$420.00", "$431.10", "+144,300원", "+2.64%", "70,000원"))
 
 
-def test_position_bar():
-    z = node("""const p = (o) => ({ ticker: 'NVDA', name: 'N', qty: 40, currency: 'USD', entry_price: '100', price: '105', stop_loss_price: '90', take_profit_price: '140', trailing_stop_price: null, trailing_activate_price: '110', peak_price: '106', market_value_krw: 105, cost_basis_krw: 100, ...o });
-      const s = (o) => { const b = L.barOf(p(o)); return { m: b.marks.map((x) => [x.k, x.label, x.pos]), low: b.low && b.low.k, high: b.high && b.high.k, exits: b.exits }; };
-      out.before = s({}); out.after = s({ price: '125', peak_price: '130', trailing_stop_price: '119.6' }); out.tight = s({ price: '125', peak_price: '130', trailing_stop_price: '88' });
-      const none = { stop_loss_price: null, take_profit_price: null, trailing_activate_price: null, peak_price: null };
-      out.none = s(none); out.nopx = s({ ...none, price: null }); out.html = L.barsHtml([p({ name: '<b>굵게</b>' })]); out.html2 = L.barsHtml([p({ trailing_stop_price: '119.6', price: '125' })]); out.html3 = L.barsHtml([p(none)]) + L.barsHtml([p({ ...none, price: null, market_value_krw: null })]); out.empty = L.barsHtml([]);""")
-    b = z["before"]
-    assert dict((k, (n, round(x))) for k, n, x in b["m"]) == {"stop": ("손절선", 0), "trail": ("추적 발동가", 40), "entry": ("진입가", 20), "now": ("현재가", 30), "peak": ("최고가", 32), "take": ("익절선", 100)}
-    assert (b["low"], b["high"], b["exits"]) == ("stop", "take", True)
-    a = z["after"]
-    assert ("trail", "추적 익절선") in [(k, n) for k, n, _ in a["m"]] and a["low"] == "trail" and z["tight"]["low"] == "stop"      # 먼저 닿는(높은) 선까지 칠함
-    assert z["none"]["exits"] is False and z["none"]["low"] is None and [round(x) for _, _, x in z["none"]["m"]] == [0, 100] and z["nopx"]["m"][0][2] == 50
-    clean(z["html"], z["html2"], z["html3"], z["empty"])
-    assert "추적 발동가" in z["html"] and "추적 익절선" not in z["html"] and "추적 익절선" in z["html2"] and "&lt;b&gt;굵게" in z["html"]
-    assert all(s in z["html"] for s in ("$90.00", "-14.3%", "$140.00", "+33.3%", "$106.00", "40주", "+5.00%", 'class="la-mk la-mk-now')) and "가격으로 파는 조건 없음" in z["html3"] and "보유 종목이 없습니다" in z["empty"]
+def test_stack_position_table():
+    """아레나 보유 표와 같은 5열. 손절가 칸은 켜진 추적선 → 고정 손절가 → 직접 관리"""
+    z = node("""const p = (o) => ({ ticker: 'NVDA', name: 'Nvidia (엔비디아)', qty: 40, reserved_qty: 0, currency: 'USD', avg_price: '100', price: '125', stop_loss_price: '90', take_profit_price: '140', trailing_stop_price: null, trailing_activate_price: '110', peak_price: '130', market_value_krw: 25000000, cost_basis_krw: 20000000, ...o });
+      window.renderStockLogo = (t, n, k) => `<i data-logo="${t}|${k}"></i>`;
+      out.a = L.holdHtml([p()], 1e8); out.trail = L.holdHtml([p({ trailing_stop_price: '119.6' })], 1e8); out.none = L.holdHtml([p({ stop_loss_price: null, name: '<b>굵게</b>', reserved_qty: 15 })], 1e8); out.nopx = L.holdHtml([p({ price: null, market_value_krw: null })], null);
+      out.empty = L.holdHtml([], 1); out.kr = L.stockCell('0080G0.KS', 'KODEX 방산'); out.same = L.stockCell('AAA', 'AAA');""")
+    clean(*z.values())
+    text = lambda h: re.sub(r"<[^>]+>", "", h)
+    assert re.findall(r'<th scope="col" class="(c-\w+)', z["a"]) == re.findall(r'<td class="(c-\w+)', z["a"]) == ["c-stock", "c-px", "c-val", "c-pnl", "c-stop"]
+    assert 'class="ar-table-wrap ar-stack-wrap"><table class="ar-table ar-stack ar-pos-table"' in z["a"] and 'data-logo="NVDA|sm"' in z["a"]
+    cells = [text(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", z["a"], re.S)]
+    assert cells == ["Nvidia (엔비디아)NVDA US · 40주평단 $100.00 · 손절 $90.00", "$125.00평단 $100.00", "25,000,000원비중 25.0% · 손절 $90.00", "25,000,000원+5,000,000원+25.00%", "$90.00여유 28.0%"]
+    assert 'title="손절 $90.00 · 추적 발동가 $110.00 · 익절 $140.00 · 최고가 $130.00"' in z["a"]
+    assert ">$119.60<" in z["trail"] and "여유 4.3%" in z["trail"] and "추적 익절선 $119.60" in z["trail"]
+    assert 'c-stop ar-num ar-muted' in z["none"] and ">직접 관리<" in z["none"] and "· 40주 (매도대기 15)" in z["none"] and "&lt;b&gt;굵게" in z["none"]
+    assert "여유" not in z["nopx"] and "비중 —" in z["nopx"] and "보유 중인 종목이 없습니다" in z["empty"]
+    assert "ar-mkt ar-mkt-kr" in z["kr"] and "ar-stock-sub" in z["kr"] and "ar-stock-main" in z["same"] and z["same"].count(">AAA<") == 1
 
 
 def test_watch_reasons_and_slim_bar():
@@ -215,12 +219,13 @@ def test_watch_reasons_and_slim_bar():
       out.head = L.headHtml({ nocode_bots: [bot()], runner_enabled: true }, bot({ is_enabled: false }));
       out.b1 = L.nocodeB1(bot(), { stats: { win_rate_pct: 60, trades_closed: 5, mdd_pct: -3.21 }, positions: [{ currency: 'USD', market_value_krw: 19700000 }] }); out.b0 = L.nocodeB1(bot(), null);""")
     clean(*z.values())
+    assert "ar-table ar-stack la-watch" in z["w"] and z["w"].count("ar-mkt-us") == 4 and "ar-mkt-kr" in z["kr"]
     assert re.findall(r'/stock/(\w+)"', z["w"]) == ["CCC", "DDD", "AAA", "BBB"]                                    # 목표가에 가까운 순
     assert all(s in z["w"] for s in ("개장 5분 대기", "VWAP 위에 있던 적 없음", "시세 없음", "&lt;script&gt;", "-0.50%", "4.00%", "2종목 제외")) and "<script" not in z["w"]
     assert "티어" not in z["w"] and "101원" in z["kr"] and "$" not in z["kr"]
     assert "꺼진 봇은 감시하지 않습니다" in z["off"] and "아직 감시 기록이 없습니다" in z["wait"]
     assert "눌림목 &lt;img" in z["head"] and ">꺼짐<" in z["head"] and re.findall(r'data-toggle="(\d+)"[^>]*?( checked)? />', z["head"]) == [("7", "")]
-    assert re.findall(r'data-act="(\w+)">([^<]+)<', z["head"]) == [("clone", "복제"), ("edit", "수정"), ("reset", "초기화")]
+    assert re.findall(r'data-act="(\w+)">([^<]+)<', z["head"]) == [("clone", "복제"), ("edit", "수정"), ("reset", "초기화"), ("delete", "삭제")]
     assert kv(z["b1"]) == {"승률": "60.0% 청산 5건", "MDD": "-3.21%", "감시 종목 수": "6종목", "보유 슬롯": "1 / 5"} and kv(z["b0"])["승률"] == "—"
     assert all(t in z["b1"] for t in ("98,500,000원", "3회차 · 가동 4일 · 복제 2개", "미국 20.0%", "국내 0.0%", "현금 80.0%"))
 
@@ -230,8 +235,8 @@ def test_orders():
       out.a = L.ordersHtml([o(), o({ side: 'SELL', realized_pnl_krw: -12000, journal_id: 9 }), o({ status: 'CANCELLED', reject_reason: '<b>시간 초과</b>', created_at: 1766586600 })], [{ id: 3, headline: '목표가 도달' }]); out.none = L.ordersHtml([], []);
       out.many = L.ordersHtml(Array.from({ length: 40 }, () => o()), []);""")
     clean(*z.values())
-    assert all(t in z["a"] for t in ("7주", "$100.50", "목표가 도달", "-12,000원", "취소", "9주", "$99.00", "&lt;b&gt;시간 초과")) and z["a"].count("25.12.24 23:30") == 3
-    assert "아직 주문이 없습니다" in z["none"] and z["many"].count("/stock/") == 30
+    assert all(t in z["a"] for t in ("$100.50 × 7", "목표가 도달", "-12,000원", "취소", "지정 $99.00 × 9", "ar-ord-table", "ar-os-cancelled", "ar-mkt-us", "&lt;b&gt;시간 초과")) and z["a"].count("25.12.24 23:30") == 3
+    assert "주문 내역이 없습니다" in z["none"] and z["many"].count("/stock/") == 30
 
 
 # ── 자동 갱신 (Node) ────────────────────────────────────────────────────

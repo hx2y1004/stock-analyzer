@@ -9,9 +9,12 @@
 .la-pill.is-on::before { background: var(--green, #22c55e); }
 .la-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 #laPanel:focus { outline: none; }
-.la-root .lg-id-text { min-width: 0; }
-.la-root .lg-id-text a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; text-decoration: none; }
-.la-root .lg-id-text a:hover { text-decoration: underline; }
+.la-root .ar-stock-name a { color: inherit; text-decoration: none; }
+.la-root .ar-stock-name a:hover { text-decoration: underline; }
+.la-del { color: var(--up); }
+.la-danger { border-color: var(--up); background: var(--up); }
+.la-danger:disabled { opacity: .6; }
+.la-err[hidden] { display: none; }
 .la-foot { margin: 10px 0 0; font-size: 12px; color: var(--text3); }
 
 /* 목록: 한 줄 = 봇 하나. 칸이 좁으면 상태를 이름 아래로 */
@@ -65,53 +68,17 @@
 .la-root .ar-subtabs[hidden] { display: none; }
 .la-asof { margin: 0 0 6px; font-size: 11.5px; color: var(--text3); font-variant-numeric: tabular-nums; }
 .la-tbl th:first-child, .la-tbl td:first-child { position: sticky; left: 0; background: var(--bg2); }
-.la-watch { table-layout: fixed; }
-.la-watch th:nth-child(2) { width: 30%; }
-.la-watch th:nth-child(3) { width: 34%; }
-.la-watch td { white-space: normal; }
-.la-watch th { line-height: 1.4; }
-.la-watch .cell-sub { white-space: normal; overflow-wrap: anywhere; color: var(--text3); font-size: 11.5px; }
-.la-reason { overflow-wrap: anywhere; }
-.la-near { color: var(--accent); }
+.la-watch .c-stock { width: 44%; }
+.la-watch .c-px { width: 24%; }
+.la-watch .c-gap { width: 32%; padding-left: 16px; }
+.la-watch .c-px .cell-main { padding-right: 0; }
+.la-root .ar-stack .la-reason { white-space: normal; overflow-wrap: anywhere; }
+@container ar-ins (max-width: 460px) { .la-watch .c-stock { width: 40%; } .la-watch .c-px { width: 27%; } .la-watch .c-gap { width: 33%; padding-left: 8px; } }
+.la-root .la-near { color: var(--accent); }
 
-/* 규칙 봇 장부: 보유 · 매매 (두 줄씩, 옆으로 밀지 않음) */
-.la-book { table-layout: fixed; }
-.la-book th:nth-child(2) { width: 27%; }
-.la-book th:nth-child(3) { width: 31%; }
-.la-book th { line-height: 1.4; }
-.la-book td { white-space: normal; }
-.la-book .cell-sub { white-space: normal; overflow-wrap: anywhere; color: var(--text2); font-size: 11.5px; }
 .la-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 16px 0 6px; font-size: 13.5px; font-weight: 700; color: var(--text); }
 section:first-child > .la-part:first-child { margin-top: 4px; }
 .la-part span { font-size: 12px; font-weight: 500; color: var(--text2); }
-
-/* 보유 종목 위치 바: 왼쪽이 낮은 가격 */
-.la-pos + .la-pos { margin-top: 10px; }
-.la-pos { padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg3); }
-.la-pos-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.la-pos-top .lg-id { min-width: 0; }
-.la-pos-r { flex: none; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
-.la-pos-r small { display: block; font-size: 11.5px; }
-.la-bar { position: relative; height: 26px; margin: 10px 8px 6px; }
-.la-bar::before { content: ''; position: absolute; left: -8px; right: -8px; top: 10px; height: 6px; border-radius: 3px; background: var(--border-strong); }
-.la-zone { position: absolute; top: 10px; height: 6px; }
-.la-zone-low { left: -8px; border-radius: 3px 0 0 3px; background: var(--down); opacity: .45; }
-.la-zone-high { right: -8px; border-radius: 0 3px 3px 0; background: var(--up); opacity: .45; }
-.la-mk { position: absolute; top: 4px; width: 2px; height: 18px; margin-left: -1px; border-radius: 1px; background: var(--c); }
-.la-mk-now { top: 6px; width: 14px; height: 14px; margin-left: -7px; border: 3px solid var(--bg3); border-radius: 50%; box-shadow: 0 0 0 1px var(--c); box-sizing: border-box; transition: left .3s; }
-.la-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
-@container ar-ins (min-width: 420px) { .la-keys { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.la-key { min-width: 0; }
-.la-key dt { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text2); white-space: nowrap; }
-.la-key dt::before { content: ''; width: 7px; height: 7px; border-radius: 2px; background: var(--c); }
-.la-key dd { margin: 1px 0 0; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.la-key small { margin-left: 4px; font-weight: 500; color: var(--text3); }
-.la-c-stop { --c: var(--down); }
-.la-c-trail { --c: #f59e0b; }
-.la-c-entry { --c: var(--text2); }
-.la-c-now { --c: var(--text); }
-.la-c-peak { --c: #9085e9; }
-.la-c-take { --c: var(--up); }
 
 /* 만들기 · 설정 */
 .la-modal { width: 640px; }
