@@ -1,26 +1,46 @@
 {# 실험실 맨 위 통합 화면 (통합 5단계) — 소유자에게만 넣는다. 자료는 /api/bots/lab(규칙 봇 장부) · /api/arena/v1/lab/*, 그리는 코드는 lab_arena.js #}
     <section class="la-root" id="laRoot" aria-label="통합 실험실">
-      <div class="la-status">
-        <span class="la-status-l" id="laStatus" role="status"></span>
-        <div class="la-acts">
-          <button type="button" class="ab-ghost-btn" id="laRefresh">새로고침</button>
+      <div class="ab-head ar-head">
+        <div class="ab-head-l">
+          <h2 class="ab-title">실험실</h2>
+          <p class="ab-sub">정식 규칙 봇과 노코드 감시 봇이 각자 모의 계좌로 매매합니다 · 거래 비용 반영</p>
+        </div>
+        <div class="ab-head-acts">
+          <span id="laStatus" role="status"></span>
           <button type="button" class="ar-primary-btn" id="laNew">+ 새 감시 봇</button>
         </div>
       </div>
-      <div class="la-duo">
-        <section class="card la-master" aria-labelledby="laListTitle">
+      <div class="ar-duo">
+        <section class="card ar-board-card" aria-labelledby="laListTitle">
           <div class="ar-card-head">
-            <h2 class="card-title" id="laListTitle">봇 목록</h2>
+            <div class="ar-head-l">
+              <h3 class="card-title" id="laListTitle">봇 목록</h3>
+              <span class="ar-live-pill" id="laLive" title="5초마다 자동 갱신" hidden><span class="ar-live-dot" aria-hidden="true"></span>실시간</span>
+            </div>
             <div class="ar-chips" id="laFilter" role="group" aria-label="봇 종류"></div>
           </div>
-          <div id="laList"><div class="ab-muted">불러오는 중...</div></div>
+          <div id="laList" class="ar-board"><div class="ab-muted">불러오는 중...</div></div>
         </section>
-        <section class="card la-detail busy-bar" id="laDetail" aria-label="선택한 봇 상세">
-          <div id="laHead"></div>
-          <div class="ar-subtabs" id="laTabs" role="tablist" aria-label="봇 상세 탭" hidden></div>
-          <div id="laPanel" role="tabpanel" tabindex="-1"><div class="ab-muted">불러오는 중...</div></div>
+        <section class="card ar-chart-card" aria-labelledby="laChartTitle">
+          <div class="ar-card-head">
+            <h3 class="card-title" id="laChartTitle">누적 수익률 비교</h3>
+            <div class="ah-period-tabs" id="laPeriod" role="group" aria-label="기간">
+              <button type="button" class="ah-period-btn" data-p="7" aria-pressed="false">7D</button>
+              <button type="button" class="ah-period-btn" data-p="30" aria-pressed="false">30D</button>
+              <button type="button" class="ah-period-btn" data-p="90" aria-pressed="false">90D</button>
+              <button type="button" class="ah-period-btn active" data-p="0" aria-pressed="true">전체</button>
+            </div>
+          </div>
+          <div id="laLegend" class="ar-legend" role="group" aria-label="차트에 표시할 선"></div>
+          <div class="ar-chart-wrap"><div id="laChart" class="ar-chart"></div><div id="laChartEmpty" class="ar-empty ar-chart-empty" hidden>아직 수익률 기록이 없습니다.</div></div>
         </section>
       </div>
+      <section class="card ar-inspector busy-bar" id="laDetail" aria-label="선택한 봇 상세">
+        <div id="laHead"></div>
+        <div id="laB1"></div>
+        <div class="ar-subtabs" id="laTabs" role="tablist" aria-label="봇 상세 탭" hidden></div>
+        <div id="laPanel" role="tabpanel" tabindex="-1"><div class="ab-muted">불러오는 중...</div></div>
+      </section>
     </section>
 
     <div id="laModal" class="modal-overlay hidden">
