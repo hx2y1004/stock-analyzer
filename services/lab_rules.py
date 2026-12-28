@@ -413,26 +413,33 @@ def _limit_now(j, now):
     return EX.s4(_limit(j, px, inst, now))
 
 
-def _buy_qty(j, agent, inst, session, px, now):
-    """→ (주수, 0일 때 까닭). 한 몫 · 남은 현금 · 거래대금 한도 가운데 가장 작은 것. px = 주문에 쓸 값"""
-    w = EX.M("ArenaWallet").query.get(agent.id)
+def free_cash(w, market, now):
+    """→ (지금 쓸 수 있는 돈(그 시장 돈), 환율). 미국은 place_order 의 자동 환전과 같은 식. 환율이 없으면 FxError"""
     krw = Decimal(int(w.krw_cash) - int(w.reserved_krw or 0))
-    fee, fx = EX.FEE[j.market]["buy"], Decimal(1)
-    if j.market == "US":                                                # place_order 의 자동 환전과 같은 식
-        fx = EX.D["fx"].get_rate(now)[0]
-        cash = (EX.d4(w.usd_cash) or 0) - (EX.d4(w.reserved_usd) or 0) + (max(Decimal(0), krw - 1) / (fx * (1 + EX.FX_SPREAD))).quantize(EX.Q4, ROUND_DOWN)
+    if market != "US":
+        return krw, Decimal(1)
+    fx = EX.D["fx"].get_rate(now)[0]
+    return (EX.d4(w.usd_cash) or 0) - (EX.d4(w.reserved_usd) or 0) + (max(Decimal(0), krw - 1) / (fx * (1 + EX.FX_SPREAD))).quantize(EX.Q4, ROUND_DOWN), fx
+
+
+def fit_qty(agent, market, inst, session, px, now, share, cash_ratio=None, shrink=0):
+    """→ (주수, 0일 때 까닭). 한 몫(총자산 × share) · 남은 현금 · 거래대금 한도 가운데 가장 작은 것. px = 주문에 쓸 값. lab_runner 도 씀"""
+    w = EX.M("ArenaWallet").query.get(agent.id)
+    fee, (cash, fx) = EX.FEE[market]["buy"], free_cash(w, market, now)
+    if cash_ratio is not None:                                          # 급락 매수: 남은 현금에서 장부와 같은 비율
+        want = cash * Decimal(str(cash_ratio))
     else:
-        cash = krw
-    if j.cash_ratio is not None:                                        # 급락 매수: 남은 현금에서 장부와 같은 비율
-        want = cash * Decimal(str(j.cash_ratio))
-    else:
-        want = Decimal(EX.equity_krw(agent.id, w, fx if j.market == "US" else None)) / _slots(j.rule_book) / fx
+        want = Decimal(EX.equity_krw(agent.id, w, fx if market == "US" else None)) * share / fx
     tv = dec(inst.get("avg_turnover_20d"))
-    caps = {"한 몫이 1주 값보다 작음": want * SLOT_BUFFER / px, "현금이 모자람": cash / (px * (1 + fee + (EX.SLIP_BPS["C"] / 10000 if j.market == "KR" else 0)))}
+    caps = {"한 몫이 1주 값보다 작음": want * SLOT_BUFFER / px, "현금이 모자람": cash / (px * (1 + fee + (EX.SLIP_BPS["C"] / 10000 if market == "KR" else 0)))}
     if tv is not None:
         caps["거래대금 한도가 1주 값보다 작음"] = tv * EX.TURNOVER_PCT[session] / px
     why = min(caps, key=caps.get)
-    return int((caps[why] * Decimal("0.98") ** j.shrink).to_integral_value(ROUND_FLOOR)), why
+    return int((caps[why] * Decimal("0.98") ** shrink).to_integral_value(ROUND_FLOOR)), why
+
+
+def _buy_qty(j, agent, inst, session, px, now):
+    return fit_qty(agent, j.market, inst, session, px, now, Decimal(1) / _slots(j.rule_book), j.cash_ratio, j.shrink)
 
 
 def _body(j, agent, held, session, now):

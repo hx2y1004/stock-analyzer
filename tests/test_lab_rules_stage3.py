@@ -659,7 +659,7 @@ def test_switch_off(monkeypatch):
 def test_app_wires_the_hook_and_tables():
     import app
     names = set(M.db.metadata.tables)
-    assert app.arena_exchange.D["after_tick"] is LR.tick and {"lab_rule_cursors", "lab_rule_jobs", "lab_rule_daily_diffs"} <= names
+    assert app.arena_exchange.D["after_tick"] is app._arena_after_tick and {"lab_rule_cursors", "lab_rule_jobs", "lab_rule_daily_diffs"} <= names
     with app.app.app_context():
         from sqlalchemy import inspect
         assert {"lab_rule_cursors", "lab_rule_jobs", "lab_rule_daily_diffs"} <= set(inspect(app.db.engine).get_table_names())

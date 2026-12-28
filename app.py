@@ -10415,7 +10415,22 @@ rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, 
 import services.lab_rules as lab_rules
 lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
                 **{n: getattr(_arena_models, "LabRule" + n) for n in ("Cursor", "Job", "DailyDiff")}})
-arena_exchange.D["after_tick"] = lab_rules.tick
+# 통합 4단계: 노코드 감시형 봇. 같은 루프에서 lab_rules 다음에 20초마다 (LAB_RUNNER_ENABLED=1 일 때만 새로 삼) + 소유자 전용 API
+import services.lab_runner as lab_runner
+import services.lab_api as lab_api
+lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse})
+lab_api.init({"DailyDiff": _arena_models.LabRuleDailyDiff})
+app.register_blueprint(lab_api.bp)
+
+
+def _arena_after_tick():
+    try:
+        lab_rules.tick()                                  # 두 함수 모두 예외를 안에서 삼키지만, 하나가 실패해도 다른 하나는 돌게
+    finally:
+        lab_runner.tick()
+
+
+arena_exchange.D["after_tick"] = _arena_after_tick
 
 
 def _slow_tick():
