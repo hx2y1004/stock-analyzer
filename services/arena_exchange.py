@@ -2104,6 +2104,12 @@ def scheduler_tick(now=None):
     backup_check(now)
     snapshot_15m(now)
     sync_watchlist(now=now)
+    if D.get("after_tick"):                                                   # 통합 3단계: lab_rules.tick (한 번에 주문 2건까지)
+        try:
+            D["after_tick"]()
+        except Exception as e:
+            _db().session.rollback()
+            log.warning("[ARENA] after_tick: %s", e)
 
 
 def start_scheduler(app):
