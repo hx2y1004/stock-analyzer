@@ -1039,3 +1039,29 @@ class LabOrderFillState(db.Model):
     last_ts_seen_json = db.Column(db.Text)                             # 그 시각에 이미 본 [[가격, 수량], …] (같은 초의 체결을 두 번 세지 않게)
     acc_frac_qty      = db.Column(db.Numeric(18, 6), nullable=False, default=0)        # 아직 1주가 안 된 몫
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class MarketMoversDaily(db.Model):
+    """하루에 크게 움직인 종목 기록 (services/market_movers.py). regular = 미국 본장 종가 · after = 미국 애프터장 · halt = 한국 거래정지"""
+    __tablename__ = "market_movers_daily"
+    id                  = db.Column(db.Integer, primary_key=True)
+    trade_date          = db.Column(db.String(10), nullable=False)      # 그 시장 현지 날짜 YYYY-MM-DD
+    market              = db.Column(db.String(4), nullable=False)       # US | KR
+    session             = db.Column(db.String(8), nullable=False)       # regular | after | halt
+    ticker              = db.Column(db.String(20), nullable=False)      # 야후 표기 (BRK-B · GLU-PA · 005930.KS)
+    name                = db.Column(db.String(120))
+    cap_bucket          = db.Column(db.String(8))                       # mega | large | mid | small | micro, 시총을 모르거나 한국이면 NULL
+    is_common           = db.Column(db.Boolean, nullable=False, default=True)      # 워런트 · 우선주 · 유닛 · 권리 · 채권이면 False
+    prev_close          = db.Column(db.Float)                           # after 는 그날 본장 종가
+    close_price         = db.Column(db.Float)                           # after 는 마지막으로 본 장외 가격
+    change_pct          = db.Column(db.Float)
+    volume              = db.Column(db.Float)                           # 본장 거래량 (after 는 장외 거래량을 알 수 없어 NULL)
+    turnover_usd        = db.Column(db.Float)                           # 미국 거래대금 (달러)
+    turnover_krw        = db.Column(db.Float)                           # 한국 거래대금 (원)
+    sample_interval_sec = db.Column(db.Integer)                         # 몇 초마다 봤는지. 0 = 장 마감 뒤 한 번
+    next_open           = db.Column(db.Float)                           # 다음 거래일 시가 · 종가 (trade_date 의 주식 수 기준으로 분할 보정)
+    next_close          = db.Column(db.Float)
+    created_at          = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at          = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("trade_date", "market", "session", "ticker", name="uq_market_movers_daily"),
+                      db.Index("ix_market_movers_daily_day", "market", "session", "trade_date"))

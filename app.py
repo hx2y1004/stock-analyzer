@@ -10168,7 +10168,10 @@ def _stock_alert_events():
     try:
         return stock_alerts.check_events()
     finally:
-        _asia_exits_tick()
+        try:
+            _asia_exits_tick()
+        finally:
+            market_movers.tick()                          # 아레나 루프가 바쁘거나 꺼져 있어도 돌게 두 곳에서 부름 (겹치면 한쪽은 바로 끝)
 
 
 bot_engine.D["stock_alert_events"] = _stock_alert_events    # 30분 주기 (루프 매 회차 호출, 주기 안 되면 바로 끝)          # 예전 8-K Item 1.01(material_8k) → 수주·계약(contract)
@@ -10414,6 +10417,8 @@ rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, 
                 "bot_lock": lambda: bot_engine._RUN_LOCK.locked()})
 # 통합 3단계: 저장이 끝난 정식 장부의 체결을 아레나 실험실 계좌로 옮김. 아레나 10초 루프(ARENA_SCHEDULER=1) 끝에서만 돌고 장부는 읽기만 함
 import services.lab_rules as lab_rules
+import services.market_movers as market_movers
+market_movers.init({"app": app, "db": db, "ai_cache": ai_cache, "Movers": _arena_models.MarketMoversDaily, "submit": _BG_EXEC.submit})
 lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
                 **{n: getattr(_arena_models, "LabRule" + n) for n in ("Cursor", "Job", "DailyDiff")}})
 # 통합 4단계: 노코드 감시형 봇. 같은 루프에서 lab_rules 다음에 20초마다 (LAB_RUNNER_ENABLED=1 일 때만 새로 삼) + 소유자 전용 API
@@ -10428,7 +10433,10 @@ def _arena_after_tick():
     try:
         lab_rules.tick()                                  # 두 함수 모두 예외를 안에서 삼키지만, 하나가 실패해도 다른 하나는 돌게
     finally:
-        lab_runner.tick()
+        try:
+            lab_runner.tick()
+        finally:
+            market_movers.tick()                          # 시각만 보고 할 일은 _BG_EXEC 로 넘김 (기다리지 않음)
 
 
 arena_exchange.D["after_tick"] = _arena_after_tick
