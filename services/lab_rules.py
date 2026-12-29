@@ -4,29 +4,37 @@
 이미 저장이 끝난 체결만 봄. 규칙 봇 쪽에서는 이 파일을 부르지 않으므로 여기서 무엇이 실패해도 장부에는 영향이 없음.
   scan : rule_state 의 fills 에서 커서 뒤의 것을 할 일(lab_rule_jobs)로 옮김. 커서와 할 일은 한 번에 저장
   work : 매도 → 매수 → 급락 매수 순서로 한 번에 MAX_SEND 건까지 주문. 기다릴 일은 next_retry_at 만 적고 넘어감(sleep 없음)
+  sync_holdings: 조용한 소형주처럼 여러 날 나눠 사고파는 장부. 할 일을 만들지 않고 정규장 동안 장부의 보유 주수에 계좌를 맞춤
   diffs: 장 마감 계산이 끝난 날마다 장부와 아레나 계좌의 차이를 lab_rule_daily_diffs 에 한 줄
-  restart: 실적 주도주를 1억으로 새로 시작(한 번만). 장부와 아레나 계좌를 같은 순간에 비움
+  restart: FRESH 의 봇을 시작금으로 새로 시작(봇마다 한 번만). 장부와 아레나 계좌를 같은 순간에 비움
 전환 전에는 아무 일도 하지 않고 숨긴 장부(dry:)는 읽지 않음. 전환한 뒤에도 전환한 날부터의 체결만 따라 하고, 이름이 바뀌어 넘어온 그 전 체결은 건너뜀. 끄기 LAB_RULES_ENABLED=0.
 """
 import json
 import logging
 import os
+from contextlib import ExitStack
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
+from types import SimpleNamespace
 
 import bots.rule_launch as L
 import bots.rule_trader as T
 import market.market_hours as MH
+import market.splits as SP
 from services import arena_exchange as EX
 from services.arena_fx import dec
 
 log = logging.getLogger("lab_rules")
 
-# 장부(봇/몫) → 계좌 이름. 시작금은 rule_trader.BOOKS, 칸 수는 장부 객체에서 읽음. 조용한 소형주 · 혼합은 이번 단계에서 뺌
+# 장부(봇/몫) → 계좌 이름. 시작금은 rule_trader.BOOKS, 칸 수는 장부 객체에서 읽음
 BOOKS = {"rule_us_lead/us": ("lab-us-lead", "실험실 실적 주도주"), "rule_us_intraday/day": ("lab-us-day", "실험실 미국 하루 보유"),
-         "rule_us_intraday/earn": ("lab-us-earn", "실험실 미국 실적 급등주"), "rule_kr_intraday/day": ("lab-kr-day", "실험실 한국 장중 ETF")}
-# 장부(봇/몫) → 실체결 설정 {"trade_fill_enabled": True, "fill_share": 0.1}. 비어 있으면 모두 예전 체결 방식
-BOOK_OPTS = {}
+         "rule_us_intraday/earn": ("lab-us-earn", "실험실 미국 실적 급등주"), "rule_kr_intraday/day": ("lab-kr-day", "실험실 한국 장중 ETF"),
+         "rule_kr_small/kr": ("lab-kr-small", "실험실 조용한 소형주"), "rule_hybrid/kr": ("lab-mix-kr", "실험실 혼합 한국"),
+         "rule_hybrid/us": ("lab-mix-us", "실험실 혼합 미국")}
+# 장부(봇/몫) → 실행 방식 · 실체결 설정. mode "fills" = 체결 한 줄을 주문 하나로(없으면 이것), "sync" = 보유 주수 맞추기. 여기 없는 장부는 예전 체결 방식
+BOOK_OPTS = {"rule_kr_small/kr": {"mode": "sync", "trade_fill_enabled": True, "fill_share": 1.0},
+             "rule_hybrid/kr": {"mode": "sync", "trade_fill_enabled": True, "fill_share": 1.0},
+             "rule_hybrid/us": {"mode": "fills", "trade_fill_enabled": False, "fill_share": 1.0}}
 MAX_SEND = 2                    # 한 번에 보내는 주문 수 (아레나 자동 청산이 밀리지 않게)
 MIN_GAP = 5                     # nudge 로 루프가 자주 깨어나도 이보다 자주 돌지 않음(초)
 WAIT_FILL = 185                 # 미체결로 보고 취소하기까지 (같은 종목 매수 간격 180초보다 길어야 함)
@@ -43,11 +51,13 @@ TO_NEXT_OPEN = ("grade_c_extended", "market_closed")
 TOO_MUCH = ("order_too_large", "insufficient_cash", "insufficient_krw")
 NEVER_BUY = ("etn_not_allowed", "managed_stock", "bad_ticker", "kill_switch", "agent_disabled", "no_wallet")
 OPEN = ("pending", "deferred_next_open")
-FRESH = "rule_us_lead/us"       # 1억으로 새로 시작할 장부(한 번만): 전환 전에 산 종목이 아레나 계좌에 없어 다음 점검일까지 비어 있었음
+FRESH = ("rule_us_lead", "rule_kr_small", "rule_hybrid")          # 시작금으로 새로 시작할 봇(봇마다 한 번만): 전환 전에 산 종목이 아레나 계좌에 없어 다음 점검일까지 비어 있게 됨
+WAIT_FRESH = FRESH[1:]          # 새로 시작하기 전에는 계좌를 만들지 않는 봇 (그때까지 화면은 규칙 장부)
 FRESH_HOURS = (18, 22)          # 비우는 시각(한국). 두 시장이 쉬고, 미국 개장 전에 장 마감 계산이 다시 돌 시간이 남는 때
 
 D = {}                          # db · State · SubBook · Cursor · Job · DailyDiff
-_MEM = {"last": 0.0, "fresh": False, "again": 0.0}
+_MEM = {"last": 0.0, "sent": 0, "turn": 0, "fresh": set(), "again": {}}      # fresh = 새로 시작을 마친 봇, again = 실패한 봇을 다시 해 볼 시각
+_WAIT, _GONE = {}, {}           # 주수 맞추기: 다시 볼 시각 {장부 · (장부, 종목) · 주문 번호: epoch}, 상장폐지 종목 {장부: (장부 저장 시각, 종목들)}
 
 
 class _Later(Exception):
@@ -56,7 +66,9 @@ class _Later(Exception):
 
 def init(deps):
     D.update(deps)
-    _MEM.update(last=0.0, fresh=False, again=0.0)
+    _MEM.update(last=0.0, sent=0, turn=0, fresh=set(), again={})
+    _WAIT.clear()
+    _GONE.clear()
 
 
 def start_day():
@@ -80,9 +92,9 @@ def tick(now=None):
         restart(now)
     except Exception as e:
         D["db"].session.rollback()
-        _MEM["again"] = now + 300
-        log.warning("[LAB] 새로 시작 실패(되돌림): %s: %s", type(e).__name__, e)
-    for step in (scan, work, diffs):
+        log.warning("[LAB] restart: %s: %s", type(e).__name__, e)
+    for step in (scan, work, sync_holdings, diffs):
+        _MEM["sent"] = n
         try:
             n += step(_agents(now), start, now) or 0
         except Exception as e:
@@ -91,57 +103,75 @@ def tick(now=None):
     return n
 
 
-# ── 실적 주도주를 1억으로 새로 시작 (한 번만) ────────────────────────────
+# ── 시작금으로 새로 시작 (봇마다 한 번만) ────────────────────────────────
+def _fresh(bot):
+    """새로 시작을 마친 봇인지. 마친 표시는 ai_cache 에 만료 없이 남고, 한 번 확인하면 메모리에"""
+    if bot not in _MEM["fresh"] and L.restarted(bot):
+        _MEM["fresh"].add(bot)
+    return bot in _MEM["fresh"]
+
+
 def restart(now):
-    """규칙 봇의 계산 · 옛 봇 배치와 겹치지 않게 두 잠금을 잡고 비움. → 비웠으면 True"""
-    bot = FRESH.split("/")[0]
-    if _MEM["fresh"] or now < _MEM["again"] or not FRESH_HOURS[0] <= datetime.fromtimestamp(now, EX.KST).hour < FRESH_HOURS[1]:
-        return False
-    if L.restarted(bot):
-        _MEM["fresh"] = True
-        return False
-    a, b = T.R._LOCK, L.D["engine"]._RUN_LOCK
-    if not a.acquire(blocking=False):
-        return False
+    """규칙 봇의 계산 · 옛 봇 배치와 겹치지 않게 두 잠금을 잡고 비움. → 비운 봇"""
+    if not FRESH_HOURS[0] <= datetime.fromtimestamp(now, EX.KST).hour < FRESH_HOURS[1]:
+        return []
+    todo = [x for x in FRESH if now >= _MEM["again"].get(x, 0) and not _fresh(x)]
+    a, b, done = T.R._LOCK, L.D["engine"]._RUN_LOCK, []
+    if not todo or not a.acquire(blocking=False):
+        return done
     try:
         if not b.acquire(blocking=False):
-            return False
+            return done
         try:
-            _restart(bot, now)
+            for bot in todo:                                            # 한 봇이 실패해도 다른 봇은 그대로 진행
+                try:
+                    _restart(bot, now)
+                    done.append(bot)
+                except Exception as e:
+                    D["db"].session.rollback()
+                    _MEM["again"][bot] = now + 300
+                    log.warning("[LAB] %s 새로 시작 실패(되돌림): %s: %s", T.NAMES[bot], type(e).__name__, e)
         finally:
             b.release()
     finally:
         a.release()
-    _MEM["fresh"] = True
-    return True
+    return done
 
 
 def _restart(bot, now):
-    """기록을 ai_cache 에 보관 → 장부 · 자산 기록 · 따라 하기 기록을 비움 → 아레나 계좌 초기화. 저장은 맨 끝의 reset_lab_agent 가 한 번에 함(실패하면 거기서 모두 되돌림)"""
+    """기록을 ai_cache 에 보관 → 장부 · 자산 기록 · 따라 하기 기록 · 아레나 계좌(혼합은 둘)를 비움 → 마지막에 한 번만 저장. 중간에 실패하면 모두 되돌림"""
     s, A, P, W, X = D["db"].session, EX.M("ArenaAgent"), EX.M("ArenaPosition"), EX.M("ArenaWallet"), L.D["trader"].D["AssetSnapshot"]
     s.rollback()
-    u = L.D["User"].query.filter_by(provider="bot", provider_id=bot).one()
-    agent = A.query.filter(A.agent_type == EX.LAB, A.rule_book == FRESH, A.cloned_from_agent_id.is_(None)).order_by(A.id).first()
-    gone = {k: M.query.filter(c == v) for k, M, c, v in (
-        *((k, T.R.D[k], T.R.D[k].bot_key, bot) for k in ("State", "SubBook", "Slip")),
-        ("AssetSnapshot", X, X.user_id, u.id),
-        *((k, D[k], D[k].rule_book, FRESH) for k in ("Cursor", "Job", "DailyDiff")))}
+    u, books = L.D["User"].query.filter_by(provider="bot", provider_id=bot).one(), [rb for rb in BOOKS if rb.split("/")[0] == bot]
+    agents = {}
+    for x in A.query.filter(A.agent_type == EX.LAB, A.rule_book.in_(books), A.cloned_from_agent_id.is_(None)).order_by(A.id):
+        agents.setdefault(x.rule_book, x)
+    agents, ids = list(agents.values()), sorted(x.id for x in agents.values())
+    gone = {k: M.query.filter(c) for k, M, c in (
+        *((k, T.R.D[k], T.R.D[k].bot_key == bot) for k in ("State", "SubBook", "Slip")),
+        ("AssetSnapshot", X, X.user_id == u.id),
+        *((k, D[k], D[k].rule_book.in_(books)) for k in ("Cursor", "Job", "DailyDiff")))}
     row = lambda r: {c.name: getattr(r, c.name) for c in r.__table__.columns}
-    keep = {k: [row(r) for r in q] for k, q in gone.items()}
-    if agent is not None:
-        keep.update(ArenaWallet=[row(r) for r in W.query.filter_by(agent_id=agent.id)], ArenaPosition=[row(r) for r in P.query.filter_by(agent_id=agent.id)])
-    at = datetime.fromtimestamp(now, EX.KST).isoformat(timespec="minutes")
-    L._put(f"{L.RESTART}{bot}:backup", "rule_restart", {"at": at, **keep})
-    L._put(L.RESTART + bot, "rule_restart", {"at": at})
-    for q in gone.values():
-        q.delete(synchronize_session=False)
-    s.expire_all()
-    L._mirror([bot])                                                    # 순위에 쓰는 계좌도 빈 장부(1억)로
-    if agent is not None:
-        EX.reset_lab_agent(agent, now=now, reason="장부와 같은 날 1억으로 새로 시작")
-    else:
+    with ExitStack() as locks:                                          # 저장하고 메모리를 정리할 때까지 두 계좌를 모두 잡고 있음
+        for i in ids:
+            locks.enter_context(EX.locked(i))
+        keep = {k: [row(r) for r in q] for k, q in gone.items()}
+        if ids:
+            keep.update(ArenaWallet=[row(r) for r in W.query.filter(W.agent_id.in_(ids))], ArenaPosition=[row(r) for r in P.query.filter(P.agent_id.in_(ids))])
+        at = datetime.fromtimestamp(now, EX.KST).isoformat(timespec="minutes")
+        L._put(f"{L.RESTART}{bot}:backup", "rule_restart", {"at": at, **keep})
+        L._put(L.RESTART + bot, "rule_restart", {"at": at})
+        for q in gone.values():
+            q.delete(synchronize_session=False)
+        s.expire_all()
+        L._mirror([bot])                                                # 순위에 쓰는 계좌도 빈 장부(시작금)로
+        clean = [EX.reset_lab_agent(x, now=now, reason="장부와 같은 날 시작금으로 새로 시작", commit=False)[1] for x in agents]
         s.commit()
-    T._memo.pop("calc US", None)                                        # 오늘 계산을 마쳤다는 표시를 지워 빈 장부로 다시 계산하게 함
+        for f in clean:
+            f()
+    _MEM["fresh"].add(bot)
+    for m in {m for _, m, _ in T.BOOKS[bot].values()}:                  # 오늘 계산을 마쳤다는 표시를 지워 빈 장부로 다시 계산하게 함
+        T._memo.pop(f"calc {m}", None)
     log.warning("[LAB] %s 새로 시작: 보관한 줄 %s", T.NAMES[bot], {k: len(v) for k, v in keep.items()})
 
 
@@ -162,6 +192,9 @@ def _agents(now):
     for a in A.query.filter(A.agent_type == EX.LAB, A.rule_book.in_(BOOKS), A.cloned_from_agent_id.is_(None)).order_by(A.id):
         out.setdefault(a.rule_book, a)
     for rb, (slug, nick) in BOOKS.items():
+        if rb.split("/")[0] in WAIT_FRESH and not _fresh(rb.split("/")[0]):
+            out.pop(rb, None)
+            continue
         for tail in ("", "-2", "-3") if rb not in out else ():          # 다른 사람이 같은 이름을 이미 쓰면 번호를 붙임
             try:
                 out[rb] = EX.create_lab_agent(slug + tail, nick + tail.replace("-", " "), initial_krw=int(_spec(rb)[2]), rule_book=rb,
@@ -212,8 +245,16 @@ def _entries(agents, start, now):
                 yield rb, a, day, z[sub]
 
 
+def is_sync(rb):
+    return BOOK_OPTS.get(rb, {}).get("mode") == "sync"
+
+
+def _by_fills(agents):
+    return {rb: a for rb, a in agents.items() if not is_sync(rb)}
+
+
 def scan(agents, start, now):
-    C, s = D["Cursor"], D["db"].session
+    C, s, agents = D["Cursor"], D["db"].session, _by_fills(agents)
     for rb, a, check, e in _entries(agents, start, now):
         F, day = e.get("fills") or [], str(e.get("for") or "")
         if not F or day < max(start, _joined(a, _spec(rb)[1])):         # 계좌가 생기기 전의 체결은 따라 하지 않음
@@ -266,7 +307,7 @@ def _plan(rb, check, day, e, first, now):
 
 # ── 할 일 → 주문 ────────────────────────────────────────────────────────
 def work(agents, start, now):
-    J, sent = D["Job"], 0
+    J, sent, agents = D["Job"], 0, _by_fills(agents)
     for (i,) in J.query.filter(J.status.in_(OPEN), J.order_id.isnot(None)).with_entities(J.id).all():
         _settle(J.query.get(i), now)
     done = set()
@@ -541,6 +582,175 @@ def journal(j):
                                  else "장부가 이미 팔았으므로 체결될 때까지 값을 고쳐 다시 주문합니다.", "invalidation")}
 
 
+# ── 보유 주수 맞추기 (나눠 사고파는 장부) ─────────────────────────────────
+def sync_holdings(agents, start, now):
+    """정규장 동안 장부의 보유 주수 - 계좌 보유 - 대기 주문의 남은 수량만큼 주문. 기억해 둘 것은 주문 표에 다 있어 못 채운 수량은 다음 거래일의 차이로 이어짐"""
+    s, books = D["db"].session, [x for x in agents.items() if is_sync(x[0])]
+    if not books:
+        return 0
+    s.expire_all()                                                      # 자동 체결이 바꾼 주문 · 보유를 새로 읽음
+    _MEM["turn"] += 1
+    k, sent = _MEM["turn"] % len(books), 0
+    for rb, a in books[k:] + books[:k]:                                 # 한 계좌가 차례를 독차지하지 않게 번갈아
+        sent += _sync_book(rb, a, now, MAX_SEND - _MEM["sent"] - sent)
+    return sent
+
+
+def _drop(agent, orders, now):
+    for i in [o.id for o in orders]:
+        try:
+            EX.cancel_order(agent, i, now=now)
+        except EX.ArenaError as e:                                      # 그 사이 체결 · 만료됨
+            D["db"].session.rollback()
+            if e.code not in ("not_pending", "not_found"):
+                raise
+        _WAIT.pop(i, None)
+
+
+def delisted(rb, stamp=None):
+    """장부가 상장폐지로 정리한 종목. 아레나에서는 팔 수 없어 보유로 남음. stamp = 장부를 마지막으로 저장한 시각(그때만 다시 읽음)"""
+    bot, sub = rb.split("/")
+    if stamp is None:
+        stamp = D["SubBook"].query.filter_by(bot_key=bot, sub_key=sub).with_entities(D["SubBook"].updated_at).scalar()
+    if _GONE.get(rb, (0,))[0] != stamp:
+        S = D["State"]
+        rows = [json.loads(t).get(sub) or {} for t, in S.query.filter(S.bot_key == bot, S.orders_json.contains("상장폐지")).with_entities(S.orders_json)]
+        _GONE[rb] = stamp, frozenset(f[0] for e in rows for f in e.get("fills") or [] if f[4] == "상장폐지")
+    return _GONE[rb][1]
+
+
+def _split_gap(t, p, marks, now):
+    """액면분할을 장부와 계좌 가운데 한쪽만 맞춘 종목이면 True(주수를 견줄 수 없음). 계좌가 늦었으면 바로 맞춰 보게 함"""
+    since = str(EX.kst_date(now) - timedelta(days=5))
+    book = {d for x, _, d in (m.partition("|") for m in marks) if x == t and d >= since and p.opened_at and d > str(datetime.fromtimestamp(EX._epoch(p.opened_at), EX.KST).date())}
+    S = SP.D["AppliedStockSplit"]
+    mine = {str(d) for d, in S.query.filter(S.account_type == "arena", S.holding_id == p.id, S.split_date >= date.fromisoformat(since)).with_entities(S.split_date)}
+    if book - mine:
+        EX._guard_drop(p.ticker, now)
+    return book != mine
+
+
+def _sync_book(rb, agent, now, room):
+    """장부 하나. → 주문을 냈거나 시세를 물어본 수"""
+    (bot, sub), market, aid = rb.split("/"), _spec(rb)[1], agent.id
+    O, P = EX.M("ArenaOrder"), EX.M("ArenaPosition")
+    live = O.query.filter(O.agent_id == aid, O.status.in_(EX.OPEN)).order_by(O.id).all()
+    if EX.session_of(market, now) != "regular":
+        _drop(agent, live, now)                                         # 정규장이 끝나면 남은 주문을 거둠 (장외에서 체결되지 않게)
+        return 0
+    b = D["SubBook"].query.filter_by(bot_key=bot, sub_key=sub).first()
+    if b is None:
+        return 0
+    z, have, by = json.loads(b.holdings_json), {p.ticker: p for p in P.query.filter_by(agent_id=aid)}, {}
+    for o in live:
+        by.setdefault(o.ticker, []).append(o)
+    mine = {t.split(".")[0]: t for t in (*have, *by)}                   # 코스닥 → 코스피로 옮긴 종목은 장부의 이름만 바뀜(.KQ → .KS)
+    name, want = lambda t: mine.get(t.split(".")[0], t), {}
+    for t, p in (*z["main"].items(), *z.get("dips", {}).items()):
+        want[name(t)] = want.get(name(t), 0) + int(p[0])
+    marks = [f"{name(m.split('|')[0])}|{m.split('|')[1]}" for m in (z.get("extra") or {}).get("split", ())]
+    gone, todo, check = {name(t) for t in delisted(rb, b.updated_at)}, [], []
+    for t in dict.fromkeys((*want, *have, *by)):
+        p, L_ = have.get(t), by.get(t, [])
+        left = sum((o.req_qty - (o.fill_qty or 0)) * (1 if o.side == "BUY" else -1) for o in L_)
+        gap = want.get(t, 0) - (int(p.qty) if p else 0)
+        if gap == 0 and not L_:                                         # 맞음 (대부분의 종목 · 대부분의 때)
+            continue
+        if t in gone or p and _split_gap(t, p, marks, now) or len({o.side for o in L_}) > 1 or left * gap < 0 or abs(left) > abs(gap):
+            _drop(agent, L_, now)                                       # 상장폐지 · 분할 반영 전 · 목표가 바뀌어 남은 주문이 너무 많음
+        else:
+            check += L_
+            if gap != left:
+                todo.append((t, gap - left))
+    sent = 0
+    for t, n in sorted(todo, key=lambda x: x[1] > 0):                   # 매도 먼저, 그다음 매수
+        if sent < room and now >= max(_WAIT.get(rb, 0), _WAIT.get((rb, t), 0)):
+            sent += 1
+            _sync_order(rb, agent, t, n, market, now, want.get(t, 0))
+    for o in check:                                                     # 안 팔리고 안 사지는 주문은 값이 바뀌었으면 거두고 다음 차례에 새 값으로
+        if sent < room and now >= _WAIT.get(o.id, EX._epoch(o.created_at) + WAIT_FILL):
+            sent += 1
+            try:
+                same = _limit(o, _price(o, now), EX.instrument(o.ticker, market, now), now) == EX.d4(o.limit_price)
+            except _Later:
+                same = True
+            if same:
+                _WAIT[o.id] = now + WAIT_ERR
+            else:
+                _drop(agent, [o], now)
+    return sent
+
+
+def _sync_order(rb, agent, t, n, market, now, target):
+    """차이 n 주(+ 매수 · - 매도)를 지정가로. 못 내면 까닭에 맞춰 다시 볼 시각만 적음"""
+    O, P, side, wait = EX.M("ArenaOrder"), EX.M("ArenaPosition"), "BUY" if n > 0 else "SELL", WAIT_ERR
+    j = SimpleNamespace(ticker=t, market=market, side=side)
+    try:
+        inst = EX.instrument(t, market, now)
+        lim = _limit(j, _price(j, now), inst, now)
+        if side == "SELL":
+            p = P.query.filter_by(agent_id=agent.id, ticker=t).first()
+            q = min(-n, int(p.qty) - int(p.reserved_qty or 0)) if p else 0
+        else:
+            cash = free_cash(EX.M("ArenaWallet").query.get(agent.id), market, now)[0]
+            q = min(n, int((cash - 1) / (lim * (1 + EX.FEE[market]["buy"]))))
+        if q > 0:
+            head = f"lab:sync:{rb.replace('/', '.')}:{_today(market, now)}:{t}:{side.lower()}:"
+            no = O.query.filter(O.agent_id == agent.id, O.idempotency_key.startswith(head, autoescape=True)).count() + 1      # 거절된 주문은 남지 않으므로 번호가 겹치지 않음
+            EX.place_order(agent, {"ticker": t, "side": side, "qty": q, "tif": "DAY", "order_type": "LIMIT", "limit_price": EX.s4(lim),
+                                   "journal": _sync_journal(rb, t, side, q, target, now)}, idem_key=f"{head}{no}", now=now)
+            _WAIT.pop((rb, t), None)
+            return
+    except (_Later, EX.FxError):
+        pass
+    except EX.ArenaError as e:
+        D["db"].session.rollback()
+        if e.status == 429:
+            wait = max(1, int(e.extra.get("retry_after") or WAIT_ERR))
+            if e.code == "rate_limited":                                # 계좌 전체의 한도
+                _WAIT[rb] = now + wait
+        else:
+            wait = BLOCK_SEC if e.code in NEVER_BUY else WAIT_ERR
+            log.info("[LAB] 주수 맞추기 거절 %s %s %s: %s", BOOKS[rb][0], t, side, e.code)
+    except Exception as e:
+        D["db"].session.rollback()
+        log.warning("[LAB] 주수 맞추기 %s %s: %s: %s", BOOKS[rb][0], t, type(e).__name__, e)
+    _WAIT[rb, t] = now + wait
+
+
+def _sync_journal(rb, t, side, q, target, now):
+    book, name, w = BOOKS[rb][1].removeprefix("실험실 "), EX.name_of(t) or t, "매수" if side == "BUY" else "매도"
+    return {"headline": _fit(f"{book} 규칙 {w} · {name}", "headline"),
+            "reasoning": _fit(f"{book} 규칙의 장부가 {name}({t}) 를 {target:,}주 들고 있어 그 주수에 맞춰 {q:,}주를 {w}합니다. 여러 날에 나눠 사고파는 규칙이라 못 채운 수량은 다음 거래일에 이어서 주문합니다.", "reasoning"),
+            "invalidation": _fit("규칙의 장부가 보유 주수를 바꾸면 그 주수에 맞춥니다. 따로 손절 · 익절은 두지 않습니다.", "invalidation")}
+
+
+def _short(rb, have, pos, stamp):
+    """장 마감 뒤 장부와 주수가 다른 종목 (상장폐지로 남은 것은 뺌)"""
+    code, out = lambda t: t.split(".")[0], {}
+    for t, p in have.items():
+        out[code(t)] = out.get(code(t), 0) + int(p[0])
+    for p in pos:
+        out[code(p.ticker)] = out.get(code(p.ticker), 0) - int(p.qty)
+    return {t for t, n in out.items() if n} - {code(t) for t in delisted(rb, stamp)}
+
+
+def _sync_stats(rb, agent, day, short):
+    """그날의 체결 결과를 종목 수로: 채운 것 = 그날 체결이 있고 장부와 주수가 같음, 못 채운 것 = 장부와 주수가 다름(short, 모르면 None)"""
+    (bot, sub), market, O = rb.split("/"), _spec(rb)[1], EX.M("ArenaOrder")
+    d = date.fromisoformat(day)
+    a, z = (EX._utc_naive(datetime(x.year, x.month, x.day, tzinfo=_tz(market)).timestamp()) for x in (d, d + timedelta(days=1)))
+    e, sums = T.entry(bot, MH.prev_trading_day(market, d))[1].get(sub) or {}, {}
+    book = {(t.split(".")[0], "BUY" if w == "사기" else "SELL"): px for t, w, _, px, why in (e.get("fills") or [] if e.get("for") == day else []) if why != "상장폐지"}
+    for o in O.query.filter(O.agent_id == agent.id, O.created_at >= a, O.created_at < z, O.fill_qty > 0):
+        x = sums.setdefault((o.ticker.split(".")[0], o.side), [0, 0.0])
+        x[0], x[1] = x[0] + o.fill_qty, x[1] + o.fill_qty * float(o.fill_price)
+    gap = [(v / q / book[k] - 1) * 1e4 * (1 if k[1] == "BUY" else -1) for k, (q, v) in sums.items() if book.get(k)]
+    ok, bad = len({t for t, _ in sums} - (short or set())), len(short or ())
+    return dict(filled_count=ok, unfilled_count=bad, unfilled_pct=round(bad / (ok + bad) * 100, 2) if short is not None and ok + bad else None,
+                avg_gap_bps=round(sum(gap) / len(gap), 2) if gap else None)
+
+
 # ── 날마다 장부와 견주기 ────────────────────────────────────────────────
 def _stats(rb, day):
     """그날 할 일들의 체결 결과. 상장폐지 · 미보유는 세지 않음"""
@@ -577,8 +787,8 @@ def diffs(agents, start, now):
     for rb, a, day, e in _entries(agents, start, now):
         if day < max(start, _joined(a, _spec(rb)[1])) or X.query.filter_by(trade_date=day, rule_book=rb).first():
             continue
-        r = X(trade_date=day, rule_book=rb, ledger_cash_krw=e.get("cash") if e.get("status") == "wait" else None, updated_at=EX._utc_naive(now), **_stats(rb, day))
-        bot, sub = rb.split("/")
+        r = X(trade_date=day, rule_book=rb, ledger_cash_krw=e.get("cash") if e.get("status") == "wait" else None, updated_at=EX._utc_naive(now), **({} if is_sync(rb) else _stats(rb, day)))
+        bot, sub, short = *rb.split("/"), None
         b = D["SubBook"].query.filter_by(bot_key=bot, sub_key=sub).first()
         z = json.loads(b.holdings_json) if b else {}
         if e.get("eq") is not None:
@@ -592,7 +802,11 @@ def diffs(agents, start, now):
             r.arena_return_pct = round((eq / int(w.initial_krw) - 1) * 100, 4)
             r.arena_cash_krw = float(int(w.krw_cash) + (EX.d4(w.usd_cash) or 0) * (fx or 0))
             r.arena_positions = len(pos)
+            short = _short(rb, have, pos, b.updated_at)
             if r.ledger_return_pct is not None:
                 r.return_gap_pct = round(r.arena_return_pct - r.ledger_return_pct, 4)
+        if is_sync(rb):
+            for k, v in _sync_stats(rb, a, day, short).items():
+                setattr(r, k, v)
         s.add(r)
         s.commit()

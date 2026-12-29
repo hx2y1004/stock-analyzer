@@ -22,7 +22,7 @@ import models as M
 import test_arena_exchange_pr2 as P2
 from services import arena_exchange as EX, arena_quotes, lab_rules as LR
 
-LEAD, OTHERS = "rule_us_lead", ("rule_kr_small", "rule_hybrid")
+LEAD, OTHERS, BOOK = "rule_us_lead", ("rule_kr_small", "rule_hybrid"), "rule_us_lead/us"
 s = M.db.session
 
 
@@ -39,17 +39,17 @@ def others():
     """다른 봇의 장부 · 기록 · 계좌"""
     ids = [user(k).id for k in OTHERS]
     return [rows(C, C.bot_key != LEAD) for C in (M.RuleState, M.RuleSubBook, M.RuleSlippageLog)] + [rows(M.AssetSnapshot, M.AssetSnapshot.user_id.in_(ids)),
-            rows(M.PaperHolding, M.PaperHolding.user_id.in_(ids)), [user(k).cash_balance for k in OTHERS], rows(M.LabRuleJob, M.LabRuleJob.rule_book != LR.FRESH),
-            rows(M.LabRuleCursor, M.LabRuleCursor.rule_book != LR.FRESH), rows(M.ArenaAgent, M.ArenaAgent.rule_book != LR.FRESH)]
+            rows(M.PaperHolding, M.PaperHolding.user_id.in_(ids)), [user(k).cash_balance for k in OTHERS], rows(M.LabRuleJob, M.LabRuleJob.rule_book != BOOK),
+            rows(M.LabRuleCursor, M.LabRuleCursor.rule_book != BOOK), rows(M.ArenaAgent, M.ArenaAgent.rule_book != BOOK)]
 
 
 def mine():
     """지워질 것 모두"""
-    a = M.ArenaAgent.query.filter_by(rule_book=LR.FRESH).one()
+    a = M.ArenaAgent.query.filter_by(rule_book=BOOK).one()
     return [rows(C, C.bot_key == LEAD) for C in (M.RuleState, M.RuleSubBook, M.RuleSlippageLog)] + [rows(M.AssetSnapshot, M.AssetSnapshot.user_id == user(LEAD).id),
             rows(M.PaperHolding, M.PaperHolding.user_id == user(LEAD).id), user(LEAD).cash_balance, rows(M.ArenaAgent, M.ArenaAgent.id == a.id),
             rows(M.ArenaWallet, M.ArenaWallet.agent_id == a.id), rows(M.ArenaPosition, M.ArenaPosition.agent_id == a.id)] + [
-            rows(C, C.rule_book == LR.FRESH) for C in (M.LabRuleCursor, M.LabRuleJob, M.LabRuleDailyDiff)]
+            rows(C, C.rule_book == BOOK) for C in (M.LabRuleCursor, M.LabRuleJob, M.LabRuleDailyDiff)]
 
 
 def arena(at, n=1):
@@ -81,6 +81,7 @@ def world(flow, monkeypatch):
     monkeypatch.setitem(L._s, "rec", {"const": "2026-12-29", "date": "2026-12-29", "done": "2026-12-29T06:50+09:00"})
     monkeypatch.setitem(L._s, "mail", float("inf"))                      # 알림은 이 시험에서 안 봄
     monkeypatch.setattr(T, "ON", (LEAD, *OTHERS))
+    monkeypatch.setattr(LR, "FRESH", (LEAD,))                             # 조용한 소형주 · 혼합은 test_lab_sync_pr2a.py
     for k in T.RULE_KEYS:
         s.add(M.User(provider="bot", provider_id=k, nickname=k, name=k, cash_balance=1e8))
     s.commit()
@@ -116,10 +117,10 @@ def test_restart_then_both_buy_the_same_names_that_night(world, monkeypatch):
     flow, rest, before = world, others(), mine()
     arena(kst(29, 20))
     # 비움
-    a = M.ArenaAgent.query.filter_by(rule_book=LR.FRESH).one()
+    a = M.ArenaAgent.query.filter_by(rule_book=BOOK).one()
     assert others() == rest
     assert not any(C.query.filter(C.bot_key == LEAD).count() for C in (M.RuleState, M.RuleSubBook, M.RuleSlippageLog))
-    assert not any(C.query.filter(C.rule_book == LR.FRESH).count() for C in (M.LabRuleCursor, M.LabRuleJob, M.LabRuleDailyDiff))
+    assert not any(C.query.filter(C.rule_book == BOOK).count() for C in (M.LabRuleCursor, M.LabRuleJob, M.LabRuleDailyDiff))
     u = user(LEAD)
     assert u.cash_balance == 1e8 and not M.PaperHolding.query.filter_by(user_id=u.id).count() and not M.AssetSnapshot.query.filter_by(user_id=u.id).count()
     assert a.attempt_no == 2 and M.ArenaWallet.query.get(a.id).krw_cash == 100_000_000
@@ -140,7 +141,7 @@ def test_restart_then_both_buy_the_same_names_that_night(world, monkeypatch):
     arena(et(29, 9, 38), 12)
     s.expire_all()
     assert set(T.load_book(LEAD, "us").main) == {"AAA", "CCC"} == {p.ticker for p in M.ArenaPosition.query.filter_by(agent_id=a.id)}
-    assert {(j.ticker, j.for_date, j.status) for j in M.LabRuleJob.query.filter_by(rule_book=LR.FRESH)} == {("AAA", "2026-12-29", "filled"), ("CCC", "2026-12-29", "filled")}
+    assert {(j.ticker, j.for_date, j.status) for j in M.LabRuleJob.query.filter_by(rule_book=BOOK)} == {("AAA", "2026-12-29", "filled"), ("CCC", "2026-12-29", "filled")}
     # 화면: 시작일은 새로 시작한 날, 0% 는 1억. 다른 봇은 그대로
     line = lambda k: [(r.check_date, json.loads(r.orders_json)) for r in M.RuleState.query.filter_by(bot_key=k).order_by(M.RuleState.check_date)]
     assert L.restarted(LEAD) and RV._begin(line(LEAD), True) == ("2026-12-28", "2026-12-29") and line(LEAD)[0][1]["us"]["eq"] == 1e8
@@ -156,7 +157,7 @@ def test_only_once(world):
     LR.init({})                                                           # 서버가 다시 켜짐
     arena(kst(29, 20, 10))
     arena(kst(30, 19))
-    assert marks() == 2 and mine()[:7] == kept[:7] and M.ArenaAgent.query.filter_by(rule_book=LR.FRESH).one().attempt_no == 2
+    assert marks() == 2 and mine()[:7] == kept[:7] and M.ArenaAgent.query.filter_by(rule_book=BOOK).one().attempt_no == 2
 
 
 @pytest.mark.parametrize("late, then", [(kst(29, 22), kst(30, 18)), (kst(29, 23, 40), kst(30, 18)), (kst(29, 17, 59), kst(29, 18)), (kst(30, 3), kst(30, 21, 59))])

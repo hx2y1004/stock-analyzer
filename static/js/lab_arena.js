@@ -16,7 +16,7 @@
 
   // 규칙 봇: 시장 표시 · 장부 체결을 따라 하는 아레나 계좌
   const MKT = { 'us-lead': 'US', 'kr-small': 'KR', hybrid: 'KR+US', 'us-intraday': 'US', 'kr-intraday': 'KR' };
-  const ARENA = { 'us-lead': ['lab-us-lead'], 'us-intraday': ['lab-us-day', 'lab-us-earn'], 'kr-intraday': ['lab-kr-day'] };
+  const ARENA = { 'us-lead': ['lab-us-lead'], 'kr-small': ['lab-kr-small'], hybrid: ['lab-mix-kr', 'lab-mix-us'], 'us-intraday': ['lab-us-day', 'lab-us-earn'], 'kr-intraday': ['lab-kr-day'] };
   const linked = (ov, b) => ov.preview ? [] : (ov.arena || []).filter((a) => (ARENA[b.id] || []).includes(a.key));
   /* 규칙 봇의 아레나 계좌. 하나라도 아직 없으면 [] → 규칙 장부로 보여 줌 */
   const acctsOf = (ov, b) => { const L = b.type === 'rule' ? linked(ov, b) : []; return L.every((a) => a.id != null && num(a.equity_krw) != null && num(a.arena_return_pct) != null) ? L : []; };
@@ -161,7 +161,7 @@
       const kr = p.currency === 'KRW', pr = num(p.price), stop = lineOf(p), avg = `평단 ${money(p.avg, kr)}`, t = tone(p.pnl), mv = num(p.mv), n = mode === 'days' && p.since ? heldDays(p.since, kr ? 'KR' : 'US') : null;
       const last = mode === 'stop' ? (stop == null ? '직접 관리' : money(stop, kr)) : n == null ? '—' : `D+${n}`, more = mode ? ` · ${mode === 'stop' ? '손절 ' : ''}${last}` : '';
       const sub = mode === 'stop' ? (stop == null || !pr ? '' : `여유 ${((pr - stop) / pr * 100).toFixed(1)}%`) : n == null ? '' : esc(p.since);
-      const cells = [stockCell(p.ticker, p.name, ` · ${int(p.qty)}주${num(p.reserved) ? ` (매도대기 ${int(p.reserved)})` : ''}`) + line2(avg + more, 'ar-only-narrow ar-pos-aux'), line1(money(pr, kr)) + line2(avg),
+      const cells = [stockCell(p.ticker, p.name, ` · ${int(p.qty)}주${num(p.reserved) ? ` (매도대기 ${int(p.reserved)})` : ''}${p.delisted ? ' · 상장폐지' : ''}`) + line2(avg + more, 'ar-only-narrow ar-pos-aux'), line1(money(pr, kr)) + line2(avg),
         line1(wonOf(mv)) + line2(`비중 ${mv == null || !num(eq) ? '—' : `${(mv / num(eq) * 100).toFixed(1)}%`}<span class="ar-only-mid">${more}</span>`),
         line1(wonOf(mv), 'ar-only-narrow ar-pos-mv') + line1(gain(p.pnl), t) + line2(sign(p.ret), t)];
       return mode ? [...cells, [`<div${p.tip ? ` title="${esc(p.tip)}"` : ''}>${line1(last)}${sub ? line2(sub) : ''}</div>`, last === '직접 관리' || last === '—' ? 'ar-muted' : '']] : cells;
@@ -171,7 +171,7 @@
   const holdHtml = (L, eq, o) => L && L.length ? posTable(L.map((p) => {
     const mv = num(p.market_value_krw), cost = num(p.cost_basis_krw) || 0, kr = p.currency === 'KRW', pnl = mv == null ? null : mv - cost;
     const tip = [['손절', p.stop_loss_price], ['추적 익절선', p.trailing_stop_price], ['추적 발동가', num(p.trailing_stop_price) == null ? p.trailing_activate_price : null], ['익절', p.take_profit_price], ['최고가', p.peak_price]].filter((x) => num(x[1]) != null).map(([k, v]) => `${k} ${money(v, kr)}`).join(' · ');
-    return { ticker: p.ticker, name: p.name, part: p.part, currency: p.currency, qty: p.qty, reserved: p.reserved_qty, avg: p.avg_price ?? p.entry_price, price: p.price, mv, pnl, ret: pnl == null || !cost ? null : pnl / cost * 100, stop: p.stop_loss_price, trail: p.trailing_stop_price, since: num(p.opened_at) == null ? null : localDay(kr ? 'KR' : 'US', num(p.opened_at) * 1000), tip };
+    return { ticker: p.ticker, name: p.name, part: p.part, currency: p.currency, qty: p.qty, reserved: p.reserved_qty, avg: p.avg_price ?? p.entry_price, price: p.price, mv, pnl, ret: pnl == null || !cost ? null : pnl / cost * 100, stop: p.stop_loss_price, trail: p.trailing_stop_price, since: num(p.opened_at) == null ? null : localDay(kr ? 'KR' : 'US', num(p.opened_at) * 1000), tip, delisted: p.delisted };
   }), eq, { custom: true, ...o }) : empty('보유 중인 종목이 없습니다.');
 
   /* 장부의 보유 · 매매. 몫이 둘인 봇은 몫마다 나눔 (서버가 준 part 이름 그대로) */

@@ -23,7 +23,7 @@ from services import arena_exchange as EX, arena_quotes, lab_rules as LR
 fresh = P2.fresh                                         # autouse: 매 테스트 DB · 캐시 초기화
 db, CLOCK = M.db, P2.CLOCK
 PREV, DAY, NEXT = "2026-12-14", "2026-12-15", "2026-12-16"
-LEAD, UDAY, EARN, KDAY = LR.BOOKS
+LEAD, UDAY, EARN, KDAY = OLD = list(LR.BOOKS)[:4]          # 조용한 소형주 · 혼합은 새로 시작하기 전이라 계좌가 없음
 ETF = "069500.KS"
 et = lambda h, m, d=15, s=0: datetime(2026, 12, d, h, m, s, tzinfo=P2.ET).timestamp()
 
@@ -127,10 +127,10 @@ class Spy:
 # ── 1. 하루 재현 ────────────────────────────────────────────────────────
 def test_accounts_are_made_once():
     a, b = LR._agents(CLOCK["t"]), LR._agents(CLOCK["t"])
-    assert set(a) == set(LR.BOOKS)
+    assert set(a) == set(OLD)
     assert {k: v.id for k, v in a.items()} == {k: v.id for k, v in b.items()} and M.ArenaAgent.query.count() == 4
-    assert [int(P2.wallet(a[k]).initial_krw) for k in LR.BOOKS] == [100_000_000, 50_000_000, 50_000_000, 100_000_000]
-    assert all(x.agent_type == "lab" and x.owner_user_id is None for x in a.values()) and [LR._slots(k) for k in LR.BOOKS] == [10, 5, 5, 5]
+    assert [int(P2.wallet(a[k]).initial_krw) for k in OLD] == [100_000_000, 50_000_000, 50_000_000, 100_000_000]
+    assert all(x.agent_type == "lab" and x.owner_user_id is None for x in a.values()) and [LR._slots(k) for k in LR.BOOKS] == [10, 5, 5, 5, 20, 20, 10]
 
 
 def test_account_name_already_taken():

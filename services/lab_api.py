@@ -138,8 +138,9 @@ def overview():
 def detail(agent_id):
     a, P, O, J = _agent(agent_id), EX.M("ArenaPosition"), EX.M("ArenaOrder"), EX.M("ArenaJournal")
     fx, w = EX._fx_valuation(a.id), EX.M("ArenaWallet").query.get(a.id)
+    gone = LR.delisted(a.rule_book) if a.rule_book in LR.BOOKS else ()
     out = {"agent": _nocode_bot(a) if RUN.is_nocode(a) else _rule_bot(a.rule_book, a), "runner_enabled": RUN.enabled(), "wallet": EX.wallet_dict(w),
-           "stats": API._stats(a, w, EX._now()), "positions": [_position(p, fx) for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
+           "stats": API._stats(a, w, EX._now()), "positions": [{**_position(p, fx), "delisted": p.ticker in gone} for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
            "orders": [API._public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(50)],
            "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id).order_by(J.id.desc()).limit(50)]}
     if RUN.is_nocode(a):

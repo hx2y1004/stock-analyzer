@@ -65,7 +65,7 @@ def test_files():
     z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
     assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
     page = read("templates", "ai_bots.html")
-    assert "lab_arena.css?v=7" in page and "lab_arena.js?v=10" in page and "width: 1120px" in css and "wait = 350" in js
+    assert "lab_arena.css?v=7" in page and "lab_arena.js?v=11" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 
@@ -212,6 +212,17 @@ def test_two_accounts_are_merged():
     assert re.findall(r'<h4 class="la-part">([^<]+)<', z["all"]) == ["하루 보유", "실적 급등주", "규칙 장부 보유"]
 
 
+def test_hybrid_merges_its_two_accounts_and_marks_delisted():
+    z = node(ARENA_JS + """const K = { ...DAY, id: 7, key: 'lab-mix-kr', name: '실험실 혼합 한국' }, U = { ...EARN, id: 8, key: 'lab-mix-us', name: '실험실 혼합 미국' }, ov = ovOf(acct(K), acct(U)), b = rule({ id: 'hybrid', preview: false });
+      const D = { book, arena: [full({ ...K, positions: [ap({ ticker: '111110.KQ', currency: 'KRW', delisted: true })] }), full({ ...U, positions: [ap({ ticker: 'TSM' })] })] };
+      out.t = L.totalOf(ov, b); out.head = L.headHtml(ov, b); out.b1 = L.ruleB1(ov, b, D); out.hold = L.ruleHold(D, true, 1025e5, '', 'mv'); out.half = L.headHtml(ovOf(acct(K)), b);""")
+    clean(z["head"], z["b1"], z["hold"])
+    assert z["t"]["eq"] == 102500000 and round(z["t"]["ret"], 6) == 2.5 and ">규칙 장부<" not in z["head"]
+    assert kv(z["b1"])["계좌별 수익률"] == "혼합 한국 +10.00%혼합 미국 -5.00%"
+    main = z["hold"].split("<details")[0]
+    assert "111110.KQ" in main and "TSM" in main and main.count("상장폐지") == 1
+
+
 def test_arena_numbers_only_after_launch_and_only_for_linked_bots():
     from services import lab_rules as LR
     import bots.rule_launch as LA
@@ -219,7 +230,7 @@ def test_arena_numbers_only_after_launch_and_only_for_linked_bots():
       out.before = ids.map((id) => L.linked({ preview: true, arena: accts }, { id }).length); out.after = ids.map((id) => L.linked({ preview: false, arena: accts }, { id }).map((a) => a.key));""" % (json.dumps([v[0] for v in LR.BOOKS.values()]), json.dumps(list(LA.SLUG))))
     assert z["before"] == [0] * 5
     want = {k: [v[0] for rb, v in LR.BOOKS.items() if rb.split("/")[0] == key] for k, key in LA.SLUG.items()}
-    assert z["after"] == [want[k] for k in LA.SLUG] and [len(x) for x in z["after"]] == [1, 0, 0, 2, 1]            # 서버의 계좌 목록과 맞는지
+    assert z["after"] == [want[k] for k in LA.SLUG] and [len(x) for x in z["after"]] == [1, 1, 2, 2, 1]            # 서버의 계좌 목록과 맞는지
 
 
 def test_diffs_and_arena_holdings():

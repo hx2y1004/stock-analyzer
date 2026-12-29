@@ -44,7 +44,7 @@ import re
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -1370,7 +1370,7 @@ def pending_limit_fill(o, q, now=None):
     return None
 
 
-def _release(o, w, pos):
+def _release(o, w, pos, memo=True):
     if o.side == "BUY":
         if o.currency == "USD":
             w.reserved_usd = d4(w.reserved_usd) - d4(o.reserved_amount)
@@ -1379,14 +1379,16 @@ def _release(o, w, pos):
     elif pos is not None:
         pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(dec(o.reserved_amount) or 0))
     o.reserved_amount = 0
-    _S2.pop(o.id, None)
-    _LIMIT_BASE_VOL.pop(o.id, None)
+    if memo:
+        _S2.pop(o.id, None)
+        _LIMIT_BASE_VOL.pop(o.id, None)
 
 
-def _close_remainder(o, w, pos, reason):
+def _close_remainder(o, w, pos, reason, memo=True):
     """안 끝난 주문을 마감하고 남은 예약금 · 예약 수량을 푼다 (락 안에서, 커밋은 부르는 쪽).
+    memo=False 면 메모리 상태는 부르는 쪽이 저장한 뒤에 정리.
     일부라도 체결됐으면 FILLED + partial_cancelled | partial_expired, 하나도 없으면 CANCELLED | EXPIRED + reason."""
-    _release(o, w, pos)
+    _release(o, w, pos, memo)
     expired = reason == "day_expired"
     if int(o.fill_qty or 0) > 0:
         o.status, o.reject_reason = "FILLED", "partial_expired" if expired else "partial_cancelled"
@@ -1509,13 +1511,15 @@ def create_lab_agent(slug, nickname, initial_krw=INITIAL_KRW, rule_book=None, st
     return a
 
 
-def reset_lab_agent(agent, now=None, reason=None):
-    """실험실 계좌를 원래 시작금(initial_krw) · 다음 회차로 초기화 (총자산 하한 없음). 주문 · 일지 · 스냅샷 기록은 남긴다."""
+def reset_lab_agent(agent, now=None, reason=None, commit=True):
+    """실험실 계좌를 원래 시작금(initial_krw) · 다음 회차로 초기화 (총자산 하한 없음). 주문 · 일지 · 스냅샷 기록은 남긴다.
+    commit=False: 저장하지 않고 (결과, clean) 을 돌려준다. 부르는 쪽이 locked(agent.id) 를 잡은 채로 부르고, 저장에 성공한 뒤에만 clean() 으로 메모리를 정리한다.
+    (저장 전에 정리하면 되돌렸을 때 DB 에 남은 포지션의 메모리 최고가가 사라진다. 실패하면 바깥 작업까지 모두 되돌린다)"""
     now = _now() if now is None else now
     now_dt = _utc_naive(now)
     A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
     db = _db()
-    with locked(agent.id):
+    with locked(agent.id) if commit else nullcontext():
         try:
             a = _for_update(A.query.filter_by(id=agent.id)).first()
             if not is_lab(a):
@@ -1527,7 +1531,7 @@ def reset_lab_agent(agent, now=None, reason=None):
             orders = _for_update(O.query.filter(O.agent_id == a.id, O.status.in_(OPEN))).all()
             pos_ids, order_ids, by = [p.id for p in poss], [o.id for o in orders], {p.ticker: p for p in poss}
             for o in orders:
-                _close_remainder(o, w, by.get(o.ticker), "lab_reset")
+                _close_remainder(o, w, by.get(o.ticker), "lab_reset", memo=False)
             for p in poss:
                 db.session.delete(p)
             start = int(w.initial_krw)
@@ -1542,22 +1546,29 @@ def reset_lab_agent(agent, now=None, reason=None):
                              reasoning=f"대기 주문 {len(orders)}건 취소 · 보유 {len(poss)}종목 정리 후 시작금 {start:,}원으로 되돌렸습니다."
                                        + (f" 사유: {str(reason)[:200]}" if reason else ""),
                              invalidation="새 회차 0.00% 기준 출발", created_at=now_dt))
-            db.session.commit()
+            aid = a.id
+            (db.session.commit if commit else db.session.flush)()
         except Exception:
             db.session.rollback()
             raise
-        for pid in pos_ids:                                                   # 메모리 상태 — 락 안에서
-            _forget_position(pid)
-        for oid in order_ids:
-            _S2.pop(oid, None)
-            _LIMIT_BASE_VOL.pop(oid, None)
-        for k in [k for k in list(_COOLDOWN) if k[0] == a.id]:
-            _COOLDOWN.pop(k, None)
-        with _RATE_LOCK:
-            _RATE.pop(a.id, None)
-        _STATE["dirty"] = True
-        return {"attempt_no": old_no + 1, "initial_krw": start, "cancelled_orders": len(order_ids),
-                "closed_positions": len(pos_ids), "round_started_at": _epoch(now_dt)}
+
+        def clean():                                                          # 메모리 상태 — 락 안에서
+            for pid in pos_ids:
+                _forget_position(pid)
+            for oid in order_ids:
+                _S2.pop(oid, None)
+                _LIMIT_BASE_VOL.pop(oid, None)
+            for k in [k for k in list(_COOLDOWN) if k[0] == aid]:
+                _COOLDOWN.pop(k, None)
+            with _RATE_LOCK:
+                _RATE.pop(aid, None)
+            _STATE["dirty"] = True
+        out = {"attempt_no": old_no + 1, "initial_krw": start, "cancelled_orders": len(order_ids),
+               "closed_positions": len(pos_ids), "round_started_at": _epoch(now_dt)}
+        if not commit:
+            return out, clean
+        clean()
+        return out
 
 
 def add_journal(agent, body, now=None):
