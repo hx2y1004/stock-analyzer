@@ -66,7 +66,7 @@ def test_files():
     z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
     assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
     page = read("templates", "ai_bots.html")
-    assert "lab_arena.css?v=12" in page and "lab_arena.js?v=16" in page and "width: 1120px" in css and "wait = 350" in js
+    assert "lab_arena.css?v=12" in page and "lab_arena.js?v=17" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 

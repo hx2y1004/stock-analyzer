@@ -78,12 +78,20 @@ def test_tweak_changes_only_what_was_asked(web, ai):
 
 
 def test_unsupported_values_are_removed_with_a_note():
-    z = build({"overnight": True, "sessions": {"US": ["regular", "overnight", "lunch"]}, "markets": ["US", "JP"], "sector": "반도체", "buy": {"anchor": "extended_close", "news_score": 5},
+    z = build({"overnight": True, "sessions": {"US": ["regular", "overnight", "lunch"]}, "markets": ["US", "JP"], "sector": "반도체", "buy": {"anchor": "뉴스", "news_score": 5},
                "universe": {"source": "AI추천", "market_na": "exclude"}, "exit": {"stop_loss_pct": 7}, "owner_user_id": 3})
     c, w = z["config"], " / ".join(z["warnings"])
     assert c["overnight"] is False and c["sessions"] == {"US": ["regular"]} and c["markets"] == ["US"] and c["buy"]["anchor"] == "pullback_from_high" and c["universe"]["source"] == "rule_us_pool"
-    assert all(t in w for t in ("미국 주간거래는 아직 쓸 수 없어", "lunch", "JP", "sector", "news_score", "장외 종가 기준 매수", "종목 고르는 방법")) and "owner_user_id" not in c and c["universe"]["market_na"] == "pass"
-    assert build({"sessions": {"US": ["overnight"]}, "exit": {"max_hold_days": 3}})["config"]["sessions"] == {"US": ["regular"]}
+    assert all(t in w for t in ("lunch", "JP", "sector", "news_score", "매수 기준", "종목 고르는 방법")) and "owner_user_id" not in c and c["universe"]["market_na"] == "pass"
+    assert build({"overnight": True, "universe": {"source": "top_turnover"}, "exit": {"max_hold_days": 3}})["config"]["sessions"] == {"US": ["regular"]}
+
+
+@pytest.mark.parametrize("config", [{"universe": {"source": "evening_movers"}, "markets": ["US", "KR"]}, {"buy": {"anchor": "extended_close", "order_near_pct": 2, "entry_window_ny": ["16:01", "17:00"]}}, {"sessions": {"US": ["overnight"]}}, {"sessions": ["overnight"]}, {"overnight": True}])
+def test_overnight_needs_the_evening_movers(config):
+    """저녁 급등주 · 애프터장 마지막 값 · 주간거래 가운데 하나만 말해도 셋을 함께 채움"""
+    c = build({**config, "exit": {"force_close_eod": True, "stop_loss_pct": 20}})["config"]
+    assert (c["markets"], c["sessions"], c["overnight"], c["universe"]["source"], c["buy"]["anchor"], c["buy"]["order_near_pct"], c["buy"]["entry_window_ny"], c["buy"]["limit_offset_pct"], c["trade_fill_enabled"], c["exit"]["force_close_eod"]) \
+        == (["US"], {"US": ["overnight"]}, False, "evening_movers", "extended_close", None, None, -10, True, True)
 
 
 def test_numbers_out_of_range_are_clamped():

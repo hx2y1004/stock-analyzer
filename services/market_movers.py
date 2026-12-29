@@ -27,6 +27,7 @@ US_EXCH = {"NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "TEX"}
 CAPS = (("mega", 2e11, 3, 2), ("large", 1e10, 5, 3), ("mid", 2e9, 7, 4), ("small", 3e8, 10, 6), ("micro", 0, 15, 8))
 GAINER_PCT = 16                    # 저녁 급락 줍기 후보: 본장 상승률
 MIN_TURNOVER = 1e5                 # 이보다 적게 거래된 종목은 적지 않음 (후보 구간 $20만~$500만 보다 넉넉히)
+AFTER_JUMP = 10                    # 애프터장에서 이만큼(%) 오른 종목은 본장 거래대금과 관계없이 적음
 CLOSE_WAIT, FINAL_WAIT, HALT_WAIT = 5, 1200, 600       # 정규장 마감 뒤 몇 초
 AFTER_EVERY, AFTER_PAGES, AFTER_TOP = 60, 6, 30        # 애프터장: 주기 · 한 번에 훑는 쪽수 · 매분 다시 보는 종목 수
 FILL_AT = {"US": (20, 10), "KR": (18, 0)}              # 그 시장 현지 시각. 미국은 애프터장이 끝난 뒤
@@ -108,8 +109,10 @@ def _row(ticker, name, cap, px, pct, session, **kw):
 # ── 미국 자료 ───────────────────────────────────────────────────────────
 def naver_row(s, day, session):
     """네이버 목록 한 줄 → 저장할 줄 | None (그날 거래가 없거나 문턱을 못 넘었거나 거래가 너무 적음)"""
-    if s.get("stockEndType") != "stock" or str(s.get("localTradedAt") or "")[:10] != day or (_num(s.get("accumulatedTradingValueRaw")) or 0) < MIN_TURNOVER:
+    if s.get("stockEndType") != "stock" or str(s.get("localTradedAt") or "")[:10] != day:
         return None
+    if (_num(s.get("accumulatedTradingValueRaw")) or 0) < MIN_TURNOVER and (session == "regular" or (_after_quote(s, day)[1] or 0) < AFTER_JUMP):
+        return None                                                    # 본장 거래가 적어도 저녁에 크게 오른 종목은 남김 (저녁 거래대금은 night_movers 가 따로 셈)
     t, nm, cap = yahoo_ticker(s.get("symbolCode")), s.get("stockNameEng") or s.get("stockName"), _num(s.get("marketValueRaw"))
     if session == "regular":
         return _row(t, nm, cap, _num(s.get("closePriceRaw") or s.get("closePrice")), _num(s.get("fluctuationsRatioRaw") or s.get("fluctuationsRatio")), session,

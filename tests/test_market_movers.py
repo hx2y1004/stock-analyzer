@@ -281,3 +281,9 @@ def test_wired_to_two_loops_and_independent_of_frozen_files():
     assert "rule_data" not in src and "import bots" not in src and "from bots" not in src and "Thread(" not in src
     t = open(os.path.join(ROOT, "app.py"), encoding="utf-8").read()
     assert t.count("market_movers.tick()") == 2 and callable(A.arena_exchange.D["after_tick"])
+
+
+def test_thin_day_but_big_evening_jump_is_kept():
+    """본장 거래대금이 적어도 애프터장에 10% 넘게 오른 종목은 저녁 기록에 남음 (본장 기록은 그대로)"""
+    f = lambda pct, ses: MM.naver_row(nv("AAA", 20, to=5e4, after=(2.5, pct)), DAY, ses)
+    assert f(25, "after") and f(9, "after") is None and f(25, "regular") is None
