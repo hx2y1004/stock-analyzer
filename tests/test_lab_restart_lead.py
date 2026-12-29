@@ -140,8 +140,9 @@ def test_restart_then_both_buy_the_same_names_that_night(world, monkeypatch):
     P2.t1("AAA", 101), P2.t1("CCC", 20)
     arena(et(29, 9, 38), 12)
     s.expire_all()
-    assert set(T.load_book(LEAD, "us").main) == {"AAA", "CCC"} == {p.ticker for p in M.ArenaPosition.query.filter_by(agent_id=a.id)}
-    assert {(j.ticker, j.for_date, j.status) for j in M.LabRuleJob.query.filter_by(rule_book=BOOK)} == {("AAA", "2026-12-29", "filled"), ("CCC", "2026-12-29", "filled")}
+    main = T.load_book(LEAD, "us").main
+    assert set(main) == {"AAA", "CCC"} and {p.ticker: p.qty for p in M.ArenaPosition.query.filter_by(agent_id=a.id)} == {t: int(x[0]) for t, x in main.items()}      # 주수까지 장부와 같음
+    assert not M.LabRuleJob.query.filter_by(rule_book=BOOK).count()
     # 화면: 시작일은 새로 시작한 날, 0% 는 1억. 다른 봇은 그대로
     line = lambda k: [(r.check_date, json.loads(r.orders_json)) for r in M.RuleState.query.filter_by(bot_key=k).order_by(M.RuleState.check_date)]
     assert L.restarted(LEAD) and RV._begin(line(LEAD), True) == ("2026-12-28", "2026-12-29") and line(LEAD)[0][1]["us"]["eq"] == 1e8

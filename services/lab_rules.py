@@ -4,7 +4,7 @@
 이미 저장이 끝난 체결만 봄. 규칙 봇 쪽에서는 이 파일을 부르지 않으므로 여기서 무엇이 실패해도 장부에는 영향이 없음.
   scan : rule_state 의 fills 에서 커서 뒤의 것을 할 일(lab_rule_jobs)로 옮김. 커서와 할 일은 한 번에 저장
   work : 매도 → 매수 → 급락 매수 순서로 한 번에 MAX_SEND 건까지 주문. 기다릴 일은 next_retry_at 만 적고 넘어감(sleep 없음)
-  sync_holdings: 조용한 소형주처럼 여러 날 나눠 사고파는 장부. 할 일을 만들지 않고 정규장 동안 장부의 보유 주수에 계좌를 맞춤
+  sync_holdings: 며칠 넘게 들고 가는 장부(실적 주도주 · 조용한 소형주 · 혼합). 할 일을 만들지 않고 정규장 동안 장부의 보유 주수에 계좌를 맞춤
   diffs: 장 마감 계산이 끝난 날마다 장부와 아레나 계좌의 차이를 lab_rule_daily_diffs 에 한 줄
   restart: FRESH 의 봇을 시작금으로 새로 시작(봇마다 한 번만). 장부와 아레나 계좌를 같은 순간에 비움
 전환 전에는 아무 일도 하지 않고 숨긴 장부(dry:)는 읽지 않음. 전환한 뒤에도 전환한 날부터의 체결만 따라 하고, 이름이 바뀌어 넘어온 그 전 체결은 건너뜀. 끄기 LAB_RULES_ENABLED=0.
@@ -34,7 +34,8 @@ BOOKS = {"rule_us_lead/us": ("lab-us-lead", "실험실 실적 주도주"), "rule
 # 장부(봇/몫) → 실행 방식 · 실체결 설정. mode "fills" = 체결 한 줄을 주문 하나로(없으면 이것), "sync" = 보유 주수 맞추기. 여기 없는 장부는 예전 체결 방식
 BOOK_OPTS = {"rule_kr_small/kr": {"mode": "sync", "trade_fill_enabled": True, "fill_share": 1.0},
              "rule_hybrid/kr": {"mode": "sync", "trade_fill_enabled": True, "fill_share": 1.0},
-             "rule_hybrid/us": {"mode": "fills", "trade_fill_enabled": False, "fill_share": 1.0}}
+             "rule_us_lead/us": {"mode": "sync", "trade_fill_enabled": False, "fill_share": 1.0},
+             "rule_hybrid/us": {"mode": "sync", "trade_fill_enabled": False, "fill_share": 1.0}}
 MAX_SEND = 2                    # 한 번에 보내는 주문 수 (아레나 자동 청산이 밀리지 않게)
 MIN_GAP = 5                     # nudge 로 루프가 자주 깨어나도 이보다 자주 돌지 않음(초)
 WAIT_FILL = 185                 # 미체결로 보고 취소하기까지 (같은 종목 매수 간격 180초보다 길어야 함)
@@ -308,7 +309,7 @@ def _plan(rb, check, day, e, first, now):
 # ── 할 일 → 주문 ────────────────────────────────────────────────────────
 def work(agents, start, now):
     J, sent, agents = D["Job"], 0, _by_fills(agents)
-    for (i,) in J.query.filter(J.status.in_(OPEN), J.order_id.isnot(None)).with_entities(J.id).all():
+    for (i,) in J.query.filter(J.status.in_(OPEN), J.order_id.isnot(None), J.rule_book.in_(agents)).with_entities(J.id).all():
         _settle(J.query.get(i), now)
     done = set()
     while sent < MAX_SEND:
@@ -619,10 +620,10 @@ def delisted(rb, stamp=None):
     return _GONE[rb][1]
 
 
-def _split_gap(t, p, marks, now):
+def _split_gap(t, p, marks, market, now):
     """액면분할을 장부와 계좌 가운데 한쪽만 맞춘 종목이면 True(주수를 견줄 수 없음). 계좌가 늦었으면 바로 맞춰 보게 함"""
     since = str(EX.kst_date(now) - timedelta(days=5))
-    book = {d for x, _, d in (m.partition("|") for m in marks) if x == t and d >= since and p.opened_at and d > str(datetime.fromtimestamp(EX._epoch(p.opened_at), EX.KST).date())}
+    book = {d for x, _, d in (m.partition("|") for m in marks) if x == t and d >= since and p.opened_at and d > str(_today(market, EX._epoch(p.opened_at)))}      # 산 날은 그 시장의 날짜로 (미국은 한국 자정을 넘겨 삼)
     S = SP.D["AppliedStockSplit"]
     mine = {str(d) for d, in S.query.filter(S.account_type == "arena", S.holding_id == p.id, S.split_date >= date.fromisoformat(since)).with_entities(S.split_date)}
     if book - mine:
@@ -656,7 +657,7 @@ def _sync_book(rb, agent, now, room):
         gap = want.get(t, 0) - (int(p.qty) if p else 0)
         if gap == 0 and not L_:                                         # 맞음 (대부분의 종목 · 대부분의 때)
             continue
-        if t in gone or p and _split_gap(t, p, marks, now) or len({o.side for o in L_}) > 1 or left * gap < 0 or abs(left) > abs(gap):
+        if t in gone or p and _split_gap(t, p, marks, market, now) or len({o.side for o in L_}) > 1 or left * gap < 0 or abs(left) > abs(gap):
             _drop(agent, L_, now)                                       # 상장폐지 · 분할 반영 전 · 목표가 바뀌어 남은 주문이 너무 많음
         else:
             check += L_
@@ -694,6 +695,9 @@ def _sync_order(rb, agent, t, n, market, now, target):
         else:
             cash = free_cash(EX.M("ArenaWallet").query.get(agent.id), market, now)[0]
             q = min(n, int((cash - 1) / (lim * (1 + EX.FEE[market]["buy"]))))
+            tv = dec(inst.get("avg_turnover_20d"))
+            if tv is not None and not EX.uses_trade_fill(agent):        # 한 번에 낼 수 있는 한도만큼 나눠서. 나머지는 다음 차례의 차이로 남음
+                q = min(q, int(tv * EX.TURNOVER_PCT["regular"] / lim))
         if q > 0:
             head = f"lab:sync:{rb.replace('/', '.')}:{_today(market, now)}:{t}:{side.lower()}:"
             no = O.query.filter(O.agent_id == agent.id, O.idempotency_key.startswith(head, autoescape=True)).count() + 1      # 거절된 주문은 남지 않으므로 번호가 겹치지 않음
@@ -721,7 +725,7 @@ def _sync_order(rb, agent, t, n, market, now, target):
 def _sync_journal(rb, t, side, q, target, now):
     book, name, w = BOOKS[rb][1].removeprefix("실험실 "), EX.name_of(t) or t, "매수" if side == "BUY" else "매도"
     return {"headline": _fit(f"{book} 규칙 {w} · {name}", "headline"),
-            "reasoning": _fit(f"{book} 규칙의 장부가 {name}({t}) 를 {target:,}주 들고 있어 그 주수에 맞춰 {q:,}주를 {w}합니다. 여러 날에 나눠 사고파는 규칙이라 못 채운 수량은 다음 거래일에 이어서 주문합니다.", "reasoning"),
+            "reasoning": _fit(f"{book} 규칙의 장부가 {name}({t}) 를 {target:,}주 들고 있어 그 주수에 맞춰 {q:,}주를 {w}합니다. 못 채운 수량은 다음 거래일에 이어서 주문합니다.", "reasoning"),
             "invalidation": _fit("규칙의 장부가 보유 주수를 바꾸면 그 주수에 맞춥니다. 따로 손절 · 익절은 두지 않습니다.", "invalidation")}
 
 

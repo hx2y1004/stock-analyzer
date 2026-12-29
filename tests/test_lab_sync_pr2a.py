@@ -123,8 +123,10 @@ def own(t, qty, rb=SMALL, day=14):
 def test_books_and_options():
     assert all(len(v) == 2 for v in LR.BOOKS.values()) and [LR.BOOKS[k][0] for k in (SMALL, MIXK, MIXU)] == ["lab-kr-small", "lab-mix-kr", "lab-mix-us"]
     assert [LR._spec(k)[1:] for k in (SMALL, MIXK, MIXU)] == [("KR", 1e8), ("KR", 5e7), ("US", 5e7)]
-    assert [k for k in LR.BOOKS if LR.is_sync(k)] == [SMALL, MIXK]
-    assert LR.BOOK_OPTS[MIXU] == {"mode": "fills", "trade_fill_enabled": False, "fill_share": 1.0} and LEAD not in LR.BOOK_OPTS
+    assert {k for k in LR.BOOKS if LR.is_sync(k)} == {LEAD, SMALL, MIXK, MIXU}
+    assert LR.BOOK_OPTS[MIXU] == LR.BOOK_OPTS[LEAD] == {"mode": "sync", "trade_fill_enabled": False, "fill_share": 1.0}
+    assert LR.BOOK_OPTS[SMALL] == LR.BOOK_OPTS[MIXK] == {"mode": "sync", "trade_fill_enabled": True, "fill_share": 1.0}
+    assert set(LR.BOOKS) - set(LR.BOOK_OPTS) == {"rule_us_intraday/day", "rule_us_intraday/earn", "rule_kr_intraday/day"}      # 장중 매매는 체결 따라 하기 그대로
 
 
 def test_accounts_wait_for_the_restart(sync, monkeypatch):
@@ -353,16 +355,148 @@ def test_daily_diff_for_a_sync_book(sync):
     assert (r.filled_count, r.unfilled_count, r.unfilled_pct) == (1, 1, 50.0) and r.avg_gap_bps == pytest.approx((1003 / 990 - 1) * 1e4, abs=.01)
 
 
-def test_hybrid_us_still_follows_fills(sync):
-    CLOCK["t"] = P2.US_OPEN
-    P2.BARS["AAA"] = (100, 50_000_000)
-    P2.t1("AAA", 100)
-    state(MIXU, "2026-12-14", "2026-12-15", [("AAA", "사기", 10, 100., "주력")])
-    book(MIXU, {"AAA": 10})
+# ── 미국 장부 (실적 주도주 · 혼합 미국) ─────────────────────────────────────
+US = [LEAD, MIXU]
+TEN = [x * 3 for x in "ABCDEFGHIJ"]
+ny = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=P2.ET).timestamp()
+
+
+@pytest.fixture
+def us(sync):
+    """미국 정규장 10:00. 1주 100달러, 하루 거래대금 5억 달러"""
+    CLOCK["t"] = ny(15, 9, 40)
+    P2.BARS.update({t: (100, 5_000_000) for t in TEN})
+    for t in TEN:
+        P2.t1(t, 100)
+
+
+def quiet(t, px=100):
+    """시세는 오지만 지정가가 체결되지 않는 종목"""
+    P2.QUOTES[t] = {"tier": 2, "status": "stale", "confirmed_price": None, "polled": {"price": str(px), "ts": CLOCK["t"] + 500_000}}
+
+
+def own_us(rb, t, qty, opened):
+    LR._agents(CLOCK["t"])
+    p = M.ArenaPosition(agent_id=acct(rb).id, ticker=t, market="US", qty=qty, reserved_qty=0, avg_price=Dec(100), avg_fx_rate=Dec(1300), cost_basis_krw=130_000 * qty, currency="USD", opened_at=EX._utc_naive(opened))
+    db.session.add(p)
+    db.session.commit()
+    return p
+
+
+@pytest.mark.parametrize("rb", US)
+def test_us_seven_filled_three_carried_to_the_next_day(us, rb):
+    n = 60 if rb == LEAD else 30
+    want, late = dict.fromkeys(TEN, n), TEN[7:]
+    state(rb, "2026-12-14", "2026-12-15", [(t, "사기", n, 100., "주력") for t in TEN])
+    book(rb, want)
+    for t in late:
+        quiet(t)
+    tick(30)
+    assert held(rb) == dict.fromkeys(TEN[:7], n) and not EX.uses_trade_fill(acct(rb))
+    for i in range(30):                                                  # 값이 바뀔 때마다 새 값으로, 두 번 · 6분 · 30분을 넘겨서도 계속
+        for t in late:
+            quiet(t, 101 + i)
+        tick(10, 60)
+    tries = {t: orders(rb, ticker=t) for t in late}
+    assert CLOCK["t"] - ny(15, 9, 40) > 5 * 3600 and all(len(v) > 10 and v[-1].status == "PENDING" and {o.req_qty for o in v} == {n} for v in tries.values())
+    assert all(len(orders(rb, ticker=t)) == 1 for t in TEN[:7])
+    CLOCK["t"] = ny(15, 16, 1)                                           # 정규장이 끝나면 거두고, 애프터 · 주간거래 · 프리마켓에는 내지 않음
+    tick(2)
+    k = len(orders(rb))
+    for d, h in ((15, 17), (15, 21), (16, 5), (16, 9)):
+        CLOCK["t"] = ny(d, h)
+        tick(3)
+    w = P2.wallet(acct(rb))
+    assert len(orders(rb)) == k and not [o for o in orders(rb) if o.status in EX.OPEN] and w.reserved_usd == w.reserved_krw == 0
+    for t in late:
+        P2.t1(t, 100)
+    book(rb, {**want, late[0]: 0}, day=15)                               # 장부가 그새 뺀 종목은 사지 않음
+    CLOCK["t"] = ny(16, 9, 30)
+    tick(12)
+    assert held(rb) == dict.fromkeys(TEN[:7] + late[1:], n)
+    new = orders(rb)[k:]
+    assert {(o.ticker, o.req_qty, o.status) for o in new} == {(t, n, "FILLED") for t in late[1:]} and all(":2026-12-16:" in o.idempotency_key and o.order_type == "LIMIT" for o in new)
+    assert not M.LabRuleJob.query.count() and not M.LabRuleCursor.query.count()
+
+
+def test_us_turnover_limit_is_split_into_orders(us):
+    P2.BARS["AAA"] = (100, 50_000)                                       # 하루 500만 달러 → 한 번에 5만 달러 (100.3달러 × 498주)
+    book(LEAD, {"AAA": 600})
+    tick(30)
+    assert [o.req_qty for o in orders(LEAD)] == [498, 102] and held(LEAD) == {"AAA": 600}
+
+
+def test_us_cash_covers_both_currencies(us):
+    LR._agents(CLOCK["t"])
+    w = P2.wallet(acct(LEAD))
+    w.krw_cash, w.usd_cash = 1_300_000, Dec(1000)
+    own_us(LEAD, "BBB", 10, ny(14, 10))
+    book(LEAD, {"AAA": 40})
+    tick(40)
+    w = P2.wallet(acct(LEAD))
+    assert held(LEAD) == {"AAA": 29} and orders(LEAD)[0].side == "SELL" and 0 <= w.krw_cash and 0 <= w.usd_cash and not [o for o in orders(LEAD) if o.status in EX.OPEN]
+
+
+@pytest.mark.parametrize("opened, wait", [(ny(14, 11), False), (ny(15, 9, 31), None)])
+def test_us_split_uses_the_new_york_date(us, opened, wait):
+    """뉴욕 14일 11시 = 한국 15일 새벽 1시. 그 뒤 15일 분할은 양쪽 모두 반영한 것이므로 기다리지 않음"""
+    p = own_us(LEAD, "AAA", 200, opened)
+    if wait is False:
+        splits._record("arena", p.id, "AAA", date(2026, 12, 15), 2.0, {})
+        db.session.commit()
+    book(LEAD, {"AAA": 210}, split=["AAA|2026-12-15"])
+    tick(2)
+    assert [(o.side, o.req_qty) for o in orders(LEAD)] == [("BUY", 10)] and not P2.GUARD_CALLS
+
+
+def test_us_split_on_one_side_waits_five_days(us):
+    own_us(LEAD, "AAA", 100, ny(14, 11))
+    book(LEAD, {"AAA": 200}, split=["AAA|2026-12-15"])
     tick(4)
+    assert not orders(LEAD) and P2.GUARD_CALLS
+    CLOCK["t"] = ny(21, 10)
+    tick(2)
+    assert [(o.side, o.req_qty) for o in orders(LEAD)] == [("BUY", 100)]
+
+
+@pytest.mark.parametrize("rb", US)
+def test_us_dips_are_part_of_the_target(us, rb):
+    book(rb, {"AAA": 10})
+    r = M.RuleSubBook.query.one()
+    z = json.loads(r.holdings_json)
+    z["dips"] = {"AAA": [5, 100., 0], "BBB": [7, 100., 0]}
+    r.holdings_json = json.dumps(z)
+    db.session.commit()
+    tick(6)
+    assert held(rb) == {"AAA": 15, "BBB": 7}
+
+
+def test_records_of_the_old_way_are_left_alone(us, monkeypatch):
+    """배포 전에 체결 따라 하기로 낸 주문 · 기록: 기록은 그대로 두고, 대기 중인 주문은 차이 계산에 들어감"""
+    a, opts = LR._agents(CLOCK["t"])[LEAD], dict(LR.BOOK_OPTS)
+    quiet("AAA"), quiet("BBB")
+    state(LEAD, "2026-12-14", "2026-12-15", [("AAA", "사기", 60, 100., "주력"), ("BBB", "사기", 60, 100., "주력")])
+    with monkeypatch.context() as m:
+        m.delitem(LR.BOOK_OPTS, LEAD)
+        tick()
+    old = RL.rows(M.LabRuleJob, M.LabRuleJob.rule_book == LEAD), RL.rows(M.LabRuleCursor, M.LabRuleCursor.rule_book == LEAD)
+    q = {o.ticker: o.req_qty for o in orders(LEAD)}
+    assert LR.BOOK_OPTS == opts and len(old[0]) == 2 and set(q) == {"AAA", "BBB"}
+    book(LEAD, {"AAA": q["AAA"], "BBB": q["BBB"]})
+    tick(5)
+    assert len(orders(LEAD)) == 2
+    P2.t1("AAA", 100), P2.t1("BBB", 100)
+    tick(40)
+    assert held(LEAD) == q and old == (RL.rows(M.LabRuleJob, M.LabRuleJob.rule_book == LEAD), RL.rows(M.LabRuleCursor, M.LabRuleCursor.rule_book == LEAD)) and acct(LEAD).attempt_no == 1
+
+
+def test_intraday_books_still_follow_fills(us):
+    U = "rule_us_intraday/day"
+    state(U, "2026-12-14", "2026-12-15", [("AAA", "사기", 10, 100., "점수")])
+    book(U, {"AAA": 10})
+    tick(3)
     j = M.LabRuleJob.query.one()
-    assert (j.rule_book, j.status) == (MIXU, "filled") and orders(MIXU)[0].idempotency_key.startswith("lab:rule_hybrid.us:") and len(orders(MIXU)) == 1
-    assert held(MIXU)["AAA"] == int(Dec(5_000_000) / 1300 * Dec(".985") / Dec("100.3")) and not LR.is_sync(LEAD)
+    assert (j.rule_book, j.status) == (U, "filled") and orders(U)[0].idempotency_key.startswith("lab:rule_us_intraday.day:") and len(orders(U)) == 1
 
 
 # ── 새로 시작 ───────────────────────────────────────────────────────────
