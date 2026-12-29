@@ -10425,7 +10425,7 @@ lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
 import services.lab_runner as lab_runner
 import services.lab_api as lab_api
 lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
-                 "Signal": _arena_models.LabDryRunSignal})
+                 "Signal": _arena_models.LabDryRunSignal, "PosState": _arena_models.LabPositionState, "Movers": _arena_models.MarketMoversDaily})
 lab_api.init({"DailyDiff": _arena_models.LabRuleDailyDiff})
 app.register_blueprint(lab_api.bp)
 

@@ -76,16 +76,18 @@ def test_v1_is_kept_as_is(c):
 def test_v2_defaults_and_limits():
     z = LC.normalize_config(v2())
     assert (z["trade_fill_enabled"], z["fill_share"], z["dry_run"], z["overnight"]) == (False, 1, False, False)
-    assert z["guardrails"] == {"halt_loss_cap_pct": None, "big_loss_pause_pct": None, "index_drop_stop_pct": None, "earnings_block": False, "disclosure_block": False}
+    assert z["guardrails"] == {"halt_loss_cap_pct": None, "halt_worst_drop_pct": 50, "halt_cap_scope": "small_or_grade_c", "big_loss_pause_pct": None, "month_mdd_stop_pct": None, "swap_loss_pct": None,
+                               "index_drop_stop_pct": None, "earnings_block": False, "disclosure_block": False}
     assert (z["universe"]["max_watch_per_bot"], z["universe"]["market_na"], z["universe"]["row_missing"], z["sessions"]) == (15, "pass", "exclude", {"US": ["regular"]})
     assert "owner_user_id" not in z and "initial_cash_krw" not in json.dumps(z) and LC.normalize_config(z) == z
     z = LC.normalize_config(v2(("KR_ETF", "US", "KR"), buy__max_positions=9, buy__max_positions_by_market={"US": 3, "KR": 2, "KR_ETF": 1}, buy__max_single_weight_pct=20,
                                buy__max_weight_by_market={"KR": 10, "KR_ETF": 30}, buy__max_new_per_day_by_market={"US": 2}, guardrails__halt_loss_cap_pct=15))
-    assert z["markets"] == ["US", "KR", "KR_ETF"] and LC.limits(z) == {"positions": 6, "watch": 1, "by_market": {
+    assert z["markets"] == ["US", "KR", "KR_ETF"] and LC.limits(z) == {"positions": 6, "watch": 1, "halt_weight_pct": None, "by_market": {
         "US": {"positions": 3, "weight_pct": 15, "new_per_day": 2}, "KR": {"positions": 2, "weight_pct": 10, "new_per_day": None}, "KR_ETF": {"positions": 1, "weight_pct": 15, "new_per_day": None}}}
     assert LC.limits(LC.normalize_config(v2(("US", "KR"), buy__max_positions=4, buy__max_positions_by_market={"US": 3, "KR": 3})))["positions"] == 4
     big = v2(universe={"source": "top_turnover", "max_candidates": 50})
-    assert LC.limits(LC.normalize_config(big))["watch"] == 15 and LC.limits(LC.normalize_config({**big, "universe": {**big["universe"], "max_watch_per_bot": 40}}))["watch"] == 40
+    assert LC.limits(LC.normalize_config(big))["watch"] == 15 and LC.limits(LC.normalize_config({**big, "universe": {**big["universe"], "max_watch_per_bot": 40}}))["watch"] == 15
+    assert LC.limits(LC.normalize_config({**big, "buy": {**big["buy"], "order_near_pct": 2}, "universe": {**big["universe"], "max_watch_per_bot": 40}}))["watch"] == 40      # 15종목 넘게는 근접 주문 봇만
 
 
 def test_overnight_is_refused():
@@ -98,7 +100,7 @@ def test_overnight_is_refused():
                                v2(universe__max_watch_per_bot=51), v2(("US", "KR"), universe__source="rule_us_pool"), v2(universe__reg_turnover_usd_min=5, universe__reg_turnover_usd_max=1),
                                v2(universe__row_missing="skip"), v2(buy__anchor="x"), v2(buy__anchor="high20_break", buy__limit_offset_pct=0), v2(sessions={"US": ["regular", "pre"]}, buy__anchor="vwap"),
                                v2(buy__entry_window_ny=["15:00", "10:00"]), v2(buy__entry_window_ny=["3:00", "10:00"]), v2(buy__max_positions_by_market={"JP": 1}), v2(buy__max_positions=0),
-                               v2(guardrails__halt_loss_cap_pct=0), v2(guardrails__earnings_block=1), v2(exit={}), v2(exit={"tp_mode": "single"}), v2(exit={"tp_mode": "stages"}),
+                               v2(guardrails__halt_loss_cap_pct=0), v2(guardrails__halt_cap_scope="x"), v2(buy__conditions={"zzz": 1}), v2(buy__conditions={"rsi_max": 101}), v2(guardrails__earnings_block=1), v2(exit={}), v2(exit={"tp_mode": "single"}), v2(exit={"tp_mode": "stages"}),
                                v2(exit={"tp_stages": [{"pct": 10, "sell_pct": 50}, {"pct": 5, "sell_pct": 50}]}), v2(exit={"tp_stages": [{"pct": 5, "sell_pct": 60}, {"pct": 9, "sell_pct": 60}]}),
                                v2(exit={"stop_loss_pct": 5, "trailing_activate_pct": 5}), v2(fill_share=0), v2(dry_run=1), {**v2(), "version": 3}, {**v2(), "version": True}, None, []])
 def test_v2_rejects(z):
@@ -111,7 +113,7 @@ def test_breakeven_and_pending():
     assert b(stop_loss_pct=5, tp_stages=[{"pct": 5, "sell_pct": 50}, {"pct": 15, "sell_pct": 50}]) == 34.0
     assert LC.breakeven(LC.normalize_config(v2(("KR",), universe__manual_tickers=[KR1], exit={"stop_loss_pct": 5, "take_profit_pct": 5}))) == 52.3
     assert LC.pending(LC.normalize_config(v2())) == [] == LC.pending(CFG)
-    assert LC.pending(LC.normalize_config(v2(buy={"anchor": "extended_close", "order_near_pct": 3}, exit={"tp_stages": [{"pct": 5, "sell_pct": 50}]}))) == ["장외 종가 기준 매수", "목표가 근접 시 미리 주문", "나눠서 익절"]
+    assert LC.pending(LC.normalize_config(v2(buy={"anchor": "extended_close", "order_near_pct": 3}, exit={"tp_stages": [{"pct": 5, "sell_pct": 50}]}))) == ["장외 종가 기준 매수"]
 
 
 # ── 2. 실행기 ───────────────────────────────────────────────────────────
@@ -211,7 +213,7 @@ def test_watch_cap_per_bot_and_total():
     assert RUN.deal([["a", "b", "c"], ["x"]], 3) == ["a", "x", "b"]
     for i in range(60):
         stock(f"S{chr(65 + i // 26)}{chr(65 + i % 26)}", turnover=1e9 - i, rank=i + 1)
-    a = bot(v2(universe={"source": "top_turnover", "max_candidates": 50, "max_watch_per_bot": 40}))
+    a = bot(v2(universe={"source": "top_turnover", "max_candidates": 50, "max_watch_per_bot": 40}, buy__order_near_pct=2))
     b = bot(cfg(watchlist__source="top_turnover", watchlist__manual_tickers=[]), "예전")
     tick()
     assert len(RUN.snapshot(a.id)["items"]) == 40 and len(RUN.snapshot(b.id)["items"]) == 15
@@ -240,7 +242,8 @@ def test_gates():
         n = len(orders(agent_id=a.id))
         return n, item(a)["reason"]
     assert why(buy__entry_window_ny=["15:00", "15:30"]) == (0, "조건 충족 · 매수 시간 아님")
-    assert why(buy__order_near_pct=3)[0] == 0 and "아직 실행되지 않는 설정" in why(buy__order_near_pct=3)[1]
+    n, w = why(buy={"anchor": "extended_close"})
+    assert n == 0 and "아직 실행되지 않는 설정" in w
     PX["SPY"] = 101                                                     # 전일 종가 105 → -3.8%
     assert why(guardrails__index_drop_stop_pct=3) == (0, "조건 충족 · 지수 -3.8% 하락") and why(guardrails__index_drop_stop_pct=5)[0] == 1
     PX.pop("SPY")
