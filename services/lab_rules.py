@@ -5,6 +5,7 @@
   scan : rule_state 의 fills 에서 커서 뒤의 것을 할 일(lab_rule_jobs)로 옮김. 커서와 할 일은 한 번에 저장
   work : 매도 → 매수 → 급락 매수 순서로 한 번에 MAX_SEND 건까지 주문. 기다릴 일은 next_retry_at 만 적고 넘어감(sleep 없음)
   diffs: 장 마감 계산이 끝난 날마다 장부와 아레나 계좌의 차이를 lab_rule_daily_diffs 에 한 줄
+  restart: 실적 주도주를 1억으로 새로 시작(한 번만). 장부와 아레나 계좌를 같은 순간에 비움
 전환 전에는 아무 일도 하지 않고 숨긴 장부(dry:)는 읽지 않음. 전환한 뒤에도 전환한 날부터의 체결만 따라 하고, 이름이 바뀌어 넘어온 그 전 체결은 건너뜀. 끄기 LAB_RULES_ENABLED=0.
 """
 import json
@@ -40,9 +41,11 @@ TO_NEXT_OPEN = ("grade_c_extended", "market_closed")
 TOO_MUCH = ("order_too_large", "insufficient_cash", "insufficient_krw")
 NEVER_BUY = ("etn_not_allowed", "managed_stock", "bad_ticker", "kill_switch", "agent_disabled", "no_wallet")
 OPEN = ("pending", "deferred_next_open")
+FRESH = "rule_us_lead/us"       # 1억으로 새로 시작할 장부(한 번만): 전환 전에 산 종목이 아레나 계좌에 없어 다음 점검일까지 비어 있었음
+FRESH_HOURS = (18, 22)          # 비우는 시각(한국). 두 시장이 쉬고, 미국 개장 전에 장 마감 계산이 다시 돌 시간이 남는 때
 
 D = {}                          # db · State · SubBook · Cursor · Job · DailyDiff
-_MEM = {"last": 0.0}
+_MEM = {"last": 0.0, "fresh": False, "again": 0.0}
 
 
 class _Later(Exception):
@@ -51,7 +54,7 @@ class _Later(Exception):
 
 def init(deps):
     D.update(deps)
-    _MEM["last"] = 0.0
+    _MEM.update(last=0.0, fresh=False, again=0.0)
 
 
 def start_day():
@@ -71,6 +74,12 @@ def tick(now=None):
         return 0
     _MEM["last"] = now
     n = 0
+    try:
+        restart(now)
+    except Exception as e:
+        D["db"].session.rollback()
+        _MEM["again"] = now + 300
+        log.warning("[LAB] 새로 시작 실패(되돌림): %s: %s", type(e).__name__, e)
     for step in (scan, work, diffs):
         try:
             n += step(_agents(now), start, now) or 0
@@ -78,6 +87,60 @@ def tick(now=None):
             D["db"].session.rollback()
             log.warning("[LAB] %s: %s: %s", step.__name__, type(e).__name__, e)
     return n
+
+
+# ── 실적 주도주를 1억으로 새로 시작 (한 번만) ────────────────────────────
+def restart(now):
+    """규칙 봇의 계산 · 옛 봇 배치와 겹치지 않게 두 잠금을 잡고 비움. → 비웠으면 True"""
+    bot = FRESH.split("/")[0]
+    if _MEM["fresh"] or now < _MEM["again"] or not FRESH_HOURS[0] <= datetime.fromtimestamp(now, EX.KST).hour < FRESH_HOURS[1]:
+        return False
+    if L.restarted(bot):
+        _MEM["fresh"] = True
+        return False
+    a, b = T.R._LOCK, L.D["engine"]._RUN_LOCK
+    if not a.acquire(blocking=False):
+        return False
+    try:
+        if not b.acquire(blocking=False):
+            return False
+        try:
+            _restart(bot, now)
+        finally:
+            b.release()
+    finally:
+        a.release()
+    _MEM["fresh"] = True
+    return True
+
+
+def _restart(bot, now):
+    """기록을 ai_cache 에 보관 → 장부 · 자산 기록 · 따라 하기 기록을 비움 → 아레나 계좌 초기화. 저장은 맨 끝의 reset_lab_agent 가 한 번에 함(실패하면 거기서 모두 되돌림)"""
+    s, A, P, W, X = D["db"].session, EX.M("ArenaAgent"), EX.M("ArenaPosition"), EX.M("ArenaWallet"), L.D["trader"].D["AssetSnapshot"]
+    s.rollback()
+    u = L.D["User"].query.filter_by(provider="bot", provider_id=bot).one()
+    agent = A.query.filter(A.agent_type == EX.LAB, A.rule_book == FRESH, A.cloned_from_agent_id.is_(None)).order_by(A.id).first()
+    gone = {k: M.query.filter(c == v) for k, M, c, v in (
+        *((k, T.R.D[k], T.R.D[k].bot_key, bot) for k in ("State", "SubBook", "Slip")),
+        ("AssetSnapshot", X, X.user_id, u.id),
+        *((k, D[k], D[k].rule_book, FRESH) for k in ("Cursor", "Job", "DailyDiff")))}
+    row = lambda r: {c.name: getattr(r, c.name) for c in r.__table__.columns}
+    keep = {k: [row(r) for r in q] for k, q in gone.items()}
+    if agent is not None:
+        keep.update(ArenaWallet=[row(r) for r in W.query.filter_by(agent_id=agent.id)], ArenaPosition=[row(r) for r in P.query.filter_by(agent_id=agent.id)])
+    at = datetime.fromtimestamp(now, EX.KST).isoformat(timespec="minutes")
+    L._put(f"{L.RESTART}{bot}:backup", "rule_restart", {"at": at, **keep})
+    L._put(L.RESTART + bot, "rule_restart", {"at": at})
+    for q in gone.values():
+        q.delete(synchronize_session=False)
+    s.expire_all()
+    L._mirror([bot])                                                    # 순위에 쓰는 계좌도 빈 장부(1억)로
+    if agent is not None:
+        EX.reset_lab_agent(agent, now=now, reason="장부와 같은 날 1억으로 새로 시작")
+    else:
+        s.commit()
+    T._memo.pop("calc US", None)                                        # 오늘 계산을 마쳤다는 표시를 지워 빈 장부로 다시 계산하게 함
+    log.warning("[LAB] %s 새로 시작: 보관한 줄 %s", T.NAMES[bot], {k: len(v) for k, v in keep.items()})
 
 
 # ── 계좌 · 날짜 ─────────────────────────────────────────────────────────
