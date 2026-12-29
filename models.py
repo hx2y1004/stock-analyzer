@@ -1054,6 +1054,10 @@ class LabPositionState(db.Model):
     peak_price  = db.Column(db.Float)                                        # 보유한 뒤 가장 높았던 가격
     base_qty    = db.Column(db.Integer)                                      # 나눠서 익절을 시작할 때의 주수 (그 전에는 NULL)
     stage_done  = db.Column(db.Integer, nullable=False, default=0)           # 끝난 익절 단계
+    buy_stage   = db.Column(db.Integer, nullable=False, default=1)           # 나눠서 매수: 체결된 차수
+    last_buy_price   = db.Column(db.Float)                                   # 마지막 차수의 체결가 (다음 차수의 기준)
+    target_total_krw = db.Column(db.Float)                                   # 모든 차수를 합쳐 사려는 금액(원)
+    be_stop_price    = db.Column(db.Float)                                   # 익절 뒤 옮긴 손절가. 실제 손절 = max(기본 손절, 이 값)
     updated_at  = db.Column(db.DateTime, default=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint("agent_id", "ticker", "opened_at", name="uq_lab_position_state"),)
 

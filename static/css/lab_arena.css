@@ -126,7 +126,20 @@ section:first-child > .la-part:first-child { margin-top: 4px; }
 .la-ai-sum { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .la-ai-warn { margin: 6px 0 0; padding: 0 0 0 16px; color: #f59e0b; }
 .la-ai-bad { margin: 0; color: var(--up); }
-.la-tri.la-stages { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.la-tri.la-stages { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px 10px; }
+.la-stages .la-time { flex-wrap: wrap; }
+.la-stages .la-time input { flex: 1 1 0; }
+.la-stages .la-time select { flex: 1 0 100%; }
+.la-days { display: flex; gap: 6px; min-height: 38px; align-items: center; }
+.la-days label { position: relative; flex: 1; max-width: 48px; height: 34px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text2); font-size: 13px; cursor: pointer; }
+.la-days input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.la-days label:has(input:checked) { border-color: var(--accent); background: var(--bg3); color: var(--text); font-weight: 600; }
+.la-days label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.la-rl { display: grid; grid-template-columns: 86px minmax(0, 1fr) 64px 84px auto; gap: 6px; align-items: center; margin-bottom: 8px; }
+.la-rl-sell { grid-template-columns: 86px minmax(0, 1fr) 64px 78px 122px auto; }
+.la-rl-1 { padding-left: 2px; color: var(--text2); font-size: 13px; }
+.la-rl .ab-ghost-btn { height: 40px; white-space: nowrap; }
+.la-radd { align-self: flex-start; }
 .la-preset { flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; font-size: 12.5px; color: var(--text2); }
 .la-preset .ar-chip { white-space: nowrap; }
 .la-preset + .la-warn { margin: 12px 0 0; }
@@ -184,4 +197,9 @@ section:first-child > .la-part:first-child { margin-top: 4px; }
   .la-mhead { padding: 14px 54px 12px 16px; }
   .la-left, .la-side { padding: 14px 16px; }
   .la-mfoot { padding: 10px 16px; }
+  .la-rl, .la-rl-sell { grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr) auto; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .la-rl-sell { grid-template-columns: 58px minmax(0, 1fr) 122px auto; }
+  .la-rl [data-r="ind"] { grid-column: 2 / -1; }
+  .la-rl [data-r="cmp"] { grid-column: 1; }
+  .la-rl-buy [data-r="val"] { grid-column: 2 / 4; }
 }

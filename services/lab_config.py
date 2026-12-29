@@ -18,7 +18,11 @@ SOURCES = ("rule_us_pool", "top_turnover", "manual")
 MOVERS = "market_movers"                                                # 그날 본장에서 크게 오른 미국 종목 (services/market_movers.py 의 기록, v2 만)
 SESSIONS = {"US": ("regular", "pre", "after"), "KR": ("regular", "nxt")}
 MARKETS = ("US", "KR", "KR_ETF")                                        # KR_ETF 는 KR 거래 시간을 같이 씀
-ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close")
+ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close", "high55_break", "ma20_pullback", "orb_15m", "rsi_bounce", "pivot_break")
+UPWARD = ("high20_break", "high55_break", "orb_15m", "pivot_break", "rsi_bounce")      # 목표가 위로 올라설 때 사는 것. limit_offset_pct = 따라 살 허용 폭
+DAY_ONLY = ("vwap", "high20_break", "high55_break", "orb_15m", "pivot_break")            # 정규장 전용
+NO_DROP = ("vwap", "ma20_pullback") + UPWARD                                             # 되돌릴 낙폭이 없어 drop_retrace 를 못 쓰는 것
+SPLITS = {"1_full": (1,), "2_pyramid": (.5, .5), "2_dip": (.5, .5), "3_split": (.4, .3, .3)}      # 차수마다 사는 비율. 2_pyramid 만 오를 때, 나머지는 내릴 때 더 삼
 EXIT_KEYS = ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod")
 TP_MODES = ("none", "single", "fixed_stages", "drop_retrace", "atr_mult")
 SCOPES = ("small_or_grade_c", "all")
@@ -30,6 +34,12 @@ UNI_NUMS = {"momentum_score_min": (0, 100), "trend_score_min": (0, 100), "fundam
 UNI_NEW = {"sort_by": "turnover", "cap_rank_max": None, "exclude_tickers": [], "excluded_sectors": [], **dict.fromkeys(UNI_FLAGS, False), "liq_grade_min": None, **dict.fromkeys(UNI_NUMS)}
 GUARD_NEW = {"breadth_min_pct": None, "earnings_block_before_d": 1, "earnings_block_after_d": 1, "disc_block_hours": 336, "disc_block_cats": ["offering", "insider_sell"], "upper_limit_guard_pct": None,
              "sector_cap_pct": None, "reentry_cooldown_days": None, "loss_streak_pause_cnt": None}
+BUY_NEW = {"sizing_mode": "equal", "risk_pct": None, "min_cash_pct": None, "split_buy": "1_full", "split_gap_pct": None, "weekdays": None, "open_wait_min": None, "close_cut_min": None, "exec_freq": "intraday_20s", "rules": []}
+EXIT_NEW = {"stop_mode": "fixed", "stop_atr_mult": None, "stop_swing_days": None, "sell_before_earnings": False, "stale_hold_days": None, "stale_min_pnl_pct": 0.0, "rules": []}
+NEW = {"universe": UNI_NEW, "guardrails": GUARD_NEW, "buy": BUY_NEW, "exit": EXIT_NEW}
+CLOSE_ONLY_MIN = 15                                                     # exec_freq close_only: 정규장 마감 몇 분 전부터 사는지
+MOVES = ("none", "breakeven", "prev_stage")                             # 익절 단계가 끝난 뒤 손절을 옮길 곳. 첫 단계의 prev_stage 는 본절
+BREAKEVEN = 1.002
 NO_OVERNIGHT = "미국 주간거래(overnight)는 아직 쓸 수 없습니다"
 
 
@@ -189,6 +199,54 @@ def _guard_new(g):
     return {k: v for k, v in out.items() if v != GUARD_NEW[k]}
 
 
+def _rules(v, name, inds, most, sell=False):
+    """조건식 [{op, ind, cmp, val(, sell_pct)}]. 첫 줄의 op 는 FIRST, 그 뒤는 AND · OR"""
+    if not isinstance(v, list) or len(v) > most:
+        _bad(f"{name} 는 최대 {most}줄의 목록이어야 합니다")
+    out = []
+    for i, r in enumerate(v):
+        _keys(r, name, ("op", "ind", "cmp", "val") + (("sell_pct",) if sell else ()))
+        q = {"op": _pick(r.get("op"), f"{name}.op", ("AND", "OR") if i else ("FIRST",)), "ind": _pick(r.get("ind"), f"{name}.ind", tuple(inds)), "cmp": _pick(r.get("cmp"), f"{name}.cmp", tuple(LE.CMP)),
+             "val": _num(r.get("val"), f"{name}.val", -100000, 100000)}
+        if sell:
+            q["sell_pct"] = _num(r.get("sell_pct", 100), f"{name}.sell_pct", 1, 100, whole=True)
+            if q["sell_pct"] not in (100, 50, 30):
+                _bad(f"{name}.sell_pct 는 100 · 50 · 30 중 하나여야 합니다")
+        out.append(q)
+    return out
+
+
+def _buy_new(b, anchor, ses):
+    days = b.get("weekdays")
+    if days is not None:
+        if not isinstance(days, list) or not days or any(isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= 4 for d in days):
+            _bad("buy.weekdays 는 0(월)~4(금)의 비어 있지 않은 목록이어야 합니다")
+        days = sorted(set(days))
+    out = {"sizing_mode": _pick(b.get("sizing_mode", "equal"), "buy.sizing_mode", ("equal", "atr_risk", "score_weight")), "risk_pct": _num(b.get("risk_pct"), "buy.risk_pct", 0.1, 10, none=True),
+           "min_cash_pct": _num(b.get("min_cash_pct"), "buy.min_cash_pct", 0, 90, none=True), "split_buy": _pick(b.get("split_buy", "1_full"), "buy.split_buy", tuple(SPLITS)),
+           "split_gap_pct": _num(b.get("split_gap_pct"), "buy.split_gap_pct", 0.5, 30, none=True), "weekdays": None if days == [0, 1, 2, 3, 4] else days,
+           "open_wait_min": _num(b.get("open_wait_min"), "buy.open_wait_min", 0, 120, none=True, whole=True), "close_cut_min": _num(b.get("close_cut_min"), "buy.close_cut_min", 0, 120, none=True, whole=True),
+           "exec_freq": _pick(b.get("exec_freq", "intraday_20s"), "buy.exec_freq", ("intraday_20s", "close_only", "weekly")), "rules": _rules(b.get("rules") or [], "buy.rules", LE.BUY_INDS, 8)}
+    if out["sizing_mode"] == "atr_risk" and out["risk_pct"] is None:
+        _bad("sizing_mode atr_risk 는 risk_pct 와 함께 써야 합니다")
+    if out["split_buy"] != "1_full" and out["split_gap_pct"] is None:
+        _bad("나눠서 매수(split_buy)는 split_gap_pct 와 함께 써야 합니다")
+    if out["exec_freq"] == "close_only" and (anchor == "regular_close" or any("regular" not in L for L in ses.values()) or (out["close_cut_min"] or 0) >= CLOSE_ONLY_MIN):
+        _bad(f"exec_freq close_only 는 정규장을 켠 봇만 쓸 수 있고 close_cut_min 은 {CLOSE_ONLY_MIN}보다 작아야 합니다")
+    return {k: v for k, v in out.items() if v != BUY_NEW[k]}
+
+
+def _exit_new(x):
+    mode = _pick(x.get("stop_mode", "fixed"), "exit.stop_mode", ("fixed", "atr", "swing_low"))
+    out = {"stop_mode": mode, "stop_atr_mult": _num(x.get("stop_atr_mult"), "exit.stop_atr_mult", 0.5, 10, none=True),
+           "stop_swing_days": _num(5 if mode == "swing_low" and x.get("stop_swing_days") is None else x.get("stop_swing_days"), "exit.stop_swing_days", 2, 30, none=True, whole=True),
+           "sell_before_earnings": _bool(x, "sell_before_earnings", name="exit.sell_before_earnings"), "stale_hold_days": _num(x.get("stale_hold_days"), "exit.stale_hold_days", 1, 250, none=True, whole=True),
+           "stale_min_pnl_pct": _num(x.get("stale_min_pnl_pct", 0.0), "exit.stale_min_pnl_pct", -50, 100), "rules": _rules(x.get("rules") or [], "exit.rules", LE.SELL_INDS, 6, sell=True)}
+    if mode == "atr" and out["stop_atr_mult"] is None:
+        _bad("stop_mode atr 는 stop_atr_mult 와 함께 써야 합니다")
+    return {k: v for k, v in out.items() if v != EXIT_NEW[k]}
+
+
 def _window(v):
     if v is None:
         return None
@@ -236,16 +294,16 @@ def _v2(cfg, need_exit=True):
 
     b = cfg.get("buy")
     _keys(b, "buy", ("anchor", "pullback_atr", "vwap_prefilter_open_pct", "limit_offset_pct", "order_near_pct", "entry_window_ny", "extended_slippage_bps", "max_positions",
-                     "max_positions_by_market", "max_single_weight_pct", "max_weight_by_market", "max_new_per_day_by_market", "conditions"))
+                     "max_positions_by_market", "max_single_weight_pct", "max_weight_by_market", "max_new_per_day_by_market", "conditions", *BUY_NEW))
     anchor = _pick(b.get("anchor"), "buy.anchor", ANCHORS)
-    if anchor in ("vwap", "high20_break") and any(L != ["regular"] for L in ses.values()):
+    if anchor in DAY_ONLY and any(L != ["regular"] for L in ses.values()):
         _bad(f"{anchor} 는 정규장에서만 쓸 수 있습니다")
-    offset = _num(b.get("limit_offset_pct", 1 if anchor == "high20_break" else 0), "buy.limit_offset_pct", -30, 30)
-    if anchor == "high20_break" and offset <= 0:
-        _bad("high20_break 의 limit_offset_pct 는 0보다 커야 합니다 (돌파 가격에서 이만큼까지 따라 삼)")
+    offset = _num(b.get("limit_offset_pct", 1 if anchor in UPWARD else 0), "buy.limit_offset_pct", -30, 30)
+    if anchor in UPWARD and offset <= 0:
+        _bad(f"{anchor} 의 limit_offset_pct 는 0보다 커야 합니다 (돌파 가격에서 이만큼까지 따라 삼)")
 
     near = _num(b.get("order_near_pct"), "buy.order_near_pct", 0.1, 30, none=True)
-    if near is not None and anchor in ("vwap", "high20_break"):
+    if near is not None and (anchor == "vwap" or anchor in UPWARD):
         _bad(f"order_near_pct 는 {anchor} 와 함께 쓸 수 없습니다")
     if (anchor == "regular_close") != (source == MOVERS):
         _bad("regular_close 와 market_movers 는 함께 써야 합니다")
@@ -260,15 +318,18 @@ def _v2(cfg, need_exit=True):
     old = g.get("halt_loss_cap_pct") is not None and "halt_worst_drop_pct" not in g         # 이 칸이 생기기 전에 저장한 봇: 적은 값이 그대로 비중 상한이고 모든 종목에 적용됨
 
     x = cfg.get("exit")
-    _keys(x, "exit", EXIT_KEYS + ("tp_mode", "tp_stages", "tp_retrace_pct", "tp_atr_mult", "stop_basis", "hard_stop_pct", "vwap_loss"))
+    _keys(x, "exit", EXIT_KEYS + ("tp_mode", "tp_stages", "tp_retrace_pct", "tp_atr_mult", "stop_basis", "hard_stop_pct", "vwap_loss", *EXIT_NEW))
     tp = _num(x.get("take_profit_pct"), "exit.take_profit_pct", 0.1, 1000, none=True)
     stages = x.get("tp_stages") or []
     if not isinstance(stages, list) or len(stages) > 3:
         _bad("exit.tp_stages 는 최대 3단계의 목록이어야 합니다")
     done = []
     for z in stages:
-        _keys(z, "exit.tp_stages", ("pct", "sell_pct"))
+        _keys(z, "exit.tp_stages", ("pct", "sell_pct", "move_stop"))
         done.append({"pct": _num(z.get("pct"), "exit.tp_stages.pct", 0.1, 1000), "sell_pct": _num(z.get("sell_pct"), "exit.tp_stages.sell_pct", 1, 100)})
+        move = _pick(z.get("move_stop", "none"), "exit.tp_stages.move_stop", MOVES)
+        if move != "none":                                              # 기본값은 적지 않음 (예전에 저장한 설정과 같은 모양)
+            done[-1]["move_stop"] = move
     if any(q["pct"] <= p["pct"] for p, q in zip(done, done[1:])) or sum(z["sell_pct"] for z in done) > 100:
         _bad("exit.tp_stages 는 pct 가 점점 커지고 sell_pct 의 합이 100 이하여야 합니다")
     mode = x.get("tp_mode", "fixed_stages" if done else "single" if tp is not None else "none")
@@ -276,12 +337,21 @@ def _v2(cfg, need_exit=True):
     back, mult = _num(x.get("tp_retrace_pct"), "exit.tp_retrace_pct", 1, 200, none=True), _num(x.get("tp_atr_mult"), "exit.tp_atr_mult", 0.1, 20, none=True)
     if {"single": tp, "fixed_stages": done or None, "drop_retrace": back, "atr_mult": mult}.get(mode, 0) is None:
         _bad("exit.tp_mode 에 맞는 익절 값이 비어 있습니다")
-    if mode == "drop_retrace" and anchor in ("vwap", "high20_break"):
+    if mode == "drop_retrace" and anchor in NO_DROP:
         _bad(f"drop_retrace 는 {anchor} 와 함께 쓸 수 없습니다 (되돌릴 낙폭이 없음)")
     stop, basis, hard = _num(x.get("stop_loss_pct"), "exit.stop_loss_pct", 0.1, 90, none=True), _pick(x.get("stop_basis", "touch"), "exit.stop_basis", ("touch", "close")), \
         _num(x.get("hard_stop_pct"), "exit.hard_stop_pct", 0.1, 90, none=True)
     if basis == "close" and (stop is None or hard is None or hard <= stop):
         _bad("종가 손절은 stop_loss_pct 와 그보다 큰 hard_stop_pct(비상 손절)를 함께 적어야 합니다")
+    more, buy = _exit_new(x), _buy_new(b, anchor, ses)
+    fixed = "stop_mode" not in more
+    if basis == "close" and not fixed:
+        _bad("종가 손절(stop_basis close)은 고정 % 손절에서만 쓸 수 있습니다")
+    gap, worst = buy.get("split_gap_pct"), hard if basis == "close" else stop
+    if "split_buy" in buy and buy["split_buy"] != "2_pyramid" and fixed and worst is not None and gap >= worst:
+        _bad("내릴 때 나눠 사는 간격(split_gap_pct)은 손절보다 작아야 합니다")
+    if buy.get("split_buy") == "2_pyramid" and mode == "single" and gap >= tp:
+        _bad("오를 때 나눠 사는 간격(split_gap_pct)은 익절보다 작아야 합니다")
     lost = _bool(x, "vwap_loss", name="exit.vwap_loss")
     if lost and (anchor == "vwap" or any("regular" not in L for L in ses.values())):
         _bad("exit.vwap_loss 는 정규장을 켠 봇만 쓸 수 있고 vwap 매수와 함께 쓸 수 없습니다")
@@ -301,7 +371,7 @@ def _v2(cfg, need_exit=True):
                 "extended_slippage_bps": _num(b.get("extended_slippage_bps", 40), "buy.extended_slippage_bps", 0, 500),
                 "max_positions": _num(b.get("max_positions", 5), "buy.max_positions", 1, 20, whole=True), "max_positions_by_market": _by_market(b, "max_positions_by_market", markets, "buy", 0, 20, True),
                 "max_single_weight_pct": _num(b.get("max_single_weight_pct", 20), "buy.max_single_weight_pct", 1, 100), "max_weight_by_market": _by_market(b, "max_weight_by_market", markets, "buy", 1, 100),
-                "max_new_per_day_by_market": _by_market(b, "max_new_per_day_by_market", markets, "buy", 0, 20, True), "conditions": cond},
+                "max_new_per_day_by_market": _by_market(b, "max_new_per_day_by_market", markets, "buy", 0, 20, True), "conditions": cond, **buy},
         "guardrails": {**{k: _num(g.get(k), f"guardrails.{k}", lo, hi, none=True) for k, lo, hi in (("halt_loss_cap_pct", 0.1, 100), ("big_loss_pause_pct", 0.1, 100), ("month_mdd_stop_pct", 0.1, 100), ("swap_loss_pct", 0.1, 90), ("index_drop_stop_pct", 0.1, 30))},
                        "halt_worst_drop_pct": _num(g.get("halt_worst_drop_pct", 100 if old else 50), "guardrails.halt_worst_drop_pct", 1, 100),
                        "halt_cap_scope": _pick(g.get("halt_cap_scope", "all" if old else SCOPES[0]), "guardrails.halt_cap_scope", SCOPES),
@@ -309,15 +379,17 @@ def _v2(cfg, need_exit=True):
         "exit": {"stop_loss_pct": stop, "stop_basis": basis, "hard_stop_pct": hard, "vwap_loss": lost, "tp_mode": mode, "take_profit_pct": tp, "tp_stages": done, "tp_retrace_pct": back, "tp_atr_mult": mult,
                  "trailing_activate_pct": _num(x.get("trailing_activate_pct"), "exit.trailing_activate_pct", 0, 1000, none=True),
                  "trailing_stop_pct": _num(x.get("trailing_stop_pct"), "exit.trailing_stop_pct", 0.1, 90, none=True),
-                 "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": _bool(x, "force_close_eod", name="exit.force_close_eod")},
+                 "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": _bool(x, "force_close_eod", name="exit.force_close_eod"), **more},
         "trade_fill_enabled": _bool(cfg, "trade_fill_enabled"), "fill_share": _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1), "dry_run": _bool(cfg, "dry_run")}
     z = out["exit"]
-    if need_exit and not z["force_close_eod"] and mode == "none" and all(z[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days")):
+    if need_exit and not z["force_close_eod"] and mode == "none" and fixed and all(z.get(k) in (None, []) for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days", "stale_hold_days", "rules")):
         _bad("매도 조건이 하나는 있어야 합니다")
     if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
         _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")
     if anchor == "regular_close" and (z["force_close_eod"] or z["max_hold_days"] == 1):
         _bad("regular_close 는 장이 끝난 뒤에 사므로 당일 청산과 함께 쓸 수 없습니다")
+    if buy.get("exec_freq") == "close_only" and (z["force_close_eod"] or z["max_hold_days"] == 1):
+        _bad("exec_freq close_only 는 마감 직전에 사므로 당일 청산과 함께 쓸 수 없습니다")
     if cfg.get("owner_user_id") is not None:                            # 서버만 적음 (lab_api._own)
         out["owner_user_id"] = _num(cfg["owner_user_id"], "owner_user_id", 1, 1e12, whole=True)
     return out
@@ -352,7 +424,8 @@ def to_v2(cfg):
 def full(cfg):
     """검사를 마친 설정 → 저장할 때 생략한 기본값까지 모두 채운 v2 설정. 실행기 · AI 채우기가 읽음"""
     z = to_v2(cfg)
-    z["universe"], z["guardrails"] = {**copy.deepcopy(UNI_NEW), **z["universe"]}, {**copy.deepcopy(GUARD_NEW), **z["guardrails"]}
+    for k, d in NEW.items():
+        z[k] = {**copy.deepcopy(d), **z[k]}
     return z
 
 
@@ -398,7 +471,8 @@ def views(cfg):
                     "watchlist": {"source": u["source"], "manual_tickers": u["manual_tickers"], "max_candidates": cap["watch"], "min_avg_turnover_20d": u["min_avg_turnover_20d"][m]},
                     "entry": {**{k: b[k] for k in ("anchor", "pullback_atr", "vwap_prefilter_open_pct", "extended_slippage_bps", "limit_offset_pct")}, "order_type": "LIMIT",
                               "max_slots": cap["positions"], "slot_weight_pct": cap["by_market"][m]["weight_pct"]},
-                    "exit": {**{k: x[k] for k in EXIT_KEYS}, "take_profit_pct": x["take_profit_pct"] if x["tp_mode"] == "single" else None}})
+                    "exit": {**{k: x[k] for k in EXIT_KEYS}, "take_profit_pct": x["take_profit_pct"] if x["tp_mode"] == "single" else None,
+                             "stop_loss_pct": x["stop_loss_pct"] if x["stop_mode"] == "fixed" else None}})
     return out
 
 
@@ -407,7 +481,7 @@ def breakeven(cfg):
     z = to_v2(cfg)
     x, L = z["exit"], z["exit"]["tp_stages"]
     up = x["take_profit_pct"] if x["tp_mode"] == "single" else sum(s["pct"] * s["sell_pct"] for s in L) / sum(s["sell_pct"] for s in L) if x["tp_mode"] == "fixed_stages" else None
-    if up is None or x["stop_loss_pct"] is None:
+    if up is None or x["stop_loss_pct"] is None or "stop_mode" in x and x["stop_mode"] != "fixed":
         return None
     cost = max(float(EX.FEE[m[:2]]["buy"] + EX.FEE[m[:2]]["sell"] + (EX.KR_SELL_TAX if m == "KR" else 0)) * 100 for m in z["markets"])
     return round((x["stop_loss_pct"] + cost) / (x["stop_loss_pct"] + up) * 100, 1)
