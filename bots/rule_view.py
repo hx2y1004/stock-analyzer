@@ -73,12 +73,12 @@ def _series(rows, books, now, today):
     return out
 
 
-def _begin(rows):
-    """→ (0% 로 삼는 날, 화면의 시작일). 시작일은 처음 사고판 날이고 기록상 시작일보다 늦지 않음"""
+def _begin(rows, new=False):
+    """→ (0% 로 삼는 날, 화면의 시작일). 시작일은 처음 사고판 날이고 기록상 시작일보다 늦지 않음(new = 장부를 새로 시작한 봇은 새로 시작한 날)"""
     for d, z in rows:
         L = [e["for"] for e in z.values() if e.get("eq") is not None]
         if L:
-            return d, max(d, min(*L, T.START_DATE))
+            return d, max(d, min(*L, max(L) if new else T.START_DATE))
     return None, None
 
 
@@ -89,7 +89,7 @@ def _load():
     for key in T.RULE_KEYS:
         S = R.D["State"]
         rows = [(r.check_date, json.loads(r.orders_json)) for r in S.query.filter_by(bot_key=pre + key).order_by(S.check_date)]
-        B[key] = dict(rows=rows, books={s: T.load_book(pre + key, s) for s in T.BOOKS[key]})
+        B[key] = dict(rows=rows, books={s: T.load_book(pre + key, s) for s in T.BOOKS[key]}, new=launched() and LA.restarted(key))
     px = D["prices"](sorted({t for z in B.values() for b in z["books"].values() for t in _held(b)} | {SPY, KODEX}))
     first = min((z["rows"][0][0] for z in B.values() if z["rows"]), default=today)
     days = max(400, (date.fromisoformat(today) - date.fromisoformat(first)).days + 15)
@@ -178,7 +178,7 @@ def overview():
     z, bots, rows = snapshot(), [], []
     for slug, key in SLUG.items():
         x = z["bots"][key]
-        L, (base, start) = x["series"], _begin(x["rows"])
+        L, (base, start) = x["series"], _begin(x["rows"], x["new"])
         idx = _bench(z, key, base) if base else []
         shown = lambda P: [p for p in P if p[0] >= start] or P[-1:]
         ret = _pct(L)[-1][1] if L else None

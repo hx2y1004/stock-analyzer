@@ -21,6 +21,7 @@ OLD = ("aggressive_momentum", "regime_longshort", "trend_long", "baseline_quant"
 SLUG = {k.removeprefix("rule_").replace("_", "-"): k for k in T.RULE_KEYS}      # 주소 · 알림 설정에 쓰는 이름
 FROM, UNTIL = (5, 0), (8, 50)                   # 전환하는 시각(한국). 넘으면 두 시장이 모두 여는 다음 날로 미룸
 BATCH_MAX = 60                                  # 미국 장 마감 배치가 실패해 결과가 없을 때 기다리는 분
+RESTART = "rule_restart:"                       # 장부를 1억으로 새로 시작한 봇의 표시(만료 없음). 읽기만 함
 _s = {"rec": None, "wait": "", "mail": 0., "sent": set()}
 
 
@@ -57,6 +58,11 @@ def _put(key, kind, v, days=None):
 def launched():
     """전환을 마쳤는지"""
     return bool(rec().get("done"))
+
+
+def restarted(key):
+    """전환 뒤에 장부를 1억으로 새로 시작한 봇인지"""
+    return "AiCache" in D and D["AiCache"].query.filter_by(cache_key=RESTART + key).first() is not None
 
 
 def day():
