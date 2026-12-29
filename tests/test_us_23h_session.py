@@ -182,6 +182,34 @@ def test_gap_preview_trend_long_no_target():
     assert BE.compute_pending_gap_preview(sig, None, "overnight", _cfg("trend_long")) is None
 
 
+def test_night_check_reads_the_last_night():
+    """/api/debug/toss?night=1 — 가장 최근 주간거래의 1분봉 · 체결만 센다"""
+    import pytest
+    with pytest.MonkeyPatch.context() as m:
+        _night_check(m)
+
+
+def _night_check(monkeypatch):
+    T, asked = A.toss_api, []
+    bar = lambda s: {"timestamp": s, "volume": "10"}
+
+    def page(sym, count=200, before=None, interval="1d", **kw):
+        asked.append((interval, before))
+        return [bar(before), bar("2026-12-14T15:00:00+09:00"), bar("2026-12-01T00:00:00+09:00")], None
+    monkeypatch.setattr(T, "_get_candles_page", page)
+    monkeypatch.setattr(T, "_headers", lambda *a: {})
+    monkeypatch.setattr(T, "_req", lambda *a, **k: type("R", (), {"json": lambda self: {"result": {"today": 1}}})())
+    monkeypatch.setattr(T, "get_trades", lambda t, **k: [{"timestamp": "2026-12-14T15:00:01+09:00"}, {"timestamp": "2026-12-12T07:00:00+09:00"}])
+    r = T.night_check(["AAPL"], now=et("2026-12-14 12:00"))
+    assert r["night"] == ["2026-12-13T20:00:00-05:00", "2026-12-14T04:00:00-05:00"] and r["calendar"] == {"today": 1}
+    z = r["tickers"]["AAPL"]
+    assert z["night_minutes"]["bars"] == 2 and z["night_minutes"]["volume"] == 20 and z["evening_minutes"]["bars"] == 1
+    assert z["trades"]["count"] == 2 and z["trades"]["in_night"] == 1
+    assert asked == [("1m", "2026-12-14T04:00:00-05:00"), ("1m", "2026-12-13T20:00:00-05:00")]
+    for now, night in (("2026-12-14 20:30", "2026-12-14T20:00"), ("2026-12-12 12:00", "2026-12-10T20:00"), ("2026-12-13 19:00", "2026-12-10T20:00"), ("2026-12-13 21:00", "2026-12-13T20:00")):
+        assert T.night_check([], now=et(now))["night"][0].startswith(night), now
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

@@ -482,6 +482,40 @@ def get_recent_minutes(ticker, count=20, timeout=3.0):
     return out
 
 
+def night_check(tickers=("AAPL", "TSLA", "NVDA"), now=None):
+    """토스가 미국 주간거래(뉴욕 20:00~04:00) 체결을 주는지 실제 응답으로 확인 (소유자 진단 /api/debug/toss?night=1 전용).
+    가장 최근 주간거래와 그 앞 저녁(16~20시)의 1분봉 수 · 거래량, 최근 체결 50건 가운데 주간거래 것, 장 운영 시간 원문.
+    토큰은 하나만 유효해(새로 받으면 앞의 것이 무효) 다른 프로세스에서 따로 확인하면 운영 앱의 토스가 끊긴다 → 앱 안에서만 부를 것."""
+    import market.market_hours as mh
+    from datetime import datetime, time as clock, timedelta
+    ny = mh.TZ["US"]
+    now = (now or datetime.now(ny)).astimezone(ny)
+    day = next(d for d in (now.date() + timedelta(days=1 - i) for i in range(15))
+               if mh.is_trading_day("US", d) and datetime.combine(d - timedelta(days=1), clock(*mh.US_NIGHT_OPEN), ny) < now)
+    start = datetime.combine(day - timedelta(days=1), clock(*mh.US_NIGHT_OPEN), ny)
+    end = min(now, datetime.combine(day, clock(*mh.US_PRE_OPEN), ny))
+
+    def bars(t, a, b):
+        L = [(datetime.fromisoformat(c["timestamp"]), c) for c in _get_candles_page(to_toss_symbol(t), before=b.isoformat(timespec="seconds"), interval="1m")[0]]
+        L = [(x, c) for x, c in L if a < x <= b]                               # 이름표 = 봉이 끝난 시각
+        return {"bars": len(L), "volume": sum(_f(c.get("volume")) or 0 for _, c in L), "last": [c for _, c in L[:3]]}
+    out = {"now": now.isoformat(timespec="seconds"), "night": [start.isoformat(), end.isoformat(timespec="seconds")], "tickers": {}}
+    try:
+        r = _req("GET", f"{_BASE}/api/v1/market-calendar/US", headers=_headers(), timeout=_TIMEOUT)
+        out["calendar"] = r.json().get("result")
+    except Exception as e:
+        out["calendar"] = type(e).__name__
+    for t in tickers:
+        try:
+            L = get_trades(t)
+            at = sorted(datetime.fromisoformat(z["timestamp"]) for z in L or [])
+            out["tickers"][t] = {"night_minutes": bars(t, start, end), "evening_minutes": bars(t, start - timedelta(hours=4), start),
+                                 "trades": None if L is None else {"count": len(L), "in_night": sum(start < x <= end for x in at), "oldest": str(at[0]) if at else None, "newest": str(at[-1]) if at else None}}
+        except Exception as e:
+            out["tickers"][t] = f"{type(e).__name__}: {str(e)[:100]}"
+    return out
+
+
 # ── 캔들 ───────────────────────────────────────────────────
 def _get_candles_page(symbol, count=200, before=None, adjusted=True, interval="1d", raise_http=False):
     """토스 캔들 1페이지. Returns (list[dict], next_before).

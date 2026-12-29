@@ -9812,6 +9812,8 @@ def debug_toss():
     """
     if not _is_toss_owner():
         return jsonify({"error": "Not Found"}), 404
+    if request.args.get("night"):                           # 미국 주간거래 체결 · 1분봉 · 장 운영 시간을 토스가 주는지
+        return jsonify(toss_api.night_check() if toss_api.is_enabled() else {"toss_enabled": False})
     out = {"toss_enabled": toss_api.is_enabled()}
     # 1) 서버 직접 egress IP (프록시 미사용 시 토스가 보는 IP)
     try:
