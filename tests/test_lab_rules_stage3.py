@@ -32,6 +32,7 @@ et = lambda h, m, d=15, s=0: datetime(2026, 12, d, h, m, s, tzinfo=P2.ET).timest
 def _env(monkeypatch, fresh):
     monkeypatch.delenv("LAB_RULES_ENABLED", raising=False)
     monkeypatch.setattr(T, "RULE_LAUNCH_DATE", DAY)
+    monkeypatch.delitem(LR.BOOK_OPTS, LEAD)                             # 이 파일은 체결 따라 하기 방식을 봄(10칸 · 급락 매수가 있는 장부로). 실적 주도주의 지금 방식(주수 맞추기)은 test_lab_sync_pr2a
     monkeypatch.setitem(L._s, "rec", {"const": DAY, "date": DAY, "done": f"{DAY}T05:30+09:00"})
     LR.init({"db": db, "State": M.RuleState, "SubBook": M.RuleSubBook, "Cursor": M.LabRuleCursor, "Job": M.LabRuleJob, "DailyDiff": M.LabRuleDailyDiff})
     CLOCK["t"] = P2.US_OPEN
