@@ -67,7 +67,8 @@ def _positive(v):
 
 
 def _sessions(now):
-    """→ (kr_session, us_session). market.market_hours 가 있으면 그대로 읽고, 없으면 간이 규칙."""
+    """→ (kr_session, us_session). market.market_hours 가 있으면 그대로 읽고, 없으면 간이 규칙.
+    market/ 만 바뀌면 이 프로세스가 재시작되지 않으므로 세션 시각을 고칠 때는 이 파일도 같이 고친다 (주간거래 20:00 ET 시작)."""
     try:
         from market import market_hours as mh
         dt = datetime.fromtimestamp(now, kq.KST)

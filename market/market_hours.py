@@ -9,7 +9,7 @@
   ※ KR_YEARLY 에 없는 해(2029~)는 설날·추석·부처님오신날을 모르므로 표를 추가해야 한다 (has_kr_calendar 로 확인).
 
 함수: holiday_name · session_window · is_trading_day · is_market_open · market_status · next_trading_day · prev_trading_day
-      · us_session · us_session_window (미국 23시간 세션 — 표시용)
+      · us_session · us_session_window (미국 24시간 세션)
       · kr_session · kr_session_window · session_start_dt · kr_krx_after_start_dt · next_session_info (장외 표시용, sa-v235)
       · market_of · asia_session · asia_session_window (일본 · 홍콩 종목 표시용, sa-v305)
 """
@@ -325,19 +325,20 @@ def prev_trading_day(market, d, include=False):
     return d
 
 
-# ── 미국 23시간(23/5) 세션 — 나스닥 · NYSE Arca 2026-12-06(일) 시행 ─────────────────────
-# 야간 21:00~04:00 ET(다음 거래일 소속) · 프리 04:00~정규장 · 정규 09:30~16:00(조기폐장 13:00) · 애프터 ~20:00 · 점검 20:00~21:00(월~목).
-# 금 20:00 ~ 일 21:00 은 휴장. 미국 휴장일 전날 밤(야간)과 휴장일 당일은 휴장. 나스닥 야간 세션은 실제로 03:55 에 끝나지만 화면용이라 04:00 으로 본다.
+# ── 미국 24시간(5일) 세션 — 야간장은 토스 주간거래(블루오션) 기준 ─────────────────────
+# 야간 20:00~04:00 ET(다음 거래일 소속, 한국 10시 · 서머타임 9시 시작) · 프리 04:00~정규장 · 정규 09:30~16:00(조기폐장 13:00) · 애프터 ~20:00.
+# 거래소 공식 야간장(나스닥 · NYSE Arca)은 21:00 시작이지만 토스는 20:00 부터라 쉬는 시간이 없다. 토스 문서의 끝은 03:50 이지만 04:00 으로 본다.
+# 금 20:00 ~ 일 20:00 은 휴장. 미국 휴장일 전날 밤(야간)과 휴장일 당일은 휴장.
 # 판정은 표시용(배지 · 화면 폴링 주기)만 — AI 봇 · 일봉 지표 · 청산은 계속 정규장 기준.
-US_SESSIONS = ("overnight", "premarket", "regular", "afterhours", "maintenance", "closed")
-US_PRE_OPEN, US_POST_END, US_NIGHT_OPEN = (4, 0), (20, 0), (21, 0)
+US_SESSIONS = ("overnight", "premarket", "regular", "afterhours", "closed")
+US_PRE_OPEN, US_POST_END, US_NIGHT_OPEN = (4, 0), (20, 0), (20, 0)
 
 
 def us_session(now=None):
-    """→ 'overnight' | 'premarket' | 'regular' | 'afterhours' | 'maintenance' | 'closed' (America/New_York, 서머타임 자동)."""
+    """→ 'overnight' | 'premarket' | 'regular' | 'afterhours' | 'closed' (America/New_York, 서머타임 자동)."""
     now = _local("US", now)
     d, hm = now.date(), (now.hour, now.minute)
-    if hm >= US_NIGHT_OPEN:                                   # 21:00~24:00 → 다음 날 거래일 소속 야간장
+    if hm >= US_NIGHT_OPEN:                                   # 20:00~24:00 → 다음 날 거래일 소속 야간장 (금요일 · 휴장 전날은 휴장)
         return "overnight" if is_trading_day("US", d + timedelta(days=1)) else "closed"
     if hm < US_PRE_OPEN:                                      # 00:00~04:00 → 오늘 거래일 소속 야간장
         return "overnight" if is_trading_day("US", d) else "closed"
@@ -348,9 +349,7 @@ def us_session(now=None):
         return "premarket"
     if hm < w[1]:
         return "regular"
-    if hm < US_POST_END:
-        return "afterhours"
-    return "maintenance" if is_trading_day("US", d + timedelta(days=1)) else "closed"   # 금요일 · 휴장 전날은 휴장
+    return "afterhours"
 
 
 def us_session_window(now=None, tz="Asia/Seoul"):
@@ -439,7 +438,7 @@ def asia_session_window(market, now=None, tz="Asia/Seoul"):
 
 def _us_session_bounds(now=None):
     """현재 미국 세션과 그 구간 (세션, 시작 datetime, 끝 datetime) — America/New_York. 'closed' 면 None.
-    자정 이후(00:00~04:00) 야간장은 전날 21:00 ET 에 시작한 것으로 본다."""
+    자정 이후(00:00~04:00) 야간장은 전날 20:00 ET 에 시작한 것으로 본다."""
     now = _local("US", now)
     s = us_session(now)
     d, hm = now.date(), (now.hour, now.minute)
@@ -457,8 +456,6 @@ def _us_session_bounds(now=None):
         return s, at(d, w[0]), at(d, w[1])
     if s == "afterhours":
         return s, at(d, w[1]), at(d, US_POST_END)
-    if s == "maintenance":
-        return s, at(d, US_POST_END), at(d, US_NIGHT_OPEN)
     return None
 
 
@@ -497,7 +494,7 @@ NEXT_SESSION_HORIZON = 7200   # 2시간 안에 오는 전환만 알려 준다 (�
 def next_session_info(market, now=None):
     """→ (다음 세션 전환 시각 ISO, 남은 초) — 2시간 안에 올 때만, 아니면 (None, None).
     한국: 프리 08:00 · 정규 개장 · 애프터 시작(+10분) · KRX 시간외 단일가(+30분).
-    미국: 점검(20:00~21:00) → 21:00 야간장, 휴장 → 다음 거래일 전날 21:00 ET.
+    미국: 휴장 → 다음 거래일 전날 20:00 ET.
     일본 · 홍콩: 개장 · 점심 시작/끝 · 마감 · 마감 30분 뒤."""
     m = _market(market)
     now = _local(m, now)
@@ -523,10 +520,7 @@ def next_session_info(market, now=None):
             elif hm < a30:
                 target = at(d, a30, TZ["KR"])
     else:
-        s = us_session(now)
-        if s == "maintenance":
-            target = at(d, US_NIGHT_OPEN, TZ["US"])
-        elif s == "closed":
+        if us_session(now) == "closed":
             nt = next_trading_day("US", d)
             target = at(nt - timedelta(days=1), US_NIGHT_OPEN, TZ["US"])
     if target is None:

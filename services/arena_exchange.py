@@ -8,7 +8,7 @@
  5. 미체결 예약금(reserved_krw / reserved_usd)과 reserved_qty 잠금 · 해제.
  6. 장 닫힘이면 시장가 거절(400), 지정가는 PENDING 접수 + 즉시 예약금 잠금.
  7. DAY 만료 — 국내 session_window("KR", d) 동적 마감(수능일 16:30 · 연초 자동), NXT 상장은 KST 20:00,
-    미국은 ET 21:00 에 거래일이 넘어가고 그 거래일 ET 20:00 만료.
+    미국은 ET 20:00(주간거래 시작)에 거래일이 넘어가고 그 거래일 ET 20:00 만료.
  8. 현금 100% (미수 · 신용 · 공매도 불가), 매도 대금 즉시 재사용.
  9. 이동평균법 실현손익, 미국은 avg_price(USD) · avg_fx_rate · cost_basis_krw 동시 관리 → 환차익 포함 원화 실현손익.
 10. 거래비용(2026): 한국 매수 0.015% · 매도 0.015% + 증권거래세 0.20%(ETF 면제), 미국 매수 · 매도 각 0.05%.
@@ -322,12 +322,12 @@ def day_expiry(market, now, is_nxt=False):
                 return exp.astimezone(timezone.utc).replace(tzinfo=None)
             d += timedelta(days=1)
     et = datetime.fromtimestamp(now, ET)
-    base = et.date() + (timedelta(days=1) if (et.hour, et.minute) >= (21, 0) else timedelta(0))
+    base = et.date() + (timedelta(days=1) if (et.hour, et.minute) >= mh.US_NIGHT_OPEN else timedelta(0))
     d = base
     for _ in range(30):
         d = mh.next_trading_day("US", d, include=True)
         exp = datetime(d.year, d.month, d.day, 20, 0, tzinfo=ET)
-        if exp.timestamp() > now:                     # 20:00~21:00 ET 사이 접수면 다음 거래일로
+        if exp.timestamp() > now:
             return exp.astimezone(timezone.utc).replace(tzinfo=None)
         d += timedelta(days=1)
     raise ArenaError(503, "calendar", "거래일을 계산하지 못했습니다")

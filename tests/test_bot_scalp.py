@@ -49,8 +49,8 @@ check([IB.session_of("KR", k(*t)) for t in ((7, 59), (8, 0), (8, 50), (9, 0), (1
       "한국 세션: 프리 08:00~08:50 · 정규 09:00~15:20 · 애프터 15:40~19:50")
 check(IB.session_of("KR", k(10, 0, date(2026, 12, 5))) == "closed", "한국 주말 → 휴장")
 check([IB.session_of("US", u(*t)) for t in ((3, 0), (5, 0), (10, 0), (17, 0), (19, 45), (20, 30), (22, 0))]
-      == ["overnight", "premarket", "regular", "afterhours", "closed", "closed", "overnight"],
-      "미국 세션: 야간 · 프리 · 정규 · 애프터(19:45 마감 청산 뒤 신규 없음) · 점검 제외")
+      == ["overnight", "premarket", "regular", "afterhours", "closed", "overnight", "overnight"],
+      "미국 세션: 야간 · 프리 · 정규 · 애프터(19:45 마감 청산 뒤 신규 없음) · 20:00 부터 야간")
 check(IB.eod_hm("US", date(2026, 11, 27)) == (16, 45) and IB.eod_hm("US", date(2026, 12, 2)) == (19, 45),
       "미국 마감 청산: 평일 19:45 ET · 조기폐장일 16:45 ET")
 check(IB.scalp_day("US", u(22, 0)) == date(2026, 12, 3) and IB.scalp_day("US", u(19, 0)) == date(2026, 12, 2),
