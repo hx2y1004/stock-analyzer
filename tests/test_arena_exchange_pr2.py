@@ -1849,3 +1849,117 @@ def test_m26_instrument_refreshes_yesterday_limits_after_8am():
     finally:
         WORKER.nxt_check = orig
         NXT.pop(t, None)
+
+
+# ── 국내 매수 원화 부족분 달러 자동 환전 ─────────────────────────
+def _cash(a, krw_cash, usd, reserved_usd="0"):
+    w = wallet(a)
+    w.krw_cash, w.usd_cash, w.reserved_usd = krw_cash, Decimal(usd), Decimal(reserved_usd)
+    models.db.session.commit()
+
+
+def _state(a):
+    w = wallet(a)
+    return (int(w.krw_cash), int(w.reserved_krw), w.usd_cash, w.reserved_usd, models.ArenaFxLog.query.count(), models.ArenaOrder.query.count())
+
+
+def _fx_calls(monkeypatch):
+    calls, real = [], EX.D["fx"].get_rate
+    monkeypatch.setattr(EX.D["fx"], "get_rate", lambda now=None: calls.append(1) or real(now))
+    return calls
+
+
+def test_kr_buy_converts_only_the_shortfall_from_usd():
+    a = mk_agent()
+    _cash(a, 5000, "10000")
+    t1("005930.KS", 50000)
+    st, b = place(a, "k1", qty=20, limit_price="50000")
+    assert st == 201 and b["order"]["status"] == "FILLED" and b["order"]["fx_rate"] is None      # 국내 주문 기록은 예전 그대로
+    need = 1_000_000 + 150
+    fx, = models.ArenaFxLog.query.filter_by(agent_id=a.id).all()
+    usd = (Decimal(need - 5000) / (Decimal(1300) * (1 - EX.FX_SPREAD))).quantize(EX.Q4, EX.ROUND_CEILING)
+    assert (fx.direction, fx.from_amount, fx.fx_rate, fx.spread_pct) == ("USD_TO_KRW", usd, Decimal(1300), Decimal("0.15"))
+    assert need - 5000 <= fx.to_amount <= need - 5000 + 1
+    w = wallet(a)
+    assert w.usd_cash == Decimal(10000) - usd and 0 <= w.krw_cash <= 1 and w.reserved_krw == 0 and pos(a).qty == 20
+    # 같은 키 재전송 → 다시 환전하지 않음
+    assert place(a, "k1", qty=20, limit_price="50000")[0] == 200 and models.ArenaFxLog.query.count() == 1
+
+
+def test_kr_buy_shortfall_covers_market_amount_and_pending():
+    t1("005930.KS", 50000)
+    for i, kw in enumerate(({"order_type": "MARKET", "qty": 20, "limit_price": None}, {"qty": None, "amount_krw": 1_000_000, "limit_price": "50000"},
+                            {"qty": 20, "limit_price": "49000"})):
+        a = mk_agent(f"ag-{i}", f"봇{i}")
+        _cash(a, 5000, "10000")
+        st, b = EX.place_order(a, {k: v for k, v in order(**kw).items() if v is not None}, idem_key="k1")
+        w = wallet(a)
+        assert models.ArenaFxLog.query.filter_by(agent_id=a.id, direction="USD_TO_KRW").count() == 1 and w.krw_cash >= w.reserved_krw
+        assert (st, int(w.reserved_krw)) == ((202, 980_147) if i == 2 else (201, 0))
+
+
+def test_kr_buy_shortfall_is_never_one_won_short():
+    a = mk_agent()
+    for rate in ("1300", "1387.1234", "1451.77", "999.9999"):
+        for short in (1, 2, 7, 999, 123_457, 99_999_999):
+            w = wallet(a)
+            usd = (Decimal(short) / (Decimal(rate) * (1 - EX.FX_SPREAD))).quantize(EX.Q4, EX.ROUND_CEILING)
+            assert short <= EX._convert(a.id, w, "USD_TO_KRW", usd, Decimal(rate), None, "t", CLOCK["t"]) <= short + 1
+            models.db.session.rollback()
+
+
+def test_kr_buy_not_enough_even_with_usd_changes_nothing(monkeypatch):
+    a = mk_agent()
+    t1("005930.KS", 50000)
+    for usd, held in (("700", "0"), ("10000", "9500"), ("0", "0")):                # 달러 부족 · 예약된 달러는 못 씀 · 달러 없음
+        _cash(a, 5000, usd, held)
+        before = _state(a)
+        e = err(place, a, "k1", qty=20, limit_price="50000")
+        assert (e.status, e.code) == (400, "insufficient_krw") and _state(a) == before
+    # 환전한 뒤 접수가 실패하면 환전도 되돌아감
+    _cash(a, 5000, "10000")
+    before = _state(a)
+
+    def boom(*x, **k):
+        raise EX.ArenaError(400, "boom", "x")
+    monkeypatch.setattr(EX, "_apply_fill", boom)
+    assert err(place, a, "k1", qty=20, limit_price="50000").code == "boom" and _state(a) == before
+    # 환율을 못 받으면 예전과 같은 오류
+    FX.update({"toss": None, "naver": None})
+    arena_fx._MEMO.clear(); arena_fx._GOOD.clear()
+    assert err(place, a, "k1", qty=20, limit_price="50000").code == "insufficient_krw" and _state(a) == before
+
+
+def test_kr_buy_with_enough_krw_leaves_usd_alone(monkeypatch):
+    a = mk_agent()
+    need = 1_000_150
+    _cash(a, need, "10000")                                                      # 1원도 남지 않게 딱 맞는 원화
+    t1("005930.KS", 50000)
+    calls = _fx_calls(monkeypatch)
+    assert not EX._kr_buy_may_need_usd(a.id, {"amount_krw": None, "qty": 20, "limit_price": Decimal(50000)})
+    st, b = place(a, "k1", qty=20, limit_price="50000")
+    w = wallet(a)
+    assert st == 201 and w.krw_cash == 0 and w.usd_cash == Decimal(10000) and not models.ArenaFxLog.query.count()
+    # 달러가 없는 계좌는 모자라도 환율을 묻지 않음
+    b2 = mk_agent("ag-2", "둘")
+    _cash(b2, 5000, "0")
+    n = len(calls)
+    assert not EX._kr_buy_may_need_usd(b2.id, {"amount_krw": None, "qty": 20, "limit_price": None})
+    err(place, b2, "k1", qty=20, limit_price="50000")
+    assert not models.ArenaFxLog.query.count()
+
+
+def test_lab_cash_for_korea_does_not_count_usd():
+    """실험실 봇의 주수 계산은 원화만 봄 → 자동 환전이 생기지 않음"""
+    import services.lab_rules as LR
+    a = mk_agent()
+    _cash(a, 5000, "10000")
+    assert LR.free_cash(wallet(a), "KR", CLOCK["t"]) == (Decimal(5000), Decimal(1))
+
+
+def test_auto_fx_is_explained_to_agents():
+    import services.arena_mcp as MCP
+    from arena_worker.bots import runner
+    say = "한국 주식 매수 시 원화가 부족하면 보유 달러에서 부족분이 자동 환전됩니다"
+    for text in (arena_api.SPEC["rules"]["kr_cash"], MCP.TOOL_MAP["arena_place_order"]["description"], runner.RULES_TEXT):
+        assert say in text and "0.15%" in text

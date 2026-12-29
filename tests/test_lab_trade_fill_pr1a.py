@@ -108,7 +108,7 @@ def test_flags_are_off_by_default_and_only_for_lab_accounts(monkeypatch):
     x.strategy_config_json = json.dumps({"trade_fill_enabled": True})
     r = EX.create_lab_agent("lab-r", "규칙", rule_book="rule_us_lead/us")
     assert [EX.uses_trade_fill(z) for z in (a, b, x, r)] == [True, False, False, False] and [EX.is_nocode(z) for z in (a, b, x, r)] == [True, True, False, False]
-    assert EX.fill_share_of(a) == Dec("0.1") and EX.fill_share_of(b) == EX.fill_share_of(r) == 1 and LR.BOOK_OPTS == {} and all(len(v) == 2 for v in LR.BOOKS.values())
+    assert EX.fill_share_of(a) == Dec("0.1") and EX.fill_share_of(b) == EX.fill_share_of(r) == 1 and not [k for k in LR.BOOK_OPTS if not k.startswith(("rule_kr_small", "rule_hybrid"))] and all(len(v) == 2 for v in LR.BOOKS.values())
     monkeypatch.setitem(LR.BOOK_OPTS, "rule_us_lead/us", {"trade_fill_enabled": True, "fill_share": .2})
     assert EX.uses_trade_fill(r) and EX.fill_share_of(r) == Dec("0.2")
 

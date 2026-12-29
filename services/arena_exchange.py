@@ -44,7 +44,7 @@ import re
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
@@ -1119,7 +1119,28 @@ def place_order(agent, body, idem_key=None, now=None):
             fx = D["fx"].get_rate(now)
         except FxError as e:
             raise ArenaError(e.status, e.code, e.msg)
+    elif side == "BUY" and _kr_buy_may_need_usd(agent.id, p):
+        try:
+            fx = D["fx"].get_rate(now)
+        except FxError as e:                                                 # 환율이 없으면 예전처럼 원화만으로 판단
+            log.warning("[ARENA] 국내 매수 자동 환전용 환율 없음: %s", e.code)
     return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fx, band_px=band_px)
+
+
+def _kr_buy_may_need_usd(agent_id, p):
+    """국내 매수에 달러 자동 환전이 필요할 수 있는지 (락 밖의 어림 — 실제 판단은 _place_locked).
+    쓸 달러가 없거나 원화가 충분하면 False. 시장가 수량 주문은 체결가를 아직 몰라 달러가 있으면 True."""
+    W = M("ArenaWallet")                                                     # 값만 읽음 — 행을 붙들면 락 안에서 예전 잔고를 볼 수 있음
+    w = _db().session.query(W.krw_cash, W.reserved_krw, W.usd_cash, W.reserved_usd).filter(W.agent_id == agent_id).first()
+    if w is None or d4(w.usd_cash) - d4(w.reserved_usd) <= 0:
+        return False
+    if p["amount_krw"] is not None:
+        need = p["amount_krw"]
+    elif p["limit_price"] is not None:
+        need = krw(Decimal(p["qty"]) * p["limit_price"] * (1 + FEE["KR"]["buy"]), ROUND_CEILING)
+    else:
+        return True
+    return int(w.krw_cash) - int(w.reserved_krw or 0) < need
 
 
 def _band_fallback_price(ticker, now):
@@ -1178,6 +1199,9 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
     W, P, O, J = M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
     ticker, market, side = p["ticker"], p["market"], p["side"]
     fx, fx_asof, fx_src = (fxt if fxt else (None, None, None))
+    kr_fx = None
+    if market == "KR":                                                       # 국내 주문의 환율은 부족분 환전에만 (총자산 · 체결 계산은 예전 그대로)
+        kr_fx, fx = fx, None
     with locked(agent.id):
         try:
             replay = _idem_lookup(agent.id, key, h)
@@ -1234,8 +1258,12 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                 need = notional_local * (1 + fee_rate + slip)
                 if market == "KR":
                     need_i = krw(need, ROUND_CEILING)
-                    if int(w.krw_cash) - int(w.reserved_krw or 0) < need_i:
-                        raise ArenaError(400, "insufficient_krw", "주문 가능 원화가 부족합니다 (미수 불가)", required_krw=need_i)
+                    short_krw = need_i - (int(w.krw_cash) - int(w.reserved_krw or 0))
+                    if short_krw > 0:                                         # 부족분 자동 환전 (스프레드 0.15%)
+                        usd_need = (Decimal(short_krw) / (kr_fx * (1 - FX_SPREAD))).quantize(Q4, ROUND_CEILING) if kr_fx else None
+                        if usd_need is None or d4(w.usd_cash) - d4(w.reserved_usd) < usd_need:
+                            raise ArenaError(400, "insufficient_krw", "주문 가능 원화가 부족합니다 (미수 불가)", required_krw=need_i)
+                        _convert(agent.id, w, "USD_TO_KRW", usd_need, kr_fx, fx_asof, fx_src, now)
                     w.reserved_krw = int(w.reserved_krw or 0) + need_i
                     o.reserved_amount = Decimal(need_i)
                 else:
@@ -1370,7 +1398,7 @@ def pending_limit_fill(o, q, now=None):
     return None
 
 
-def _release(o, w, pos):
+def _release(o, w, pos, memo=True):
     if o.side == "BUY":
         if o.currency == "USD":
             w.reserved_usd = d4(w.reserved_usd) - d4(o.reserved_amount)
@@ -1379,14 +1407,16 @@ def _release(o, w, pos):
     elif pos is not None:
         pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(dec(o.reserved_amount) or 0))
     o.reserved_amount = 0
-    _S2.pop(o.id, None)
-    _LIMIT_BASE_VOL.pop(o.id, None)
+    if memo:
+        _S2.pop(o.id, None)
+        _LIMIT_BASE_VOL.pop(o.id, None)
 
 
-def _close_remainder(o, w, pos, reason):
+def _close_remainder(o, w, pos, reason, memo=True):
     """안 끝난 주문을 마감하고 남은 예약금 · 예약 수량을 푼다 (락 안에서, 커밋은 부르는 쪽).
+    memo=False 면 메모리 상태는 부르는 쪽이 저장한 뒤에 정리.
     일부라도 체결됐으면 FILLED + partial_cancelled | partial_expired, 하나도 없으면 CANCELLED | EXPIRED + reason."""
-    _release(o, w, pos)
+    _release(o, w, pos, memo)
     expired = reason == "day_expired"
     if int(o.fill_qty or 0) > 0:
         o.status, o.reject_reason = "FILLED", "partial_expired" if expired else "partial_cancelled"
@@ -1509,13 +1539,15 @@ def create_lab_agent(slug, nickname, initial_krw=INITIAL_KRW, rule_book=None, st
     return a
 
 
-def reset_lab_agent(agent, now=None, reason=None):
-    """실험실 계좌를 원래 시작금(initial_krw) · 다음 회차로 초기화 (총자산 하한 없음). 주문 · 일지 · 스냅샷 기록은 남긴다."""
+def reset_lab_agent(agent, now=None, reason=None, commit=True):
+    """실험실 계좌를 원래 시작금(initial_krw) · 다음 회차로 초기화 (총자산 하한 없음). 주문 · 일지 · 스냅샷 기록은 남긴다.
+    commit=False: 저장하지 않고 (결과, clean) 을 돌려준다. 부르는 쪽이 locked(agent.id) 를 잡은 채로 부르고, 저장에 성공한 뒤에만 clean() 으로 메모리를 정리한다.
+    (저장 전에 정리하면 되돌렸을 때 DB 에 남은 포지션의 메모리 최고가가 사라진다. 실패하면 바깥 작업까지 모두 되돌린다)"""
     now = _now() if now is None else now
     now_dt = _utc_naive(now)
     A, W, P, O, J = M("ArenaAgent"), M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
     db = _db()
-    with locked(agent.id):
+    with locked(agent.id) if commit else nullcontext():
         try:
             a = _for_update(A.query.filter_by(id=agent.id)).first()
             if not is_lab(a):
@@ -1527,7 +1559,7 @@ def reset_lab_agent(agent, now=None, reason=None):
             orders = _for_update(O.query.filter(O.agent_id == a.id, O.status.in_(OPEN))).all()
             pos_ids, order_ids, by = [p.id for p in poss], [o.id for o in orders], {p.ticker: p for p in poss}
             for o in orders:
-                _close_remainder(o, w, by.get(o.ticker), "lab_reset")
+                _close_remainder(o, w, by.get(o.ticker), "lab_reset", memo=False)
             for p in poss:
                 db.session.delete(p)
             start = int(w.initial_krw)
@@ -1542,22 +1574,29 @@ def reset_lab_agent(agent, now=None, reason=None):
                              reasoning=f"대기 주문 {len(orders)}건 취소 · 보유 {len(poss)}종목 정리 후 시작금 {start:,}원으로 되돌렸습니다."
                                        + (f" 사유: {str(reason)[:200]}" if reason else ""),
                              invalidation="새 회차 0.00% 기준 출발", created_at=now_dt))
-            db.session.commit()
+            aid = a.id
+            (db.session.commit if commit else db.session.flush)()
         except Exception:
             db.session.rollback()
             raise
-        for pid in pos_ids:                                                   # 메모리 상태 — 락 안에서
-            _forget_position(pid)
-        for oid in order_ids:
-            _S2.pop(oid, None)
-            _LIMIT_BASE_VOL.pop(oid, None)
-        for k in [k for k in list(_COOLDOWN) if k[0] == a.id]:
-            _COOLDOWN.pop(k, None)
-        with _RATE_LOCK:
-            _RATE.pop(a.id, None)
-        _STATE["dirty"] = True
-        return {"attempt_no": old_no + 1, "initial_krw": start, "cancelled_orders": len(order_ids),
-                "closed_positions": len(pos_ids), "round_started_at": _epoch(now_dt)}
+
+        def clean():                                                          # 메모리 상태 — 락 안에서
+            for pid in pos_ids:
+                _forget_position(pid)
+            for oid in order_ids:
+                _S2.pop(oid, None)
+                _LIMIT_BASE_VOL.pop(oid, None)
+            for k in [k for k in list(_COOLDOWN) if k[0] == aid]:
+                _COOLDOWN.pop(k, None)
+            with _RATE_LOCK:
+                _RATE.pop(aid, None)
+            _STATE["dirty"] = True
+        out = {"attempt_no": old_no + 1, "initial_krw": start, "cancelled_orders": len(order_ids),
+               "closed_positions": len(pos_ids), "round_started_at": _epoch(now_dt)}
+        if not commit:
+            return out, clean
+        clean()
+        return out
 
 
 def add_journal(agent, body, now=None):

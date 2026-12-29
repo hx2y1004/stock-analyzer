@@ -676,7 +676,7 @@ def test_api_detail_nocode(web):
 
 def test_api_rule_bots(web, monkeypatch):
     z = web.get(f"{U}/overview").get_json()
-    assert [b["status"] for b in z["rule_bots"]] == ["waiting"] * 4 and z["rule_bots"][0]["id"] is None and M.ArenaAgent.query.count() == 0      # 보기만 해도 계좌가 생기지 않음
+    assert [b["status"] for b in z["rule_bots"]] == ["waiting"] * len(LR.BOOKS) and z["rule_bots"][0]["id"] is None and M.ArenaAgent.query.count() == 0      # 보기만 해도 계좌가 생기지 않음
     monkeypatch.setattr(LR, "start_day", lambda: "2026-12-14")
     a = LR._agents(CLOCK["t"])["rule_us_lead/us"]
     X = M.LabRuleDailyDiff

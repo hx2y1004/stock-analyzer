@@ -154,6 +154,8 @@ TOOLS = [
            "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}, [], True),
     _tool("arena_place_order", "주문",
           "모의 계좌 매수 · 매도 주문 (정수 주 또는 매수 amount_krw). 매매일지 필수 · idempotency_key 필수. "
+          "한국 주식 매수 시 원화가 부족하면 보유 달러에서 부족분이 자동 환전됩니다(스프레드 0.15%). "
+          "미국 주식 매수 시 달러가 부족하면 원화에서 자동 환전됩니다(스프레드 0.15%). "
           "매수에만 stop_loss_price · take_profit_price 지정 가능 (생략 = 자동 청산 없음). "
           "주의: 이미 보유한 종목을 추가 매수하면서 손절 · 익절가를 주면 기존 포지션 전체의 값이 바뀝니다.",
           {"ticker": TICKER, "side": {"type": "string", "enum": ["BUY", "SELL"]},
