@@ -5042,7 +5042,7 @@ def _generate_company_overview(ticker, name, info, revenue_quarters, currency):
 
 
 def us_market_session(now=None):
-    """미국 23시간(23/5) 세션 — 'overnight'|'premarket'|'regular'|'afterhours'|'maintenance'|'closed'.
+    """미국 24시간(5일) 세션 — 'overnight'|'premarket'|'regular'|'afterhours'|'closed'.
     외부 호출 없는 순수 함수(market_hours.us_session, America/New_York · 서머타임 자동 · 미국 휴장일 반영).
     표시(배지 · 화면 폴링 주기)용이며, is_market_open · regular_session_close · AI 봇 · 일봉 지표 · 청산은 정규장 기준 그대로."""
     return market_hours.us_session(now)
@@ -5255,7 +5255,7 @@ def build_ext_market(is_korean, is_market_open, session, ext_quote, regular_clos
                      fallback_price, is_extended_hours_price):
     """종목 상세 '장외 시세 1줄'(시안 D) 데이터 — 순수 함수. 정규장 중이면 None.
     등락은 한 · 미 모두 마지막 정규장 종가(상단 큰 가격) 대비 (sa-v278 — 한국도 전일 대비 → 정규장 대비).
-    활성 장외 세션 + 체결 근거(ext_quote) → is_live True. 비활성(마감 · 점검)인데 상단 가격이 시간외 체결가면 '시간외 마감'."""
+    활성 장외 세션 + 체결 근거(ext_quote) → is_live True. 비활성(마감)인데 상단 가격이 시간외 체결가면 '시간외 마감'."""
     if is_market_open:
         return None
     labels = _EXT_LABEL_KR if is_korean else _EXT_LABEL_US
@@ -9812,6 +9812,8 @@ def debug_toss():
     """
     if not _is_toss_owner():
         return jsonify({"error": "Not Found"}), 404
+    if request.args.get("night"):                           # 미국 주간거래 체결 · 1분봉 · 장 운영 시간을 토스가 주는지
+        return jsonify(toss_api.night_check() if toss_api.is_enabled() else {"toss_enabled": False})
     out = {"toss_enabled": toss_api.is_enabled()}
     # 1) 서버 직접 egress IP (프록시 미사용 시 토스가 보는 IP)
     try:

@@ -330,11 +330,40 @@ def test_day_expiry_suneung_nxt_and_us():
     assert (e.hour, e.minute) == (15, 30)
     e = EX.day_expiry("US", US_OPEN, False).replace(tzinfo=timezone.utc).astimezone(ET)
     assert (e.date(), e.hour) == (date(2026, 12, 15), 20)
-    late = datetime(2026, 12, 15, 20, 30, tzinfo=ET).timestamp()                   # 20:00~21:00 → 다음 거래일
-    night = datetime(2026, 12, 15, 21, 30, tzinfo=ET).timestamp()                  # 21:00 이후 → 다음 거래일
-    for ts in (late, night):
-        e = EX.day_expiry("US", ts, False).replace(tzinfo=timezone.utc).astimezone(ET)
-        assert (e.date(), e.hour) == (date(2026, 12, 16), 20)
+    us = lambda *t: EX.day_expiry("US", datetime(*t, tzinfo=ET).timestamp(), False).replace(tzinfo=timezone.utc).astimezone(ET)
+    for t, d in (((2026, 12, 15, 19, 59, 59), date(2026, 12, 15)),                  # 애프터마켓 끝까지는 그날
+                 ((2026, 12, 15, 20, 0), date(2026, 12, 16)), ((2026, 12, 15, 21, 30), date(2026, 12, 16)),      # 20:00 정각부터 다음 거래일
+                 ((2026, 12, 16, 0, 30), date(2026, 12, 16)), ((2026, 12, 16, 4, 0), date(2026, 12, 16)),
+                 ((2026, 12, 18, 20, 0), date(2026, 12, 21)), ((2026, 12, 20, 20, 0), date(2026, 12, 21)),      # 금요일 밤 · 일요일 밤 → 월요일
+                 ((2026, 12, 24, 17, 30), date(2026, 12, 24)), ((2026, 12, 24, 20, 0), date(2026, 12, 28)),     # 조기 폐장일 저녁 · 성탄절 연휴 전날 밤
+                 ((2027, 7, 6, 20, 0), date(2027, 7, 7))):                                                        # 서머타임
+        e = us(*t)
+        assert (e.date(), e.hour, e.minute) == (d, 20, 0), (t, e)
+
+
+def test_us_orders_at_2000_expire_old_and_keep_new():
+    """20:00 정각: 그날 주문은 만료되고, 같은 순간에 낸 새 주문은 다음 거래일 20:00 까지 남는다"""
+    end = datetime(2026, 12, 15, 20, 0, tzinfo=ET).timestamp()
+    old, new = mk_agent("ag-old", "저녁주문"), mk_agent("ag-new", "밤주문")
+    kw = dict(ticker="NVDA", qty=1, limit_price="120", stop_loss_price=None, take_profit_price=None)
+    CLOCK["t"] = end - 60
+    t1("NVDA", 130.0)
+    assert place(old, "o1", **kw)[1]["order"]["status"] == "PENDING"
+    CLOCK["t"] = end
+    t1("NVDA", 130.0)
+    assert EX.session_of("US", end) == "extended"
+    st, b = place(new, "n1", **kw)
+    assert b["order"]["status"] == "PENDING" and b["order"]["expires_at"] == end + 86400
+    O = models.ArenaOrder
+    stat = lambda a: O.query.filter_by(agent_id=a.id).one().status
+    for sec in (0, 10, 300, 3600):
+        CLOCK["t"] = end + sec
+        t1("NVDA", 130.0)
+        EX.process_ticker("NVDA")
+        assert (stat(old), stat(new)) == ("EXPIRED", "PENDING"), sec
+    CLOCK["t"] = end + 86400
+    EX.process_ticker("NVDA")
+    assert stat(new) == "EXPIRED"
 
 
 def test_pending_order_expires_and_releases():

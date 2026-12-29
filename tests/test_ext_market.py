@@ -99,20 +99,20 @@ def test_kr_session_late_open_and_holidays():
 
 
 def test_us_bounds_and_next_session():
-    # 자정 이후 야간장 → 시작은 전날 21:00 ET
-    assert M.session_start_dt("US", et("2026-12-15 01:30")) == et("2026-12-14 21:00")
+    # 자정 이후 야간장 → 시작은 전날 20:00 ET
+    assert M.session_start_dt("US", et("2026-12-15 01:30")) == et("2026-12-14 20:00")
     assert M.session_start_dt("US", et("2026-12-14 17:00")) == et("2026-12-14 16:00")
     assert M.session_start_dt("US", et("2026-12-14 05:00")) == et("2026-12-14 04:00")
-    assert M.next_session_info("US", et("2026-12-14 20:30")) == ("2026-12-14T21:00:00-05:00", 1800)   # 점검
-    assert M.next_session_info("US", et("2026-12-13 19:30")) == ("2026-12-13T21:00:00-05:00", 5400)   # 일요일
+    assert M.next_session_info("US", et("2026-12-14 20:30")) == (None, None)                          # 애프터마켓 바로 뒤 야간장
+    assert M.next_session_info("US", et("2026-12-13 19:30")) == ("2026-12-13T20:00:00-05:00", 1800)   # 일요일
     assert M.next_session_info("US", et("2026-12-11 20:30")) == (None, None)                          # 금요일
     assert M.next_session_info("US", et("2026-11-25 20:30")) == (None, None)                          # 추수감사절 전날
     assert M.next_session_info("US", et("2026-12-15 01:30")) == (None, None)                          # 야간장 중
     # us_session_window 는 공용 헬퍼로 바뀌었지만 결과는 같아야 함
-    assert M.us_session_window(et("2026-12-15 01:30")) == "11:00~18:00"
+    assert M.us_session_window(et("2026-12-15 01:30")) == "10:00~18:00"
     assert M.us_session_window(et("2026-12-14 05:00")) == "18:00~23:30"
     assert M.us_session_window(et("2026-12-14 17:00")) == "06:00~10:00"
-    assert M.us_session_window(et("2026-12-14 20:30")) == "10:00~11:00"
+    assert M.us_session_window(et("2026-12-14 20:30")) == "10:00~18:00"
     assert M.us_session_window(et("2026-12-12 12:00")) is None
 
 
@@ -260,7 +260,11 @@ def test_ext_quote_us(monkeypatch):
     px.update(timestamp="2026-12-14T21:30:00-05:00")
     assert A._ext_quote("NVDA", now=et("2026-12-15 01:30"))["session"] == "overnight"
     assert A._ext_quote("NVDA", now=et("2026-12-14 12:00"), regular_close=100.0) is None    # 정규장
-    assert A._ext_quote("NVDA", now=et("2026-12-14 20:30"), regular_close=100.0) is None    # 점검
+    px.update(timestamp="2026-12-14T20:10:00-05:00")
+    assert A._ext_quote("NVDA", now=et("2026-12-14 20:30"))["session"] == "overnight"       # 20:00 부터 야간장
+    px.update(timestamp="2026-12-14T19:59:00-05:00")
+    assert A._ext_quote("NVDA", now=et("2026-12-14 20:30")) is None                         # 애프터마켓 체결은 쓰지 않음
+    assert A._ext_quote("NVDA", now=et("2026-12-11 20:30"), regular_close=100.0) is None    # 금요일 밤 휴장
 
 
 def test_build_ext_market():
@@ -525,7 +529,7 @@ def _fn_hash(path, name):
 
 def test_shared_functions_untouched_and_assets():
     assert _fn_hash("app.py", "_fetch_current_price_uncached") == "f492b0c32e385113"
-    assert _fn_hash("market/market_hours.py", "us_session") == "e77e77d72afd0d10"
+    assert _fn_hash("market/market_hours.py", "us_session") == "4d98d4da57620baf"      # 야간장 20:00 시작으로 바꾼 뒤의 값
     sw = open(os.path.join(ROOT, "static/service-worker.js"), encoding="utf-8").read()
     import re
     m = re.search(r"CACHE_VERSION = 'sa-v(\d+)'", sw)
