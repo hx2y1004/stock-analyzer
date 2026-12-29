@@ -62,8 +62,10 @@ def test_files():
     names = set(re.findall(r'name="(\w+)"', html))
     assert not re.search("노코드|감시 봇", js + html) and all(t in html + js for t in ("+ 새 커스텀<", "새 커스텀 만들기", "커스텀 수정", ">커스텀 삭제<"))
     assert 'id="laRefresh"' not in html and "POLL_MS = 5000" in js and "매매일지" not in html + js
-    used = set(re.findall(r"\['(\w+)', '(?:watchlist|entry|exit)', '[가-힣]", js))
-    assert len(used) == 12 and used <= names and {"name", "initial_krw", "market", "source", "anchor", "manual_tickers", "force_close_eod", "s_regular", "s_pre", "s_after", "s_nxt"} <= names
+    z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
+    assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
+    page = read("templates", "ai_bots.html")
+    assert "lab_arena.css?v=7" in page and "lab_arena.js?v=10" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 
@@ -369,22 +371,48 @@ def test_polling_only_while_visible():
 
 # ── 4. 입력칸 ↔ 설정 (서버 검사와 맞는지) ───────────────────────────────
 def test_form_config_matches_the_server():
-    from services import lab_runner as RUN
-    z = node("""const f = (o) => ({ ...L.toForm(L.BASE), ...o }), t = (o, b) => L.toConfig(f(o), b);
-      out.ok = [t({ stop_loss_pct: '7' }), t({ s_pre: true, s_after: true, take_profit_pct: '30', trailing_stop_pct: '8', trailing_activate_pct: '0', min_avg_turnover_20d: '50,000,000' }),
-        t({ market: 'KR', source: 'manual', manual_tickers: ' 005930.ks\\n000660.KS, 005930.KS', s_nxt: true, max_hold_days: '5' }), t({ anchor: 'vwap', force_close_eod: true, pullback_atr: '' }), t({ market: 'KR', source: 'top_turnover', s_regular: false, s_nxt: true, max_hold_days: '3' })];
-      out.back = out.ok.map((x) => L.toConfig(L.toForm(x.config), x.config));
-      out.bad = [t({}), t({ trailing_activate_pct: '5' }), t({ trailing_activate_pct: '5', stop_loss_pct: '5' }), t({ stop_loss_pct: '-5' }), t({ stop_loss_pct: 'x' }), t({ stop_loss_pct: '5', max_slots: '21' }), t({ stop_loss_pct: '5', max_slots: '2.5' }), t({ stop_loss_pct: '5', max_candidates: '16' }),
-        t({ stop_loss_pct: '5', slot_weight_pct: '' }), t({ stop_loss_pct: '5', s_regular: false }), t({ stop_loss_pct: '5', anchor: 'vwap', s_pre: true }), t({ stop_loss_pct: '5', market: 'KR' }), t({ stop_loss_pct: '5', source: 'manual' }), t({ stop_loss_pct: '5', max_hold_days: '0' })];
-      out.use = [L.usage(f({ s_pre: true })), L.usage(f({ anchor: 'vwap' })), L.usage(f({ market: 'KR', s_pre: true }))];""")
-    for x, y in zip(z["ok"], z["back"]):
+    from services import lab_config as LC
+    z = node("""const f = (o) => ({ ...L.toForm(L.BASE), ...o }), t = (o, b) => L.toConfig(f(o), b), KR = { m_US: false, m_KR: true };
+      out.base = L.BASE2; out.up = L.up(L.BASE);
+      out.ok = [t({ stop_loss_pct: '7' }), t({ s_US_pre: true, s_US_after: true, take_profit_pct: '30', trailing_stop_pct: '8', trailing_activate_pct: '0', turn_US: '50,000,000' }),
+        t({ ...KR, source: 'manual', manual_tickers: ' 005930.ks\\n000660.KS, 005930.KS', s_KR_nxt: true, max_hold_days: '5' }), t({ anchor: 'vwap', force_close_eod: true, pullback_atr: '' }), t({ ...KR, source: 'top_turnover', s_KR_regular: false, s_KR_nxt: true, max_hold_days: '3' }),
+        t({ stop_loss_pct: '5', dry_run: true })];
+      out.two = [t({ stop_loss_pct: '7' }, L.BASE2), t({ stop_loss_pct: '7', earnings_block: true }), t({ m_KR: true, m_KR_ETF: true, source: 'top_turnover', stop_loss_pct: '7', take_profit_pct: '9', pos_KR: '2', wt_US: '15', new_KR_ETF: '1', turn_KR: '1e9', max_candidates: '40', pins: 'nvda', reg_change_min_pct: '16', reg_turnover_usd_min: '200000', reg_turnover_usd_max: '5000000',
+          exclude_non_common_us: true, exclude_my_holdings: true, row_missing: 'pass', s_US_after: true, exclude_half_day_after: true, win_from: '09:45', win_to: '15:30', index_drop_stop_pct: '2', big_loss_pause_pct: '3', halt_loss_cap_pct: '10', disclosure_block: true, trade_fill_enabled: true, fill_share: '0.1', limit_offset_pct: '-0.5' }),
+        t({ anchor: 'high20_break', limit_offset_pct: '1', stop_loss_pct: '5' }), t({ source: 'manual', stop_loss_pct: '5', manual_tickers: Array.from({ length: 30 }, (_, i) => 'A' + String.fromCharCode(65 + i % 26) + String.fromCharCode(65 + i / 26)).join(' ') })];
+      out.back = [...out.ok, ...out.two].map((x) => L.toConfig(L.toForm(x.config), x.config));
+      out.bad = [t({}), t({ trailing_activate_pct: '5' }), t({ trailing_activate_pct: '5', stop_loss_pct: '5' }), t({ stop_loss_pct: '-5' }), t({ stop_loss_pct: 'x' }), t({ stop_loss_pct: '5', max_positions: '21' }), t({ stop_loss_pct: '5', max_positions: '2.5' }), t({ stop_loss_pct: '5', max_candidates: '51' }),
+        t({ stop_loss_pct: '5', max_single_weight_pct: '' }), t({ stop_loss_pct: '5', s_US_regular: false }), t({ stop_loss_pct: '5', anchor: 'vwap', s_US_pre: true }), t({ stop_loss_pct: '5', ...KR }), t({ stop_loss_pct: '5', source: 'manual' }), t({ stop_loss_pct: '5', max_hold_days: '0' }),
+        t({ stop_loss_pct: '5', m_US: false }), t({ stop_loss_pct: '5', anchor: 'high20_break' }), t({ stop_loss_pct: '5', win_from: '10:00' }), t({ stop_loss_pct: '5', reg_turnover_usd_min: '5', reg_turnover_usd_max: '1' }), t({ stop_loss_pct: '5', source: 'top_turnover', pins: 'A B C D E F G H I J K L M N O P' })];
+      out.draft = L.toConfig(f({}), L.BASE, true); out.pro = [L.proCount(f({})), L.proCount(f({ pos_US: '2', index_drop_stop_pct: '3', pos_KR: '1' })), L.proCount(f({ anchor: 'high20_break', limit_offset_pct: '1' }))];
+      const s = { ...L.BASE2, markets: ['US'], buy: { ...L.BASE2.buy, anchor: 'extended_close', order_near_pct: 3 }, exit: { ...L.BASE2.exit, tp_mode: 'stages', tp_stages: [{ pct: 5, sell_pct: 50 }] } }; out.keep = [s, L.toConfig(L.toForm(s), s).config];
+      out.use = [L.usage(f({ s_US_pre: true })), L.usage(f({ anchor: 'vwap' })), L.usage(f({ ...KR, s_US_pre: true }))];""")
+    assert LC.normalize_config(z["base"], need_exit=False) == z["base"] and LC.to_v2(LC.normalize_config({**z["up"], "exit": {**z["up"]["exit"], "stop_loss_pct": 5}}))["buy"] == z["up"]["buy"]
+    for i, (x, y) in enumerate(zip(z["ok"] + z["two"], z["back"])):
         assert "error" not in x, x
-        assert RUN.validate_strategy_config(x["config"]) == x["config"] == y["config"]                             # 그대로 저장하면 새 회차가 시작되지 않음
+        assert LC.normalize_config(x["config"]) == x["config"] == y["config"]                             # 그대로 저장하면 새 회차가 시작되지 않음
+        assert x["config"]["version"] == (1 if i < len(z["ok"]) else 2)                                   # v1 로 적을 수 있는 예전 봇은 v1 그대로
     assert z["ok"][2]["config"]["watchlist"]["manual_tickers"] == ["005930.KS", "000660.KS"] and z["ok"][1]["config"]["sessions"] == ["regular", "pre", "after"]
-    assert all(x.get("error") and "config" not in x for x in z["bad"]) and "매도 조건을 하나 이상" in z["bad"][0]["error"] and z["bad"][0] == z["bad"][1]
+    full = z["two"][2]["config"]
+    assert full["markets"] == ["US", "KR", "KR_ETF"] and full["universe"]["max_watch_per_bot"] == 40 and full["buy"]["entry_window_ny"] == ["09:45", "15:30"] and full["exit"]["tp_mode"] == "single"
+    assert LC.limits(full)["by_market"]["KR"] == {"positions": 2, "weight_pct": 10, "new_per_day": None} and z["two"][4]["config"]["universe"]["max_watch_per_bot"] == 30
+    assert all(x.get("error") and x.get("field") and "config" not in x for x in z["bad"]) and "매도 조건을 하나 이상" in z["bad"][0]["error"] and z["bad"][0] == z["bad"][1]
+    assert "config" in z["draft"] and z["pro"] == [0, 2, 0] and z["keep"][0] == z["keep"][1] and LC.pending(z["keep"][1])      # 화면에 없는 설정은 그대로 이어 감
     ext, vwap, kr = z["use"]
-    assert ext["off"]["vwap"] and ext["show"]["extended_slippage_bps"] and vwap["off"]["sessions"] and not vwap["show"]["pullback_atr"] and not kr["ext"] and kr["off"]["pool"]
-    assert z["ok"][0]["config"]["exit"]["max_hold_days"] is None
+    assert ext["off"]["day"] and ext["show"]["extended_slippage_bps"] and vwap["off"]["sessions"] and not vwap["show"]["pullback_atr"] and not kr["ext"] and kr["off"]["pool"]
+
+
+def test_preview_and_v2_cards():
+    z = node("""const row = (o) => ({ rank: 1, ticker: 'NVDA', name: 'A&B <i>', market: 'US', price: 100.5, change_pct: 2.5, daily_price: false, badges: [], blocked: null, ...o }), m = (o) => ({ positions: 3, weight_pct: 8, new_per_day: null, ...o });
+      const p = (o) => ({ rows: [], matched: 0, missing: 0, limits: { positions: 5, watch: 15, by_market: { US: m() } }, breakeven: null, pending: [], price_at: 1766000000, dry_run_count: 0, ...o });
+      out.a = L.previewHtml(p({ rows: [row({ badges: [{ kind: 'pin', label: '핀' }, { kind: 'earn', label: '실적 D-1' }], blocked: '실적 D-1' }), row({ rank: 2, ticker: '091160.KS', name: 'KODEX 반도체', market: 'KR_ETF', price: 41000, change_pct: null, daily_price: true })], matched: 30, missing: 7, dry_run_count: 2, limits: { positions: 4, watch: 15, by_market: { US: m(), KR_ETF: m({ positions: 1, new_per_day: 1 }) } }, breakeven: { win_rate_pct: 67.3, warn: true } }));
+      out.b = L.previewHtml(p({ pending: ['나눠서 익절'], breakeven: { win_rate_pct: 34, warn: false } }));
+      const c = { ...L.BASE2, markets: ['US', 'KR'], sessions: { US: ['regular', 'after'], KR: ['regular'] }, dry_run: true, buy: { ...L.BASE2.buy, anchor: 'high20_break', limit_offset_pct: 1, max_new_per_day_by_market: { US: 2, KR: null, KR_ETF: null } }, exit: { ...L.BASE2.exit, stop_loss_pct: 5 }, guardrails: { ...L.BASE2.guardrails, earnings_block: true } }, b = bot({ strategy_config: c, markets: ['US', 'KR'], dry_run: true, dry_run_count: 3 });
+      out.c = L.rulesHtml(b) + L.headHtml({ nocode_bots: [b], rule_bots: [], runner_enabled: true }, b) + L.nocodeB1(b, null);""")
+    clean(*z.values())
+    assert all(t in z["a"] for t in ("2 / 조건에 맞는 30개", "전체 최대 4종목", "미국 최대 3종목 · 종목당 8%", "한국 ETF 최대 1종목 · 종목당 8% · 하루 신규 1종목", "67.3%", "la-bad", "제외 7개", "가상 매수 2건", "A&amp;B &lt;i&gt;", "la-pv is-off", "$100.50", "41,000원", "하루 한 번 받은 가격"))
+    assert "최대 5종목 · 종목당 8%" in z["b"] and "나눠서 익절" in z["b"] and "저장해도 매수하지 않습니다" in z["b"] and "조건에 맞는 종목이 없습니다" in z["b"] and "절반 넘게" not in z["b"]
+    assert all(t in z["c"] for t in ("미국 정규장 · 애프터마켓 · 한국 정규장", "그 가격의 1% 위까지", "하루 신규 미국 2종목", "실적 발표일 앞뒤 하루", '<span class="ar-badge">가상 매수</span>', "3건", "KR+US"))
 
 
 if __name__ == "__main__":

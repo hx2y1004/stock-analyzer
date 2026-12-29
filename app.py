@@ -10424,7 +10424,8 @@ lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
 # 통합 4단계: 노코드 감시형 봇. 같은 루프에서 lab_rules 다음에 20초마다 (LAB_RUNNER_ENABLED=1 일 때만 새로 삼) + 소유자 전용 API
 import services.lab_runner as lab_runner
 import services.lab_api as lab_api
-lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse})
+lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
+                 "Signal": _arena_models.LabDryRunSignal})
 lab_api.init({"DailyDiff": _arena_models.LabRuleDailyDiff})
 app.register_blueprint(lab_api.bp)
 

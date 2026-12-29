@@ -16,17 +16,18 @@ import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import bots.bot_risk as BR
 import bots.rule_data as R
 import bots.rule_volume as V
 import market.market_hours as MH
-from services import arena_exchange as EX, lab_rules as LR
+from services import arena_exchange as EX, lab_config as LC, lab_rules as LR
 from services.arena_fx import FxError, dec
 from services.arena_quotes import parse_ts
 
 log = logging.getLogger("lab_runner")
 
 CYCLE = 20                      # 감시 주기(초)
-MAX_TICKERS, MAX_PER_BOT = 120, 15
+MAX_TICKERS, MAX_PER_BOT = 120, LC.MAX_PER_BOT      # 봇마다의 상한은 설정(max_watch_per_bot, 최대 50)을 따름
 MAX_SEND = 4                    # 한 번에 보내는 주문 수
 MAX_MINUTE, NEAR_PCT = 10, 2.0  # 1분봉: 한 번에 볼 종목 수, 목표가까지 이만큼(%) 가까울 때만
 DAILY_SEC, MINUTE_SEC, SEND_SEC, TIER_SEC = 4, 4, 6, 2      # 한 번에 쓰는 시간 한도(초). 아레나 자동 청산이 밀리지 않게
@@ -37,11 +38,11 @@ BUY_WAIT, SELL_WAIT, BUY_TRIES = 185, 90, 3
 EOD_MIN = 20                    # 정규장 마감 몇 분 전부터 만기 · 당일 청산을 내는지
 SPLIT_GUARD = 0.6               # 전일 종가의 이 배 아래면 액면분할로 보고 사지 않음
 RETRY = 600
-SOURCES = ("rule_us_pool", "top_turnover", "manual")
-SESSIONS = {"US": ("regular", "pre", "after"), "KR": ("regular", "nxt")}
+INDEX = {"US": "SPY", "KR": "069500.KS"}        # 지수 급락 확인용
+DISC_DAYS, BAD_NEWS = 14, {"offering": "유상증자", "insider_sell": "내부자 매도"}     # 추세 셋업의 '주의 공시' 와 같은 기준
 RAW = {"regular": "regular", "premarket": "pre", "afterhours": "after"}     # 미국 주간거래(overnight)는 자동 청산이 없어 뺌
 
-D = {}                          # db · State · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have)
+D = {}                          # db · State · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have) · Snapshot · Disclosure · Holding · Signal
 _MEM = {"last": 0.0}
 _SRC, _DAY, _LIVE, _MIN, _TIER, _WAIT, _SNAP = {}, {}, {}, {}, {}, {}, {}
 GUARD = threading.RLock()       # 주문 한 건과 설정 변경 · 초기화가 겹치지 않게
@@ -58,105 +59,6 @@ def enabled():
     return os.environ.get("LAB_RUNNER_ENABLED", "0").strip() == "1"
 
 
-# ── 설정 검사 ───────────────────────────────────────────────────────────
-def _bad(msg):
-    raise EX.ArenaError(400, "bad_strategy_config", msg)
-
-
-def _num(v, name, lo, hi, none=False, whole=False):
-    if v is None and none:
-        return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi or whole and v != int(v):
-        _bad(f"{name} 는 {lo}~{hi} 사이의 {'정수' if whole else '숫자'}여야 합니다")
-    return int(v) if whole else v
-
-
-def _keys(z, name, allowed):
-    if not isinstance(z, dict):
-        _bad(f"{name} 는 객체여야 합니다")
-    extra = sorted(str(k) for k in z if k not in allowed)
-    if extra:
-        _bad(f"{name} 에 알 수 없는 키가 있습니다: {', '.join(extra)[:80]}")
-
-
-def _pick(v, name, allowed):
-    if not isinstance(v, str) or v not in allowed:
-        _bad(f"{name} 는 {' · '.join(allowed)} 중 하나여야 합니다")
-    return v
-
-
-def validate_strategy_config(cfg):
-    """v1 설정 검사 → 빠진 값을 채운 새 설정. 어긋나면 ArenaError 400. 매도 조건은 기본값을 넣지 않음"""
-    _keys(cfg, "설정", ("version", "market", "sessions", "watchlist", "entry", "exit", "trade_fill_enabled", "fill_share"))
-    if cfg.get("version") != 1 or isinstance(cfg.get("version"), bool):
-        _bad("version 은 1 이어야 합니다")
-    market = _pick(cfg.get("market"), "market", ("US", "KR"))
-    ses = cfg.get("sessions", ["regular"])
-    if not isinstance(ses, list) or not ses or len(ses) > len(SESSIONS[market]):
-        _bad("sessions 는 비어 있지 않은 목록이어야 합니다")
-    for x in ses:
-        _pick(x, "sessions", SESSIONS[market])
-    if len(set(ses)) != len(ses):
-        _bad("sessions 에 같은 값이 두 번 있습니다")
-
-    w = cfg.get("watchlist")
-    _keys(w, "watchlist", ("source", "manual_tickers", "max_candidates", "min_avg_turnover_20d"))
-    source, names = _pick(w.get("source"), "watchlist.source", SOURCES), w.get("manual_tickers", [])
-    if not isinstance(names, list) or len(names) > MAX_PER_BOT:
-        _bad(f"watchlist.manual_tickers 는 최대 {MAX_PER_BOT}종목의 목록이어야 합니다")
-    manual = []
-    for t in names:
-        t, m = EX.norm_ticker(t if isinstance(t, str) else None)
-        if m != market:
-            _bad(f"{t} 는 {market} 종목이 아닙니다")
-        if t not in manual:
-            manual.append(t)
-    if source == "manual" and not manual:
-        _bad("watchlist.manual_tickers 가 비어 있습니다")
-    if source == "rule_us_pool" and market != "US":
-        _bad("rule_us_pool 은 미국 봇만 쓸 수 있습니다")
-
-    e = cfg.get("entry")
-    _keys(e, "entry", ("order_type", "anchor", "pullback_atr", "vwap_prefilter_open_pct", "max_slots", "slot_weight_pct", "extended_slippage_bps"))
-    anchor = _pick(e.get("anchor"), "entry.anchor", ("pullback_from_high", "vwap"))
-    if anchor == "vwap" and ses != ["regular"]:
-        _bad("vwap 은 정규장에서만 쓸 수 있습니다")
-
-    x = cfg.get("exit")
-    _keys(x, "exit", ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod"))
-    eod = x.get("force_close_eod", False)
-    if not isinstance(eod, bool):
-        _bad("exit.force_close_eod 는 true 또는 false 여야 합니다")
-    out = {
-        "version": 1, "market": market, "sessions": list(ses),
-        "watchlist": {"source": source, "manual_tickers": manual, "max_candidates": _num(w.get("max_candidates", MAX_PER_BOT), "watchlist.max_candidates", 1, MAX_PER_BOT, whole=True),
-                      "min_avg_turnover_20d": _num(w.get("min_avg_turnover_20d"), "watchlist.min_avg_turnover_20d", 0, 1e15, none=True)},
-        "entry": {"order_type": _pick(e.get("order_type", "LIMIT"), "entry.order_type", ("LIMIT",)), "anchor": anchor,
-                  "pullback_atr": _num(e.get("pullback_atr", 2.5), "entry.pullback_atr", 0.1, 20),
-                  "vwap_prefilter_open_pct": _num(e.get("vwap_prefilter_open_pct", 3.0), "entry.vwap_prefilter_open_pct", 0.1, 30),
-                  "max_slots": _num(e.get("max_slots", 5), "entry.max_slots", 1, 20, whole=True),
-                  "slot_weight_pct": _num(e.get("slot_weight_pct", 20), "entry.slot_weight_pct", 1, 100),
-                  "extended_slippage_bps": _num(e.get("extended_slippage_bps", 40), "entry.extended_slippage_bps", 0, 500)},
-        "exit": {"stop_loss_pct": _num(x.get("stop_loss_pct"), "exit.stop_loss_pct", 0.1, 90, none=True),
-                 "take_profit_pct": _num(x.get("take_profit_pct"), "exit.take_profit_pct", 0.1, 1000, none=True),
-                 "trailing_activate_pct": _num(x.get("trailing_activate_pct"), "exit.trailing_activate_pct", 0, 1000, none=True),
-                 "trailing_stop_pct": _num(x.get("trailing_stop_pct"), "exit.trailing_stop_pct", 0.1, 90, none=True),
-                 "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": eod}}
-    z = out["exit"]
-    if not eod and all(z[k] is None for k in ("stop_loss_pct", "take_profit_pct", "trailing_stop_pct", "max_hold_days")):
-        _bad("매도 조건이 하나는 있어야 합니다")
-    if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
-        _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")
-    fill, share = cfg.get("trade_fill_enabled", False), _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1)
-    if not isinstance(fill, bool):
-        _bad("trade_fill_enabled 는 true 또는 false 여야 합니다")
-    if fill:                                                            # 꺼짐 · 1 은 기본값이라 적지 않음(예전 설정과 같은 모양이라야 저장할 때 새 회차가 안 됨)
-        out["trade_fill_enabled"] = True
-    if share != 1:
-        out["fill_share"] = share
-    return out
-
-
 # ── 봇 · 날짜 ───────────────────────────────────────────────────────────
 is_nocode = EX.is_nocode
 
@@ -166,13 +68,18 @@ def nocode_query():
     return A.query.filter(A.agent_type == EX.LAB, A.rule_book.is_(None), A.strategy_config_json.isnot(None), A.status == "approved").order_by(A.id)
 
 
+validate_strategy_config = LC.validate_strategy_config
+
+
 def _bots():
     """→ [(계좌, 설정)]. src = 읽은 때의 원문 · 회차. 읽을 수 없는 설정은 건너뜀"""
     out = []
     for a in nocode_query():
         try:
             text = a.strategy_config_json
-            out.append((a, {**validate_strategy_config(json.loads(text)), "src": (text, int(a.attempt_no or 1))}))
+            src = text, int(a.attempt_no or 1)
+            L = [{**v, "src": src} for v in LC.views(LC.normalize_config(json.loads(text)))]
+            out.append((a, {**L[0], "views": L}))                       # 시장이 여럿이어도 매도 조건 · 가상 매수는 같으므로 첫 장에서 읽음
         except Exception as e:
             log.warning("[RUNNER] 설정을 읽지 못함 %s: %s", a.slug, e)
     return out
@@ -222,9 +129,9 @@ def _too_late(cfg, market, now):
 
 
 # ── 감시 후보 ───────────────────────────────────────────────────────────
-def _source(kind, market, now):
+def _source(kind, market, now, most=300):
     """→ [(종목, 하루 거래대금)] 거래대금 큰 순. 5분 동안 다시 씀"""
-    hit = _SRC.get((kind, market))
+    hit = _SRC.get((kind, market, most))
     if hit and 0 <= now - hit[0] < 300:
         return hit[1]
     U, S = D["Universe"], D["State"]
@@ -235,13 +142,106 @@ def _source(kind, market, now):
             for (text,) in S.query.filter(S.bot_key == bot, S.check_date >= since).order_by(S.check_date.desc()).with_entities(S.orders_json).limit(3):
                 pool = pool or (json.loads(text or "{}").get("day") or {}).get("pool") or []
         q = q.filter(U.ticker.in_(pool or [""]))
-    out = [(u.ticker, u.turnover) for u in q.order_by(U.turnover.desc(), U.ticker).limit(300) if EX.TICKER_RE[market].match(u.ticker)]
-    _SRC[kind, market] = now, out
+    out = [(u.ticker, u.turnover) for u in q.order_by(U.turnover.desc(), U.ticker).limit(most) if EX.TICKER_RE[market[:2]].match(u.ticker)]
+    _SRC[kind, market, most] = now, out
     return out
+
+
+def _memo(key, now, f):
+    """DB 에서 읽은 것을 5분 동안 다시 씀"""
+    hit = _SRC.get(key)
+    if hit is None or not 0 <= now - hit[0] < 300:
+        hit = _SRC[key] = now, f()
+    return hit[1]
+
+
+def _local(pool, now):
+    """그 시장 종목의 DB 값 → {종목: {name, price, change, turnover, earn, daily}}. daily = 하루 한 번 받은 가격이라 등락률이 없음"""
+    def load():
+        U, S, out = D["Universe"], D.get("Snapshot"), {}
+        for t, n, p, v in U.query.filter(U.market == pool).with_entities(U.ticker, U.name, U.price, U.turnover):
+            out[t] = {"name": n, "price": p, "change": None, "turnover": v, "earn": None, "daily": True}
+        if S is not None and pool != "KR_ETF":
+            for t, n, p, c, e in S.query.filter(S.market == pool).with_entities(S.ticker, S.name, S.price, S.change_pct, S.next_earnings_date):
+                z = out.setdefault(t, {"name": n, "turnover": None})
+                z.update(name=z["name"] or n, change=c, earn=e, daily=p is None, price=z.get("price") if p is None else p)
+        return out
+    return _memo(("local", pool), now, load)
+
+
+def _bad_news(now):
+    """최근 14일 안의 유상증자 · 내부자 대량 매도 → {종목: 이름}"""
+    def load():
+        E = D.get("Disclosure")
+        if E is None:
+            return {}
+        q = E.query.filter(E.category.in_(BAD_NEWS), E.disclosed_at >= EX._utc_naive(now - DISC_DAYS * 86400)).order_by(E.disclosed_at)
+        return {t: BAD_NEWS[c] for t, c in q.with_entities(E.ticker, E.category)}
+    return _memo(("news",), now, load)
+
+
+def _code(t):
+    return t[:6] if t.endswith((".KS", ".KQ")) else t
+
+
+def _mine(cfg, now):
+    """소유자의 실제 보유 종목 코드"""
+    uid, H = cfg["v2"].get("owner_user_id"), D.get("Holding")
+    if uid is None or H is None:
+        return set()
+    return _memo(("mine", uid), now, lambda: {_code(t) for (t,) in H.query.filter_by(user_id=uid).with_entities(H.ticker)})
+
+
+def pool_of(t, markets, now):
+    """종목이 어느 시장 칸인지 (US · KR · KR_ETF)"""
+    if EX.market_of(t) == "US":
+        return "US"
+    kr = [m for m in markets if m != "US"]
+    return kr[0] if len(kr) == 1 else "KR_ETF" if t in _local("KR_ETF", now) else "KR"
+
+
+def discover(cfg, now):
+    """v2 설정 한 장의 후보를 로컬 DB 만으로 고름 → (줄들, 데이터가 없어 뺀 수). 줄 = {ticker, name, price, change, earn, daily, pin}, 핀 → 거래대금 큰 순.
+    시장에 아예 없는 값(ETF 의 실적일 · 등락률, 한국의 달러 거래대금)은 market_na, 이 종목만 비어 있는 값은 row_missing 을 따름"""
+    import services.market_movers as MM
+    z, pool, L = cfg["v2"], cfg["pool"], _local(cfg["pool"], now)
+    u, g, mine, missing = z["universe"], z["guardrails"], _mine(cfg, now) if z["universe"]["exclude_my_holdings"] else (), 0
+    row = lambda t, pin=False: {"ticker": t, "name": None, "price": None, "change": None, "earn": None, "daily": True, **L.get(t, {}), "pin": pin}
+    own = lambda names: [t for t in names if pool_of(t, z["markets"], now) == pool]
+    pins = own(u["pins"])
+    tests = [(u["reg_change_min_pct"] is not None, pool == "KR_ETF", lambda r, v: r["change"], lambda x: x >= u["reg_change_min_pct"]),
+             (u["reg_turnover_usd_min"] is not None or u["reg_turnover_usd_max"] is not None, pool != "US", lambda r, v: v,
+              lambda x: (u["reg_turnover_usd_min"] or 0) <= x <= (math.inf if u["reg_turnover_usd_max"] is None else u["reg_turnover_usd_max"])),
+             (g["earnings_block"], pool == "KR_ETF", lambda r, v: r["earn"], lambda x: True)]                  # 실적일이 가까운 종목은 줄에 남기고 살 때 막음
+    tests, out = [x[1:] for x in tests if x[0]], []
+    names = [(t, None) for t in own(u["manual_tickers"])] if u["source"] == "manual" else _source(u["source"], pool, now, 2000)
+    for t, v in [(t, None) for t in pins] + [x for x in names if x[0] not in pins]:
+        r = row(t, t in pins)
+        if _code(t) in mine:
+            continue
+        if not r["pin"] and u["source"] != "manual":                    # 직접 고른 종목은 거르지 않음
+            if v < (cfg["watchlist"]["min_avg_turnover_20d"] or 0) or pool == "US" and u["exclude_non_common_us"] and not MM.is_common_stock(t, r["name"] or ""):
+                continue
+            no = False
+            for na, get, ok in tests:
+                x = None if na else get(r, v)
+                if x is None:
+                    no = u["market_na" if na else "row_missing"] == "exclude"
+                    missing += no
+                elif not ok(x):
+                    no = True
+                if no:
+                    break
+            if no:
+                continue
+        out.append(r)
+    return out, missing
 
 
 def candidates(cfg, now):
     w = cfg["watchlist"]
+    if "v2" in cfg:
+        return [r["ticker"] for r in discover(cfg, now)[0][:w["max_candidates"]]]
     if w["source"] == "manual":
         rows = [(t, None) for t in w["manual_tickers"]]
     else:
@@ -249,12 +249,18 @@ def candidates(cfg, now):
     return [t for t, _ in rows[:w["max_candidates"]]]
 
 
-def share_out(lists):
-    """봇마다 한 종목씩 번갈아 담아 전체 MAX_TICKERS 까지 → 담은 종목들"""
-    out = {}
-    for i in range(MAX_PER_BOT):
-        for L in lists:
-            if i < len(L) and (L[i] in out or len(out) < MAX_TICKERS):
+def deal(lists, most):
+    """여러 시장의 목록을 하나씩 번갈아 most 개까지"""
+    out = [L[i] for i in range(max(map(len, lists), default=0)) for L in lists if i < len(L)]
+    return out[:most]
+
+
+def share_out(lists, caps=None):
+    """봇마다 한 종목씩 번갈아 담아 전체 MAX_TICKERS 까지 → 담은 종목들. caps = 봇마다의 상한"""
+    caps, out = caps or [MAX_PER_BOT] * len(lists), {}
+    for i in range(max(caps, default=0)):
+        for L, cap in zip(lists, caps):
+            if i < min(cap, len(L)) and (L[i] in out or len(out) < MAX_TICKERS):
                 out[L[i]] = True
     return out
 
@@ -318,7 +324,7 @@ def _load_daily(tickers, now):
                 _DAY[t] = {"key": None, "retry": now + RETRY}
             continue
         tr = [max(h, p[4]) - min(l, p[4]) for p, (_, _o, h, l, _c) in zip(old, [r[:5] for r in old[1:]])]
-        _DAY[t] = {"key": done, "high20": max(r[2] for r in old[1:]), "atr": sum(tr) / 20, "close": old[-1][4]}
+        _DAY[t] = {"key": done, "high20": max(r[2] for r in old[1:]), "atr": sum(tr) / 20, "close": old[-1][4], "before": old[-2][4]}
         now_row = next((r for r in rows if r[0] == today and today > done), None)
         if blind and now_row:
             L["open"], L["high"] = now_row[1], max(now_row[2], L.get("high") or 0)
@@ -429,15 +435,22 @@ def _target(cfg, t, now):
     if cfg["entry"]["anchor"] == "vwap":
         bars = _bars(t, now)[0] if session(cfg["market"], now) == "regular" else None
         v = bars and vwap(bars)
-        return (v, v, None) if v else (None, None, "1분봉 대기")
+        return (v * (1 + cfg["entry"].get("limit_offset_pct", 0) / 100), v, None) if v else (None, None, "1분봉 대기")
+    off = 1 + cfg["entry"].get("limit_offset_pct", 0) / 100
+    if cfg["entry"]["anchor"] == "high20_break":
+        return d["high20"], d["high20"], None
+    if cfg.get("pending"):
+        return None, None, "아직 실행되지 않는 설정: " + " · ".join(cfg["pending"])
     hi = max(x or 0 for x in (d["high20"], L.get("high"), L.get("ext_high") if cfg["sessions"] != ["regular"] else 0))
-    p = hi - cfg["entry"]["pullback_atr"] * d["atr"]
+    p = (hi - cfg["entry"]["pullback_atr"] * d["atr"]) * off
     return (p, hi, None) if p > 0 else (None, hi, "목표가가 0 이하")
 
 
 def _need_minutes(cfg, t, rank, px, now):
     """1분봉이 필요하면 급한 순서(0 = 이미 목표가 안) | None"""
     p = _target(cfg, t, now)[0]
+    if cfg["entry"]["anchor"] == "high20_break":
+        return None if not p or px < p * (1 - NEAR_PCT / 100) else 0 if px >= p else 1
     inside = 0 if p and px <= p else 1
     if cfg["entry"]["anchor"] == "vwap":
         o = (_LIVE.get(t) or {}).get("open")
@@ -465,6 +478,18 @@ def _check(cfg, t, rank, px, ts, now, yielded):
         why = "1분봉 대기 (규칙 봇 계산 중)" if yielded and why == "1분봉 대기" else why
     elif ts is None or not -5 <= now - ts <= FRESH:
         why = "체결 시각이 오래됨"
+    elif cfg["entry"]["anchor"] == "high20_break":                      # 정규장 전용. 최근 1분봉에서도 고점을 넘었는지 확인
+        bars, k = _bars(t, now)
+        if px < target:
+            why = "돌파 대기"
+        elif px > target * (1 + cfg["entry"]["limit_offset_pct"] / 100):
+            why = "돌파 뒤 너무 오름"
+        elif not bars:
+            why = "1분봉 대기 (규칙 봇 계산 중)" if yielded else "1분봉 대기"
+        elif not any(b[2] >= target for b in bars if b[0] >= k - MINUTE_AGE):
+            why = "1분봉 확인 대기"
+        else:
+            go, why = True, "조건 충족"
     elif s != "regular" and px > target * (1 - cfg["entry"]["extended_slippage_bps"] / 1e4) or px > target:
         why = "목표가 대기"
     elif cfg["entry"]["anchor"] == "vwap":                              # 정규장 전용. 위에 있다가 내려온 종목만
@@ -506,8 +531,9 @@ def _exit_text(x):
 def journal(a, cfg, t, side, px, target=None, base=None, why=""):
     name, e = EX.name_of(t) or t, cfg["entry"]
     if side == "BUY":
-        how = f"고점 {base:,.2f} 에서 하루 변동폭의 {e['pullback_atr']:g}배 내려온 값" if e["anchor"] == "pullback_from_high" else "오늘 거래량 가중 평균가"
-        r = f"{name}({t}) 현재가 {px:,.2f} 가 목표가 {target:,.2f}({how}) 아래로 내려와 설정한 매수 조건을 채웠습니다."
+        brk = e["anchor"] == "high20_break"
+        how = "최근 20거래일의 고점" if brk else f"고점 {base:,.2f} 에서 하루 변동폭의 {e['pullback_atr']:g}배 내려온 값" if e["anchor"] == "pullback_from_high" else "오늘 거래량 가중 평균가"
+        r = f"{name}({t}) 현재가 {px:,.2f} 가 목표가 {target:,.2f}({how}) {'위로 올라와' if brk else '아래로 내려와'} 설정한 매수 조건을 채웠습니다."
     else:
         r = f"{name}({t}) 를 {why} 조건에 따라 현재가 {px:,.2f} 부근에서 전량 매도합니다."
     return {"headline": _fit(f"{a.nickname} {'매수' if side == 'BUY' else '매도'} · {name}", "headline"), "reasoning": _fit(r, "reasoning"),
@@ -561,6 +587,26 @@ def _place(a, body, t, side, now):
     EX.place_order(a, body, idem_key=_key_head(a, t, side, now) + str(_sent(a, t, side, now) + 1), now=now)
 
 
+def _signals(a, now):
+    """오늘(시장마다 현지 날짜) 적은 가상 매수 → {종목: 시장}"""
+    S = D.get("Signal")
+    if S is None:
+        return {}
+    days = {m: str(LR._today(m, now)) for m in ("US", "KR")}
+    q = S.query.filter(S.agent_id == a.id, S.attempt_no == int(a.attempt_no or 1), S.trade_date.in_(set(days.values()))).with_entities(S.ticker, S.market, S.trade_date)
+    return {t: m for t, m, d in q if d == days[m[:2]]}
+
+
+def _record(a, cfg, z, now):
+    """가상 매수: 주문 대신 한 줄만 적음. 같은 종목은 하루에 한 번"""
+    t, S = z["ticker"], D["Signal"]
+    if t not in _signals(a, now):
+        S.query.session.add(S(agent_id=a.id, attempt_no=int(a.attempt_no or 1), market=cfg.get("pool") or cfg["market"], ticker=t, trade_date=str(LR._today(cfg["market"], now)),
+                              price=z["price"], target_price=z["target_price"], reason=z["reason"][:200], created_at=EX._utc_naive(now)))
+        S.query.session.commit()
+    return 1
+
+
 def _buy(a, cfg, z, now):
     """조건이 맞은 종목 하나를 삼. → 원장에 주문을 물어봤으면 1"""
     t, m, px, e, x = z["ticker"], cfg["market"], z["price"], cfg["entry"], cfg["exit"]
@@ -575,10 +621,12 @@ def _buy(a, cfg, z, now):
     if _traded_today(a, t, now) or _sent(a, t, "BUY", now) >= BUY_TRIES:
         return _wait(a, t, now, RETRY, "오늘 이미 매매함") or 0
     ext = ses == "extended"
-    lim, etf = _limit(m, inst, t, "BUY", px, dec(e["extended_slippage_bps"]) / 10000 if ext else LR.EDGE, now, z["target_price"])
+    lim, etf = _limit(m, inst, t, "BUY", px, dec(e["extended_slippage_bps"]) / 10000 if ext else LR.EDGE, now, z["target_price"] * (1 + e["limit_offset_pct"] / 100) if e["anchor"] == "high20_break" else z["target_price"])
     qty, why = LR.fit_qty(a, m, inst, ses, lim, now, dec(e["slot_weight_pct"]) / 100)
     if qty <= 0:
         return _wait(a, t, now, RETRY, why) or 0
+    if cfg.get("dry_run"):
+        return _record(a, cfg, z, now)
     b = {"ticker": t, "side": "BUY", "order_type": "LIMIT", "tif": "DAY", "qty": qty, "limit_price": EX.s4(lim),
          "journal": journal(a, cfg, t, "BUY", px, z["target_price"], z["anchor_price"])}
     if x["stop_loss_pct"] is not None:
@@ -638,7 +686,7 @@ def manage(bots, now, on):
     old = []
     for o in O.query.filter(O.agent_id.in_(cfgs), O.status.in_(EX.OPEN), O.session != "auto"):      # 자동 청산 매도는 다 팔릴 때까지 둠
         a, cfg = cfgs[o.agent_id]
-        limit = SELL_WAIT if o.side == "SELL" else BUY_WAIT if on and a.is_enabled is not False and not _too_late(cfg, o.market, now) else 0
+        limit = SELL_WAIT if o.side == "SELL" else BUY_WAIT if on and a.is_enabled is not False and not cfg.get("dry_run") and not _too_late(cfg, o.market, now) else 0
         if now - EX._epoch(o.created_at) >= limit:
             old.append((a, o.id))
     for a, i in old:
@@ -665,7 +713,7 @@ def manage(bots, now, on):
 
 def _quiet(live, keep, now):
     """볼 장이 없고 일봉도 다 받았으면 10분에 한 번만. 개장 5분 전부터는 첫 체결을 놓치지 않게 계속 봄"""
-    for a, cfg in live:
+    for a, cfg in [(a, v) for a, cfg in live for v in cfg["views"]]:
         m = cfg["market"]
         w = _window(m, LR._today(m, now))
         if session(m, now) in cfg["sessions"] or w and 0 <= w[0] - now <= 300 or not 0 <= now - _SNAP.get(a.id, {"at": 0})["at"] < RETRY:
@@ -673,62 +721,146 @@ def _quiet(live, keep, now):
     return all(t in _DAY and _DAY[t]["key"] in (None, _done_day(EX.market_of(t), now)) for t in keep)
 
 
+def _index_drop(m, px, now):
+    """대표 지수 ETF 의 오늘 등락률 % | 모르면 None. 장 마감 뒤에는 오늘 봉이 이미 전일 자리에 있으므로 그 앞 종가와 견줌"""
+    d, p = _DAY.get(INDEX[m]) or {}, px.get(INDEX[m])
+    base = d.get("before" if d.get("key") == LR._today(m, now) else "close")
+    return (p[0] / base - 1) * 100 if p and base else None
+
+
+def _gate(a, cfg, px, now):
+    """v2 설정이 지금 이 시장의 새 매수를 통째로 막는 까닭 | None"""
+    z = cfg.get("v2")
+    if z is None:
+        return None
+    m, g = cfg["market"], z["guardrails"]
+    if cfg["pending"]:
+        return "아직 실행되지 않는 설정: " + " · ".join(cfg["pending"])
+    if m == "US":
+        d = datetime.fromtimestamp(now, LR._tz(m))
+        w = z["buy"]["entry_window_ny"]
+        if w and not w[0] <= f"{d:%H:%M}" < w[1]:
+            return "매수 시간 아님"
+        if z["universe"]["exclude_half_day_after"] and session(m, now) == "after" and MH.session_window(m, d.date())[1] < (16, 0):
+            return "조기 폐장일 장외"
+    if g["index_drop_stop_pct"] is not None:
+        x = _index_drop(m, px, now)
+        if x is None or x <= -g["index_drop_stop_pct"]:
+            return "지수 등락률 확인 안 됨" if x is None else f"지수 {x:.1f}% 하락"
+    if g["big_loss_pause_pct"] is not None:
+        base, eq = int(a.daily_start_equity_krw or 0), EX.equity_krw(a.id, EX.M("ArenaWallet").query.get(a.id))
+        if base and (eq / base - 1) * 100 <= -g["big_loss_pause_pct"]:
+            return "오늘 손실 한도 도달"
+    return None
+
+
+def blocked(cfg, r):
+    """이 종목만 막는 까닭(실적 ±1일 · 악재 공시) | None. r = discover 의 줄"""
+    g = cfg["v2"]["guardrails"]
+    d = BR.earnings_blackout([r["earn"]], r["day"], 1, 1) if g["earnings_block"] else None
+    return f"실적 {d}" if d else f"악재 공시({r['news']})" if g["disclosure_block"] and r["news"] else None
+
+
+def facts(cfg, t, now):
+    """종목의 실적일 · 악재 공시"""
+    return {"earn": (_local(cfg["pool"], now).get(t) or {}).get("earn"), "day": EX.kst_date(now), "news": _bad_news(now).get(t)}
+
+
+def _new_today(a, now):
+    """오늘 새로 산(또는 사려고 걸어 둔) 종목"""
+    O, out = EX.M("ArenaOrder"), set()
+    for m in ("US", "KR"):
+        d = LR._today(m, now)
+        since = EX._utc_naive(datetime(d.year, d.month, d.day, tzinfo=LR._tz(m)).timestamp())
+        since = max(since, a.round_started_at) if a.round_started_at else since
+        q = O.query.filter(O.agent_id == a.id, O.market == m, O.side == "BUY", O.created_at >= since)
+        out |= {o.ticker for o in q if o.status in EX.OPEN or int(o.fill_qty or 0) > 0}
+    return out
+
+
+def _full(cfg, t, have, new, now):
+    """v2 의 시장별 상한에 걸렸으면 까닭. have = 보유 · 대기 · (가상 매수면) 오늘 기록, new = 오늘 새로 산 것 + 오늘 기록"""
+    if "v2" not in cfg:
+        return None
+    cap, ms = cfg["limits"]["by_market"][cfg["pool"]], cfg["v2"]["markets"]
+    n = lambda S: sum(pool_of(x, ms, now) == cfg["pool"] for x in S)
+    if n(have) >= cap["positions"]:
+        return "이 시장의 빈 자리 없음"
+    return "오늘 신규 한도 도달" if cap["new_per_day"] is not None and n(new) >= cap["new_per_day"] else None
+
+
 def watch(bots, now, on, left):
     """켜진 봇의 후보를 보고 조건이 맞으면 매수. → 보낸 매수 수"""
     live = [(a, cfg) for a, cfg in bots if a.is_enabled is not False]
     for i in set(_SNAP) - {a.id for a, _ in live}:
         _SNAP.pop(i, None)
-    lists = {a.id: candidates(cfg, now) for a, cfg in live}
-    keep = share_out([lists[a.id] for a, _ in live])
+    lists, mine = {}, {}
+    for a, cfg in live:
+        L = [candidates(v, now) for v in cfg["views"]]
+        mine[a.id] = deal(L, cfg["watchlist"]["max_candidates"])
+        lists.update({(a.id, k): [t for t in x if t in mine[a.id]] for k, x in enumerate(L)})
+    keep = share_out([mine[a.id] for a, _ in live], [cfg["watchlist"]["max_candidates"] for _, cfg in live])
     if not live:
         return 0
     if _quiet(live, keep, now):
         return 0
-    px = _prices(list(keep)) if keep else {}
+    index = {INDEX[v["market"]] for _, cfg in live for v in cfg["views"] if "v2" in v and v["v2"]["guardrails"]["index_drop_stop_pct"] is not None}
+    px = _prices(list(keep) + sorted(index - set(keep))) if keep else {}
     for t, (p, ts) in px.items():
         _observe(t, p, ts, now)
-    _load_daily(sorted(keep, key=lambda t: session(EX.market_of(t), now) is None), now)      # 지금 거래 중인 시장부터
+    _load_daily(sorted(index) + sorted(set(keep) - index, key=lambda t: session(EX.market_of(t), now) is None), now)      # 지금 거래 중인 시장부터
     want = {}
     for a, cfg in live:
-        if session(cfg["market"], now) == "regular" and "regular" in cfg["sessions"]:
-            for i, t in enumerate(lists[a.id]):
-                if t in keep and t in px and (k := _need_minutes(cfg, t, i, px[t][0], now)) is not None:
-                    want[t] = min(k, want.get(t, 1))
+        for k, v in enumerate(cfg["views"]):
+            if session(v["market"], now) == "regular" and "regular" in v["sessions"]:
+                for i, t in enumerate(lists[a.id, k]):
+                    if t in keep and t in px and (q := _need_minutes(v, t, i, px[t][0], now)) is not None:
+                        want[t] = min(q, want.get(t, 1))
     yielded, ws = _load_minutes([(k, t) for t, k in want.items()], now), _tiers(list(keep), now)
     n, end = 0, time.monotonic() + SEND_SEC
     P, O = EX.M("ArenaPosition"), EX.M("ArenaOrder")
     turn = int(now // CYCLE) % len(live)
-    for a, cfg in live[turn:] + live[:turn]:                            # 늘 같은 봇이 먼저 사지 않게
-        aid, m, slots, items = a.id, cfg["market"], cfg["entry"]["max_slots"], []
+    for a, whole in live[turn:] + live[:turn]:                          # 늘 같은 봇이 먼저 사지 않게
+        aid, slots, items, dry = a.id, whole["entry"]["max_slots"], [], bool(whole.get("dry_run"))
         held = {t for (t,) in P.query.filter_by(agent_id=aid).with_entities(P.ticker)}
         wait = {t for (t,) in O.query.filter(O.agent_id == aid, O.status.in_(EX.OPEN), O.side == "BUY").with_entities(O.ticker)}
-        s = session(m, now)
-        gate = "신규 매수 꺼짐" if not on else "당일 청산 시간" if _too_late(cfg, m, now) else None
-        for i, t in enumerate(lists[aid]):
-            if t not in keep:
-                continue
-            p, ts = px.get(t, (None, None))
-            z, go = _check(cfg, t, i, p, ts, now, yielded)
-            z["tier"] = "ws" if t in ws else "poll20s"
-            items.append(z)
-            hold = _WAIT.get((aid, t), (0, ""))
-            if t in held or t in wait:
-                z["reason"] = "보유 중" if t in held else "주문 대기 중"
-            elif not go:
-                continue
-            elif gate or len(held | wait) >= slots or now < hold[0]:
-                z["reason"] = f"조건 충족 · {gate or (hold[1] if now < hold[0] else '빈 자리 없음')}"
-            elif n >= left or time.monotonic() >= end:
-                z["reason"] = "조건 충족 · 다음 차례에 주문"
-            else:
-                sent = _try(lambda b: _buy(b, cfg, z, now), a, cfg, t, now, True)
-                n += sent
-                if now < _WAIT.get((aid, t), (0,))[0]:
-                    z["reason"] = f"조건 충족 · {_WAIT[aid, t][1]}"
-                elif sent:
-                    wait.add(t)
-                    z["reason"] = "주문함"
-        _SNAP[aid] = {"at": now, "session": s or "closed", "items": items, "dropped": sum(t not in keep for t in lists[aid])}
+        sig = set(_signals(a, now)) if dry or "v2" in whole else set()
+        new = _new_today(a, now) if "v2" in whole else set()
+        opened = None
+        for k, cfg in enumerate(whole["views"]):
+            m = cfg["market"]
+            s = session(m, now)
+            opened = opened or s
+            gate = "신규 매수 꺼짐" if not on else "당일 청산 시간" if _too_late(cfg, m, now) else _gate(a, cfg, px, now)
+            for i, t in enumerate(lists[aid, k]):
+                if t not in keep:
+                    continue
+                p, ts = px.get(t, (None, None))
+                z, go = _check(cfg, t, i, p, ts, now, yielded)
+                z["tier"] = "ws" if t in ws else "poll20s"
+                items.append(z)
+                hold, have = _WAIT.get((aid, t), (0, "")), held | wait | (sig if dry else set())
+                stop = gate or ("빈 자리 없음" if len(have) >= slots else _full(cfg, t, have, new | sig, now)) or ("v2" in cfg and blocked(cfg, facts(cfg, t, now))) or None
+                if t in held or t in wait:
+                    z["reason"] = "보유 중" if t in held else "주문 대기 중"
+                elif dry and t in sig:
+                    z["reason"] = "가상 매수 기록됨"
+                elif not go:
+                    continue
+                elif stop or now < hold[0]:
+                    z["reason"] = f"조건 충족 · {hold[1] if now < hold[0] and not gate else stop}"
+                elif n >= left or time.monotonic() >= end:
+                    z["reason"] = "조건 충족 · 다음 차례에 주문"
+                else:
+                    sent = _try(lambda b: _buy(b, cfg, z, now), a, cfg, t, now, True)
+                    n += 0 if dry else sent
+                    if now < _WAIT.get((aid, t), (0,))[0]:
+                        z["reason"] = f"조건 충족 · {_WAIT[aid, t][1]}"
+                    elif sent:
+                        for x in (sig, new) if dry else (wait, new):
+                            x.add(t)
+                        z["reason"] = "가상 매수 기록됨" if dry else "주문함"
+        _SNAP[aid] = {"at": now, "session": opened or "closed", "items": items, "dropped": sum(t not in keep for t in mine[aid])}
     return n
 
 
