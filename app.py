@@ -10427,6 +10427,7 @@ import services.lab_api as lab_api
 lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
                  "Signal": _arena_models.LabDryRunSignal, "PosState": _arena_models.LabPositionState, "Movers": _arena_models.MarketMoversDaily})
 lab_api.init({"DailyDiff": _arena_models.LabRuleDailyDiff})
+lab_api.AI.init({"ai_json": _ai_json, "ai_cache": ai_cache, "has_any_ai_key": _has_any_ai_key, "kr_ticker": lambda code: _toss_symbol_to_ticker(code, "KR")})
 app.register_blueprint(lab_api.bp)
 
 

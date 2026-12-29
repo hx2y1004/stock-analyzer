@@ -55,6 +55,12 @@
           <div class="la-mbody">
           <div class="la-left">
             <p class="la-warn" id="laEditNote" hidden>매매한 적이 있는 봇은 매매 조건을 바꾸면 보유 종목과 잔고가 초기화되고 다음 회차(<span id="laNextRound"></span>회차)로 새로 시작합니다. 가상 매수와 매수 중단 조건은 회차를 이어 갑니다.</p>
+            <section class="la-ai" id="laAi" aria-labelledby="laAiT">
+              <label class="la-ai-t" id="laAiT" for="laAiText">✨ AI로 채우기</label>
+              <div class="la-ai-row"><textarea id="laAiText" rows="2" maxlength="500" placeholder="전략을 말로 적으면 아래 칸을 채웁니다"></textarea><button type="button" class="ar-primary-btn" id="laAiGo">채우기</button></div>
+              <div class="ar-chips" id="laAiEx" role="group" aria-label="예시"><button type="button" class="ar-chip">미국 본장 +16% 소형주 애프터장 -5% 급락 줍기</button><button type="button" class="ar-chip">한국·미국 55일 신고가 돌파 분할 익절</button><button type="button" class="ar-chip">실적 발표 피해서 대형주 추세 매매</button><button type="button" class="ar-chip">한국 ETF 눌림목 매수, 최대 5일 보유</button></div>
+              <div id="laAiOut" aria-live="polite" hidden></div>
+            </section>
             <div class="la-pane la-top"><label data-for="name">이름<input name="name" maxlength="32" autocomplete="off" /></label><label data-for="initial_krw">시작금 (원)<input name="initial_krw" inputmode="numeric" /></label></div>
             <div class="ar-chips la-preset" id="laPreset" role="group" aria-label="프리셋"><span>프리셋</span><button type="button" class="ar-chip" data-preset="dip">저녁 급락 줍기</button></div>
             <p class="la-warn" id="laRisk" hidden></p>
