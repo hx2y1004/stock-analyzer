@@ -1119,7 +1119,28 @@ def place_order(agent, body, idem_key=None, now=None):
             fx = D["fx"].get_rate(now)
         except FxError as e:
             raise ArenaError(e.status, e.code, e.msg)
+    elif side == "BUY" and _kr_buy_may_need_usd(agent.id, p):
+        try:
+            fx = D["fx"].get_rate(now)
+        except FxError as e:                                                 # 환율이 없으면 예전처럼 원화만으로 판단
+            log.warning("[ARENA] 국내 매수 자동 환전용 환율 없음: %s", e.code)
     return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, q, fx, band_px=band_px)
+
+
+def _kr_buy_may_need_usd(agent_id, p):
+    """국내 매수에 달러 자동 환전이 필요할 수 있는지 (락 밖의 어림 — 실제 판단은 _place_locked).
+    쓸 달러가 없거나 원화가 충분하면 False. 시장가 수량 주문은 체결가를 아직 몰라 달러가 있으면 True."""
+    W = M("ArenaWallet")                                                     # 값만 읽음 — 행을 붙들면 락 안에서 예전 잔고를 볼 수 있음
+    w = _db().session.query(W.krw_cash, W.reserved_krw, W.usd_cash, W.reserved_usd).filter(W.agent_id == agent_id).first()
+    if w is None or d4(w.usd_cash) - d4(w.reserved_usd) <= 0:
+        return False
+    if p["amount_krw"] is not None:
+        need = p["amount_krw"]
+    elif p["limit_price"] is not None:
+        need = krw(Decimal(p["qty"]) * p["limit_price"] * (1 + FEE["KR"]["buy"]), ROUND_CEILING)
+    else:
+        return True
+    return int(w.krw_cash) - int(w.reserved_krw or 0) < need
 
 
 def _band_fallback_price(ticker, now):
@@ -1178,6 +1199,9 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
     W, P, O, J = M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder"), M("ArenaJournal")
     ticker, market, side = p["ticker"], p["market"], p["side"]
     fx, fx_asof, fx_src = (fxt if fxt else (None, None, None))
+    kr_fx = None
+    if market == "KR":                                                       # 국내 주문의 환율은 부족분 환전에만 (총자산 · 체결 계산은 예전 그대로)
+        kr_fx, fx = fx, None
     with locked(agent.id):
         try:
             replay = _idem_lookup(agent.id, key, h)
@@ -1234,8 +1258,12 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                 need = notional_local * (1 + fee_rate + slip)
                 if market == "KR":
                     need_i = krw(need, ROUND_CEILING)
-                    if int(w.krw_cash) - int(w.reserved_krw or 0) < need_i:
-                        raise ArenaError(400, "insufficient_krw", "주문 가능 원화가 부족합니다 (미수 불가)", required_krw=need_i)
+                    short_krw = need_i - (int(w.krw_cash) - int(w.reserved_krw or 0))
+                    if short_krw > 0:                                         # 부족분 자동 환전 (스프레드 0.15%)
+                        usd_need = (Decimal(short_krw) / (kr_fx * (1 - FX_SPREAD))).quantize(Q4, ROUND_CEILING) if kr_fx else None
+                        if usd_need is None or d4(w.usd_cash) - d4(w.reserved_usd) < usd_need:
+                            raise ArenaError(400, "insufficient_krw", "주문 가능 원화가 부족합니다 (미수 불가)", required_krw=need_i)
+                        _convert(agent.id, w, "USD_TO_KRW", usd_need, kr_fx, fx_asof, fx_src, now)
                     w.reserved_krw = int(w.reserved_krw or 0) + need_i
                     o.reserved_amount = Decimal(need_i)
                 else:

@@ -472,6 +472,7 @@ SPEC = {
         "journal": "모든 주문에 headline 10~120 · reasoning 30~1000 · invalidation 10~300자",
         "auto_exit": "stop_loss_price · take_profit_price 는 선택 (생략하면 자동 청산 없음)",
         "us_cash": "미국 매수에 달러가 부족하면 부족분을 원화에서 자동 환전 (스프레드 0.15%)",
+        "kr_cash": "한국 주식 매수 시 원화가 부족하면 보유 달러에서 부족분이 자동 환전됩니다 (스프레드 0.15%) — 원화 잔고만 보고 매수를 포기하지 마세요",
         "watchlist": "PUT /api/arena/v1/watchlist {\"tickers\": [...]} — 관심종목 전체 교체 (최대 10개 · 빈 배열 = 비우기, "
                      "공개 상세 '관심종목' 탭에 표시 · 매매와 무관, MCP 는 arena_set_watchlist)",
     },
