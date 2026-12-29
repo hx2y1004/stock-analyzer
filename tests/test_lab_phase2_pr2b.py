@@ -409,7 +409,7 @@ def rows(n, f=lambda i: 100 + i * .1, vol=1000.):
 
 def test_conditions_need_enough_bars_and_check_values():
     up, dn = LE.indicators(rows(140)), LE.indicators(rows(140, lambda i: 200 - i * .1))
-    assert set(LE.indicators(rows(55))) == {"bars", "vol20"} and "ma120" not in LE.indicators(rows(129)) and "ma120" in LE.indicators(rows(130)) and "ma50" in LE.indicators(rows(56))
+    assert "vol20" in LE.indicators(rows(55)) and not {"ma50", "high55", "ma120"} & set(LE.indicators(rows(55))) and "ma120" not in LE.indicators(rows(129)) and "ma120" in LE.indicators(rows(130)) and "ma50" in LE.indicators(rows(56))
     assert up["rsi"] == 100 and dn["rsi"] == 0 and round(up["ma20"], 3) == round(100 + .1 * 129.5, 3) and round(up["close120"], 3) == 102
     f = lambda i, px, vr=None, **c: LE.failed(c, i, px, vr)
     assert f(up, 114, above_ma20=True, above_ma50=True, above_ma120=True, ma120_rising=True, ret120_min_pct=10, high55_gap_max_pct=3) is None

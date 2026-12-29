@@ -14,7 +14,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from services import arena_exchange as EX, lab_config as LC
+from services import arena_exchange as EX, lab_config as LC, lab_rules_eval as LE
 from services.arena_exchange import ArenaError
 
 log = logging.getLogger("lab_ai_draft")
@@ -38,7 +38,10 @@ LABEL = {"max_candidates": "감시 종목 수", "max_watch_per_bot": "감시 종
          "profitable_only": "흑자 기업만", "exclude_leveraged_inverse": "레버리지 · 인버스 제외", "nxt_only": "NXT 거래 종목만", "liq_grade_min": "최소 유동성 등급", "momentum_score_min": "모멘텀 점수 하한", "trend_score_min": "추세 점수 하한",
          "fundamental_score_min": "펀더멘털 점수 하한", "rs_pct_min": "상대강도 하한", "per_max": "PER 상한", "pbr_max": "PBR 상한", "high52_gap_max_pct": "52주 고가와의 거리", "breadth_min_pct": "시장 폭 하한",
          "earnings_block_before_d": "실적 발표 전 차단 일수", "earnings_block_after_d": "실적 발표 뒤 차단 일수", "disc_block_hours": "악재 공시 차단 시간", "disc_block_cats": "악재 공시 종류", "upper_limit_guard_pct": "상한가 근접 차단",
-         "sector_cap_pct": "섹터 비중 상한", "reentry_cooldown_days": "손실 매도 뒤 재매수 금지", "loss_streak_pause_cnt": "연속 손실 매수 중단"}
+         "sector_cap_pct": "섹터 비중 상한", "reentry_cooldown_days": "손실 매도 뒤 재매수 금지", "loss_streak_pause_cnt": "연속 손실 매수 중단",
+         "sizing_mode": "종목별 비중 방식", "risk_pct": "종목당 위험", "min_cash_pct": "최소 현금", "split_buy": "분할 매수", "split_gap_pct": "분할 간격", "weekdays": "매수 요일", "open_wait_min": "개장 후 대기", "close_cut_min": "마감 전 매수 중단", "exec_freq": "실행 주기",
+         "rules": "조건식", "stop_mode": "손절 방식", "stop_atr_mult": "손절 변동폭 배수", "stop_swing_days": "저점을 보는 거래일", "move_stop": "익절 뒤 손절 이동", "sell_before_earnings": "실적 발표 전 매도", "stale_hold_days": "정체 종목 경과 거래일", "stale_min_pnl_pct": "정체 종목 기준 수익률"}
+_LINES = lambda inds: ", ".join(f"{k}({v[0]})" for k, v in inds.items())
 CHIPS = [{"label": "손절 더 짧게", "prompt": "손절 폭을 지금보다 줄여 줘"}, {"label": "종목당 비중 줄이기", "prompt": "종목당 비중을 지금의 절반으로 줄여 줘"}, {"label": "보유 기간 짧게", "prompt": "최대 보유 거래일을 지금보다 짧게 해 줘"}]
 DEFAULT_STOP = 8
 
@@ -57,14 +60,20 @@ universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 �
 universe 정렬: sort_by turnover(거래대금) | total_score(종합 점수) | rs_pct(상대강도 RS) | momentum_score | trend_score | fundamental_score | quality_score | upside_pct(목표가 상승여력)
 universe 거르기(true/false): ma_aligned_only(5>20>60일선 정배열), stage2_only(Stage 2 중장기 상승 추세), bb_squeeze_only(볼린저 스퀴즈), profitable_only(흑자 기업만), exclude_leveraged_inverse(레버리지 · 인버스 제외), nxt_only(한국 NXT 거래 종목만)
 universe 거르기(값): cap_rank_max 1~2000(시가총액 상위 몇 위까지), liq_grade_min "A"|"B"(B 면 A·B), exclude_tickers(빼고 싶은 종목 코드), excluded_sectors(빼고 싶은 섹터 이름, sectors 를 받았으면 그 안에서만), momentum_score_min · trend_score_min · fundamental_score_min 0~100, rs_pct_min 0~100(클수록 강함, RS 상위 20% = 80), per_max, pbr_max, high52_gap_max_pct(52주 고가에서 이 % 안쪽)
-buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만)
-buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
+buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | ma20_pullback(정배열 종목이 20일선까지 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | high55_break(55일 신고가 돌파, 정규장만) | pivot_break(추세 셋업의 피벗 돌파, 정규장만) | orb_15m(개장 첫 15분 고가 돌파, 정규장만) | rsi_bounce(RSI 가 conditions.rsi_min(기본 30) 이하였다가 다시 넘어설 때) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만)
+buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파 · 반등이면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파 · 반등에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
+buy 비중: sizing_mode equal(균등) | atr_risk(변동성이 클수록 작게, 손절되면 총자산의 risk_pct 0.1~10 % 를 잃는 크기) | score_weight(점수에 비례), min_cash_pct 0~90(늘 남겨 둘 현금)
+buy 분할: split_buy 1_full(한 번에) | 2_pyramid(절반 사고 오르면 절반 더, 불타기) | 2_dip(절반 사고 내리면 절반 더, 물타기) | 3_split(40 · 30 · 30, 내릴 때마다), split_gap_pct 0.5~30(직전 매수가와의 간격 %)
+buy 시각(새 매수만 막고 매도는 늘 함): weekdays [0=월 … 4=금], open_wait_min 0~120(개장 뒤 기다릴 분), close_cut_min 0~120(마감 몇 분 전부터 매수 중단), exec_freq intraday_20s | close_only(마감 15분 전부터 마감까지만) | weekly(매주 첫 거래일만)
 buy.conditions: above_ma20, above_ma50, above_ma120, ma120_rising(true/false), rsi_min, rsi_max, high55_gap_max_pct(55일 고가에서 이 % 안쪽), live_vol_ratio_min(평소 같은 시각 거래량의 배수), ret120_min_pct
-exit: stop_loss_pct, stop_basis "touch"|"close"(close 면 hard_stop_pct 를 더 크게), tp_mode none|single|fixed_stages|drop_retrace|atr_mult, take_profit_pct, tp_stages [{"pct": 수익률, "sell_pct": 파는 비율} 최대 3개, 비율 합 100 이하], tp_retrace_pct, tp_atr_mult, trailing_activate_pct, trailing_stop_pct, max_hold_days(산 날 = 1), force_close_eod(당일 청산), vwap_loss
+buy.rules: 위 칸으로 적을 수 없는 매수 조건. 최대 8줄 [{"op": 첫 줄은 "FIRST", 다음부터 "AND"|"OR", "ind": 지표, "cmp": ">="|"<="|">"|"<", "val": 숫자}]. AND 가 OR 보다 먼저 묶임. (1 · 0) 지표는 >= 1 로 적음
+buy.rules 의 ind: __BUY__
+exit: stop_mode fixed(stop_loss_pct %) | atr(매수가에서 하루 변동폭의 stop_atr_mult 0.5~10 배 아래) | swing_low(최근 stop_swing_days 2~30 일 저점 이탈), stop_loss_pct, stop_basis "touch"|"close"(close 면 hard_stop_pct 를 더 크게, stop_mode fixed 일 때만), tp_mode none|single|fixed_stages|drop_retrace|atr_mult, take_profit_pct, tp_stages [{"pct": 수익률, "sell_pct": 파는 비율, "move_stop": 체결 뒤 손절을 옮길 곳 "none"|"breakeven"(본절 +0.2%)|"prev_stage"(앞 단계 익절가)} 최대 3개, 비율 합 100 이하], tp_retrace_pct, tp_atr_mult, trailing_activate_pct, trailing_stop_pct, max_hold_days(산 날 = 1), force_close_eod(당일 청산), vwap_loss, sell_before_earnings(실적 발표 전 거래일 마감 무렵 매도), stale_hold_days 1~250 + stale_min_pnl_pct -50~100(이만큼 지나도 수익률이 이 % 아래면 매도)
+exit.rules: 최대 6줄, buy.rules 와 같은 모양 + "sell_pct" 100|50|30. ind: __SELL__
 guardrails: earnings_block(실적 발표일 앞뒤 매수 안 함) + earnings_block_before_d 0~14 · earnings_block_after_d 0~7(기본 1 · 1), disclosure_block(악재 공시 종목 제외) + disc_block_hours 1~720(기본 336 = 14일) · disc_block_cats [offering(유상증자), insider_sell(내부자 대량 매도), material_8k(미국 주요 경영사항), negative_any(부정 공시 전체)] 중
 guardrails: breadth_min_pct 1~99(시장 폭 = 오른 종목 비율이 이 % 아래면 매수 중단), sector_cap_pct 5~100(한 섹터 비중 상한), upper_limit_guard_pct(한국 상한가까지 이 % 안이면 매수 안 함), reentry_cooldown_days 1~60(손실로 판 종목을 다시 사지 않는 거래일), loss_streak_pause_cnt 1~20(오늘 손실 매도가 이만큼 이어지면 매수 중단), index_drop_stop_pct, big_loss_pause_pct, month_mdd_stop_pct, swap_loss_pct, halt_loss_cap_pct, halt_worst_drop_pct
 trade_fill_enabled(실제 체결량만큼만 체결, 소형주 · 장외에 권함), fill_share 0.01~1, dry_run(주문 없이 기록만)
-참고: 55일 신고가 돌파는 high20_break + high55_gap_max_pct 0~1 로 가장 가깝게 옮기고 warnings 에 그렇게 옮겼다고 적는다. 매도 조건은 하나 이상 있어야 한다."""
+참고: 55일 신고가 돌파는 buy.anchor "high55_break" 로 적는다. 외국인 3일 연속 순매수는 buy.rules 의 kr_foreign_streak >= 3 으로 적는다. 매도 조건은 하나 이상 있어야 한다.""".replace("__BUY__", _LINES(LE.BUY_INDS)).replace("__SELL__", _LINES(LE.SELL_INDS))
 
 
 def init(deps):
@@ -133,8 +142,8 @@ def _merge(base, raw, tpl, warn, path=""):
             v = {"true": True, "false": False, 1: True, 0: False}.get(v.strip().lower() if isinstance(v, str) else v) if isinstance(v, (str, int)) else None
             if v is not None:
                 base[k] = v
-        elif isinstance(t, (str, list)) or k in ("entry_window_ny", "liq_grade_min"):
-            if v is not None or k in ("entry_window_ny", "liq_grade_min"):
+        elif isinstance(t, (str, list)) or k in ("entry_window_ny", "liq_grade_min", "weekdays"):
+            if v is not None or k in ("entry_window_ny", "liq_grade_min", "weekdays"):
                 base[k] = v
         elif v is None:
             base[k] = copy.deepcopy(t)                                  # 비움 = 기본값
@@ -162,6 +171,26 @@ def _tickers(names, warn):
     return list(dict.fromkeys(out))
 
 
+def _rules(L, inds, most, warn, sell=False):
+    """조건식 가운데 읽을 수 있는 줄만. 첫 줄은 FIRST 로"""
+    out = []
+    for r in L if isinstance(L, list) else []:
+        r = r if isinstance(r, dict) else {}
+        k, v = r.get("ind") if isinstance(r.get("ind"), str) else None, r.get("val")
+        v = int(v) if isinstance(v, bool) else inds[k][2] if v is None and k in inds else _number(v)
+        if k not in inds or v is None:
+            warn(f"지원하지 않는 조건식을 뺐습니다: {inds[k][0] if k in inds else _word(k or '이름 없음')}")
+            continue
+        q = {"op": "FIRST" if not out else "OR" if str(r.get("op")).upper() == "OR" else "AND", "ind": k, "cmp": r["cmp"] if r.get("cmp") in tuple(LE.CMP) else inds[k][1], "val": min(100000, max(-100000, v))}
+        if sell:
+            pct = _number(r.get("sell_pct", 100))
+            q["sell_pct"] = min((100, 50, 30), key=lambda p: abs(p - (100 if pct is None else pct)))
+        out.append(q)
+    if len(out) > most:
+        warn(f"조건식은 {most}줄까지만 넣었습니다")
+    return out[:most]
+
+
 def _repair(z, raw, old, warn):
     """함께 쓸 수 없는 조합을 고침. z = 얹은 설정(그 자리에서 고침), raw = AI 가 적은 것, old = 바탕 설정"""
     part = lambda k: raw[k] if isinstance(raw.get(k), dict) else {}
@@ -182,7 +211,7 @@ def _repair(z, raw, old, warn):
             u["source"] = "top_turnover"
         else:
             b["anchor"] = "pullback_from_high"
-    hot, day, moved = u["source"] == LC.MOVERS, b["anchor"] in ("vwap", "high20_break"), b["anchor"] != old["buy"]["anchor"]
+    hot, day, moved = u["source"] == LC.MOVERS, b["anchor"] in LC.DAY_ONLY, b["anchor"] != old["buy"]["anchor"]
     if hot and z["markets"] != ["US"]:
         z["markets"] = ["US"]
         warn("그날 본장 급등주는 미국만 고를 수 있어 다른 시장을 뺐습니다")
@@ -239,10 +268,10 @@ def _repair(z, raw, old, warn):
         u["reg_turnover_usd_min"], u["reg_turnover_usd_max"] = hi, lo
     # 매수
     if moved and rb.get("limit_offset_pct") is None:                    # 가격 조정값은 매수 기준마다 뜻이 다름
-        b["limit_offset_pct"] = {"high20_break": 1, "regular_close": -5}.get(b["anchor"], 0)
-    if b["anchor"] == "high20_break" and b["limit_offset_pct"] <= 0:
+        b["limit_offset_pct"] = -5 if b["anchor"] == "regular_close" else 1 if b["anchor"] in LC.UPWARD else 0
+    if b["anchor"] in LC.UPWARD and b["limit_offset_pct"] <= 0:
         b["limit_offset_pct"] = 1
-    if day and b["order_near_pct"] is not None:
+    if (b["anchor"] == "vwap" or b["anchor"] in LC.UPWARD) and b["order_near_pct"] is not None:
         b["order_near_pct"] = None
         if rb.get("order_near_pct") is not None:
             warn("이 매수 기준에는 근접 주문을 쓸 수 없어 뺐습니다")
@@ -255,12 +284,45 @@ def _repair(z, raw, old, warn):
     except ArenaError:
         b["entry_window_ny"] = None
         warn("매수 시간을 알아볼 수 없어 뺐습니다")
+    _choose(b, "sizing_mode", ("equal", "atr_risk", "score_weight"), old["buy"]["sizing_mode"], warn)
+    if "sizing_mode" not in rb and rb.get("risk_pct"):                  # 세부 값만 적었으면 켠 것으로 봄
+        b["sizing_mode"] = "atr_risk"
+    if b["sizing_mode"] == "atr_risk" and not b["risk_pct"]:
+        b["risk_pct"] = 1
+        warn("종목당 위험을 적지 않아 총자산의 1%로 넣었습니다")
+    _choose(b, "split_buy", tuple(LC.SPLITS), old["buy"]["split_buy"], warn)
+    if b["split_buy"] != "1_full" and not b["split_gap_pct"]:
+        b["split_gap_pct"] = 3
+        warn("분할 간격을 적지 않아 3%로 넣었습니다")
+    _choose(b, "exec_freq", ("intraday_20s", "close_only", "weekly"), old["buy"]["exec_freq"], warn)
+    if b["exec_freq"] == "close_only" and (hot or any("regular" not in L for L in ses.values()) or x["force_close_eod"] or x["max_hold_days"] == 1):
+        b["exec_freq"] = "intraday_20s"
+        warn("종가 1회 매수를 쓸 수 없는 설정이라 장중 매수로 바꿨습니다")
+    if b["exec_freq"] == "close_only" and (b["close_cut_min"] or 0) >= LC.CLOSE_ONLY_MIN:
+        b["close_cut_min"] = None
+        warn("종가 1회 매수와 맞지 않는 마감 전 매수 중단을 뺐습니다")
+    if b["weekdays"] is not None:
+        days = sorted({int(d) for d in (map(_number, b["weekdays"]) if isinstance(b["weekdays"], list) else ()) if d is not None and d in range(5)})
+        if not days:
+            warn("매수 요일을 알아볼 수 없어 뺐습니다")
+        b["weekdays"] = days or None
+    b["rules"], x["rules"] = _rules(b["rules"], LE.BUY_INDS, 8, warn), _rules(x["rules"], LE.SELL_INDS, 6, warn, sell=True)
     # 매도
+    _choose(x, "stop_mode", ("fixed", "atr", "swing_low"), old["exit"]["stop_mode"], warn)
+    if "stop_mode" not in rx:                                           # 값만 적었으면 그 방식으로
+        x["stop_mode"] = "atr" if rx.get("stop_atr_mult") else "swing_low" if rx.get("stop_swing_days") else "fixed" if rx.get("stop_loss_pct") else x["stop_mode"]
+    if x["stop_mode"] == "atr" and not x["stop_atr_mult"]:
+        x["stop_atr_mult"] = 2
+        warn("손절 변동폭 배수를 적지 않아 2배로 넣었습니다")
+    if x["stop_mode"] != "fixed":
+        x["stop_basis"] = "touch"
     stages = []
     for q in x["tp_stages"] if isinstance(x["tp_stages"], list) else []:
         p, s = (_number(q.get(k)) for k in ("pct", "sell_pct")) if isinstance(q, dict) else (None, None)
         if p and s and 0.1 <= p <= 1000 and 1 <= s <= 100 and p not in [w["pct"] for w in stages]:
-            stages.append({"pct": p, "sell_pct": s})
+            stages.append({"pct": p, "sell_pct": s, **({"move_stop": q["move_stop"]} if q.get("move_stop") in LC.MOVES[1:] else {})})
+            if q.get("move_stop") not in (None, *LC.MOVES):
+                warn(_skip("move_stop"))
     stages = sorted(stages, key=lambda q: q["pct"])
     if len(stages) > 3:
         stages = stages[:3]
@@ -276,7 +338,7 @@ def _repair(z, raw, old, warn):
     if "tp_mode" not in rx:                                             # 값만 적었으면 그 방식으로
         x["tp_mode"] = next((m for m in ("fixed_stages", "single", "drop_retrace", "atr_mult") if rx.get(value[m])), x["tp_mode"])
     _choose(x, "tp_mode", LC.TP_MODES, old["exit"]["tp_mode"], warn)
-    if x["tp_mode"] == "drop_retrace" and day or x["tp_mode"] in value and not x[value[x["tp_mode"]]]:
+    if x["tp_mode"] == "drop_retrace" and b["anchor"] in LC.NO_DROP or x["tp_mode"] in value and not x[value[x["tp_mode"]]]:
         x["tp_mode"] = "single" if x["take_profit_pct"] else "none"
         warn("쓸 수 없는 익절 방식을 뺐습니다")
     _choose(x, "stop_basis", ("touch", "close"), "touch", warn)
@@ -292,9 +354,18 @@ def _repair(z, raw, old, warn):
     if hot and (x["force_close_eod"] or x["max_hold_days"] == 1):
         x["force_close_eod"], x["max_hold_days"] = False, 2
         warn("장이 끝난 뒤에 사는 전략이라 당일 청산 대신 다음 거래일까지 보유하게 했습니다")
-    if x["tp_mode"] == "none" and not x["force_close_eod"] and all(x[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days")):
+    if x["tp_mode"] == "none" and not x["force_close_eod"] and x["stop_mode"] == "fixed" and not x["rules"] and all(x[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days", "stale_hold_days")):
         x["stop_loss_pct"] = DEFAULT_STOP
         warn(f"매도 조건이 없어 손절 {DEFAULT_STOP}%를 넣었습니다")
+    worst = x["hard_stop_pct"] if x["stop_basis"] == "close" else x["stop_loss_pct"] if x["stop_mode"] == "fixed" else None
+    top = {"2_pyramid": x["take_profit_pct"] if x["tp_mode"] == "single" else None, "2_dip": worst, "3_split": worst}.get(b["split_buy"])
+    if top is not None and b["split_gap_pct"] >= top:
+        if top > 1:
+            b["split_gap_pct"] = round(top / 2, 2)
+            warn(f"분할 간격이 손절 · 익절 폭보다 커서 {b['split_gap_pct']:g}%로 줄였습니다")
+        else:
+            b["split_buy"] = "1_full"
+            warn("손절 · 익절 폭이 좁아 분할 매수를 뺐습니다")
     g, rg = z["guardrails"], part("guardrails")
     for on, keys in (("earnings_block", ("earnings_block_before_d", "earnings_block_after_d")), ("disclosure_block", ("disc_block_hours", "disc_block_cats"))):
         if on not in rg and any(rg.get(k) is not None for k in keys):   # 세부 값만 적었으면 켠 것으로 봄

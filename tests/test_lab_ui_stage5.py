@@ -66,7 +66,7 @@ def test_files():
     z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
     assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
     page = read("templates", "ai_bots.html")
-    assert "lab_arena.css?v=11" in page and "lab_arena.js?v=15" in page and "width: 1120px" in css and "wait = 350" in js
+    assert "lab_arena.css?v=12" in page and "lab_arena.js?v=16" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 
@@ -362,7 +362,7 @@ def test_form_config_matches_the_server():
       out.draft = L.toConfig(f({}), L.BASE, true); out.pro = [L.proCount(f({})), L.proCount(f({ pos_US: '2', index_drop_stop_pct: '3', pos_KR: '1' })), L.proCount(f({ anchor: 'high20_break', limit_offset_pct: '1' }))];
       const s = { ...L.BASE2, markets: ['US'], buy: { ...L.BASE2.buy, anchor: 'extended_close', order_near_pct: 3 }, exit: { ...L.BASE2.exit, tp_mode: 'stages', tp_stages: [{ pct: 5, sell_pct: 50 }] } }; out.keep = [L.slim(s), L.toConfig(L.toForm(s), s).config];
       out.use = [L.usage(f({ s_US_pre: true })), L.usage(f({ anchor: 'vwap' })), L.usage(f({ ...KR, s_US_pre: true }))];""")
-    assert LC.normalize_config(z["base"], need_exit=False) == z["base"] and LC.full(z["base"]) == z["full"] and LC.to_v2(LC.normalize_config({**z["up"], "exit": {**z["up"]["exit"], "stop_loss_pct": 5}}))["buy"] == z["up"]["buy"]
+    assert LC.normalize_config(z["base"], need_exit=False) == z["base"] and LC.full(z["base"]) == z["full"] and LC.full(LC.normalize_config({**z["up"], "exit": {**z["up"]["exit"], "stop_loss_pct": 5}}))["buy"] == z["up"]["buy"]
     for i, (x, y) in enumerate(zip(z["ok"] + z["two"], z["back"])):
         assert "error" not in x, x
         assert LC.normalize_config(x["config"]) == x["config"] == y["config"]                             # 그대로 저장하면 새 회차가 시작되지 않음

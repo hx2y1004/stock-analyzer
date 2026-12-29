@@ -595,7 +595,9 @@ with app.app_context():
     for _tb, _cols_lab in (("arena_agents", (("is_enabled", "BOOLEAN DEFAULT true"), ("strategy_config_json", "TEXT"),
                                              ("rule_book", "VARCHAR(40)"), ("cloned_from_agent_id", "INTEGER"))),
                            ("arena_positions", (("peak_price", "NUMERIC(18,4)"), ("trailing_stop_pct", "NUMERIC(18,4)"),
-                                                ("trailing_activate_pct", "NUMERIC(18,4)")))):
+                                                ("trailing_activate_pct", "NUMERIC(18,4)"))),
+                           ("lab_position_state", (("buy_stage", "INTEGER NOT NULL DEFAULT 1"), ("last_buy_price", "DOUBLE PRECISION"),
+                                                   ("target_total_krw", "DOUBLE PRECISION"), ("be_stop_price", "DOUBLE PRECISION")))):
         try:
             from sqlalchemy import inspect as _sa_inspect_lab, text as _text_lab
             _have = {c["name"] for c in _sa_inspect_lab(db.engine).get_columns(_tb)}
@@ -10422,7 +10424,8 @@ import services.lab_runner as lab_runner
 import services.lab_api as lab_api
 lab_runner.init({"db": db, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
                  "Signal": _arena_models.LabDryRunSignal, "PosState": _arena_models.LabPositionState, "Movers": _arena_models.MarketMoversDaily,
-                 "Trend": TrendSetup, "Liquidity": _arena_models.ArenaLiquidityCache, "Breadth": MarketBreadthDaily})
+                 "Trend": TrendSetup, "Liquidity": _arena_models.ArenaLiquidityCache, "Breadth": MarketBreadthDaily, "Lead": ScreenerSignal,
+                 "bg": lambda f: _BG_EXEC.submit(_with_app_context, f)})
 lab_api.AI.init({"ai_json": _ai_json, "ai_cache": ai_cache, "has_any_ai_key": _has_any_ai_key, "kr_ticker": lambda code: _toss_symbol_to_ticker(code, "KR"), "sectors": lab_api.sectors})
 app.register_blueprint(lab_api.bp)
 
