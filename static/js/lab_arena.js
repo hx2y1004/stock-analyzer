@@ -1,5 +1,5 @@
 /* 실험실 통합 화면 (소유자 전용) — AI 아레나와 같은 배치: 위 = 봇 목록 · 누적 수익률 차트, 아래 = 고른 봇 상세. 권한은 서버가 다시 검사.
-   아레나 계좌(/api/arena/v1/lab/*)가 있는 봇은 그 계좌 하나로만 보여 주고 규칙 장부(/api/bots/lab)는 접어 둔다. 계좌가 없는 규칙 봇은 장부 그대로 + '규칙 장부' 배지.
+   봇마다 아레나 모의 계좌(/api/arena/v1/lab/*) 하나로만 보여 준다. /api/bots/lab 은 규칙 봇의 이름 · 선 색 · 비교 지수.
    글자는 모두 esc() 를 거쳐 넣는다. 실험실 탭이 보이는 동안만 5초마다 목록과 고른 봇을 다시 받고, 숨으면 멈춘다. */
 (function () {
   'use strict';
@@ -14,24 +14,24 @@
   const money = (v, kr) => { const x = num(v); return x == null ? '—' : kr ? `${int(x)}원` : `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; };
   const gain = (v) => { const x = num(v); return x == null ? '—' : `${x > 0 ? '+' : ''}${int(x)}원`; };
 
-  // 규칙 봇: 시장 표시 · 장부 체결을 따라 하는 아레나 계좌
+  // 규칙 봇: 시장 표시 · 아레나 계좌
   const MKT = { 'us-lead': 'US', 'kr-small': 'KR', hybrid: 'KR+US', 'us-intraday': 'US', 'kr-intraday': 'KR' };
   const ARENA = { 'us-lead': ['lab-us-lead'], 'kr-small': ['lab-kr-small'], hybrid: ['lab-mix-kr', 'lab-mix-us'], 'us-intraday': ['lab-us-day', 'lab-us-earn'], 'kr-intraday': ['lab-kr-day'] };
-  const linked = (ov, b) => ov.preview ? [] : (ov.arena || []).filter((a) => (ARENA[b.id] || []).includes(a.key));
-  /* 규칙 봇의 아레나 계좌. 하나라도 아직 없으면 [] → 규칙 장부로 보여 줌 */
+  const linked = (ov, b) => (ov.arena || []).filter((a) => (ARENA[b.id] || []).includes(a.key));
+  /* 규칙 봇의 아레나 계좌. 하나라도 아직 없으면 [] */
   const acctsOf = (ov, b) => { const L = b.type === 'rule' ? linked(ov, b) : []; return L.every((a) => a.id != null && num(a.equity_krw) != null && num(a.arena_return_pct) != null) ? L : []; };
   const seedOf = (a) => num(a.equity_krw) / (1 + num(a.arena_return_pct) / 100);                 // 시작금
   /* 화면에 쓰는 평가자산 · 수익률. 계좌가 둘이면 합친 값 */
   function totalOf(ov, b) {
     if (b.type === 'nocode') return { eq: b.equity_krw, ret: b.return_pct };
     const L = acctsOf(ov, b);
-    if (!L.length) return { eq: b.eq, ret: b.ret };
+    if (!L.length) return { eq: null, ret: null };
     const eq = L.reduce((z, a) => z + num(a.equity_krw), 0);
     return { eq, ret: L.length === 1 ? num(L[0].arena_return_pct) : (eq / L.reduce((z, a) => z + seedOf(a), 0) - 1) * 100 };
   }
 
   const S = { ov: null, filter: 'all', key: null, tab: {}, detail: null, seq: 0, ovSeq: 0, loud: 0, edit: null, busy: false, inFlight: false, poll: null,
-    days: 0, hide: new Set(), curves: {}, filling: false, sort: 'mv', pick: {}, fold: false };       // sort · pick[봇] = 보유 표의 정렬 · 필터, fold = 규칙 장부 비교를 펼쳤는지
+    days: 0, hide: new Set(), curves: {}, filling: false, sort: 'mv', pick: {} };       // sort · pick[봇] = 보유 표의 정렬 · 필터
 
   // ── 목록 ──────────────────────────────────────────────────────────────
   const keyOf = (b) => b.type === 'nocode' ? `n:${b.id}` : `r:${b.id}`;
@@ -42,15 +42,14 @@
   const kind = (b) => b.type === 'nocode' ? '<span class="ar-badge la-kind la-kind-n">커스텀</span>' : '<span class="ar-badge la-kind">규칙</span>';
   const mkt = (b) => `<span class="ar-mkt">${esc(b.type === 'rule' ? MKT[b.id] : [...new Set((b.markets || [b.market]).map((m) => String(m).slice(0, 2)))].reverse().join('+'))}</span>`;
   const badge = (t, live, tip = '') => `<span class="ar-badge ${live ? 'ar-st-approved' : 'ar-st-pending'}"${tip ? ` title="${esc(tip)}"` : ''}>${t}</span>`;
-  const stateBadge = (b, runner) => b.type === 'rule' ? (b.preview ? badge('시험 중', 0, '예전 봇을 끄기 전의 장부 · 전환한 뒤에도 보유 · 현금 · 기록이 그대로 이어짐') : badge('가동 중', 1))
+  const stateBadge = (b, runner) => b.type === 'rule' ? (b.preview ? badge('시작 전', 0) : badge('가동 중', 1))
     : !b.is_enabled ? badge('꺼짐', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : runner === false ? badge('감시 전용', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : badge('가동 중', 1);
-  const ledgerBadge = (ov, b) => b.type === 'rule' && !acctsOf(ov, b).length ? '<span class="ar-badge la-kind" title="아레나 계좌가 없어 규칙 장부의 계산 체결로 보여 주는 봇">규칙 장부</span>' : '';
   const NC = ['#a3e635', '#fb7185', '#c084fc', '#fde047', '#e7e5e4', '#fb923c'];                 // 커스텀 봇 선 색 (규칙 봇은 서버가 준 색)
   const colorOf = (ov, b) => b.type === 'nocode' ? NC[Math.max(0, ov.nocode_bots.findIndex((x) => x.id === b.id)) % NC.length] : /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#8b949e';
   const dot = (c) => `<span class="ar-dot" style="background:${esc(c)}" aria-hidden="true"></span>`;
   function rowHtml(ov, b, sel) {
     const on = keyOf(b) === sel, { eq, ret } = totalOf(ov, b), st = stateBadge(b, ov.runner_enabled);
-    return `<tr class="ar-row${on ? ' is-sel' : ''}" data-key="${esc(keyOf(b))}"><td><div class="ar-name"><div class="la-l1">${dot(colorOf(ov, b))}<button type="button" class="la-pick" title="${esc(b.name)}"${on ? ' aria-current="true"' : ''}>${esc(b.name)}</button></div><div class="la-l2">${kind(b)}${mkt(b)}${ledgerBadge(ov, b)}<span class="la-st-n">${st}</span></div></div></td>
+    return `<tr class="ar-row${on ? ' is-sel' : ''}" data-key="${esc(keyOf(b))}"><td><div class="ar-name"><div class="la-l1">${dot(colorOf(ov, b))}<button type="button" class="la-pick" title="${esc(b.name)}"${on ? ' aria-current="true"' : ''}>${esc(b.name)}</button></div><div class="la-l2">${kind(b)}${mkt(b)}<span class="la-st-n">${st}</span></div></div></td>
       <td class="ar-num ${tone(ret)}">${sign(ret)}</td><td class="ar-num">${wonOf(eq)}</td><td class="ar-num la-st">${st}</td></tr>`;
   }
   function listHtml(ov, f, sel) {
@@ -61,7 +60,7 @@
 
   // ── 누적 수익률 비교 ──────────────────────────────────────────────────
   const dayOf = (ts) => new Date((ts + 32400) * 1000).toISOString().slice(0, 10);               // 한국 날짜
-  /* 커스텀 봇 기록 → [[날짜, %]]. 07:50 총자산은 전날 장까지의 결과라 전날에 놓아 규칙 봇 장부의 날짜와 맞춘다. 0% 출발점은 시작한 날의 전날 */
+  /* 커스텀 봇 기록 → [[날짜, %]]. 07:50 총자산은 전날 장까지의 결과라 전날에 놓아 지수의 날짜와 맞춘다. 0% 출발점은 시작한 날의 전날 */
   function curveOf(series) {
     const m = {}, L = (series || []).filter((p) => p && num(p.t) != null && num(p.cum_return_pct) != null);
     L.forEach((p, i) => { m[dayOf(num(p.t) - (i === L.length - 1 && i ? 0 : i || num(p.cum_return_pct) ? 28800 : 86400))] = num(p.cum_return_pct); });
@@ -80,7 +79,7 @@
     if (P.some((p) => !p.length)) return [];
     return days.map((d) => [d, L.length === 1 ? P[0].find((x) => x[0] === d)[1] : +P.reduce((z, p, i) => z + (p.filter((x) => x[0] <= d).pop() || [0, 0])[1] * seed[i] / all, 0).toFixed(4)]);
   }
-  const lineData = (ov, b, curves, today) => { const L = acctsOf(ov, b); return L.length ? withNow(acctCurve(L, curves), today, totalOf(ov, b).ret) : b.type === 'rule' ? from0(b, b.data) : withNow((curves[b.id] || {}).pts || [], today, b.return_pct); };
+  const lineData = (ov, b, curves, today) => { const L = acctsOf(ov, b); return L.length ? withNow(acctCurve(L, curves), today, totalOf(ov, b).ret) : b.type === 'rule' ? [] : withNow((curves[b.id] || {}).pts || [], today, b.return_pct); };
   function linesOf(ov, f, curves, days = 0) {
     const today = ov.today || dayOf(Date.now() / 1000), from = days ? dayOf(Date.parse(`${today}T00:00:00Z`) / 1000 - days * 86400) : '';
     const cutTo = (L) => (L || []).filter((p) => p[0] >= from && num(p[1]) != null);
@@ -94,14 +93,12 @@
   const legendHtml = (L, hide, sel) => L.map((x) => `<button type="button" class="ar-legend-item la-leg${x.id === sel ? ' is-sel' : ''}${hide.has(x.id) ? ' is-off' : ''}" data-l="${esc(x.id)}" aria-pressed="${!hide.has(x.id)}" title="누르면 선을 켜고 끕니다"><i style="--c:${esc(x.color)}"${x.dash ? ` class="${x.dash === 1 ? 'dash is-dot' : 'dash'}"` : ''} aria-hidden="true"></i>${esc(x.name)} <b></b></button>`).join('');
 
   // ── 정식 규칙 봇 상세 ─────────────────────────────────────────────────
-  const GAP = '+ 는 아레나가 장부보다 불리하게 체결된 것 (비싸게 사거나 싸게 판 것)';
-  const bps = (v) => sign(v, 'bps', 1);
   const empty = (t) => `<div class="ar-empty">${esc(t)}</div>`;
   const wonOf = (v) => num(v) == null ? '—' : `${int(v)}원`;
   function headHtml(ov, b) {
     const acts = b.type === 'rule' ? '' : `<div class="la-acts"><label class="la-switch" title="끄면 새로 사지 않습니다. 보유 종목 매도는 계속합니다"><span>${b.is_enabled ? 'ON' : 'OFF'}</span><input type="checkbox" role="switch" data-toggle="${esc(b.id)}" aria-label="${esc(b.name)} 켜기"${b.is_enabled ? ' checked' : ''} /><i aria-hidden="true"></i></label>
       <button type="button" class="ab-ghost-btn" data-act="clone">복제</button><button type="button" class="ab-ghost-btn" data-act="edit">수정</button><button type="button" class="ab-ghost-btn" data-act="reset">초기화</button><button type="button" class="ab-ghost-btn la-del" data-act="delete">삭제</button></div>`;
-    return `<div class="la-title">${dot(colorOf(ov, b))}<h3 class="card-title">${esc(b.name)}</h3>${kind(b)}${mkt(b)}${ledgerBadge(ov, b)}${stateBadge(b, ov.runner_enabled)}${b.dry_run ? '<span class="ar-badge">가상 매수</span>' : ''}${acts}</div><p class="ar-ins-strategy">${esc(b.type === 'rule' ? (RULE_BOTS[b.id] || {}).line || '' : summary(b).line)}</p>`;
+    return `<div class="la-title">${dot(colorOf(ov, b))}<h3 class="card-title">${esc(b.name)}</h3>${kind(b)}${mkt(b)}${stateBadge(b, ov.runner_enabled)}${b.dry_run ? '<span class="ar-badge">가상 매수</span>' : ''}${acts}</div><p class="ar-ins-strategy">${esc(b.type === 'rule' ? (RULE_BOTS[b.id] || {}).line || '' : summary(b).line)}</p>`;
   }
   /* 요약: 왼쪽 총 평가자산 · 비중, 오른쪽 지표. mix = {us, kr, cash} 원화 (아직 모르면 null) */
   function b1Html(eq, ret, meta, mix, kv) {
@@ -113,13 +110,10 @@
   const partName = (a) => String(a.name || '').replace(/^실험실 (미국 |한국 )?/, '');
   const mixOf = (L, val, cash) => { const m = { us: 0, kr: 0, cash: 0 }; L.forEach((p) => { m[p.currency === 'USD' ? 'us' : 'kr'] += num(val(p)) || 0; }); m.cash = Math.max(0, cash == null ? 0 : cash(m)); return m; };
   const winOf = (st) => `${plain(st.win_rate_pct, '%', 1)}${st.trades_closed ? ` <span class="ar-b1-vs">청산 ${int(st.trades_closed)}건</span>` : ''}`;
-  /* 규칙 봇: 아레나 계좌가 있으면 그 계좌(둘이면 합치고 오른쪽에 계좌마다), 없으면 장부 */
+  /* 규칙 봇: 아레나 계좌 (둘이면 합치고 오른쪽에 계좌마다) */
   function ruleB1(ov, b, d) {
     const L = acctsOf(ov, b), { eq, ret } = totalOf(ov, b);
-    if (!L.length) {
-      return b1Html((d && d.book || b).eq, ret, [b.start && `${esc(b.start)} 시작`, `보유 ${int(d ? d.book.positions.length : b.holds)}종목`].filter(Boolean).join(' · '), d ? mixOf(d.book.positions, (p) => p.value, () => num(d.book.cash) || 0) : null,
-        [['MDD', plain(b.mdd), tone(b.mdd)], ['현금', d ? wonOf(d.book.cash) : '—']]);
-    }
+    if (!L.length) return b1Html(null, null, '', null, []);
     const D = d ? d.arena.filter((a) => a.positions) : [], full = D.length === L.length, st = (a) => (D.find((x) => x.id === a.id) || {}).stats || {};
     const each = (f) => L.length === 1 ? f(L[0]) : L.map((a) => `<span class="la-each"><span class="ar-b1-vs">${esc(partName(a))}</span> ${f(a)}</span>`).join('');
     const sum = (k) => L.reduce((z, a) => z + (num(a[k]) || 0), 0);
@@ -132,10 +126,6 @@
     return b1Html(b.equity_krw, b.return_pct, `${int(b.attempt_no)}회차 · 가동 ${int(b.active_days)}일 · 복제 ${int(b.clone_count)}개`, mix,
       [['승률', winOf(st)], ['MDD', plain(st.mdd_pct), tone(st.mdd_pct)], ['감시 종목 수', `${int(b.watch_count)}종목`], ['보유 슬롯', `${int(b.positions_count)} / ${int(b.max_slots)}`], (b.dry_run || b.dry_run_count) && ['가상 매수', `${int(b.dry_run_count)}건`]].filter(Boolean));
   }
-  const diffsHtml = (rows) => rows && rows.length ? `<div class="ar-table-wrap"><table class="ar-table la-tbl"><thead><tr><th>날짜</th><th class="ar-num">장부</th><th class="ar-num">아레나</th><th class="ar-num" title="아레나 - 장부">격차</th>
-      <th class="ar-num" title="${GAP}">체결가 괴리</th><th class="ar-num">체결 / 미체결</th><th class="ar-num">미체결률</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.trade_date)}</td><td class="ar-num ${tone(r.ledger_return_pct)}">${sign(r.ledger_return_pct)}</td>
-      <td class="ar-num ${tone(r.arena_return_pct)}">${sign(r.arena_return_pct)}</td><td class="ar-num ${tone(r.return_gap_pct)}">${sign(r.return_gap_pct, '%p')}</td><td class="ar-num">${bps(r.avg_gap_bps)}</td>
-      <td class="ar-num">${int(r.filled_count)} / ${int(r.unfilled_count)}</td><td class="ar-num">${plain(r.unfilled_pct)}</td></tr>`).join('')}</tbody></table></div>` : empty('아직 비교한 날이 없습니다.');
   // 종목 칸 · 표는 아레나(arena.js stockCell · positionsView · ordersView)와 같은 모양. 로고는 logo.js(SALogo)가 그리고 실패하면 이니셜만 남긴다
   const logo = (t, n) => window.renderStockLogo ? window.renderStockLogo(t, n, 'sm') : '';
   function stockCell(ticker, name, sub = '') {
@@ -174,15 +164,7 @@
     return { ticker: p.ticker, name: p.name, part: p.part, currency: p.currency, qty: p.qty, reserved: p.reserved_qty, avg: p.avg_price ?? p.entry_price, price: p.price, mv, pnl, ret: pnl == null || !cost ? null : pnl / cost * 100, stop: p.stop_loss_price, trail: p.trailing_stop_price, since: num(p.opened_at) == null ? null : localDay(kr ? 'KR' : 'US', num(p.opened_at) * 1000), tip, delisted: p.delisted };
   }), eq, { custom: true, ...o }) : empty('보유 중인 종목이 없습니다.');
 
-  /* 장부의 보유 · 매매. 몫이 둘인 봇은 몫마다 나눔 (서버가 준 part 이름 그대로) */
-  const PART = { 한국: '한국 몫', 미국: '미국 몫' };
-  function byPart(d, L, table, none) {
-    if (!d.parts.length) return L.length ? table(L) : empty(none);
-    return d.parts.map((p) => { const M = L.filter((x) => x.part === p.name);
-      return `<section><h3 class="la-part">${esc(PART[p.name] || p.name)} <span title="봇 전체 수익률에 보탠 몫">보탠 수익률 <b class="${tone(p.pct)}">${sign(p.pct, '%p')}</b></span></h3>${M.length ? table(M) : empty(none)}</section>`; }).join('');
-  }
-  /* 장부의 보유: 손익 금액은 장부가 준 손익률(살 때 비용 포함)로 평가금액에서 되돌려 구함 */
-  const toolsOf = (d) => {                          // 보유 필터: 두 시장을 함께 들면 시장, 한 시장에서 몫이 둘이면 몫
+  const toolsOf = (d) => {                          // 보유 필터: 두 시장을 함께 들면 시장, 한 시장에서 계좌가 둘이면 계좌
     const mk = (c) => d.positions.filter((p) => p.currency === c).length, us = mk('USD'), kr = mk('KRW');
     if (us && kr) return [['US', '미국', us, (p) => p.currency === 'USD'], ['KR', '한국', kr, (p) => p.currency === 'KRW']];
     const L = d.parts.map(({ name }) => [name, name, d.positions.filter((p) => p.part === name).length, (p) => p.part === name]);
@@ -195,40 +177,23 @@
     return `${L.length ? `<div class="ar-chips" role="group" aria-label="보유 종목 필터">${chip('', '전체', d.positions.length, !on)}${L.map((x) => chip(x[0], x[1], x[2], x === on || !!on && x[0] === on[0])).join('')}</div>` : ''}
       <select class="la-sort" aria-label="보유 종목 정렬">${Object.entries(SORTS).map(([v, [n]]) => `<option value="${v}"${v === sort ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
   };
-  const bookHold = (d, k, sort) => {
-    const on = pickOf(d, k), add = d.parts.length ? `<p class="la-adds" title="봇 전체 수익률에 보탠 몫">보탠 수익률 ${d.parts.map((p) => `<span>${esc(p.name)} <b class="${tone(p.pct)}">${sign(p.pct, '%p')}</b></span>`).join('')}</p>` : '';
-    return add + (d.positions.length ? posTable(d.positions.map((p) => { const v = num(p.value), r = num(p.ret);
-      return { ticker: p.ticker, name: p.name, part: p.part, currency: p.currency, qty: p.shares, avg: p.avg, price: p.price, mv: v, pnl: v == null || r == null ? null : v - v / (1 + r / 100), ret: r, stop: p.stop_loss_price, trail: p.trailing_stop_price,
-        since: p.since, tip: p.plan && p.plan !== '—' ? p.plan : '' }; }), d.eq, { sort, only: on && on[3] }) : empty('보유 중인 종목이 없습니다.'));
-  };
   const RECENT = 30, more = (L) => L.length > RECENT ? `<p class="la-foot">최근 ${RECENT}건만 표시</p>` : '';
   const ORD = (a, z) => [['c-stock', a], ['c-side', '구분 · 상태'], ['c-px', '체결가 · 수량', 1], ['c-pnl', z, 1]];
   const sideOf = (sell) => ['매수', 'ar-up', '매도', 'ar-down'].slice(sell ? 2 : 0, sell ? 4 : 2);
-  const bookTrades = (d) => byPart(d, d.trades, (L) => stackTable('ar-ord-table', ORD('종목 · 날짜', '손익률'), L.slice(0, RECENT).map((t) => {
-    const sell = t.side === 'sell', [txt, c] = sideOf(sell), kr = t.currency === 'KRW', why = esc(t.why), amt = num(t.price) == null ? null : num(t.price) * num(t.shares);
-    return [stockCell(t.ticker, t.name) + line2(`<span class="ar-only-narrow"><span class="${c}">${txt}</span> · </span>${esc(String(t.day).slice(2).replace(/-/g, '.'))}`) + line2(why, 'ar-only-narrow la-reason'),
-      line1(txt, c) + line2(why, 'la-reason'), line1(`${money(t.price, kr)} × ${int(t.shares)}`) + line2(`체결금액 ${money(amt, kr)}`) + (sell ? line2(sign(t.ret), `ar-only-narrow ${tone(t.ret)}`) : ''), line1(sell ? sign(t.ret) : '—', sell ? tone(t.ret) : '')];
-  })) + more(L), '최근 매매가 없습니다.');
-  /* 규칙 장부 비교 (접어 둠): 계좌마다 괴리 요약 · 날짜별 표 */
-  const compareHtml = (L) => L.map((a) => `<section>${L.length > 1 ? `<h4 class="la-part">${esc(partName(a))}</h4>` : ''}<p class="la-adds" title="전환한 날 직전 마감을 0% 로 본 값"><span>장부 수익률 <b class="${tone(a.ledger_return_pct)}">${sign(a.ledger_return_pct)}</b></span><span title="${GAP}">평균 체결가 괴리 <b>${bps(a.avg_gap_bps)}</b></span><span>미체결률 <b>${plain(a.unfilled_pct)}</b></span></p>${a.error ? empty(a.error) : diffsHtml(a.daily_diffs)}</section>`).join('');
-  const foldHtml = (label, inner) => `<details class="la-fold"${S.fold ? ' open' : ''}><summary>${label}<svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>${inner}</details>`;
   /* 아레나 계좌의 보유 · 주문을 한 표로. 계좌가 둘이면 part = 계좌 이름 (필터에 씀) */
   function acctData(D) {
     const L = D.filter((a) => a.positions), many = D.length > 1;
     return { bad: D.filter((a) => a.error).map((a) => empty(`${partName(a)}: ${a.error}`)).join(''), parts: many ? D.map((a) => ({ name: partName(a) })) : [], positions: L.flatMap((a) => a.positions.map((p) => ({ ...p, part: many ? partName(a) : '' }))),
       orders: L.flatMap((a) => a.orders || []).sort((x, y) => (num(y.created_at) || 0) - (num(x.created_at) || 0)), journals: L.flatMap((a) => a.journals || []) };
   }
-  /* 규칙 봇의 보유 · 체결내역. on = 아레나 계좌로 보여 줄지 */
-  function ruleHold(d, on, eq, pick, sort) {
-    if (!on) return bookHold(d.book, pick, sort);
-    const A = acctData(d.arena), n = d.book.positions.length, f = pickOf(A, pick);
-    const main = A.positions.length ? holdHtml(A.positions, eq, { custom: false, sort, only: f && f[3] }) : A.bad ? '' : empty(n ? '아레나 계좌에는 아직 보유 종목이 없습니다.' : '보유 중인 종목이 없습니다.');
-    return A.bad + main + foldHtml(`규칙 장부 비교 보기 <span>장부 ${int(n)}종목</span>`, `${compareHtml(d.arena)}<section><h4 class="la-part">규칙 장부 보유</h4>${bookHold(d.book, '', sort)}</section>`);
+  /* 규칙 봇의 보유 · 체결내역 */
+  function ruleHold(d, eq, pick, sort) {
+    const A = acctData(d.arena), f = pickOf(A, pick);
+    return A.bad + (A.positions.length || !A.bad ? holdHtml(A.positions, eq, { custom: false, sort, only: f && f[3] }) : '');
   }
-  function ruleTrades(d, on) {
-    if (!on) return bookTrades(d.book);
+  function ruleTrades(d) {
     const A = acctData(d.arena);
-    return A.bad + (A.bad && !A.orders.length ? '' : ordersHtml(A.orders, A.journals)) + foldHtml(`규칙 장부 체결 보기 <span>${int(d.book.trades_total)}건</span>`, bookTrades(d.book));
+    return A.bad + (A.bad && !A.orders.length ? '' : ordersHtml(A.orders, A.journals));
   }
   const REASON = { user_cancel: '미체결로 취소', lab_reset: '초기화로 취소', day_expired: '당일 만료', partial_cancelled: '일부 체결 후 취소', partial_expired: '일부 체결 후 만료' };
   const kst = (ts) => num(ts) == null ? '—' : new Date((num(ts) + 32400) * 1000).toISOString().slice(2, 16).replace('T', ' ').replace(/-/g, '.');
@@ -252,29 +217,29 @@
   const RULES = {
     lead: ['실적 주도주', [
       ['미국 시가총액 500위 안, 20일 평균 거래대금 500만 달러 이상, 상장 1년 이상', '10종목 · 종목당 10%'],
-      ['1년 수익률(최근 한 달 제외) 상위 30% 가운데 매출 증가율 · 이익 개선 · 매출 가속 점수가 높은 순', '남는 돈으로 1년 수익률 상위 20% 종목의 짧은 급락을 매수', '장 마감 뒤 정하고 다음 거래일 시가에 매수'],
-      ['20거래일마다 점검해 20위 밖이면 다음 거래일 시가에 교체', '새 실적에서 매출 증가율이 둔화하고 순이익이 줄면 점검일을 기다리지 않고 매도', '급락 매수분은 5일선을 회복하거나 5거래일이 지나면 매도'],
-      ['가격 손절 없음 · 순위와 실적으로만 매도', '왕복 비용 0.20% 반영']]],
+      ['1년 수익률(최근 한 달 제외) 상위 30% 가운데 매출 증가율 · 이익 개선 · 매출 가속 점수가 높은 순', '남는 돈으로 1년 수익률 상위 20% 종목의 짧은 급락을 매수', '장 마감 뒤 정하고 다음 거래일 개장 직후부터 매수'],
+      ['20거래일마다 점검해 20위 밖이면 다음 거래일에 교체', '새 실적에서 매출 증가율이 둔화하고 순이익이 줄면 점검일을 기다리지 않고 매도', '급락 매수분은 5일선을 회복하거나 5거래일이 지나면 매도'],
+      ['가격 손절 없음 · 순위와 실적으로만 매도', '거래 비용은 모의 계좌에 실제로 든 만큼']]],
     small: ['조용한 소형주', [
       ['한국 보통주 시가총액 40억 원 이상 가운데 하위 20%, 20일 평균 거래대금 1억 원 이상, 상장 1년 이상', '20종목 · 종목당 5%'],
       ['최근 60거래일 변동성이 가장 큰 3분의 1을 뺀 뒤 시가총액이 작은 순', '하루 거래대금의 5%까지만 최대 20거래일에 나눠 매수', '시가가 상한가 근처(+29%)면 매수하지 않음'],
       ['120거래일(약 반년)마다 점검해 40위 밖이면 매도', '매도도 하루 거래대금의 5%까지 다 팔릴 때까지 나눠서'],
-      ['가격 손절 없음 · 순위로만 매도', '왕복 비용 0.80% 반영']]],
+      ['가격 손절 없음 · 순위로만 매도', '거래 비용은 모의 계좌에 실제로 든 만큼']]],
     day: ['하루 보유', [
       ['미국 500위 안 1년 수익률 상위 20%, 거래대금이 급증한 종목, 실적 주도주 점수 상위 20종목', '최대 5종목 · 종목당 이 규칙 자금의 20%'],
       ['뉴욕 오후 3시 45분에 오늘 분봉과 일봉으로 점수를 한 번 매김', '예상 초과 수익이 왕복 비용의 2배 이상인 종목만 점수 순으로 매수'],
       ['다음 거래일 뉴욕 오전 10시에 모두 매도'],
-      ['가격 손절 없음 · 하루만 보유', '맞는 종목이 없으면 현금 · 조기 폐장일에는 매수하지 않음', '왕복 비용 0.20% 반영']]],
+      ['가격 손절 없음 · 하루만 보유', '맞는 종목이 없으면 현금 · 조기 폐장일에는 매수하지 않음', '거래 비용은 모의 계좌에 실제로 든 만큼']]],
     earn: ['실적 급등주', [
       ['미국 시가총액 1,000위 안, 20일 평균 거래대금 2,000만 달러 이상, 전 거래일 마감 뒤 실적을 공시한 회사', '최대 5종목 · 종목당 이 규칙 자금의 20%'],
       ['뉴욕 오전 10시에 전일 종가보다 10% 이상 오른 종목', '평소보다 거래대금이 많이 몰린 순으로 바로 매수'],
       ['산 날부터 20거래일 뒤 뉴욕 오후 3시 55분에 매도 (조기 폐장일은 오후 12시 55분)'],
-      ['가격 손절 없음 · 기간으로만 매도', '맞는 종목이 없으면 현금', '왕복 비용 0.20% 반영']]],
+      ['가격 손절 없음 · 기간으로만 매도', '맞는 종목이 없으면 현금', '거래 비용은 모의 계좌에 실제로 든 만큼']]],
     etf: ['한국 장중 ETF', [
       ['국내 지수 · 업종 · 테마 ETF 거래대금 상위 100개 (레버리지 · 인버스 · 채권 · 커버드콜 제외)', '최대 5종목 · 종목당 20%'],
       ['오후 1시부터 3시 10분까지 10분마다 점수를 매겨 예상 초과 수익이 왕복 비용보다 큰 ETF 매수', '1,000원 미만이거나 당일 29% 이상 오른 것, 이미 든 ETF 와 거의 같이 움직이는 것은 제외'],
       ['다음 거래일 오전 9시 30분에 모두 매도'],
-      ['가격 손절 없음 · 하루만 보유', '맞는 ETF 가 없으면 현금', '왕복 비용 0.13% 반영']]] };
+      ['가격 손절 없음 · 하루만 보유', '맞는 ETF 가 없으면 현금', '거래 비용은 모의 계좌에 실제로 든 만큼']]] };
   const RULE_BOTS = { 'us-lead': { line: '실적이 빠르게 느는 미국 강세주 10종목을 20거래일마다 점검해 교체', rules: ['lead'] }, 'kr-small': { line: '변동성이 낮은 한국 초소형주 20종목을 약 반년마다 점검해 교체', rules: ['small'] },
     hybrid: { line: '실적 주도주와 조용한 소형주에 5천만 원씩 · 두 쪽의 돈은 서로 옮기지 않음', rules: ['lead', 'small'] }, 'us-intraday': { line: '하루 보유와 실적 급등주에 5천만 원씩 · 장중 점수와 실적 공시로 매매', rules: ['day', 'earn'] },
     'kr-intraday': { line: '오후에 점수가 높은 국내 ETF 를 사서 다음 거래일 오전 9시 30분에 매도', rules: ['etf'] } };
@@ -531,8 +496,8 @@
   function paintDetail() {
     const b = current(), d = S.detail, tabs = $('#laTabs'), panel = $('#laPanel');
     if (!b) { put($('#laHead'), ''); put($('#laB1'), ''); tabs.hidden = true; $('#laTools').hidden = true; put(panel, empty('봇을 골라 주세요.')); return; }
-    const rule = b.type === 'rule', on = acctsOf(S.ov, b).length > 0, tab = S.tab[b.type] || 'hold';
-    const H = !d ? null : !rule ? { positions: d.positions, parts: [], orders: d.orders } : on ? acctData(d.arena) : { ...d.book, orders: null };
+    const rule = b.type === 'rule', tab = S.tab[b.type] || 'hold';
+    const H = !d ? null : !rule ? { positions: d.positions, parts: [], orders: d.orders } : acctData(d.arena);
     put($('#laHead'), headHtml(S.ov, b));
     put($('#laB1'), rule ? ruleB1(S.ov, b, d) : nocodeB1(b, d));
     tabs.hidden = false;
@@ -541,7 +506,7 @@
       tabs.innerHTML = TABS[b.type].map(([k, n]) => `<button type="button" class="ar-subtab" role="tab" id="laTab-${k}" data-t="${k}" aria-controls="laPanel">${n} <span class="ar-subtab-n"></span></button>`).join('');
       tabs.classList.remove('tab-slide');
     }
-    const count = !d ? {} : { hold: H.positions.length, trades: H.orders ? H.orders.length : d.book && d.book.trades_total, orders: H.orders && H.orders.length, watch: ((d.watch || {}).items || []).length };
+    const count = !d ? {} : { hold: H.positions.length, trades: H.orders && H.orders.length, orders: H.orders && H.orders.length, watch: ((d.watch || {}).items || []).length };
     tabs.querySelectorAll('.ar-subtab').forEach((t) => {
       const on = t.dataset.t === tab, n = t.querySelector('.ar-subtab-n'), c = count[t.dataset.t] ? int(count[t.dataset.t]) : '';
       t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
@@ -552,7 +517,7 @@
     const tools = $('#laTools'), T = d && tab === 'hold' ? holdTools(H, S.pick[S.key], S.sort) : '';
     tools.hidden = !T; put(tools, T);
     if (!d) return;
-    put(panel, { rules: () => rulesHtml(b), hold: () => rule ? ruleHold(d, on, totalOf(S.ov, b).eq, S.pick[S.key], S.sort) : holdHtml(d.positions, b.equity_krw, { sort: S.sort }), trades: () => ruleTrades(d, on),
+    put(panel, { rules: () => rulesHtml(b), hold: () => rule ? ruleHold(d, totalOf(S.ov, b).eq, S.pick[S.key], S.sort) : holdHtml(d.positions, b.equity_krw, { sort: S.sort }), trades: () => ruleTrades(d),
       watch: () => watchHtml(d.watch, b), orders: () => ordersHtml(d.orders, d.journals) }[tab]());
   }
 
@@ -630,8 +595,7 @@
     const stale = () => my !== S.seq || S.key !== keyOf(b);
     try {
       if (b.type === 'rule') {
-        const [book, ...arena] = await Promise.all([api(`/${b.id}`, 'GET', null, BOOK),
-          ...linked(S.ov, b).map((a) => a.id == null ? a : api(`/agents/${a.id}`).then((d) => ({ ...a, ...d.agent, daily_diffs: d.daily_diffs, stats: d.stats, raw: d, positions: d.positions, orders: d.orders, journals: d.journals }), (e) => ({ ...a, error: e.message })))]);
+        const arena = await Promise.all(linked(S.ov, b).map((a) => a.id == null ? a : api(`/agents/${a.id}`).then((d) => ({ ...a, ...d.agent, stats: d.stats, raw: d, positions: d.positions, orders: d.orders, journals: d.journals }), (e) => ({ ...a, error: e.message }))));
         if (stale()) return;
         arena.forEach((a) => {                     // 최신 총자산 · 기록을 목록과 차트에도
           if (!a.raw) return;
@@ -639,7 +603,7 @@
           S.ov.arena = S.ov.arena.map((x) => x.id === a.id ? { ...x, ...a.raw.agent } : x);
           delete a.raw;
         });
-        S.detail = { book, arena };
+        S.detail = { arena };
       } else {
         const d = await api(`/agents/${b.id}`);
         if (stale()) return;
@@ -667,7 +631,7 @@
   const reload = async () => { await loadOverview(); await loadDetail(!!S.detail); };
   function select(key) {
     if (key === S.key) return;
-    S.key = key; S.detail = null; S.fold = false; S.hide.delete(key);
+    S.key = key; S.detail = null; S.hide.delete(key);
     put($('#laPanel'), '<div class="ab-muted">불러오는 중...</div>');
     repaint(); loadDetail();
   }
@@ -915,7 +879,6 @@
     const view = () => { $('#laPanel').querySelectorAll('.la-scroll').forEach((w) => { w.scrollTop = 0; }); paintDetail(); };       // 고르면 맨 위부터
     $('#laTools').addEventListener('click', (e) => { const c = e.target.closest('[data-m]'); if (c) { S.pick[S.key] = c.dataset.m; view(); } });
     $('#laTools').addEventListener('change', (e) => { if (e.target.matches('.la-sort')) { S.sort = e.target.value; view(); } });
-    $('#laPanel').addEventListener('toggle', (e) => { if (e.target.isConnected && e.target.matches('.la-fold')) S.fold = e.target.open; }, true);
     window.addEventListener('hashchange', () => { if (S.ov && botsOf(S.ov).some((b) => keyOf(b) === hashKey())) select(hashKey()); });
     bindModal($('#laModal'), closeForm); bindModal($('#laDelModal'), closeDel);
     $('#laDelOk').addEventListener('click', remove);
@@ -956,6 +919,6 @@
     document.addEventListener('visibilitychange', poll);
     poll();
   }
-  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, bookHold, holdTools, TABS, rulesHtml, RULE_BOTS, bookTrades, compareHtml, linked, diffsHtml, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2, PRESETS, preset, aiHtml };
+  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, holdTools, TABS, rulesHtml, RULE_BOTS, linked, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2, PRESETS, preset, aiHtml };
   if ($('#laRoot')) bind();
 })();

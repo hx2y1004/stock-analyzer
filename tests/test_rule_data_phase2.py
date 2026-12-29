@@ -53,7 +53,6 @@ def env(monkeypatch):
     if "sqlalchemy" not in app.extensions:
         M.db.init_app(app)
     import bots.rule_launch as L                            # 다른 시험이 app 을 불러와도 전환은 시험이 켤 때만
-    monkeypatch.setattr(L.T, "RULE_LAUNCH_DATE", None)      # 날짜가 정해져 있어도 시험은 비운 채 시작
     keep = dict(L.D), dict(L._s)
     L.D.clear()
     L.init()

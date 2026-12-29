@@ -472,24 +472,7 @@ def test_grade_c_limits_stay_for_everyone_else():
     assert LR.fit_qty(a, "US", inst, "regular", Dec(99), CLOCK["t"], Dec("0.2"))[0] > 100 > 10 >= LR.fit_qty(b, "US", inst, "regular", Dec(99), CLOCK["t"], Dec("0.2"))[0]
 
 
-# ── 규칙 봇의 할 일 · 토스 응답 ─────────────────────────────────────────
-def test_rule_job_waits_for_partial_and_resells_the_rest(monkeypatch):
-    from types import SimpleNamespace as N
-    saved = []
-    monkeypatch.setattr(LR, "_save", lambda j, now, **kw: saved.append(kw))
-    a = lab()
-    o = M.ArenaOrder(agent_id=a.id, idempotency_key="k", request_hash="h", ticker=KR, market="KR", side="SELL", order_type="LIMIT", status="PARTIAL", req_qty=10, fill_qty=4, fill_price=1)
-    db.session.add(o)
-    db.session.commit()
-    LR._settle(N(order_id=o.id, side="SELL", attempt=1), 0)
-    assert not saved
-    o.status = "FILLED"
-    db.session.commit()
-    LR._settle(N(order_id=o.id, side="SELL", attempt=1), 0)
-    LR._settle(N(order_id=o.id, side="BUY", attempt=1), 0)
-    assert saved[0]["attempt"] == 2 and saved[0]["order_id"] is None and saved[1]["status"] == "filled"
-
-
+# ── 토스 응답 ─────────────────────────────────────────
 def test_toss_trades_parsing(monkeypatch):
     body = {}
 

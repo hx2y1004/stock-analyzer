@@ -46,7 +46,7 @@ INDEX = {"US": "SPY", "KR": "069500.KS"}        # 지수 급락 확인용
 DISC_DAYS, BAD_NEWS = 14, {"offering": "유상증자", "insider_sell": "내부자 매도"}     # 추세 셋업의 '주의 공시' 와 같은 기준
 RAW = {"regular": "regular", "premarket": "pre", "afterhours": "after"}     # 미국 주간거래(overnight)는 자동 청산이 없어 뺌
 
-D = {}                          # db · State · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have) · Snapshot · Disclosure · Holding · Signal · PosState · Movers
+D = {}                          # db · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have) · Snapshot · Disclosure · Holding · Signal · PosState · Movers
 _MEM = {"last": 0.0}
 _SRC, _DAY, _LIVE, _MIN, _TIER, _WAIT, _SNAP = {}, {}, {}, {}, {}, {}, {}
 GUARD = threading.RLock()       # 주문 한 건과 설정 변경 · 초기화가 겹치지 않게
@@ -162,14 +162,10 @@ def _source(kind, market, now, most=300):
     hit = _SRC.get((kind, market, most))
     if hit and 0 <= now - hit[0] < 300:
         return hit[1]
-    U, S = D["Universe"], D["State"]
+    U = D["Universe"]
     q = U.query.filter(U.market == market, U.cap_rank.isnot(None), U.turnover.isnot(None))
     if kind == "rule_us_pool":
-        pool, since = [], str(EX.kst_date(now) - timedelta(days=7))
-        for bot in ("rule_us_intraday", "dry:rule_us_intraday"):        # 정식 장부가 아직 없으면 숨겨 돌리는 장부
-            for (text,) in S.query.filter(S.bot_key == bot, S.check_date >= since).order_by(S.check_date.desc()).with_entities(S.orders_json).limit(3):
-                pool = pool or (json.loads(text or "{}").get("day") or {}).get("pool") or []
-        q = q.filter(U.ticker.in_(pool or [""]))
+        q = q.filter(U.ticker.in_(LR.T.us_day_pool() or [""]))
     out = [(u.ticker, u.turnover) for u in q.order_by(U.turnover.desc(), U.ticker).limit(most) if EX.TICKER_RE[market[:2]].match(u.ticker)]
     _SRC[kind, market, most] = now, out
     return out
@@ -1240,7 +1236,7 @@ def _clean(now):
 
 def tick(now=None):
     """→ 이번에 보낸 주문 수"""
-    if "State" not in D:
+    if "Universe" not in D:
         return 0
     now = EX._now() if now is None else now
     if 0 <= now - _MEM["last"] < CYCLE:

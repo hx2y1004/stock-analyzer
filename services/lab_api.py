@@ -1,5 +1,5 @@
 """실험실 API (통합 4단계) — /api/arena/v1/lab/*. 소유자(_is_toss_owner) 전용, 모든 응답 no-store.
-정식 규칙 봇(장부를 따라 하는 계좌)은 보기만 하고, 커스텀 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화 · 삭제를 할 수 있음."""
+정식 규칙 봇은 보기만 하고, 커스텀 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화 · 삭제를 할 수 있음."""
 import json
 import secrets
 
@@ -42,7 +42,7 @@ def _agent(agent_id, nocode=False):
     if a is None or a.status == DELETED or not EX.is_lab(a) or not (RUN.is_nocode(a) or a.rule_book in LR.BOOKS):
         raise ArenaError(404, "not_found", "실험실 봇이 없습니다")
     if nocode and not RUN.is_nocode(a):
-        raise ArenaError(409, "rule_bot", "정식 규칙 봇은 장부를 따라 하는 계좌라 바꿀 수 없습니다")
+        raise ArenaError(409, "rule_bot", "정식 규칙 봇은 규칙대로만 매매하는 계좌라 바꿀 수 없습니다")
     return a
 
 
@@ -58,25 +58,13 @@ def _count(a):
     return EX.M("ArenaPosition").query.filter_by(agent_id=a.id).count()
 
 
-def _diffs(rule_book, limit):
-    X = D["DailyDiff"]
-    keys = ("trade_date", "ledger_return_pct", "arena_return_pct", "return_gap_pct", "ledger_cash_krw", "arena_cash_krw", "ledger_positions",
-            "arena_positions", "avg_gap_bps", "filled_count", "unfilled_count", "unfilled_pct")
-    return [{k: getattr(r, k) for k in keys} for r in X.query.filter_by(rule_book=rule_book).order_by(X.trade_date.desc()).limit(limit)]
-
-
-def _rule_bot(rule_book, a, limit=10):
+def _rule_bot(rule_book, a):
     """a = 계좌(시작 전이면 None). key 는 화면용 이름 — 규칙의 내부 이름은 내보내지 않음"""
     slug, nick = LR.BOOKS[rule_book]
-    rows, start = _diffs(rule_book, limit), LR.start_day()
-    n, bad = sum(r["filled_count"] + r["unfilled_count"] for r in rows), sum(r["unfilled_count"] for r in rows)
-    gaps = [(r["avg_gap_bps"], r["filled_count"]) for r in rows if r["avg_gap_bps"] is not None and r["filled_count"]]
-    eq, ret = _return_pct(a) if a else (None, None)
+    start, (eq, ret) = LR.start_day(), _return_pct(a) if a else (None, None)
     return {"type": "rule", "id": a.id if a else None, "key": slug, "slug": a.slug if a else slug, "name": nick, "market": LR._spec(rule_book)[1],
             "status": "running" if a and start else "waiting", "start_date": start, "attempt_no": int(a.attempt_no or 1) if a else None,
-            "equity_krw": eq, "ledger_return_pct": next((r["ledger_return_pct"] for r in rows if r["ledger_return_pct"] is not None), None),
-            "arena_return_pct": ret, "avg_gap_bps": round(sum(g * k for g, k in gaps) / sum(k for _, k in gaps), 2) if gaps else None,
-            "unfilled_pct": round(bad / n * 100, 2) if n else None, "positions_count": _count(a) if a else 0, "max_slots": LR._slots(rule_book), "daily_diffs": rows}
+            "equity_krw": eq, "arena_return_pct": ret, "positions_count": _count(a) if a else 0, "max_slots": LR._slots(rule_book)}
 
 
 def _stored(a):
@@ -161,9 +149,6 @@ def detail(agent_id):
            "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id).order_by(J.id.desc()).limit(50)]}
     if RUN.is_nocode(a):
         out["watch"] = RUN.snapshot(a.id)
-    else:
-        out["agent"].pop("daily_diffs")
-        out["daily_diffs"] = _diffs(a.rule_book, 90)
     return API._resp(out)
 
 
