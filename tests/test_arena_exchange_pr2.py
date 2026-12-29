@@ -90,7 +90,7 @@ app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", SQLALCHEMY_TRACK_MODIFICA
 models.db.init_app(app)
 MODELS = {n: getattr(models, n) for n in ("ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog",
                                           "ArenaJournal", "ArenaEquitySnapshot", "ArenaLiquidityCache",
-                                          "ArenaMirrorPosition", "ArenaConfig")}
+                                          "ArenaMirrorPosition", "ArenaConfig", "LabOrderFillState")}
 USER = {"u": None}
 ADMIN = {"on": False}
 

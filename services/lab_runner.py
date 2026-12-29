@@ -87,7 +87,7 @@ def _pick(v, name, allowed):
 
 def validate_strategy_config(cfg):
     """v1 설정 검사 → 빠진 값을 채운 새 설정. 어긋나면 ArenaError 400. 매도 조건은 기본값을 넣지 않음"""
-    _keys(cfg, "설정", ("version", "market", "sessions", "watchlist", "entry", "exit"))
+    _keys(cfg, "설정", ("version", "market", "sessions", "watchlist", "entry", "exit", "trade_fill_enabled", "fill_share"))
     if cfg.get("version") != 1 or isinstance(cfg.get("version"), bool):
         _bad("version 은 1 이어야 합니다")
     market = _pick(cfg.get("market"), "market", ("US", "KR"))
@@ -147,12 +147,18 @@ def validate_strategy_config(cfg):
         _bad("매도 조건이 하나는 있어야 합니다")
     if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
         _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")
+    fill, share = cfg.get("trade_fill_enabled", False), _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1)
+    if not isinstance(fill, bool):
+        _bad("trade_fill_enabled 는 true 또는 false 여야 합니다")
+    if fill:                                                            # 꺼짐 · 1 은 기본값이라 적지 않음(예전 설정과 같은 모양이라야 저장할 때 새 회차가 안 됨)
+        out["trade_fill_enabled"] = True
+    if share != 1:
+        out["fill_share"] = share
     return out
 
 
 # ── 봇 · 날짜 ───────────────────────────────────────────────────────────
-def is_nocode(a):
-    return EX.is_lab(a) and a.rule_book is None and a.strategy_config_json is not None
+is_nocode = EX.is_nocode
 
 
 def nocode_query():
@@ -399,7 +405,7 @@ def was_above_vwap(bars):
 def _tiers(tickers, now):
     """1티어(웹소켓)로 받고 있는 종목. 보유 · 미체결이 있는 종목만 슬롯에 들어가므로 그것만 물어봄(60초 재사용)"""
     held = {t for (t,) in EX.M("ArenaPosition").query.with_entities(EX.M("ArenaPosition").ticker).distinct()}
-    held |= {t for (t,) in EX.M("ArenaOrder").query.filter_by(status="PENDING").with_entities(EX.M("ArenaOrder").ticker).distinct()}
+    held |= {t for (t,) in EX.M("ArenaOrder").query.filter(EX.M("ArenaOrder").status.in_(EX.OPEN)).with_entities(EX.M("ArenaOrder").ticker).distinct()}
     w, end = EX.D["quotes"].worker(), time.monotonic() + TIER_SEC
     for t in tickers:
         if t not in held or w is None or not getattr(w, "enabled", True) or time.monotonic() >= end:
@@ -562,7 +568,7 @@ def _buy(a, cfg, z, now):
     ses, tv = EX.session_of(m, now, inst.get("is_nxt_listed")), inst.get("avg_turnover_20d")
     if ses == "closed":
         return _wait(a, t, now, RETRY, "NXT 거래 종목이 아님") or 0
-    if ses == "extended" and m == "US" and inst.get("grade") != "A":
+    if ses == "extended" and m == "US" and inst.get("grade") != "A" and not EX.uses_trade_fill(a):
         return _wait(a, t, now, RETRY, "장외는 A등급만") or 0
     if tv is None or tv < (cfg["watchlist"]["min_avg_turnover_20d"] or 0):
         return _wait(a, t, now, RETRY, "거래대금 부족" if tv is not None else "거래대금 확인 안 됨") or 0
@@ -630,7 +636,7 @@ def manage(bots, now, on):
     if not cfgs:
         return 0
     old = []
-    for o in O.query.filter(O.agent_id.in_(cfgs), O.status == "PENDING"):
+    for o in O.query.filter(O.agent_id.in_(cfgs), O.status.in_(EX.OPEN), O.session != "auto"):      # 자동 청산 매도는 다 팔릴 때까지 둠
         a, cfg = cfgs[o.agent_id]
         limit = SELL_WAIT if o.side == "SELL" else BUY_WAIT if on and a.is_enabled is not False and not _too_late(cfg, o.market, now) else 0
         if now - EX._epoch(o.created_at) >= limit:
@@ -695,7 +701,7 @@ def watch(bots, now, on, left):
     for a, cfg in live[turn:] + live[:turn]:                            # 늘 같은 봇이 먼저 사지 않게
         aid, m, slots, items = a.id, cfg["market"], cfg["entry"]["max_slots"], []
         held = {t for (t,) in P.query.filter_by(agent_id=aid).with_entities(P.ticker)}
-        wait = {t for (t,) in O.query.filter_by(agent_id=aid, status="PENDING", side="BUY").with_entities(O.ticker)}
+        wait = {t for (t,) in O.query.filter(O.agent_id == aid, O.status.in_(EX.OPEN), O.side == "BUY").with_entities(O.ticker)}
         s = session(m, now)
         gate = "신규 매수 꺼짐" if not on else "당일 청산 시간" if _too_late(cfg, m, now) else None
         for i, t in enumerate(lists[aid]):

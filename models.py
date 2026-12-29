@@ -714,7 +714,7 @@ class ArenaOrder(db.Model):
     order_type          = db.Column(db.String(8), nullable=False)                   # MARKET | LIMIT
     tif                 = db.Column(db.String(4), default="DAY")
     expires_at          = db.Column(db.DateTime)                                    # UTC naive
-    status              = db.Column(db.String(16), nullable=False, index=True)      # PENDING | FILLED | CANCELLED | EXPIRED | REJECTED
+    status              = db.Column(db.String(16), nullable=False, index=True)      # PENDING | PARTIAL(실험실 실체결 계좌만) | FILLED | CANCELLED | EXPIRED | REJECTED
     session             = db.Column(db.String(16))
     req_qty             = db.Column(db.Integer)
     limit_price         = db.Column(db.Numeric(18, 4))
@@ -1029,3 +1029,13 @@ class LabRuleDailyDiff(db.Model):
     unfilled_pct      = db.Column(db.Float)
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
     __table_args__ = (db.UniqueConstraint("trade_date", "rule_book", name="uq_lab_rule_daily_diff"),)
+
+
+class LabOrderFillState(db.Model):
+    """실체결(trade_fill_enabled) 주문이 어디까지 체결을 세었는지. 서버가 다시 켜져도 이어서 셈"""
+    __tablename__ = "lab_order_fill_state"
+    order_id          = db.Column(db.Integer, primary_key=True, autoincrement=False)   # arena_orders.id
+    last_trade_ts     = db.Column(db.Float)                            # 마지막으로 본 체결 시각 (epoch 초)
+    last_ts_seen_json = db.Column(db.Text)                             # 그 시각에 이미 본 [[가격, 수량], …] (같은 초의 체결을 두 번 세지 않게)
+    acc_frac_qty      = db.Column(db.Numeric(18, 6), nullable=False, default=0)        # 아직 1주가 안 된 몫
+    updated_at        = db.Column(db.DateTime, default=datetime.utcnow)

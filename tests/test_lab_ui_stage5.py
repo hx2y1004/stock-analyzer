@@ -389,3 +389,12 @@ def test_form_config_matches_the_server():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_partial_fill_label():
+    z = node("""const o = (x) => ({ ticker: '005930.KS', name: '삼성전자', side: 'BUY', order_type: 'LIMIT', req_qty: 100, fill_qty: 30, fill_price: '70000', limit_price: '70000', currency: 'KRW', fee_krw: 1, created_at: 1, ...x });
+      out.live = L.ordersHtml([o({ status: 'PARTIAL' })]); out.end = L.ordersHtml([o({ status: 'FILLED', reject_reason: 'partial_cancelled' })]); out.full = L.ordersHtml([o({ status: 'FILLED', fill_qty: 100 })]);
+      const c = { ...L.BASE, trade_fill_enabled: true, fill_share: 0.1, exit: { ...L.BASE.exit, stop_loss_pct: 5 } }; out.cfg = L.toConfig(L.toForm(c), c).config; out.plain = L.toConfig(L.toForm({ ...L.BASE, exit: c.exit }), L.BASE).config;""")
+    assert "부분 체결 (30/100주)" in z["live"] and "ar-os-pending" in z["live"] and "일부 체결 후 취소" not in z["live"]
+    assert "부분 체결 (30/100주)" in z["end"] and "일부 체결 후 취소" in z["end"] and "부분 체결" not in z["full"]
+    assert z["cfg"]["trade_fill_enabled"] is True and z["cfg"]["fill_share"] == 0.1 and "trade_fill_enabled" not in z["plain"]      # 화면에서 저장해도 꺼지지 않음

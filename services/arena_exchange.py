@@ -28,6 +28,8 @@
  추적 익절(실험실 계좌만): 최고가 대비 trailing_stop_pct % 내려오면 1티어 TRAILING_STOP · 토스 확인가 2회 연속 TRAILING_STOP_S1.
  -40% 넘는 급락(평단 · 최고가 · 손절가 중 가장 높은 값 기준)은 청산 판정 전에 splits.guard_drop
  (에이전트 락 · 행 잠금 바깥, 종목당 5분 쿨다운).
+실체결(trade_fill_enabled, 실험실 계좌만 · 기본 꺼짐): 대기 주문을 토스 최근 체결(없으면 1분봉 거래량)로 조금씩 체결 → PARTIAL.
+ 자동 청산도 즉시 전량이 아니라 session "auto" 대기 매도로 냄. 다른 계좌의 판정 · 시세 칸에는 영향 없음 (_trade_fill).
 실험실 계좌(agent_type "lab"): create_lab_agent · reset_lab_agent. 리더보드 · 관리자 · OAuth · 미러에는 나오지 않는다 (not_lab).
 yfinance 는 어디에서도 부르지 않는다.
 """
@@ -72,6 +74,11 @@ GRADE_US = (Decimal("50000000"), Decimal("5000000"))                         # A
 STOP_CONFIRM_SEC = 10
 GUARD_DROP_RATIO = Decimal("0.60")                                           # max(평단, 최고가, 손절가) 대비 -40% 이하
 PEAK_SAVE_RATIO = Decimal("1.005")                                           # 추적 익절 최고가는 0.5% 이상 오를 때만 DB 기록
+OPEN = ("PENDING", "PARTIAL")                                                 # 아직 안 끝난 주문
+TRADE_TICKERS_MAX = 8                                                        # 실체결: 한 바퀴에 체결을 물어볼 종목 수
+TRADE_GAP_SEC = 9                                                            # 실체결: 같은 종목을 다시 묻기까지 (루프 10초)
+TRADE_BUDGET_SEC = 4                                                         # 실체결: 한 바퀴에 쓰는 조회 시간
+TRADE_SETTLE_SEC = 90                                                        # 실체결: 세션이 바뀐 직후 판정을 쉬는 시간
 LAB = "lab"                                                                  # ArenaAgent.agent_type — 실험실 계좌
 GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
@@ -101,6 +108,8 @@ _S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _S1LOG = {}                        # pos_id → 마지막 '확인가 없음' 로그 시각 (s1 자동 청산, 로그 도배 방지)
 _PEAK = {}                         # pos_id → {"px" 최고가, "db" 그때의 DB peak_price, "t" 마지막 갱신 시각} — 에이전트 락 안에서만 바꾼다
+_TRADE_AT = {}                     # ticker → 마지막으로 체결을 물어본 시각
+_TRADE_USE = {"t": 0.0, "sec": 0.0}
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
 _STATE = {"dirty": True, "watchlist_sync_ts": 0.0, "thread": None, "wake": threading.Event(), "nudge": set(), "nudge_lock": threading.Lock()}
 
@@ -192,6 +201,37 @@ def is_lab(agent):
 def not_lab(A):
     """쿼리 조건: 실험실 계좌가 아님 (agent_type 이 비어 있는 예전 행도 포함)."""
     return A.agent_type.is_distinct_from(LAB)
+
+
+def is_nocode(agent):
+    """설정(strategy_config_json)으로 움직이는 커스텀 봇."""
+    return is_lab(agent) and agent.rule_book is None and agent.strategy_config_json is not None
+
+
+def _fill_opts(agent):
+    """실체결 설정. 커스텀 봇은 자기 설정, 규칙 봇은 lab_rules.BOOK_OPTS, 그 밖의 계좌는 늘 {}."""
+    if not is_lab(agent):
+        return {}
+    try:
+        if is_nocode(agent):
+            z = json.loads(agent.strategy_config_json)
+        else:
+            from services.lab_rules import BOOK_OPTS                          # lab_rules 가 이 파일을 부르므로 쓸 때 가져온다
+            z = BOOK_OPTS.get(agent.rule_book)
+    except Exception:
+        return {}
+    return z if isinstance(z, dict) else {}
+
+
+def uses_trade_fill(agent):
+    """실제 체결을 세어 나눠 체결하는 계좌인지 (기본 False)."""
+    return _fill_opts(agent).get("trade_fill_enabled") is True
+
+
+def fill_share_of(agent):
+    """시장 체결량 가운데 내 몫으로 인정하는 비율 (0 초과 1 이하, 기본 1)."""
+    v = dec(_fill_opts(agent).get("fill_share", 1))
+    return v if v is not None and 0 < v <= 1 else Decimal(1)
 
 
 # ── 종목 · 시장 ───────────────────────────────────────
@@ -797,8 +837,9 @@ def _fees(market, side, gross, is_etf):
     return (gross * rate).quantize(Q4, ROUND_HALF_UP), Decimal(0)
 
 
-def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profit=None, trailing=None):
-    """체결 1건 반영 (락 · 행 잠금 안). pos 는 매도면 필수, 매수면 None 가능 → 생성. → (pos|None, realized_krw|None)"""
+def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profit=None, trailing=None, mark=None):
+    """체결 1건 반영 (락 · 행 잠금 안). pos 는 매도면 필수, 매수면 None 가능 → 생성. → (pos|None, realized_krw|None)
+    남은 수량보다 적으면 PARTIAL: 예약은 수량 비율만큼만 풀고 체결가(가중평균) · 비용 · 손익을 쌓는다. mark = 평가에 쓸 시장가."""
     db = _db()
     P = M("ArenaPosition")
     price = d4(price)
@@ -810,14 +851,23 @@ def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profi
         raise ArenaError(503, "fx_unavailable", "미국 체결에 필요한 환율이 없습니다")
     rate = fx if usd else Decimal(1)
     realized = None
+    done = int(o.fill_qty or 0)
+    left = int(o.req_qty) - done
+    last, held = qty >= left, d4(o.reserved_amount) or Decimal(0)
+    if last:
+        part = held
+    elif o.side == "SELL":
+        part = min(qd, held)
+    else:
+        part = d4(held * qd / left) if usd else Decimal(krw(held * qd / left))
     if o.side == "BUY":
         cost = gross + fee
         if usd:
-            w.reserved_usd = d4(w.reserved_usd) - d4(o.reserved_amount)
+            w.reserved_usd = d4(w.reserved_usd) - part
             w.usd_cash = d4(w.usd_cash) - cost.quantize(Q4, ROUND_HALF_UP)
             cost_krw = krw(cost * rate)
         else:
-            w.reserved_krw = int(w.reserved_krw) - krw(o.reserved_amount)
+            w.reserved_krw = int(w.reserved_krw) - krw(part)
             w.krw_cash = int(w.krw_cash) - krw(cost)
             cost_krw = krw(cost)
         if d4(w.usd_cash) < 0 or int(w.krw_cash) < 0:
@@ -856,18 +906,23 @@ def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profi
         basis = krw(Decimal(int(pos.cost_basis_krw or 0)) * qd / Decimal(pos.qty))
         realized = proceeds_krw - basis
         pos.qty = int(pos.qty) - qty
-        pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(dec(o.reserved_amount) or 0))
+        pos.reserved_qty = max(0, int(pos.reserved_qty or 0) - int(part))
         pos.cost_basis_krw = int(pos.cost_basis_krw or 0) - basis
         if pos.qty <= 0:
             _forget_position(pos.id)
             db.session.delete(pos)
             pos = None
-    o.reserved_amount = 0
-    o.status, o.fill_qty, o.fill_price = "FILLED", qty, price
-    o.fx_rate = rate if usd else None
-    o.fee_krw = krw(fee * rate)
-    o.tax_krw = krw(tax)
-    o.realized_pnl_krw = realized
+    if done:                                                                  # 두 번째 체결부터: 값은 수량 · 금액 가중평균, 비용 · 손익은 합
+        before = d4(o.fill_price) * done
+        o.fill_price = d4((before + gross) / (done + qty))
+        o.fx_rate = d4((before * (d4(o.fx_rate) or rate) + gross * rate) / (before + gross)) if usd else None
+    else:
+        o.fill_price, o.fx_rate = price, rate if usd else None
+    o.reserved_amount = held - part
+    o.status, o.fill_qty = "FILLED" if last else "PARTIAL", done + qty
+    o.fee_krw = krw(fee * rate) + (int(o.fee_krw or 0) if done else 0)
+    o.tax_krw = krw(tax) + (int(o.tax_krw or 0) if done else 0)
+    o.realized_pnl_krw = realized + int(o.realized_pnl_krw or 0) if done and realized is not None else realized
     o.filled_at = _utc_naive(now)
     if q:
         _stamp_quote(o, q)
@@ -881,7 +936,7 @@ def _apply_fill(o, w, pos, qty, price, fx, now, q=None, is_etf=False, take_profi
             sgn = 1 if o.side == "BUY" else -1
             o.slippage_bps = ((price - mid) / mid * Decimal(10000) * sgn).quantize(Decimal("0.01"), ROUND_HALF_UP)
     w.updated_at = _utc_naive(now)
-    D["quotes"].remember(o.ticker, price, now)
+    D["quotes"].remember(o.ticker, price if mark is None else mark, now)
     _STATE["dirty"] = True
     return pos, realized
 
@@ -1048,7 +1103,7 @@ def place_order(agent, body, idem_key=None, now=None):
         if grade == "C":
             raise ArenaError(400, "grade_c_market", "유동성 C 등급은 시장가 주문이 금지됩니다")
     if session == "extended":
-        if grade == "C":
+        if grade == "C" and not (p["order_type"] == "LIMIT" and uses_trade_fill(agent)):
             raise ArenaError(400, "grade_c_extended", "유동성 C 등급은 장외 주문이 금지됩니다")
         if grade == "B" and p["order_type"] != "LIMIT":
             raise ArenaError(400, "grade_b_extended", "유동성 B 등급은 장외에 지정가만 가능합니다")
@@ -1163,7 +1218,7 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                     raise ArenaError(403, "kill_switch", "당일 손실 한도(-3%)로 신규 매수가 잠겼습니다")
                 cap = eq * MAX_EQUITY_PCT if MAX_EQUITY_PCT is not None else None
                 tv = dec(inst.get("avg_turnover_20d"))
-                if tv is not None:
+                if tv is not None and not uses_trade_fill(agent):             # 실체결 계좌는 시장 체결량이 곧 한도
                     tv_cap = tv * TURNOVER_PCT[session if session != "closed" else "regular"] * (fx if market == "US" else 1)
                     cap = tv_cap if cap is None else min(cap, tv_cap)
                 if cap is not None and notional_krw > cap:
@@ -1216,7 +1271,7 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                 fill_px = None
                 if p["order_type"] == "MARKET":
                     fill_px = ref
-                else:
+                elif not uses_trade_fill(agent):                              # 실체결 계좌의 지정가는 접수 뒤의 체결만 센다
                     fill_px = marketable_limit_price(o, q, is_etf)
                 if fill_px is not None:
                     _apply_fill(o, w, pos, qty, fill_px, fx, now, q, is_etf, take_profit=p["tp"],
@@ -1328,20 +1383,29 @@ def _release(o, w, pos):
     _LIMIT_BASE_VOL.pop(o.id, None)
 
 
-def cancel_order(agent, order_id, now=None, reason="CANCELLED"):
+def _close_remainder(o, w, pos, reason):
+    """안 끝난 주문을 마감하고 남은 예약금 · 예약 수량을 푼다 (락 안에서, 커밋은 부르는 쪽).
+    일부라도 체결됐으면 FILLED + partial_cancelled | partial_expired, 하나도 없으면 CANCELLED | EXPIRED + reason."""
+    _release(o, w, pos)
+    expired = reason == "day_expired"
+    if int(o.fill_qty or 0) > 0:
+        o.status, o.reject_reason = "FILLED", "partial_expired" if expired else "partial_cancelled"
+    else:
+        o.status, o.reject_reason = "EXPIRED" if expired else "CANCELLED", reason
+
+
+def cancel_order(agent, order_id, now=None):
     now = _now() if now is None else now
     W, P, O = M("ArenaWallet"), M("ArenaPosition"), M("ArenaOrder")
     with locked(agent.id):
         o = _for_update(O.query.filter_by(id=order_id, agent_id=agent.id)).first()
         if o is None:
             raise ArenaError(404, "not_found", "주문이 없습니다")
-        if o.status != "PENDING":
+        if o.status not in OPEN:
             raise ArenaError(409, "not_pending", f"이미 {o.status} 상태입니다")
         w = _for_update(W.query.filter_by(agent_id=agent.id)).first()
         pos = _for_update(P.query.filter_by(agent_id=agent.id, ticker=o.ticker)).first()
-        _release(o, w, pos)
-        o.status = reason
-        o.reject_reason = "user_cancel" if reason == "CANCELLED" else o.reject_reason
+        _close_remainder(o, w, pos, "user_cancel")
         _db().session.commit()
         _STATE["dirty"] = True
         return {"order": order_dict(o), "wallet": wallet_dict(w)}
@@ -1460,11 +1524,10 @@ def reset_lab_agent(agent, now=None, reason=None):
             if w is None:
                 raise ArenaError(409, "no_wallet", "지갑이 없습니다")
             poss = _for_update(P.query.filter_by(agent_id=a.id)).all()
-            orders = _for_update(O.query.filter_by(agent_id=a.id, status="PENDING")).all()
-            pos_ids, order_ids = [p.id for p in poss], [o.id for o in orders]
+            orders = _for_update(O.query.filter(O.agent_id == a.id, O.status.in_(OPEN))).all()
+            pos_ids, order_ids, by = [p.id for p in poss], [o.id for o in orders], {p.ticker: p for p in poss}
             for o in orders:
-                o.reserved_amount = 0
-                o.status, o.reject_reason = "CANCELLED", "lab_reset"
+                _close_remainder(o, w, by.get(o.ticker), "lab_reset")
             for p in poss:
                 db.session.delete(p)
             start = int(w.initial_krw)
@@ -1606,7 +1669,7 @@ def process_ticker(ticker, now=None, q=None):
     """한 종목의 미체결 지정가(T4 · S2) · 만료와 자동 손절 · 익절(T6 · T7 · S3-Fallback) 판정. → 처리 건수."""
     now = _now() if now is None else now
     O, P = M("ArenaOrder"), M("ArenaPosition")
-    pend = O.query.filter_by(ticker=ticker, status="PENDING").all()
+    pend = O.query.filter(O.ticker == ticker, O.status.in_(OPEN)).all()
     poss = P.query.filter(P.ticker == ticker, _has_exit(P)).all()
     if not pend and not poss:
         return 0
@@ -1620,7 +1683,9 @@ def process_ticker(ticker, now=None, q=None):
             if _guard_drop(ticker, now):                                      # 락 밖
                 _db().session.expire_all()
                 poss = P.query.filter(P.ticker == ticker, _has_exit(P)).all()
-                pend = O.query.filter_by(ticker=ticker, status="PENDING").all()
+                pend = O.query.filter(O.ticker == ticker, O.status.in_(OPEN)).all()
+    if any(o.session == "auto" or uses_trade_fill(M("ArenaAgent").query.get(o.agent_id)) for o in pend):
+        q = {**q, **_trade_data(ticker, market, now)}                         # 네트워크 (락 밖). 전용 칸이라 다른 계좌는 보지 않는다
     n = 0
     agents = sorted({o.agent_id for o in pend} | {p.agent_id for p in poss})
     for aid in agents:
@@ -1650,13 +1715,16 @@ def _process_agent_ticker(aid, ticker, market, now, q, mode):
         fx = None
         if market == "US":
             fx = _fx_valuation(aid)
-        orders = _for_update(O.query.filter_by(agent_id=aid, ticker=ticker, status="PENDING")).all()
+        orders = _for_update(O.query.filter(O.agent_id == aid, O.ticker == ticker, O.status.in_(OPEN))).all()
+        real = uses_trade_fill(agent)
         for o in orders:
             pos = _for_update(P.query.filter_by(agent_id=aid, ticker=ticker)).first()
             if o.expires_at is not None and _epoch(o.expires_at) <= now:
-                _release(o, w, pos)
-                o.status, o.reject_reason = "EXPIRED", "day_expired"
+                _close_remainder(o, w, pos, "day_expired")
                 n += 1
+                continue
+            if o.session == "auto" or real:                                   # 실체결: 1티어 호가 · 확인가 판정보다 먼저, 시세가 없어도
+                n += _trade_fill(agent, o, w, pos, q, now, session, is_nxt, is_etf, grade, fx)
                 continue
             if session == "closed" or price is None or o.order_type != "LIMIT":
                 continue
@@ -1687,17 +1755,10 @@ def _process_agent_ticker(aid, ticker, market, now, q, mode):
             if fill is not None:
                 if o.market == "US" and not fx:
                     continue
-                tp = trailing = None
-                if o.side == "BUY" and o.journal_id:
-                    jr = M("ArenaJournal").query.get(o.journal_id)
-                    try:
-                        ctx = json.loads(jr.context_snapshot_json or "{}") if jr else {}
-                        tp = dec(ctx.get("take_profit_price"))
-                        if is_lab(agent):
-                            trailing = _parse_trailing(ctx, "BUY")
-                    except Exception:
-                        log.warning("[ARENA] 주문 %s 의 익절 · 추적 값을 읽지 못했습니다", o.id)
-                _apply_fill(o, w, pos, o.req_qty, fill, fx, now, q, is_etf, take_profit=tp, trailing=trailing)
+                if is_nocode(agent):
+                    fill = d4(o.limit_price)                                  # 커스텀 봇은 대기 지정가를 유리한 값으로 고쳐 주지 않는다
+                tp, trailing = _entry_exits(agent, o)
+                _apply_fill(o, w, pos, int(o.req_qty) - int(o.fill_qty or 0), fill, fx, now, q, is_etf, take_profit=tp, trailing=trailing)
                 _S2.pop(o.id, None)
                 _LIMIT_BASE_VOL.pop(o.id, None)
                 n += 1
@@ -1709,6 +1770,138 @@ def _process_agent_ticker(aid, ticker, market, now, q, mode):
             check_kill(agent, w, now, fx)
         db.session.commit()
     return n
+
+
+def _entry_exits(agent, o):
+    """매수 주문에 담아 둔 익절가 · 추적 익절 값 → (익절가|None, 추적|None)."""
+    tp = trailing = None
+    if o.side == "BUY" and o.journal_id:
+        jr = M("ArenaJournal").query.get(o.journal_id)
+        try:
+            ctx = json.loads(jr.context_snapshot_json or "{}") if jr else {}
+            tp = dec(ctx.get("take_profit_price"))
+            if is_lab(agent):
+                trailing = _parse_trailing(ctx, "BUY")
+        except Exception:
+            log.warning("[ARENA] 주문 %s 의 익절 · 추적 값을 읽지 못했습니다", o.id)
+    return tp, trailing
+
+
+# ── 실체결 (trade_fill_enabled 계좌) ───────────────────────────
+def _session_start(market, now):
+    """지금 세션(장전 · 정규 · 장후)이 시작한 시각 epoch | None (장 닫힘 · 미국 주간거래)."""
+    import market.market_hours as mh
+    dt = datetime.fromtimestamp(now, timezone.utc)
+    if market == "US":
+        return mh.session_start_dt("US", dt).timestamp() if mh.us_session(dt) in US_S1_SESSIONS else None
+    if mh.kr_session(dt) == "regular":
+        d = kst_date(now)
+        return datetime(d.year, d.month, d.day, *mh.session_window("KR", d)[0], tzinfo=KST).timestamp()
+    at = mh.session_start_dt("KR", dt)
+    return at.timestamp() if at else None
+
+
+def _trade_data(ticker, market, now):
+    """토스 최근 체결 → {"toss_trades": [(시각, 가격, 수량)] | None, "toss_minutes": [(끝 시각, 고, 저, 종, 수량)] | None}.
+    이번 세션의 체결이 하나도 안 오면(미지원 · 실패 포함) 1분봉으로 대신한다. 한 바퀴의 종목 수 · 시간 · 호출 한도를 넘으면 다음 차례에."""
+    from services import toss_api
+    from services.arena_quotes import parse_ts
+    out, start = {"toss_trades": None, "toss_minutes": None}, _session_start(market, now)
+    if start is None:
+        return out
+    if not 0 <= now - _TRADE_USE["t"] < TRADE_GAP_SEC:
+        _TRADE_USE.update(t=now, sec=0.0)
+    near = [t for t, at in _TRADE_AT.items() if 0 <= now - at < TRADE_GAP_SEC]
+    if ticker in near or len(near) >= TRADE_TICKERS_MAX or _TRADE_USE["sec"] >= TRADE_BUDGET_SEC or not toss_api.trades_room():
+        return out
+    _TRADE_AT[ticker] = now
+    t0 = time.monotonic()
+
+    def rows(name, fn, keys):
+        try:
+            raw = (D.get(name) or fn)(ticker)
+        except Exception as e:
+            log.warning("[ARENA] %s %s 실패: %s", name, ticker, type(e).__name__)
+            return None
+        if raw is None:
+            return None
+        L = [(parse_ts(z.get("timestamp")), *(dec(z.get(k)) for k in keys)) for z in raw]
+        return sorted(z for z in L if None not in z and z[0] <= now + 5 and all(x > 0 for x in z[1:]))
+    out["toss_trades"] = rows("toss_trades", toss_api.get_trades, ("price", "volume"))
+    if not any(z[0] > start for z in out["toss_trades"] or []):
+        out["toss_minutes"] = rows("toss_minutes", toss_api.get_recent_minutes, ("high", "low", "close", "volume"))
+    _TRADE_USE["sec"] += time.monotonic() - t0
+    return out
+
+
+def _new_trades(o, st, q, now, start):
+    """아직 안 센 체결 가운데 내 주문이 받을 수 있는 것 → [(가격, 수량)] 시간순. st(어디까지 봤는지)를 앞으로 옮긴다.
+    주문 접수와 세션 시작보다 뒤의 체결만, 지정가는 엄격히 관통한 것만(매수 체결가 < 지정가 · 매도 >), 자동 청산은 모두."""
+    auto, buy, lim, made = o.session == "auto", o.side == "BUY", d4(o.limit_price), _epoch(o.created_at)
+    last, seen, out = st.last_trade_ts or 0.0, json.loads(st.last_ts_seen_json or "[]"), []
+    old, at = [list(x) for x in seen], last
+    for ts, px, vol in q.get("toss_trades") or []:
+        key = [format(px, "f"), format(vol, "f")]
+        if ts < at:
+            continue
+        if ts == at and key in old:
+            old.remove(key)
+            continue
+        last, seen = (last, seen + [key]) if ts == last else (ts, [key])
+        if ts > max(made, start) and (auto or (px < lim if buy else px > lim)):
+            out.append((px, vol))
+    for end, hi, lo, close, vol in q.get("toss_minutes") or []:
+        begin = end - 60
+        if end > now or begin < made or begin <= start or begin < last or begin == last and seen:
+            continue
+        last, seen = end, []
+        if auto:
+            out.append((close, vol))
+        elif lo < lim if buy else hi > lim:                                   # 지정가를 걸친 봉은 관통한 폭만큼만
+            whole = hi < lim if buy else lo > lim
+            out.append((close, vol if whole else vol * ((lim - lo) if buy else (hi - lim)) / (hi - lo)))
+    st.last_trade_ts, st.last_ts_seen_json = last, json.dumps(seen)
+    return out
+
+
+def _trade_fill(agent, o, w, pos, q, now, session, is_nxt, is_etf, grade, fx):
+    """대기 주문(지정가 · 자동 청산 매도)을 시장에서 실제로 난 체결만큼 채운다 (락 안, 네트워크 없음). → 체결했으면 1."""
+    start = _session_start(o.market, now)
+    if session == "closed" or start is None or o.market == "US" and not fx:
+        return 0
+    auto, left = o.session == "auto", int(o.req_qty) - int(o.fill_qty or 0)
+    ref = d4(o.stop_price) if auto else d4(o.limit_price)                     # 자동 청산의 기준가 = 손절가 · 익절가 · 추적선
+    if o.side == "SELL" and pos is None:                                      # 보유가 사라짐 (있을 수 없는 상태의 방어)
+        _close_remainder(o, w, pos, "no_position")
+        return 1
+    if auto and session == "regular" and q.get("price") is not None and now >= _epoch(day_expiry(o.market, _epoch(o.created_at), is_nxt)):
+        px = market_fill_price(o, q, grade, is_etf) or _s1_market_price(o, q, grade, is_etf)
+        _apply_fill(o, w, pos, left, min(ref, px), fx, now, q, is_etf, mark=q["price"])      # 그날 다 못 팔았으면 다음 정규장에서 전량
+        return 1
+    if now < start + TRADE_SETTLE_SEC or not (q.get("toss_trades") or q.get("toss_minutes")):
+        return 0
+    S = M("LabOrderFillState")
+    st = S.query.get(o.id)
+    if st is None:
+        st = S(order_id=o.id, acc_frac_qty=0)
+        _db().session.add(st)
+    share, acc, n, value, px = fill_share_of(agent), dec(st.acc_frac_qty) or Decimal(0), 0, Decimal(0), None
+    for px, vol in _new_trades(o, st, q, now, start):
+        acc += share * vol
+        k = min(int(acc), left - n)
+        acc, n, value = acc - k, n + k, value + k * (min(ref, px) if auto else ref)
+        if n == left:
+            break
+    st.acc_frac_qty, st.updated_at = acc.quantize(Decimal("0.000001"), ROUND_DOWN), _utc_naive(now)
+    if not n:
+        return 0
+    tp, trailing = _entry_exits(agent, o)
+    src = {"source": "toss_minutes" if q.get("toss_minutes") else "toss_trades", "price": px, "trade_ts": st.last_trade_ts, "recv_ts": now}
+    _apply_fill(o, w, pos, n, value / n, fx, now, src, is_etf, take_profit=tp, trailing=trailing, mark=px)
+    if o.status == "FILLED":
+        _S2.pop(o.id, None)
+        _LIMIT_BASE_VOL.pop(o.id, None)
+    return 1
 
 
 def _s2_us_ext_a(o, price, lim, now, advanced):
@@ -1736,13 +1929,13 @@ def _better_fill(o, price, lim):
     return min(price, lim) if o.side == "BUY" else max(price, lim)
 
 
-def _s1_exit_price(pos, q, now, grade):
+def _s1_exit_price(pos, q, now, grade, thin_ok=False):
     """s1 모드(미국 실시간 꺼짐) 자동 청산에 쓸 토스 확인가 | None(보류 + 연속 횟수 초기화).
     session_of("US") 는 overnight 도 extended 로 묶으므로 원시 세션을 직접 본다."""
     import market.market_hours as mh
     raw = mh.us_session(datetime.fromtimestamp(now, timezone.utc))
     px = None
-    if raw in US_S1_SESSIONS and (raw == "regular" or grade != "C"):
+    if raw in US_S1_SESSIONS and (raw == "regular" or grade != "C" or thin_ok):        # thin_ok = 실체결 계좌
         # get_quote 가 토스를 먼저 물어보므로 출처가 toss_s1 이 아니면 방금 실패한 것 — 락 안에서 토스를 또 부르지 않는다
         px = q.get("price") if q.get("source") == "toss_s1" else D["quotes"].s1_value(pos.ticker, now)
         if px is None and now - _S1LOG.get(pos.id, 0) >= S1_LOG_EVERY_SEC:
@@ -1774,7 +1967,7 @@ def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
 
     if mode:
         if mode == "s1":
-            px, stop_reason, tp_reason = _s1_exit_price(pos, q, now, grade), "STOP_LOSS_S1", "TAKE_PROFIT_S1"
+            px, stop_reason, tp_reason = _s1_exit_price(pos, q, now, grade, uses_trade_fill(agent)), "STOP_LOSS_S1", "TAKE_PROFIT_S1"
         else:
             px = D["quotes"].s1_price(pos.ticker, now) if q.get("source") != "toss_s1" else q.get("price")
             stop_reason, tp_reason = "S3_EMERGENCY_STOP", "TAKE_PROFIT"
@@ -1814,12 +2007,19 @@ def _auto_exit(agent, w, pos, q, now, mode, is_etf, grade, fx):
     return _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail)
 
 
+def _s1_market_price(o, q, grade, is_etf):
+    """토스 확인가만 있을 때의 시장가 매도 = 확인가 − 등급 슬리피지."""
+    bps = SLIP_BPS.get(grade, SLIP_BPS["C"]) / Decimal(10000)
+    return round_tick(o.market, q["price"] * (1 - bps), is_etf, up=False)
+
+
 def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail=None):
     db = _db()
     O, J = M("ArenaOrder"), M("ArenaJournal")
-    for o in O.query.filter_by(agent_id=agent.id, ticker=pos.ticker, status="PENDING", side="SELL").all():
-        _release(o, w, pos)
-        o.status, o.reject_reason = "CANCELLED", f"auto_{reason.lower()}"
+    real = uses_trade_fill(agent)
+    for o in O.query.filter(O.agent_id == agent.id, O.ticker == pos.ticker, O.status.in_(OPEN)).all():
+        if o.session != "auto" and (o.side == "SELL" or real):                # 실체결 계좌는 남은 매수도. 먼저 낸 자동 청산은 그대로 둔다
+            _close_remainder(o, w, pos, f"auto_{reason.lower()}")
     if pos.market == "US" and not fx:
         return 0
     qty = int(pos.qty) - int(pos.reserved_qty or 0)
@@ -1839,11 +2039,13 @@ def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail=None):
     db.session.add(o)
     db.session.flush()
     o.journal_id = jr.id
-    px = market_fill_price(o, q, grade, is_etf)
-    if px is None:                                                            # 토스 S1 비상 손절 = 확인가 − 등급 슬리피지
-        bps = SLIP_BPS.get(grade, SLIP_BPS["C"]) / Decimal(10000)
-        px = round_tick(o.market, q["price"] * (1 - bps), is_etf, up=False)
-    _apply_fill(o, w, pos, qty, px, fx, now, q, is_etf)
+    if real:                                                                  # 대기 매도로 내고 실제 체결만큼 판다 (만료 없음). 수량은 여기서 묶는다
+        pos.reserved_qty, o.reserved_amount = int(pos.reserved_qty or 0) + qty, Decimal(qty)
+        o.stop_price = trail if "TRAILING" in reason else d4(pos.take_profit_price if "TAKE_PROFIT" in reason else pos.stop_loss_price)
+        _STATE["dirty"] = True
+    else:
+        px = market_fill_price(o, q, grade, is_etf) or _s1_market_price(o, q, grade, is_etf)
+        _apply_fill(o, w, pos, qty, px, fx, now, q, is_etf)
     o.reject_reason = reason
     o.first_response_json = json.dumps({"order": order_dict(o)}, ensure_ascii=False)
     _STOP.pop(pos.id, None); _S3CNT.pop(pos.id, None); _TP.pop(pos.id, None)
@@ -1852,7 +2054,7 @@ def _exec_auto(agent, w, pos, q, now, reason, is_etf, grade, fx, trail=None):
 
 def active_tickers():
     O, P = M("ArenaOrder"), M("ArenaPosition")
-    ts = {t for (t,) in O.query.filter_by(status="PENDING").with_entities(O.ticker).distinct().all()}
+    ts = {t for (t,) in O.query.filter(O.status.in_(OPEN)).with_entities(O.ticker).distinct().all()}
     ts |= {t for (t,) in P.query.filter(_has_exit(P)).with_entities(P.ticker).distinct().all()}
     return sorted(ts)
 
@@ -1860,7 +2062,7 @@ def active_tickers():
 def backup_check(now=None):
     """10초 백업: 활성 종목 전체를 1회 판정 (nudge 를 놓쳐도 동작)."""
     now = _now() if now is None else now
-    n, t0, tickers = 0, time.perf_counter(), active_tickers()
+    n, t0, tickers = 0, time.perf_counter(), sorted(active_tickers(), key=lambda t: _TRADE_AT.get(t, 0))       # 체결을 물어본 지 오래된 종목부터
     for t in tickers:
         try:
             n += process_ticker(t, now)
@@ -1907,7 +2109,7 @@ def watchlist_items():
         if p.take_profit_price is not None:
             t = d4(p.take_profit_price)
             it["take_profit_price"] = s4(min(t, dec(it["take_profit_price"])) if it.get("take_profit_price") else t)
-    for o in O.query.filter_by(status="PENDING").all():
+    for o in O.query.filter(O.status.in_(OPEN)).all():
         it = entry(o)
         if o.limit_price is not None:
             it["limit_prices"].append(s4(o.limit_price))
@@ -2059,7 +2261,7 @@ def refresh_t9_t10(now=None, force=False, workers=4):
     except Exception as e:
         log.warning("[ARENA] T10 nxt_list 실패: %s", e)
     tickers = {r.ticker for r in LC.query.all()} | {t for (t,) in P.query.with_entities(P.ticker).all()}
-    tickers |= {t for (t,) in O.query.filter_by(status="PENDING").with_entities(O.ticker).all()}
+    tickers |= {t for (t,) in O.query.filter(O.status.in_(OPEN)).with_entities(O.ticker).all()}
     tickers |= {it.get("ticker") for it in items if it.get("ticker")}
     from concurrent.futures import ThreadPoolExecutor
     tl = sorted(t for t in tickers if t)

@@ -223,8 +223,12 @@ def _arena_cancel_pending(agent_id, ticker, split_at):
     n = 0
     w = W.query.get(agent_id)
     pos = P.query.filter_by(agent_id=agent_id, ticker=ticker).first()
-    for o in O.query.filter(O.agent_id == agent_id, O.ticker == ticker, O.status == "PENDING",
+    for o in O.query.filter(O.agent_id == agent_id, O.ticker == ticker, O.status.in_(("PENDING", "PARTIAL")),
                             O.created_at < split_at).all():
+        if D.get("arena_close") and w is not None:              # 원장의 마감 함수 (일부 체결된 주문은 체결 기록을 남김)
+            D["arena_close"](o, w, pos, "stock_split")
+            n += 1
+            continue
         amt = Decimal(str(o.reserved_amount or 0))
         if o.side == "BUY" and w is not None:
             if o.currency == "USD":
@@ -318,7 +322,7 @@ def apply_arena(ticker, split_at, sdate, r, price=None):
     P, O = D["ArenaPosition"], D["ArenaOrder"]
     n = 0
     agents = {a for (a,) in P.query.filter_by(ticker=ticker).with_entities(P.agent_id).all()}
-    agents |= {a for (a,) in O.query.filter_by(ticker=ticker, status="PENDING").with_entities(O.agent_id).all()}
+    agents |= {a for (a,) in O.query.filter(O.ticker == ticker, O.status.in_(("PENDING", "PARTIAL"))).with_entities(O.agent_id).all()}
     for aid in sorted(agents):
         with _arena_lock(aid):
             n += _arena_cancel_pending(aid, ticker, split_at)
@@ -423,7 +427,7 @@ def held_tickers(market=None):
     if M.get("ArenaPosition") is not None:                   # AI 아레나 보유 · 미체결 · 미러
         AP, AO = M["ArenaPosition"], M["ArenaOrder"]
         ts |= {t for (t,) in AP.query.with_entities(AP.ticker).all()}
-        ts |= {t for (t,) in AO.query.filter_by(status="PENDING").with_entities(AO.ticker).all()}
+        ts |= {t for (t,) in AO.query.filter(AO.status.in_(("PENDING", "PARTIAL"))).with_entities(AO.ticker).all()}
         if M.get("ArenaMirrorPosition") is not None:
             ts |= {t for (t,) in M["ArenaMirrorPosition"].query.with_entities(M["ArenaMirrorPosition"].ticker).all()}
     if market:
