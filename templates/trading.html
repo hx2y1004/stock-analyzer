@@ -246,7 +246,7 @@
           <div class="lb-bot-filter" role="group" aria-label="{{ '봇' if rules_on else 'AI 봇' }} 표시"{% if rules_on %} data-bot="봇"{% endif %}>
             <button type="button" class="lb-bot-btn active" data-bots="1" aria-pressed="true" onclick="setBotFilter(true)">{{ '봇' if rules_on else 'AI 봇' }} 포함</button>
             <button type="button" class="lb-bot-btn" data-bots="0" aria-pressed="false" onclick="setBotFilter(false)">유저만 보기</button>
-            <a href="/ai-bots?tab=lab" class="lb-link lb-bot-more">{{ '봇' if rules_on else 'AI 봇' }} 성적 자세히 →</a>
+            {% if sees_lab() %}<a href="/ai-bots?tab=lab" class="lb-link lb-bot-more">{{ '봇' if rules_on else 'AI 봇' }} 성적 자세히 →</a>{% endif %}
           </div>
         </section>
         <section class="card lb-list-card">
@@ -430,10 +430,13 @@
 
   {% include "_footer.html" %}
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
+{%- if sees_lab() %}
+  <script>window.SA_LAB = true;</script>
+{%- endif %}
   <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=20"></script>
   <script src="/static/js/hsort.js?v=1"></script>
   <script src="/static/js/ui.js?v=3"></script>
-  <script src="/static/js/trading.js?v=78"></script>
+  <script src="/static/js/trading.js?v=79"></script>
 </body>
 </html>

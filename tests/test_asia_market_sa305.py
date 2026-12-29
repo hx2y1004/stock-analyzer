@@ -233,5 +233,5 @@ console.log(JSON.stringify([['8031.T', '0700.HK', 'AAPL', '005930.KS'].map(curOf
 
 def test_versions():
     html = _read("templates", "index.html")
-    assert "main.js?v=186" in html and "chart.js?v=21" in html and "alerts.js?v=3" in html and "trading.js?v=78" in _read("templates", "trading.html")
+    assert "main.js?v=187" in html and "chart.js?v=21" in html and "alerts.js?v=3" in html and "trading.js?v=79" in _read("templates", "trading.html")
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v25"

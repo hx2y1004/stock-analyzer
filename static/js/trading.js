@@ -97,7 +97,7 @@ function _loadRanking() {
   if (_lbLoaded) return;
   _lbLoaded = true;
   const s = document.createElement('script');
-  s.src = '/static/js/leaderboard.js?v=59';
+  s.src = '/static/js/leaderboard.js?v=60';
   s.onerror = () => { _lbLoaded = false; const l = document.getElementById('lbList'); if (l) l.innerHTML = '<div class="empty-state">랭킹을 불러오지 못했습니다.</div>'; };
   document.body.appendChild(s);
 }

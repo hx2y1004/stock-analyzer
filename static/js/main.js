@@ -1540,7 +1540,7 @@ async function renderStockBots(stock) {
       <div class="bs-row" style="--bs-color:${esc(b.color || 'var(--accent)')}">
         <div class="bs-main"><span class="bs-badge">${esc(b.emoji || '🤖')} ${esc(b.name)}</span><span class="bs-state ${cls}">${state}</span></div>
         ${lv.length ? `<div class="bs-levels">${lv.join(' · ')}</div>` : ''}
-        <a class="bs-link" href="/ai-bots#${encodeURIComponent(b.key)}" aria-label="${esc(b.name)} AI 봇 보기">AI 봇 보기 →</a>
+        ${window.SA_LAB ? `<a class="bs-link" href="/ai-bots#${encodeURIComponent(b.key)}" aria-label="${esc(b.name)} AI 봇 보기">AI 봇 보기 →</a>` : ''}
       </div>`;
   }).join('');
   card.classList.remove('hidden');

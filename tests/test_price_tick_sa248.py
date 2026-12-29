@@ -105,7 +105,7 @@ def test_css_and_versions():
     assert rm < pr3
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
         assert "style.css?v=267" in _read(f"templates/{t}.html"), t
-    assert "main.js?v=186" in _read("templates/index.html")
+    assert "main.js?v=187" in _read("templates/index.html")
     assert "CACHE_VERSION = 'sa-v305'" in _read("static/service-worker.js")
 
 

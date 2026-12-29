@@ -216,8 +216,8 @@ def test_css_rules_and_versions():
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
         assert "style.css?v=267" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=186" in pages["index.html"] and "trading.js?v=78" in pages["trading.html"]
-    assert "ai_bots.js?v=75" in pages["ai_bots.html"] and "arena.js?v=18" in pages["ai_bots.html"]
+    assert "main.js?v=187" in pages["index.html"] and "trading.js?v=79" in pages["trading.html"]
+    assert "js/ai_bots.js" not in pages["ai_bots.html"] and "arena.js?v=19" in pages["ai_bots.html"]
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
 
 

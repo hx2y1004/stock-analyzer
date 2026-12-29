@@ -277,7 +277,7 @@ def test_two_cards_css():
 
 def test_versions():
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
-    assert "main.js?v=186" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert "main.js?v=187" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
         assert "style.css?v=267" in h and "notify.js?v=20" in h and "ui.js?v=3" in h, t

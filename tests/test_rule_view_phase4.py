@@ -1,10 +1,9 @@
-"""실험실 새 화면(bots/rule_view.py · static/js/lab.js) — 손으로 만든 작은 장부로만 봄. 네트워크 없음, 메모리 SQLite.
+"""실험실 규칙 봇 자료(bots/rule_view.py · /api/bots/lab) — 손으로 만든 작은 장부로만 봄. 네트워크 없음, 메모리 SQLite.
 실행: python -m pytest tests/test_rule_view_phase4.py -q
 """
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime
 
@@ -262,53 +261,19 @@ def web(monkeypatch):
     return A.app.test_client(), who
 
 
-def test_only_the_owner_sees_the_preview(web, monkeypatch):
+def test_only_the_owner_sees_the_book_before_launch(web, monkeypatch):
     c, who = web
-    page = lambda q: c.get("/ai-bots?tab=lab" + q).get_data(as_text=True)
-    now, mark = page(""), "/static/js/lab.js"
-    assert mark not in now and "ai_bots.js" in now and "lab.css" not in now and page("&preview=1") == now
     assert [c.get(u).status_code for u in ("/api/bots/lab", "/api/bots/lab/us-lead")] == [404, 404]
     who["owner"] = True
-    new = page("&preview=1")
-    assert page("") == now and mark in new and "ai_bots.js" not in new and 'id="arenaPane"' in new
     r = c.get("/api/bots/lab/us-lead")
     assert (r.status_code, r.headers["Cache-Control"]) == (200, "no-store") and c.get("/api/bots/lab/none").status_code == 404
-    who["owner"] = False                                      # 시작한 뒤에는 모두에게
+    who["owner"] = False
     monkeypatch.setattr(T, "RULE_LAUNCH_DATE", "2026-12-01")  # 날짜가 지나도 전환을 마치기 전에는 그대로
-    assert c.get("/api/bots/lab").status_code == 404 and page("&preview=1") == now
+    assert c.get("/api/bots/lab").status_code == 404
     monkeypatch.setitem(LA._s, "rec", dict(done="2026-12-01", date="2026-12-01"))
-    assert c.get("/api/bots/lab").status_code == 200 and mark in page("")
+    assert c.get("/api/bots/lab").status_code == 200
 
 
-# ── 화면 스크립트 ────────────────────────────────────────────────────────
-def test_lab_js():
-    code = """
-    const src = require('fs').readFileSync(0, 'utf8');
-    global.window = {}; global.document = { querySelector: () => null, querySelectorAll: () => [] };
-    eval(src);
-    const L = window.__lab;
-    const bot = (o) => ({ id: 'us-lead', name: 'A<b>', color: '#fff', ret: -1.5, eq: 98500000, vs: 2, mdd: -3, holds: 10, trades: 1234, chips: ['x'], index: { name: 'SPY(원화)', data: [] }, badge: null, ...o });
-    const d = { name: '혼합', color: '#fff', eq: 1e8, cash: 1e6, hold: 9.9e7, gain: 0, markets: [{ name: '미국', open: true }], slip: { avg: 0.1, n: 3 }, trades_total: 400,
-      parts: [{ name: '미국', pct: -3 }, { name: '한국', pct: 1 }], rules: [['한도', '없음']],
-      orders: [{ part: '미국', day: '2027-01-04', when: '시가', note: '', rows: [{ side: 'buy', ticker: 'A', name: 'AA', shares: 3, amount: 1000, why: '급락', cond: true, currency: 'USD', price: 1 }] }, { part: '한국', day: null, when: '', rows: [], note: '장중에 고름' }],
-      positions: [{ ticker: 'A', name: 'AA', part: '미국', shares: 1, avg: null, price: 2.5, currency: 'USD', value: 100, ret: null, since: null, plan: '1/22 점검' }],
-      trades: [{ day: '2027-01-04', side: 'sell', ticker: '005930.KS', name: '삼성', part: '한국', shares: 2, price: 50000, currency: 'KRW', ret: -2, why: '점검' }] };
-    console.log(JSON.stringify({ cut: L.cut([['2027-01-01', 0], ['2027-01-10', 10], ['2027-01-20', 21]], 7, '2027-01-20'), all: L.cut([['a', 1]], 0, ''), late: L.cut([['2027-01-19', 2], ['2027-01-20', 5]], 30, '2027-01-20'), early: L.cut([['2027-01-19', 0], ['2027-01-20', 5]], 30, '2027-01-20'),
-      card: L.cardHtml(bot()), warn: L.cardHtml(bot({ badge: '경고', ret: null, vs: null, mdd: null })), detail: L.detailHtml(d),
-      months: L.monthsHtml({ months: ['2027-01'], rows: [{ name: 'SPY(원화)', color: null, total: 1, months: {} }] }) }));"""
-    z = json.loads(subprocess.run(["node", "-e", code], input=read("static", "js", "lab.js"), capture_output=True, text=True, check=True, encoding="utf-8").stdout)
-    assert [(d, round(v, 6)) for d, v in z["cut"]] == [("2027-01-13", 0), ("2027-01-20", 10)] and z["all"] == [["a", 1]] and z["early"][-1][1] == pytest.approx(5) and [round(v, 6) for _, v in z["late"]] == [2, 5]
-    for s in ("A&lt;b&gt;", "-1.50%", "9,850만원", "지수 대비", "+2.00%p", "MDD", "10종목", "1,234회"):
-        assert s in z["card"], s
-    assert "승률" not in z["card"] and "ab-lsb" not in z["card"] and "ab-lsb-warn" in z["warn"] and "—" in z["warn"]
-    d = z["detail"]
-    assert re.findall(r'data-tab="(\w+)"', d) == ["orders", "hold", "trades", "rules"] and "조건부" in d and "장중에 고름" in d and "1/4 시가" in d and "width:75.0%" in d and "-2.00%" in d
-    assert "undefined" not in d + z["months"] and "NaN" not in d + z["months"] and "null" not in d and "SPY(원화)" in z["months"]
-
-
-def test_files():
-    css, js = read("static", "css", "lab.css"), read("static", "js", "lab.js")
-    assert "gradient" not in css and "@media" not in css and "transition: all" not in css
-    assert not re.search(r"rule_|하루 보유 5칸|aggressive_momentum", js + read("templates", "_lab.html"))
+def test_rule_view_only_reads():
     src = read("bots", "rule_view.py")
     assert not re.search(r"\.commit\(|\.add\(|save_book|save_entry|paper_|AiSignal|BotPosition", src)
