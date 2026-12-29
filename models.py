@@ -886,7 +886,7 @@ class ArenaOAuthToken(db.Model):
 
 
 # ── 실험실 새 규칙 봇 (2단계 자료 받기) ─────────────────────────────────────────────
-# 날짜는 모두 'YYYY-MM-DD' 문자열. 채우는 곳은 bots/rule_data.py (목록 · 재무), 3단계 bots/rule_trader.py (나머지 셋)
+# 날짜는 모두 'YYYY-MM-DD' 문자열. 채우는 곳은 bots/rule_data.py (목록 · 재무). 나머지 셋(예전 규칙 봇 장부)은 더 이상 쓰지 않고 기록으로만 남김
 class RuleUniverse(db.Model):
     """대상 종목. market = US | KR(보통주) | KR_ETF. cap_rank 가 비어 있으면 지금 목록에서 빠진 종목"""
     __tablename__ = "rule_universe"
@@ -965,7 +965,7 @@ class RuleSlippageLog(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
-# ── 실험실 · 아레나 통합 3단계: 규칙 봇 장부 → 아레나 실험실 계좌 (services/lab_rules.py 만 씀) ─────────
+# ── 예전에 규칙 봇 장부를 아레나 계좌로 옮기던 표 셋. 지금은 규칙 봇이 아레나 계좌에 직접 매매하므로 읽지도 쓰지도 않음(기록 보존) ─────────
 class LabRuleCursor(db.Model):
     """장부 체결을 어디까지 옮겼는지. check_date 는 rule_state 행의 날(= 거래일의 전 거래일)"""
     __tablename__ = "lab_rule_cursors"

@@ -87,7 +87,7 @@ from analysis import insight_guard
 from models import (db, User, Holding, PaperHolding, Transaction, AssetSnapshot, UserBadge, AiCache, INITIAL_CAPITAL_KRW,
                     BotStrategy, AiStockAssessment, AiSignal, UserSignalSubscription, WatchlistItem, Notification,
                     BotPosition, PushSubscription, ScreenerSnapshot, TrendSetup, TrendSignalLog, RuleUniverse, RuleFund,
-                    RuleState, RuleSubBook, RuleSlippageLog)
+                    RuleState, RuleSubBook)
 from auth import auth_bp
 
 # ── DB URL (로컬: SQLite, Railway: PostgreSQL) ─────────────────────────────────
@@ -9889,11 +9889,9 @@ bot_trader.init({
     "macro_cached": lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime"),
     "bull": lambda m: market_regime.get_bull(m),          # 강세장 완화 → 방어 국면 현금 버퍼 -10%p
 })
-# 실험실 전환 (4-2): 시작일이 비어 있으면 아무 일도 하지 않음. 이미 바꿨으면 옛 봇을 은퇴 목록에 넣고 시작
+# 실험실 규칙 봇의 바깥 연결(순위 계좌 · 보유 배지 · 알림). 전환을 마쳤으면 옛 봇을 은퇴 목록에 넣고 시작
 import bots.rule_launch as rule_launch
-import bots.bot_scalp as _launch_scalp
-rule_launch.init(AiCache=AiCache, User=User, PaperHolding=PaperHolding, BotStrategy=BotStrategy, AiSignal=AiSignal, BotPosition=BotPosition,
-                 Sub=UserSignalSubscription, engine=bot_engine, trader=bot_trader, scalp=_launch_scalp, notifier=notifier)
+rule_launch.init(AiCache=AiCache, User=User, PaperHolding=PaperHolding, Sub=UserSignalSubscription, engine=bot_engine, trader=bot_trader, notifier=notifier)
 with app.app_context():
     try:
         rule_launch.boot()
@@ -10057,7 +10055,6 @@ def _on_roi_batch(market, data):
 
 bot_engine.D["roi_batch"] = _on_roi_batch
 bot_engine.D["weekly_tick"] = lambda: None if rule_launch.launched() else bot_report.weekly_tick()
-rule_launch.D.update(report=bot_report, last_price=_latest_prices)
 bot_engine.D["macro_cached"] = lambda m: ((_MARKET_OVERVIEW_CACHE.get("data") or {}).get("macro") or {}).get("regime_kr" if m == "KR" else "regime")
 bot_engine.D["drop_decision"] = splits.drop_decision       # 이중 방어: 분할 의심 보류 · 급락 1회 보류
 bot_engine.D["split_evidence"] = splits.history_evidence
@@ -10410,23 +10407,21 @@ with app.app_context():
         theme_news.ensure_table()                         # CREATE TABLE IF NOT EXISTS (PostgreSQL · SQLite 공통)
     except Exception as e:
         app.logger.warning(f"[THEME] 테이블 생성 실패: {e}")
-# 실험실 새 규칙 봇의 자료 받기 (2단계): 테마 뉴스와 같은 순환 스레드에서 한 번에 일 하나 (새 스레드 · 화면 · 주문 없음, 새 표에만 씀)
+# 실험실 규칙 봇의 자료 받기 · 판단: 테마 뉴스와 같은 순환 스레드에서 한 번에 일 하나 (새 스레드 없음). 예전 장부 표는 이어받을 때 읽기만 함
 import bots.rule_data as rule_data
 rule_data.init({"app": app, "db": db, "ai_cache": ai_cache, "sec": disclosures, "Universe": RuleUniverse, "Fund": RuleFund,
-                "State": RuleState, "SubBook": RuleSubBook, "Slip": RuleSlippageLog, "fx": lambda: (_get_usd_krw_rate(), _FX_CACHE["rate"])[1],
+                "State": RuleState, "SubBook": RuleSubBook, "fx": lambda: (_get_usd_krw_rate(), _FX_CACHE["rate"])[1],
                 "bot_lock": lambda: bot_engine._RUN_LOCK.locked()})
-# 통합 3단계: 저장이 끝난 정식 장부의 체결을 아레나 실험실 계좌로 옮김. 아레나 10초 루프(ARENA_SCHEDULER=1) 끝에서만 돌고 장부는 읽기만 함
+# 규칙 봇의 주문: 규칙이 정한 목표 주수와 아레나 계좌의 차이만큼. 아레나 10초 루프(ARENA_SCHEDULER=1) 끝에서만 돎
 import services.lab_rules as lab_rules
 import services.market_movers as market_movers
 market_movers.init({"app": app, "db": db, "ai_cache": ai_cache, "Movers": _arena_models.MarketMoversDaily, "submit": _BG_EXEC.submit})
-lab_rules.init({"db": db, "State": RuleState, "SubBook": RuleSubBook,
-                **{n: getattr(_arena_models, "LabRule" + n) for n in ("Cursor", "Job", "DailyDiff")}})
+lab_rules.init({"db": db})
 # 통합 4단계: 노코드 감시형 봇. 같은 루프에서 lab_rules 다음에 20초마다 (LAB_RUNNER_ENABLED=1 일 때만 새로 삼) + 소유자 전용 API
 import services.lab_runner as lab_runner
 import services.lab_api as lab_api
-lab_runner.init({"db": db, "State": RuleState, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
+lab_runner.init({"db": db, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
                  "Signal": _arena_models.LabDryRunSignal, "PosState": _arena_models.LabPositionState, "Movers": _arena_models.MarketMoversDaily})
-lab_api.init({"DailyDiff": _arena_models.LabRuleDailyDiff})
 lab_api.AI.init({"ai_json": _ai_json, "ai_cache": ai_cache, "has_any_ai_key": _has_any_ai_key, "kr_ticker": lambda code: _toss_symbol_to_ticker(code, "KR")})
 app.register_blueprint(lab_api.bp)
 
@@ -11421,16 +11416,15 @@ def _bot_account(u, fx=None):
     return dict(acc)
 
 
-# 실험실의 규칙 봇 자료 (4-1): 장부를 읽기만 함. 시작 전에는 소유자만 미리 봄
+# 실험실 화면의 규칙 봇 이름 · 색 · 비교 지수. 전환 전에는 소유자만
 import bots.rule_view as rule_view
 rule_view.init(prices=lambda L: _fetch_current_prices(L), history=lambda s, n: _fetch_benchmark_history(s, n), colors=BOT_COLORS)
 
 
 @app.route("/api/bots/lab")
-@app.route("/api/bots/lab/<slug>")
-def lab_api(slug=None):
-    """새 실험실 화면의 자료 (전체 · 봇 하나). 시작 전에는 소유자가 아니면 404."""
-    data = (rule_view.detail(slug) if slug else rule_view.overview()) if rule_view.launched() or _is_toss_owner() else None
+def lab_bots():
+    """규칙 봇의 이름 · 색 · 비교 지수. 전환 전에는 소유자가 아니면 404."""
+    data = rule_view.overview() if rule_view.launched() or _is_toss_owner() else None
     resp = jsonify(data or {"error": "Not Found"})
     resp.headers["Cache-Control"] = "no-store"
     return resp, 200 if data else 404
@@ -11964,7 +11958,7 @@ def stock_bots(ticker):
                         "entry_price": sig.entry_price, "target_price": sig.target_price, "stop_price": sig.stop_price,
                         "pnl_pct": sig.pnl_pct} if sig else None),
         })
-    if rule_launch.launched():                    # 새 규칙 봇은 장부의 보유로
+    if rule_launch.launched():                    # 규칙 봇은 아레나 계좌의 보유로
         bots += [{"key": rule_launch.slug(k), "name": rule_view.T.NAMES[k], "emoji": "", "color": BOT_COLORS.get(rule_view.OLD[k]), "signal": None,
                   "holding": {"entry_price": a, "quantity": n, "currency": "KRW" if ticker.endswith((".KS", ".KQ")) else "USD", "opened_at": d}}
                  for k, n, a, d in rule_launch.holding(ticker)]

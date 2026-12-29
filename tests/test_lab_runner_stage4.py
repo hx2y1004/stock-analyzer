@@ -93,8 +93,9 @@ def _env(monkeypatch, fresh):
         m.clear()
     for v in CALLS.values():
         v.clear()
-    RUN.init({"db": db, "State": M.RuleState, "Universe": M.RuleUniverse, "prices": prices, "daily": daily, "minutes": minutes})
-    lab_api.init({"DailyDiff": M.LabRuleDailyDiff})
+    RUN.init({"db": db, "Universe": M.RuleUniverse, "prices": prices, "daily": daily, "minutes": minutes})
+    monkeypatch.setitem(LR.L.D, "AiCache", M.AiCache), monkeypatch.setitem(LR.T.R.D, "db", db)
+    monkeypatch.setitem(LR.T.R.D, "SubBook", M.RuleSubBook), monkeypatch.setitem(LR.T.R.D, "State", M.RuleState)
     CLOCK["t"] = P2.US_OPEN
     for t in ("AAA", "BBB", "CCC", "DDD"):
         P2.BARS[t] = (100, 50_000_000)
@@ -513,12 +514,8 @@ def universe(n, market="US"):
     return names
 
 
-def state(bot_key, day, pool):
-    db.session.add(M.RuleState(bot_key=bot_key, check_date=day, orders_json=json.dumps({"day": {"for": "x", "pool": pool}})))
-    db.session.commit()
-
-
-def test_sources():
+def test_sources(monkeypatch):
+    monkeypatch.setitem(LR.L._s, "rec", {"date": "2026-12-14", "done": "x"})
     n = universe(40)
     top = RUN.validate_strategy_config(cfg(watchlist__source="top_turnover", watchlist__manual_tickers=[], watchlist__max_candidates=7))
     assert RUN.candidates(top, CLOCK["t"]) == n[:7]
@@ -526,12 +523,12 @@ def test_sources():
     pool = {**top, "watchlist": {**top["watchlist"], "source": "rule_us_pool"}}
     assert RUN.candidates(pool, CLOCK["t"]) == []
     RUN._SRC.clear()
-    state("dry:rule_us_intraday", "2026-12-14", [n[30], n[5], n[9]])
+    a = LR._agents(CLOCK["t"])["rule_us_intraday/day"]                  # 미국 하루 보유가 어젯밤 정한 대상
+    LR.T.update(a.rule_book, a, lambda p: p.update(as_of="2026-12-14", pool=[n[30], n[5], n[9]]))
     assert RUN.candidates(pool, CLOCK["t"]) == [n[5], n[9], n[30]]
     RUN._SRC.clear()
-    state("rule_us_intraday", "2026-12-14", [n[8]])
-    state("rule_us_intraday", "2026-12-11", [n[1]])
-    assert RUN.candidates(pool, CLOCK["t"]) == [n[8]]                   # 정식 장부가 먼저, 가장 최근 날
+    LR.T.update(a.rule_book, a, lambda p: p.update(as_of="2026-12-04"))
+    assert RUN.candidates(pool, CLOCK["t"]) == []                       # 이레 넘게 지난 대상은 쓰지 않음
 
 
 def test_total_cap_is_shared_fairly():
@@ -679,15 +676,11 @@ def test_api_rule_bots(web, monkeypatch):
     assert [b["status"] for b in z["rule_bots"]] == ["waiting"] * len(LR.BOOKS) and z["rule_bots"][0]["id"] is None and M.ArenaAgent.query.count() == 0      # 보기만 해도 계좌가 생기지 않음
     monkeypatch.setattr(LR, "start_day", lambda: "2026-12-14")
     a = LR._agents(CLOCK["t"])["rule_us_lead/us"]
-    X = M.LabRuleDailyDiff
-    db.session.add_all([X(trade_date="2026-12-14", rule_book=a.rule_book, ledger_return_pct=1., arena_return_pct=.5, avg_gap_bps=10., filled_count=3, unfilled_count=1),
-                        X(trade_date="2026-12-15", rule_book=a.rule_book, ledger_return_pct=2., arena_return_pct=1.5, avg_gap_bps=30., filled_count=1, unfilled_count=0)])
-    db.session.commit()
     r = web.get(f"{U}/overview")
     b = r.get_json()["rule_bots"][0]
-    assert (b["status"], b["ledger_return_pct"], b["arena_return_pct"], b["avg_gap_bps"], b["unfilled_pct"], len(b["daily_diffs"])) == ("running", 2, 0, 15, 20, 2)
+    assert (b["status"], b["arena_return_pct"]) == ("running", 0) and not {"ledger_return_pct", "avg_gap_bps", "unfilled_pct", "daily_diffs"} & set(b)
     d = web.get(f"{U}/agents/{a.id}").get_json()
-    assert [x["trade_date"] for x in d["daily_diffs"]] == ["2026-12-15", "2026-12-14"] and "watch" not in d
+    assert "daily_diffs" not in d and "watch" not in d
     assert "rule_us" not in r.get_data(as_text=True) and "rule_us" not in json.dumps(d)            # 규칙의 내부 이름은 안 나감
     for m, u, j in (("post", "/clone", {}), ("post", "/reset", {}), ("patch", "", {"is_enabled": False})):
         assert getattr(web, m)(f"{U}/agents/{a.id}{u}", json=j).status_code == 409
