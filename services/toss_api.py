@@ -418,9 +418,6 @@ def _session_of(p):
 
 # ── 최근 체결 (실험실 실체결 계좌 전용) ─────────────────────────────
 TRADES_MAX_RPS = 8              # 최근 1초의 호출이 이만큼이면 묻지 않음 (현재가 호출이 먼저, 한도 초당 15번)
-_TRADE_PX = ("price", "tradePrice", "lastPrice", "executionPrice")
-_TRADE_VOL = ("volume", "quantity", "tradeVolume", "size", "executionQuantity")
-_TRADE_TS = ("timestamp", "tradedAt", "executedAt", "tradeTime")
 
 
 def trades_room():
@@ -434,7 +431,7 @@ def _count_call():
 
 
 def get_trades(ticker, timeout=3.0):
-    """최근 체결 → [{"price", "volume", "timestamp"}] (문서상 최대 50건, 지난 페이지 없음). 거래가 없으면 [].
+    """최근 체결 → [{"price", "volume", "timestamp"}] (당일 최근 최대 50건, 지난 페이지 없음). 거래가 없으면 [].
     미설정 · 실패 · 알 수 없는 응답 모양이면 None → 부르는 쪽이 1분봉 거래량으로 대신함."""
     if not is_enabled() or not is_eligible(ticker):
         return None
@@ -454,7 +451,7 @@ def get_trades(ticker, timeout=3.0):
     for p in rows:
         if not isinstance(p, dict):
             continue
-        px, vol, ts = _first_num(p, _TRADE_PX), _first_num(p, _TRADE_VOL), next((p[k] for k in _TRADE_TS if p.get(k)), None)
+        px, vol, ts = _f(p.get("price")), _f(p.get("volume")), p.get("timestamp")
         if px and vol and px > 0 and vol > 0 and ts is not None:
             out.append({"price": px, "volume": vol, "timestamp": ts})
     return out if out or not rows else None

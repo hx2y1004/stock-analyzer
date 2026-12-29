@@ -499,13 +499,12 @@ def test_toss_trades_parsing(monkeypatch):
     monkeypatch.setenv("TOSS_CLIENT_ID", "x"), monkeypatch.setenv("TOSS_CLIENT_SECRET", "y")
     monkeypatch.setattr(toss_api, "_get_token", lambda timeout=None: "t")
     monkeypatch.setattr(toss_api, "_req", lambda *a, **k: R)
-    z = {"price": "70,000", "volume": "3", "timestamp": "2026-12-15T10:00:00+09:00"}
-    for v in ([z], {"result": [z]}, {"result": {"trades": [z]}}):
-        body["v"] = v
-        assert toss_api.get_trades(KR) == [{"price": 70000.0, "volume": 3.0, "timestamp": z["timestamp"]}]
+    z = {"price": "70000", "volume": "3", "timestamp": "2026-12-15T10:00:00+09:00"}
+    body["v"] = {"result": [z]}                                           # 공식 문서(openapi.json 1.2.32)의 모양
+    assert toss_api.get_trades(KR) == [{"price": 70000.0, "volume": 3.0, "timestamp": z["timestamp"]}]
     for v, want in (({"result": []}, []), ({"result": [{"모름": 1}]}, None)):
         body["v"] = v
         assert toss_api.get_trades(KR) == want                            # 모르는 모양이면 None → 1분봉으로 대신함
     body["v"] = {"result": {"candles": [{"timestamp": z["timestamp"], "highPrice": "2", "lowPrice": "1", "closePrice": "1", "volume": "9"}, {"timestamp": "x"}]}}
     assert toss_api.get_recent_minutes(KR) == [{"timestamp": z["timestamp"], "high": 2.0, "low": 1.0, "close": 1.0, "volume": 9.0}]
-    assert toss_api.recent_price_calls(5) == 6                            # 현재가와 같은 호출 기록을 씀
+    assert toss_api.recent_price_calls(5) == 4                            # 현재가와 같은 호출 기록을 씀
