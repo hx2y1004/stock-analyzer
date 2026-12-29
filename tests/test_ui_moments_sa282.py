@@ -107,7 +107,7 @@ def test_accordions():
     # 화살표는 모두 SVG (글자 ▾ · ▸ 와 CSS 로 그린 꺾쇠 없음)
     index = _read("templates", "index.html")
     assert "DCF 시나리오와 가정 보기<svg class=\"fold-chev\"" in index and "팩터별 세부 지표<svg class=\"fold-chev\"" in MAIN
-    assert BOTS.count("${CHEV}</summary>") == 3 and "▾</span></summary>" not in BOTS and "실행 로그 · 규칙<svg class=\"fold-chev\"" in _read("templates", "ai_bots.html")
+    assert BOTS.count("${CHEV}</summary>") == 3 and "▾</span></summary>" not in BOTS
     assert ".vl-more > summary::before" not in CSS and ".ab-wf > summary::before" not in CSS
     # 버튼으로 여닫는 두 패널(실행 로그 · 규칙 / 전략 규칙)
     assert "foldPanel(logBox, open)" in BOTS and "foldPanel($('#abRules', el), open)" in BOTS
@@ -248,7 +248,7 @@ def test_reduced_motion_covers_everything():
 
 def test_versions():
     # ui.js 는 다섯 화면 모두, 그 화면의 본체 스크립트보다 먼저 (번호는 아래 한 곳에서만 확인)
-    own = {"index.html": "main.js", "screener.html": "screener.js", "ai_bots.html": "ai_bots.js", "portfolio.html": "portfolio.js", "trading.html": "trading.js"}
+    own = {"index.html": "main.js", "screener.html": "screener.js", "ai_bots.html": "arena.js", "portfolio.html": "portfolio.js", "trading.html": "trading.js"}
     vers = set()
     for page, js in own.items():
         h = _read("templates", page)

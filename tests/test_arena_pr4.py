@@ -963,7 +963,7 @@ def test_nickname_check_button_nowrap_css_and_versions():
         assert "style.css?v=267" in _read(f"templates/{t}.html"), t
     assert "CACHE_VERSION = 'sa-v305'" in _read("static/service-worker.js")
     js = _read("static/js/arena.js")
-    assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=18" in _read("templates/ai_bots.html")
+    assert "innerHTML" not in js and "paper_only" not in js and "arena.js?v=19" in _read("templates/ai_bots.html")
 
 
 def test_worker_stays_zero_pandas_and_requests_only():

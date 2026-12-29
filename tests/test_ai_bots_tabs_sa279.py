@@ -1,8 +1,8 @@
 """/ai-bots 첫 탭 = AI 아레나 · 정량 봇 탭 이름 '실험실' (sa-v279, 네트워크 없음).
 
-① 서버가 그려 보내는 첫 화면: 기본은 아레나, ?tab=lab 은 처음부터 실험실
+① 서버가 그려 보내는 첫 화면: 기본은 아레나, 소유자의 ?tab=lab 은 처음부터 실험실, 다른 사람은 늘 아레나 (실험실 탭 없음)
 ② arena.js 를 node 에서 실제로 실행해 주소별로 어느 탭이 열리는지 (봇 키 해시 = 홈 · 랭킹 · 예전 알림 링크)
-③ ai_bots.js 는 실험실을 처음 열 때 한 번만 봇 API 를 부른다
+③ ai_bots.js(화면에서는 더 불러오지 않음, 파일은 유지)는 실험실을 처음 열 때 한 번만 봇 API 를 부른다
 ④ 봇 알림 · 랭킹 링크는 실험실로
 """
 import json
@@ -40,11 +40,27 @@ def _tag(html, el_id):
     return re.search(r'<(?:div|button)[^>]*\bid="%s"[^>]*>' % el_id, html).group(0)
 
 
-def test_first_paint():
+def _page(owner):
     import app as A
-    c = A.app.test_client()
+    user = SimpleNamespace(is_authenticated=owner, id=1, name="", email="", profile_image="", provider="")
+    def get(url):
+        with mock.patch.object(A, "_is_toss_owner", lambda: owner), mock.patch.object(A, "current_user", user):
+            return A.app.test_client().get(url).get_data(as_text=True)
+    return get
+
+
+def test_visitors_have_no_lab():
+    get = _page(False)
+    for url in ("/ai-bots", "/ai-bots?tab=lab", "/ai-bots?tab=quant", "/ai-bots?tab=lab&preview=1", "/ai-bots?tab=lab&old=1"):
+        html = get(url)
+        assert not [x for x in ("arTabQuant", "abQuantPane", "laRoot", "lab_arena", "실험실", "ai_bots.js", "js/lab.js", "css/lab.css") if x in html], url
+        assert 'class="ar-seg-btn active"' in _tag(html, "arTabArena") and not re.search(r"\shidden>$", _tag(html, "arenaPane")) and not re.search(r"\shidden>$", _tag(html, "arActions")), url
+
+
+def test_first_paint():
+    get = _page(True)
     for url, lab in (("/ai-bots", False), ("/ai-bots?tab=arena", False), ("/ai-bots?tab=x", False), ("/ai-bots?tab=lab", True), ("/ai-bots?tab=quant", True)):
-        html = c.get(url).get_data(as_text=True)
+        html = get(url)
         assert html.index('id="arTabArena"') < html.index('id="arTabQuant"'), url
         assert ">실험실</button>" in html and "정량 봇 v2.3" not in html, url
         on, off = ("arTabQuant", "arTabArena") if lab else ("arTabArena", "arTabQuant")
@@ -56,15 +72,16 @@ def test_first_paint():
 
 ARENA_STUB = r"""
 const fs = require('fs'); const src = fs.readFileSync(%s, 'utf8');
-function run(url, steps) {
+function run(url, steps, noLab) {
   const labKids = ['abCompare'], out = [];
   const node = (id, extra) => Object.assign({ id, hidden: false, dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, addEventListener() {},
     querySelector() { return null; }, querySelectorAll() { return []; }, contains(n) { return !!n && labKids.includes(n.id); }, scrollIntoView() {} }, extra);
   const els = { abQuantPane: node('abQuantPane', { hidden: true }), arenaPane: node('arenaPane'), arActions: node('arActions'), abCompare: node('abCompare'), arBoard: node('arBoard') };
+  if (noLab) { delete els.abQuantPane; delete els.abCompare; }
   const on = {}; let labStarts = 0;
   const location = new URL('https://example.test' + url);
   const history = { replaceState: (a, b, u) => { location.href = new URL(u, location.href).href; } };
-  const document = { readyState: 'complete', visibilityState: 'hidden', addEventListener() {}, querySelector: (s) => (s[0] === '#' && ['abQuantPane', 'arenaPane', 'arActions'].includes(s.slice(1))) ? els[s.slice(1)] : null,
+  const document = { readyState: 'complete', visibilityState: 'hidden', addEventListener() {}, querySelector: (s) => (s[0] === '#' && ['abQuantPane', 'arenaPane', 'arActions'].includes(s.slice(1))) ? els[s.slice(1)] || null : null,
     querySelectorAll: () => [], getElementById: (i) => els[i] || null, createElement: () => node('') };
   const window = { SALab: { start() { labStarts++; } }, addEventListener: (e, f) => { on[e] = f; } };
   new Function('window', 'document', 'location', 'history', 'fetch', 'setInterval', 'setTimeout', src)(window, document, location, history, () => new Promise(() => {}), () => 0, () => 0);
@@ -93,6 +110,15 @@ console.log(JSON.stringify([
     assert lab[2][1] == "/ai-bots?tab=lab#baseline_quant" and lab[3][1] == "/ai-bots?tab=lab#trend_long"   # 새로고침해도 실험실 유지
     # 아레나를 보던 중 봇 알림(/ai-bots#봇키)을 누르면 실험실로, #arena 면 다시 아레나로
     assert [r[0] for r in out[11:]] == ["arena", "lab", "arena", "lab"], out[11:]
+
+
+def test_no_lab_pane_never_breaks():
+    """실험실이 없는 화면: 어떤 주소 · 해시로 와도 오류 없이 아레나"""
+    out = _node(ARENA_STUB % json.dumps(os.path.join(ROOT, "static", "js", "arena.js")) + r"""
+console.log(JSON.stringify(['/ai-bots', '/ai-bots?tab=lab', '/ai-bots?tab=quant', '/ai-bots#hybrid', '/ai-bots?tab=lab#kr-small'].flatMap((u) => run(u, ['#us-lead', '#arena', '#abCompare'], true))));
+""")
+    if out is not None:
+        assert len(out) == 20 and all(r[0] == "arena" and not r[2] and not r[3] for r in out), out
 
 
 def test_lab_data_once():
@@ -146,7 +172,7 @@ def test_bot_links_open_lab():
 
 def test_versions():
     html = _read("templates", "ai_bots.html")
-    assert "arena.js?v=18" in html and "ai_bots.js?v=75" in html
+    assert "js/arena.js?v=19" in html and "ai_bots.js" not in html
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
 
 

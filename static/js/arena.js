@@ -1,7 +1,7 @@
-/* AI 아레나 탭 (PR 3) — /ai-bots 의 첫 화면 (sa-v279: 기본 탭, 옆 탭 '실험실' = 정량 봇).
+/* AI 아레나 탭 (PR 3) — /ai-bots 의 첫 화면. 옆 탭 '실험실'(#arTabQuant · #abQuantPane)은 소유자 화면에만 있다.
  * · 렌더링은 createElement · textContent · replaceChildren 만 쓴다 (HTML 문자열 삽입 없음).
  * · 데이터는 PR 2 /api/arena/v1/* 만 읽는다. 권한 검사는 서버가 다시 한다 — SA_ARENA_BOOT 는 화면 표시용 힌트.
- * · 기존 정량 봇 화면(ai_bots.js)의 DOM 은 건드리지 않고 #abQuantPane 을 숨기기만 한다.
+ * · 실험실 화면(lab_arena.js)의 DOM 은 건드리지 않고 #abQuantPane 을 숨기기만 한다.
  */
 (function () {
   'use strict';
@@ -115,22 +115,25 @@
   }
 
   // ── 모드 전환 (AI 아레나 | 실험실 = 정량 봇) ───────
-  // 기본은 아레나 — 실험실은 ?tab=lab 또는 봇 키 해시(#aggressive_momentum: 홈 · 랭킹 · 알림 링크)로 바로 열린다 (sa-v279)
+  // 기본은 아레나 — 실험실은 ?tab=lab 또는 봇 키 해시(#hybrid: 홈 · 랭킹 · 알림 링크)로 바로 열린다. 실험실이 없는 화면은 늘 아레나
+  function hasLab() { return !!$('#abQuantPane'); }
   function tabParam() { return new URLSearchParams(location.search).get('tab'); }
   function wantsArena() {
     const t = tabParam();
-    return t === 'arena' || location.hash === '#arena' || (t !== 'lab' && t !== 'quant');
+    return !hasLab() || t === 'arena' || location.hash === '#arena' || (t !== 'lab' && t !== 'quant');
   }
   // 봇 카드는 실험실을 열어야 그려지므로, 화면에 그 id 가 없으면 봇 키로 본다 (?tab=arena 에 남은 해시는 제외)
   function isBotHash() {
     const h = location.hash || '';
-    return h !== '#arena' && /^#[A-Za-z0-9_-]+$/.test(h) && tabParam() !== 'arena' && !document.getElementById(h.slice(1));
+    return hasLab() && h !== '#arena' && /^#[A-Za-z0-9_-]+$/.test(h) && tabParam() !== 'arena' && !document.getElementById(h.slice(1));
   }
   function setMode(mode, push) {
+    if (!hasLab()) mode = 'arena';
     const arena = mode === 'arena';
     const qp = $('#abQuantPane'), ap = $('#arenaPane'), acts = $('#arActions');
-    if (!qp || !ap) return;
-    qp.hidden = arena; ap.hidden = !arena;
+    if (!ap) return;
+    if (qp) qp.hidden = arena;
+    ap.hidden = !arena;
     if (acts) acts.hidden = !arena;
     document.querySelectorAll('.ar-seg-btn').forEach((b) => {
       const on = b.dataset.mode === mode;

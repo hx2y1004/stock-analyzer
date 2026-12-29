@@ -36,21 +36,19 @@ def test_ai_bots_page_has_arena_tab():
     r = A.app.test_client().get("/ai-bots")
     assert r.status_code == 200
     html = r.get_data(as_text=True)
-    for s in ('id="arTabQuant"', 'id="arTabArena"', ">실험실<", ">AI 아레나<", 'id="abQuantPane"', 'id="arenaPane"',
+    for s in ('id="arTabArena"', ">AI 아레나<", 'id="arenaPane"',
               'id="arBoard"', 'id="arChart"', 'id="arInspector"', 'id="arApplyModal"', 'id="arAdminModal"',
               'id="arApplyBtn"', "+ 아레나 입장 신청", "/static/js/arena.js?v="):
         assert s in html, s
-    # 기존 정량 봇 DOM 유지
-    for s in ('id="abCards"', 'id="abChart"', 'id="abDetail"', 'id="abCompare"', 'id="abModal"', "/static/js/ai_bots.js?v="):
-        assert s in html, s
-    # 기본 탭 = AI 아레나, 실험실(정량 봇)은 옆 탭 · 처음엔 숨김 (sa-v279)
-    assert html.index('id="arTabArena"') < html.index('id="arTabQuant"') and "정량 봇 v2.3" not in html
-    assert re.search(r'id="abQuantPane"[^>]*\bhidden\b', html) and not re.search(r'id="arenaPane"[^>]*\bhidden\b', html)
+    # 실험실 탭은 소유자에게만 · 예전 봇 화면은 없음
+    for s in ("arTabQuant", "abQuantPane", "laRoot", 'id="abCards"', 'id="abModal"', "ai_bots.js"):
+        assert s not in html, s
+    assert not re.search(r'id="arenaPane"[^>]*\bhidden\b', html)
     m = re.search(r"window\.SA_ARENA_BOOT = (\{.*?\});", html)
     assert m
     boot = json.loads(m.group(1).replace("authenticated:", '"authenticated":').replace("is_admin:", '"is_admin":'))
     assert boot == {"authenticated": False, "is_admin": False}      # 비로그인은 로컬에서도 관리자 아님
-    assert html.index("ai_bots.js?v=") < html.index("SA_ARENA_BOOT") < html.index("arena.js?v=")
+    assert html.index("js/ui.js?v=") < html.index("SA_ARENA_BOOT") < html.index("arena.js?v=")
 
 
 def test_arena_js_safe_dom_only():
@@ -217,7 +215,7 @@ def test_pr5_css_alignment_and_versions():
     assert "font-variant-numeric: tabular-nums" in pr5
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         assert "style.css?v=267" in _read(f"templates/{t}.html"), t
-    assert "arena.js?v=18" in _read("templates/ai_bots.html")
+    assert "arena.js?v=19" in _read("templates/ai_bots.html")
     assert "CACHE_VERSION = 'sa-v305'" in _read("static/service-worker.js")
 
 
@@ -283,7 +281,7 @@ def test_m2_connect_modal_markup():
     m = html[html.index('id="arConnectModal"'):html.index('id="arToast"')]
     assert 'role="dialog"' in m and 'aria-modal="true"' in m and 'aria-labelledby="arConnectTitle"' in m and "data-close" in m
     assert html.index('id="arAdminModal"') < html.index('id="arConnectModal"')
-    assert "arena.js?v=18" in html
+    assert "arena.js?v=19" in html
 
 
 def test_m2_arena_js_connect_hub():
@@ -511,7 +509,7 @@ def test_m4_live_polling_static():
     sa = js[js.index("function selectAgent("):js.index("// ── 수익률 비교 차트")]
     assert "clearDetailTicks()" in sa
     html = _read("templates/ai_bots.html")
-    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=18" in html
+    assert 'class="ar-live-pill" id="arLive"' in html and 'class="ar-live-dot"' in html and "arena.js?v=19" in html
 
 
 def test_m4_tick_logic_node():
@@ -575,7 +573,7 @@ def test_m4_css_tick_and_guardrails():
 def test_m12_template_and_css():
     html = _read("templates/ai_bots.html")
     assert 'class="ar-b1-panel" id="arB1"' in html and 'id="arB1Kv"' in html and 'class="ar-b1-right"' in html
-    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=18" in html
+    assert 'id="arKpis"' in html and 'id="arMix"' in html and "arena.js?v=19" in html
     css = _read("static/css/style.css")
     m12 = css[css.index("아레나 PR M12"):]
     for s in (".ar-inspector { container-type: inline-size; container-name: ar-ins;",
@@ -618,7 +616,6 @@ def test_m12_js_static():
     # 정량 봇 상세는 아레나 탭이 보이는 동안 주소 해시를 쓰지 않음
     ab = _read("static/js/ai_bots.js")
     assert "if (history.replaceState && !(arPane && !arPane.hidden)) history.replaceState(null, '', '#' + key);" in ab
-    assert "ai_bots.js?v=75" in _read("templates/ai_bots.html")
 
 
 def test_m12_views_node():
@@ -693,7 +690,7 @@ def test_m15_template_css_js_static():
     for cid in ("arCntPositions", "arCntWatch", "arCntJournals", "arCntOrders"):
         assert f'class="ar-subtab-n" id="{cid}"' in st, cid
     assert '<span class="ar-subtab-l">관심종목</span>' in st and 'id="arJournalTab">매매일지</span>' in st
-    assert "arena.js?v=18" in html
+    assert "arena.js?v=19" in html
     css = _read("static/css/style.css")
     m15 = css[css.index("아레나 PR M15"):]
     for s in (".ar-subtab-n {", ".ar-subtab-n[hidden] { display: none; }", ".ar-watch-table .c-stock { width: 68%; }",
@@ -769,7 +766,7 @@ def test_m16_subtabs_short_labels_slim_counts_container():
     labels = re.findall(r'<span class="ar-subtab-l"[^>]*>([^<]*)</span>', st)
     assert labels == ["보유", "관심종목", "매매일지", "체결내역"]
     assert 'id="arJournalTab">매매일지</span>' in st and "보유 포지션" not in st and "매매·체결 내역" not in st
-    assert "arena.js?v=18" in html
+    assert "arena.js?v=19" in html
     js = _read("static/js/arena.js")
     assert "$('#arJournalTab').textContent" not in js and "' 매매일지'" not in js
     assert "if (pts.length === 1) pts.unshift({ time: pts[0].time - 86400, value: 0 });" in js
@@ -797,7 +794,7 @@ def test_m19_round_ui_static():
     assert "innerHTML" not in js and "paper_only" not in js
     for s in ("roundMarks", "ar-round-txt", "ar-dead-txt", "ar-adm-respawn-banner", "/admin/overview", "1억 리셋 확인", "회차 부활"):
         assert s in js, s
-    assert "arena.js?v=18" in _read("templates/ai_bots.html")
+    assert "arena.js?v=19" in _read("templates/ai_bots.html")
     css = _read("static/css/style.css")
     m19 = css[css.index("아레나 PR M19"):]
     for s in (".ar-round-txt", ".ar-dead-txt", ".ar-adm-respawn-banner"):

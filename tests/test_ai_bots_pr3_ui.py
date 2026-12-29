@@ -1,7 +1,7 @@
 """PR 3 /ai-bots UI 통합 (네트워크 없음).
 
 ① 백엔드: 섹터 롱숏 보유 행 레그 메타 `_regime_ls_pos_meta` (evidence leg_type · weight)
-② 자산 버전: style.css?v=223↑ · ai_bots.js?v=67↑ · 서비스 워커 sa-v225↑
+② 자산 버전: style.css?v=223↑ · 서비스 워커 sa-v225↑
 ③ 프론트 (node 로 ai_bots.js 전체를 DOM 스텁 위에서 실행 → window.__abPr3 순수 함수 검사):
    v2.3 동결 N일차(KST · 최소 1) · 섹터 롱숏 카드 레짐 배지 · WARN '주의 0.5x' · 레그 배지/비중 칩 ·
    Veto 성적표(0건 안내 · KPI · 진행 중 배지 · model_used) · 스퀴즈 근거 모달 본문
@@ -47,12 +47,10 @@ tpl = open(os.path.join(ROOT, "templates", "ai_bots.html"), encoding="utf-8").re
 css_all = open(os.path.join(ROOT, "static", "css", "style.css"), encoding="utf-8").read()
 sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
 _c = re.search(r"style\.css\?v=(\d+)", tpl)
-_j = re.search(r"ai_bots\.js\?v=(\d+)", tpl)
 _s = re.search(r"const CACHE_VERSION = 'sa-v(\d+)';", sw)
 check(_c and int(_c.group(1)) >= 224, "style.css?v=224 이상")
-check(_j and int(_j.group(1)) >= 68, "ai_bots.js?v=68 이상")
+check("ai_bots.js" not in tpl, "예전 봇 화면은 더 불러오지 않음 (파일과 순수 함수 시험은 유지)")
 check(_s and int(_s.group(1)) >= 227, "서비스 워커 sa-v227 이상")
-check('id="abRoi"' not in tpl and 'id="abCompare"' in tpl, "AI ROI 실증 섹션은 통합 리포트로 흡수")
 check(".ab-vtabs" in css_all and ".ab-pending-fold" in css_all and ".ab-h2h" in css_all, "시안 B CSS")
 
 src = open(os.path.join(ROOT, "static", "js", "ai_bots.js"), encoding="utf-8").read()

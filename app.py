@@ -11410,7 +11410,7 @@ def _bot_account(u, fx=None):
     return dict(acc)
 
 
-# 실험실 새 화면 (4-1): 새 규칙 봇의 장부를 읽기만 함. 시작 전에는 소유자만 미리 봄
+# 실험실의 규칙 봇 자료 (4-1): 장부를 읽기만 함. 시작 전에는 소유자만 미리 봄
 import bots.rule_view as rule_view
 rule_view.init(prices=lambda L: _fetch_current_prices(L), history=lambda s, n: _fetch_benchmark_history(s, n), colors=BOT_COLORS)
 
@@ -11428,16 +11428,14 @@ def lab_api(slug=None):
 @app.route("/ai-bots")
 def ai_bots_page():
     authed = bool(current_user.is_authenticated)
-    # AI 아레나 탭 관리자 표시 (화면용 힌트일 뿐 — 실제 권한은 /api/arena/v1/admin/* 가 서버에서 다시 검사)
+    # 실험실 탭 · 아레나 관리자 버튼은 소유자에게만 (화면용 힌트일 뿐 — 실제 권한은 /api/arena/v1/admin/* 가 서버에서 다시 검사)
     is_admin = False
     if authed:
         try:
             is_admin = bool(_is_toss_owner())
         except Exception:
             is_admin = False
-    new_lab = rule_view.launched() or (request.args.get("preview") == "1" and _is_toss_owner())      # 새 실험실 (시작 전에는 소유자 미리 보기)
-    hide_old = is_admin and request.args.get("old") != "1"      # 소유자에게는 예전 봇 화면을 숨김 (?old=1 이면 다시 보임). 다른 사람은 그대로
-    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin, new_lab=new_lab, hide_old=hide_old)
+    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin)
 
 
 def _intraday_status():

@@ -82,6 +82,14 @@
 .la-scroll::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--border-strong); }
 .la-scroll thead th { position: sticky; top: 0; z-index: 2; background: #181E2B; box-shadow: inset 0 -1px 0 var(--border); }
 
+/* 규칙 장부 비교: 접어 둠 */
+.la-fold { margin-top: 14px; border-top: 1px solid var(--border); }
+.la-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--text2); font-size: 13px; font-weight: 600; cursor: pointer; list-style: none; }
+.la-fold > summary::-webkit-details-marker { display: none; }
+.la-fold > summary span { color: var(--text3); font-size: 12px; font-weight: 500; }
+.la-fold > summary .fold-chev { margin-left: auto; }
+.la-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
 /* 규칙 카드 */
 .la-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 10px; }
 .la-rule { min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg3); }
