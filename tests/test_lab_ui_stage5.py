@@ -65,7 +65,7 @@ def test_files():
     z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
     assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
     page = read("templates", "ai_bots.html")
-    assert "lab_arena.css?v=8" in page and "lab_arena.js?v=12" in page and "width: 1120px" in css and "wait = 350" in js
+    assert "lab_arena.css?v=9" in page and "lab_arena.js?v=13" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 
@@ -436,6 +436,18 @@ def test_evening_dip_preset_and_new_fields():
     clean(z["card"], z["cards"])
     assert all(t in z["card"] for t in ("그날 본장 급등주 50종목", "-5.0% 가격에 지정가 매수", "목표가의 2% 안으로", "뉴욕 16:01~17:15", "최대 17종목 · 종목당 6%")) and "준비 중" not in z["card"] + z["cards"]
     assert all(t in z["cards"] for t in ("+5.0% 에 30% · +10.0% 에 30%", "내려온 폭의 50%", "변동폭의 2배", "장중 비상 손절 12%", "VWAP 아래로", "50일선 위 · 120일선 상승 · RSI 70 이하", "종목당 최대 2%", "7% 넘게 잃은"))
+
+
+def test_ai_fill_ui():
+    html, js, css = read("templates", "_lab_arena.html"), read("static", "js", "lab_arena.js"), read("static", "css", "lab_arena.css")
+    box = html[html.index('id="laAi"'):html.index("</section>", html.index('id="laAi"'))]
+    assert html.index('id="laModal"') < html.index('id="laAi"') < html.index('id="laFormTabs"') and "✨ AI로 채우기" in box and 'id="laAiText"' in box and 'id="laAiGo"' in box and 'aria-live="polite"' in box
+    assert len(re.findall(r'class="ar-chip">[^<]+<', box)) == 4 and "name=" not in box                  # 전략 글은 설정 칸이 아님
+    assert "'/ai-draft', 'POST'" in js and "go.disabled = on" in js and ".la-ai-row" in css
+    z = node("""out.h = L.aiHtml({ summary_1line: '급등주를 <b>싸게</b>', warnings: ['뺐습니다 <img>'], tweak_chips: [{ label: '손절 짧게', prompt: '손절을 "5%"로' }, { label: 'B', prompt: 'b' }, { label: 'C', prompt: 'c' }] });
+      out.e = L.aiHtml({ summary_1line: '', warnings: [], tweak_chips: [] }).trim();""")
+    clean(z["h"])
+    assert "급등주를 &lt;b&gt;" in z["h"] and "뺐습니다 &lt;img&gt;" in z["h"] and z["h"].count("data-tweak=") == 3 and 'data-tweak="손절을 &quot;5%&quot;로"' in z["h"] and z["e"] == ""
 
 
 def test_preview_and_v2_cards():

@@ -7,7 +7,7 @@ from flask import Blueprint
 
 import bots.bot_risk as BR
 from market.us_names import format_display_name
-from services import arena_api as API, arena_exchange as EX, lab_config as LC, lab_rules as LR, lab_runner as RUN
+from services import arena_api as API, arena_exchange as EX, lab_ai_draft as AI, lab_config as LC, lab_rules as LR, lab_runner as RUN
 from services.arena_exchange import ArenaError, s4
 
 bp = Blueprint("lab_api", __name__, url_prefix="/api/arena/v1/lab")
@@ -249,6 +249,14 @@ def preview():
     return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(RUN.deal(lists, lim["watch"]), 1)], "matched": sum(map(len, lists)), "missing": missing,
                       "limits": lim, "breakeven": even is not None and {"win_rate_pct": even, "warn": even >= 50} or None, "pending": LC.pending(cfg),
                       "price_at": price_at, "dry_run_count": _dry_count(a) if a is not None else 0})
+
+
+@bp.route("/ai-draft", methods=["POST"])
+def ai_draft():
+    """전략 문장 → 폼에 채울 설정. 저장하지 않음. current_config 는 지금 폼의 설정(매도 조건을 아직 안 적었어도 됨)"""
+    j = _body(("prompt", "current_config"))
+    cur = j.get("current_config")
+    return API._resp(AI.draft(j.get("prompt"), LC.normalize_config(cur, need_exit=False) if cur is not None else None, EX._now()))
 
 
 @bp.route("/agents", methods=["POST"])

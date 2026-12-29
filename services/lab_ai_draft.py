@@ -1,0 +1,363 @@
+"""✨ AI로 채우기 (커스텀 v2.9 PR 3) — 자연어 전략 한 문장 → 저장할 수 있는 커스텀 봇 v2 설정.
+
+AI 의 답은 믿지 않음: 바탕 설정(기본값 또는 지금 폼의 설정) 위에 아는 칸만 얹고(_merge), 함께 쓸 수 없는 조합을 고치고(_repair),
+범위를 벗어난 숫자는 범위 끝으로 옮긴 뒤 lab_config.normalize_config 를 통과한 것만 돌려줌. 고치거나 뺀 것은 모두 warnings 에 적음.
+저장은 하지 않음(사람이 폼에서 보고 저장). 하루 한도는 ai_draft_daily_count 로 따로 셈(메모리와 ai_cache 중 큰 값, 실패해도 되돌리지 않음).
+"""
+import copy
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta
+
+from services import arena_exchange as EX, lab_config as LC
+from services.arena_exchange import ArenaError
+
+log = logging.getLogger("lab_ai_draft")
+
+PROMPT_MAX, DEFAULT_CAP, MAX_TOKENS = 500, 30, 2500
+D = {}                          # ai_json · ai_cache · has_any_ai_key · kr_ticker(6자리 코드 → 티커)
+_LOCK, _ONE, _MEM = threading.Lock(), threading.Semaphore(1), {}        # _MEM = {날짜: 오늘 쓴 수}
+
+BASE = LC.normalize_config({"version": 2, "markets": ["US"], "universe": {"source": "rule_us_pool"}, "buy": {"anchor": "pullback_from_high"}, "exit": {}}, need_exit=False)
+FIXED = ("version", "owner_user_id")                                    # AI 가 적어도 조용히 버리는 칸
+HIDDEN = {"universe.market_na"}                                         # 폼에 칸이 없어 바꾸면 화면과 저장 값이 달라짐
+WORDS = {"overnight": "미국 주간거래", "extended_close": "장외 종가 기준 매수", "sessions": "거래 시간", "markets": "시장", "source": "종목 고르는 방법", "anchor": "매수 기준"}
+LABEL = {"max_candidates": "감시 종목 수", "max_watch_per_bot": "감시 종목 수", "min_avg_turnover_20d": "20일 평균 거래대금 하한", "reg_change_min_pct": "정규장 등락률 하한", "reg_turnover_usd_min": "하루 거래대금 하한",
+         "reg_turnover_usd_max": "하루 거래대금 상한", "pullback_atr": "눌림 폭", "vwap_prefilter_open_pct": "시가 대비 허용 범위", "limit_offset_pct": "목표가 조정", "order_near_pct": "근접 주문", "extended_slippage_bps": "장외 추가 하락 조건",
+         "max_positions": "최대 보유 종목 수", "max_positions_by_market": "시장별 보유 종목 수", "max_single_weight_pct": "종목당 비중", "max_weight_by_market": "시장별 비중 상한", "max_new_per_day_by_market": "하루 신규 종목 수",
+         "entry_window_ny": "매수 시간", "stop_loss_pct": "손절", "hard_stop_pct": "장중 비상 손절", "take_profit_pct": "익절", "tp_stages": "나눠서 익절", "tp_retrace_pct": "되돌림 익절", "tp_atr_mult": "변동폭 익절",
+         "trailing_activate_pct": "추적 익절 발동", "trailing_stop_pct": "추적 익절 폭", "max_hold_days": "최대 보유 거래일", "rsi_min": "RSI 하한", "rsi_max": "RSI 상한", "high55_gap_max_pct": "55일 고가와의 거리",
+         "live_vol_ratio_min": "거래량 배수", "ret120_min_pct": "120일 수익률", "halt_loss_cap_pct": "거래정지 손실 한도", "halt_worst_drop_pct": "거래정지 뒤 하락 가정", "big_loss_pause_pct": "하루 손실 매수 중단",
+         "month_mdd_stop_pct": "이번 달 낙폭 매수 중단", "swap_loss_pct": "종목 교체", "index_drop_stop_pct": "지수 하락 매수 중단", "fill_share": "체결량 중 내 몫", "manual_tickers": "직접 고른 종목", "pins": "늘 감시할 종목"}
+CHIPS = [{"label": "손절 더 짧게", "prompt": "손절 폭을 지금보다 줄여 줘"}, {"label": "종목당 비중 줄이기", "prompt": "종목당 비중을 지금의 절반으로 줄여 줘"}, {"label": "보유 기간 짧게", "prompt": "최대 보유 거래일을 지금보다 짧게 해 줘"}]
+DEFAULT_STOP = 8
+
+SYSTEM = """너는 모의투자 봇의 설정을 채우는 도우미다. 사용자의 전략 문장을 아래 설정으로 옮긴다. JSON 객체 하나만 답한다.
+{"base": "new" 또는 "current", "config": {바꿀 칸만}, "initial_krw": 정수 또는 null, "summary_1line": "해석한 전략 한 줄(80자 안)", "tweak_chips": [{"label": "12자 안", "prompt": "보정 요청 한 문장"} 3개], "warnings": ["설정으로 옮기지 못한 조건"]}
+- base: 새 전략이면 "new", current_config 를 고쳐 달라는 말이면 "current"(이때 config 에는 바꿀 칸만 적는다).
+- 사용자가 말하지 않은 칸은 적지 않는다. 아래에 없는 칸은 만들지 않는다. 옮길 수 없는 조건은 warnings 에 쉬운 한국어로 적는다.
+- summary_1line · label · warnings 에는 칸의 영어 이름을 쓰지 않는다. 수익을 약속하거나 특정 종목을 권하지 않는다.
+- initial_krw(원, 100만~100억)는 사용자가 금액을 말했거나 새 전략일 때만 적는다.
+
+config 의 칸 (숫자의 %는 모두 5 = 5%, 손절도 양수로 적는다):
+markets: ["US","KR","KR_ETF"] 중 하나 이상(KR_ETF = 한국 ETF)
+sessions: {"US": ["regular","pre","after"] 중, "KR": ["regular","nxt"] 중}. 본장 = regular, 프리마켓 = pre, 애프터장 = after. 미국 주간거래는 쓸 수 없다.
+universe.source: rule_us_pool(미국 대형주, US 만) | top_turnover(거래대금 상위) | market_movers(그날 본장에서 크게 오른 미국 종목을 애프터장에서) | manual(직접 고른 종목)
+universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 종목을 말했을 때만), max_candidates 1~50, min_avg_turnover_20d {"US": 달러, "KR": 원, "KR_ETF": 원}, reg_change_min_pct(그날 정규장 등락률 하한), reg_turnover_usd_min · reg_turnover_usd_max(미국 하루 거래대금 달러), exclude_non_common_us, exclude_half_day_after, exclude_my_holdings(true/false)
+buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만)
+buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
+buy.conditions: above_ma20, above_ma50, above_ma120, ma120_rising(true/false), rsi_min, rsi_max, high55_gap_max_pct(55일 고가에서 이 % 안쪽), live_vol_ratio_min(평소 같은 시각 거래량의 배수), ret120_min_pct
+exit: stop_loss_pct, stop_basis "touch"|"close"(close 면 hard_stop_pct 를 더 크게), tp_mode none|single|fixed_stages|drop_retrace|atr_mult, take_profit_pct, tp_stages [{"pct": 수익률, "sell_pct": 파는 비율} 최대 3개, 비율 합 100 이하], tp_retrace_pct, tp_atr_mult, trailing_activate_pct, trailing_stop_pct, max_hold_days(산 날 = 1), force_close_eod(당일 청산), vwap_loss
+guardrails: earnings_block(실적 발표일 앞뒤 하루 매수 안 함), disclosure_block(최근 14일 악재 공시 제외), index_drop_stop_pct, big_loss_pause_pct, month_mdd_stop_pct, swap_loss_pct, halt_loss_cap_pct, halt_worst_drop_pct
+trade_fill_enabled(실제 체결량만큼만 체결, 소형주 · 장외에 권함), fill_share 0.01~1, dry_run(주문 없이 기록만)
+참고: 55일 신고가 돌파는 high20_break + high55_gap_max_pct 0~1 로 가장 가깝게 옮기고 warnings 에 그렇게 옮겼다고 적는다. 매도 조건은 하나 이상 있어야 한다."""
+
+
+def init(deps):
+    D.update(deps)
+    _MEM.clear()
+
+
+# ── 하루 한도 ───────────────────────────────────────────────────────────
+def daily_cap():
+    try:
+        return int(os.environ.get("LAB_AI_DRAFT_DAILY_CAP", DEFAULT_CAP))
+    except ValueError:
+        return DEFAULT_CAP
+
+
+def _take(now):
+    """오늘 한 번을 씀. 한도를 넘으면 429"""
+    cap, day = daily_cap(), str(EX.kst_date(now))
+    key = f"ai_draft_daily_count:{day}"
+    with _LOCK:
+        hit = D["ai_cache"].get(key, use_mem=False)
+        n = max(_MEM.get(day, 0), int(((hit[0] if hit else None) or {}).get("count") or 0))
+        if n >= cap:
+            left = datetime.fromtimestamp(now, EX.KST).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            raise ArenaError(429, "ai_draft_cap", f"오늘 AI로 채우기 한도({cap}번)를 모두 썼습니다. 내일 다시 이용해 주세요.", retry_after=max(1, int(left.timestamp() - now)))
+        if day not in _MEM:
+            _MEM.clear()                                                # 지난 날짜는 버림
+        _MEM[day] = n + 1
+        D["ai_cache"].put(key, None, "ai_draft_daily_count", {"count": n + 1}, None, 2 * 86400, use_mem=False)
+
+
+# ── AI 의 답 → 설정 ─────────────────────────────────────────────────────
+def _word(key):
+    return WORDS.get(key) or LABEL.get(key) or re.sub(r"[^\w가-힣 .·%+-]", "", str(key))[:30]
+
+
+def _skip(key):
+    return f"지원하지 않는 조건을 뺐습니다: {_word(key)}"
+
+
+def _number(v):
+    if isinstance(v, str):
+        try:
+            v = float(v.replace(",", "").replace("%", "").strip())
+        except ValueError:
+            return None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _merge(base, raw, tpl, warn, path=""):
+    """raw 가운데 아는 칸만 base 에 얹음. 글자로 온 숫자 · 참거짓은 바꿔 읽고, 읽을 수 없는 값은 버림"""
+    for k, v in raw.items():
+        p = f"{path}{k}"
+        if p in FIXED or p in HIDDEN or p in ("overnight", "sessions"):  # overnight · sessions 는 _repair 가 따로 봄
+            continue
+        if k not in tpl:
+            warn(_skip(k))
+            continue
+        t = tpl[k]
+        if isinstance(t, dict):
+            if isinstance(v, dict):
+                _merge(base[k], v, t, warn, p + ".")
+            elif v is not None:
+                warn(_skip(k))
+        elif isinstance(t, bool):
+            v = {"true": True, "false": False, 1: True, 0: False}.get(v.strip().lower() if isinstance(v, str) else v) if isinstance(v, (str, int)) else None
+            if v is not None:
+                base[k] = v
+        elif isinstance(t, (str, list)) or k == "entry_window_ny":
+            if v is not None or k == "entry_window_ny":
+                base[k] = v
+        elif v is None:
+            base[k] = copy.deepcopy(t)                                  # 비움 = 기본값
+        elif _number(v) is None:
+            warn(_skip(k))
+        else:
+            base[k] = _number(v)
+
+
+def _choose(z, key, allowed, old, warn):
+    if z[key] not in allowed:
+        warn(_skip(z[key] if z[key] in WORDS else key))
+        z[key] = old
+
+
+def _tickers(names, warn):
+    out = []
+    for t in names if isinstance(names, list) else []:
+        s = str(t).strip().upper()
+        try:
+            code = re.fullmatch(r"A?(\d[0-9A-Z]{5})(\.K[SQ])?", s)      # 한국 코드의 .KS · .KQ 는 종목 표가 정함
+            out.append(EX.norm_ticker(D["kr_ticker"](code[1]) if code and D.get("kr_ticker") else s)[0])
+        except ArenaError:
+            warn(f"종목 코드를 알아볼 수 없어 뺐습니다: {_word(s)}")
+    return list(dict.fromkeys(out))
+
+
+def _repair(z, raw, old, warn):
+    """함께 쓸 수 없는 조합을 고침. z = 얹은 설정(그 자리에서 고침), raw = AI 가 적은 것, old = 바탕 설정"""
+    part = lambda k: raw[k] if isinstance(raw.get(k), dict) else {}
+    u, b, x, ru, rb, rx = z["universe"], z["buy"], z["exit"], part("universe"), part("buy"), part("exit")
+    # 시장 · 매수 기준
+    ms = z["markets"] if isinstance(z["markets"], list) else [z["markets"]]
+    z["markets"] = [m for m in LC.MARKETS if m in ms]
+    for m in ms:
+        if m not in LC.MARKETS:
+            warn(f"지원하지 않는 시장을 뺐습니다: {_word(m)}")
+    z["markets"] = z["markets"] or list(old["markets"])
+    _choose(u, "source", LC.SOURCES + (LC.MOVERS,), old["universe"]["source"], warn)
+    _choose(b, "anchor", [a for a in LC.ANCHORS if a != "extended_close"], "pullback_from_high" if old["buy"]["anchor"] == "extended_close" else old["buy"]["anchor"], warn)
+    if (u["source"] == LC.MOVERS) != (b["anchor"] == "regular_close"):  # 둘은 늘 함께. AI 가 방금 고른 쪽을 따름
+        if ru.get("source") == LC.MOVERS or rb.get("anchor") == "regular_close":
+            u["source"], b["anchor"] = LC.MOVERS, "regular_close"
+        elif u["source"] == LC.MOVERS:
+            u["source"] = "top_turnover"
+        else:
+            b["anchor"] = "pullback_from_high"
+    hot, day, moved = u["source"] == LC.MOVERS, b["anchor"] in ("vwap", "high20_break"), b["anchor"] != old["buy"]["anchor"]
+    if hot and z["markets"] != ["US"]:
+        z["markets"] = ["US"]
+        warn("그날 본장 급등주는 미국만 고를 수 있어 다른 시장을 뺐습니다")
+    lands = [m for m in ("US", "KR") if any(q[:2] == m for q in z["markets"])]
+    # 거래 시간
+    rs, ses, night = raw.get("sessions"), {}, raw.get("overnight") not in (None, False, "false")
+    rs = rs if isinstance(rs, dict) else {m: rs for m in lands} if isinstance(rs, list) else {}
+    for m in lands:
+        L = rs.get(m) if isinstance(rs.get(m), list) else [rs[m]] if isinstance(rs.get(m), str) else old["sessions"].get(m) or ["regular"]
+        night = night or "overnight" in L
+        for q in L:
+            if q != "overnight" and q not in LC.SESSIONS[m]:
+                warn(f"지원하지 않는 거래 시간을 뺐습니다: {_word(q)}")
+        ses[m] = [q for q in LC.SESSIONS[m] if q in L] or ["regular"]
+        if day and ses[m] != ["regular"]:
+            ses[m] = ["regular"]
+            warn("이 매수 기준은 정규장에서만 쓸 수 있어 장외 거래 시간을 뺐습니다")
+    if hot and "after" not in ses["US"]:
+        ses["US"] = ["after"]
+    if night:
+        warn("미국 주간거래는 아직 쓸 수 없어 뺐습니다")
+    z["sessions"], z["overnight"] = ses, False
+    # 종목
+    for k, most in (("manual_tickers", LC.MAX_WATCH), ("pins", LC.MAX_PER_BOT)):
+        T = _tickers(u[k], warn)
+        keep = [t for t in T if EX.market_of(t) in lands]
+        if len(keep) < len(T):
+            warn("고른 시장에 없는 종목을 뺐습니다")
+        if len(keep) > most:
+            warn(f"{LABEL[k]}은 {most}개까지만 넣었습니다")
+        u[k] = keep[:most]
+    if u["source"] == "manual" and not u["manual_tickers"]:
+        u["source"] = "top_turnover"
+        warn("종목 코드가 없어 거래대금 상위 종목으로 바꿨습니다")
+    if u["source"] == "rule_us_pool" and z["markets"] != ["US"]:
+        u["source"] = "top_turnover"
+    for k in ("market_na", "row_missing"):
+        _choose(u, k, ("pass", "exclude"), old["universe"][k], warn)
+    lo, hi = u["reg_turnover_usd_min"], u["reg_turnover_usd_max"]
+    if lo is not None and hi is not None and lo > hi:
+        u["reg_turnover_usd_min"], u["reg_turnover_usd_max"] = hi, lo
+    # 매수
+    if moved and rb.get("limit_offset_pct") is None:                    # 가격 조정값은 매수 기준마다 뜻이 다름
+        b["limit_offset_pct"] = {"high20_break": 1, "regular_close": -5}.get(b["anchor"], 0)
+    if b["anchor"] == "high20_break" and b["limit_offset_pct"] <= 0:
+        b["limit_offset_pct"] = 1
+    if day and b["order_near_pct"] is not None:
+        b["order_near_pct"] = None
+        if rb.get("order_near_pct") is not None:
+            warn("이 매수 기준에는 근접 주문을 쓸 수 없어 뺐습니다")
+    if b["order_near_pct"] is None and u["max_candidates"] > LC.MAX_PER_BOT:
+        u["max_candidates"] = LC.MAX_PER_BOT
+        warn(f"근접 주문을 쓰지 않는 봇은 {LC.MAX_PER_BOT}종목까지만 감시합니다")
+    u["max_watch_per_bot"] = min(LC.MAX_WATCH, max(LC.MAX_PER_BOT, math.ceil(u["max_candidates"])))      # 폼은 두 값을 한 칸으로 씀
+    try:
+        LC._window(b["entry_window_ny"])
+    except ArenaError:
+        b["entry_window_ny"] = None
+        warn("매수 시간을 알아볼 수 없어 뺐습니다")
+    # 매도
+    stages = []
+    for q in x["tp_stages"] if isinstance(x["tp_stages"], list) else []:
+        p, s = (_number(q.get(k)) for k in ("pct", "sell_pct")) if isinstance(q, dict) else (None, None)
+        if p and s and 0.1 <= p <= 1000 and 1 <= s <= 100 and p not in [w["pct"] for w in stages]:
+            stages.append({"pct": p, "sell_pct": s})
+    stages = sorted(stages, key=lambda q: q["pct"])
+    if len(stages) > 3:
+        stages = stages[:3]
+        warn("나눠서 익절은 3단계까지만 넣었습니다")
+    total = sum(q["sell_pct"] for q in stages)
+    if total > 100:
+        stages = [{**q, "sell_pct": max(1, math.floor(q["sell_pct"] * 100 / total))} for q in stages]
+        warn("나눠 파는 비율의 합이 100%를 넘어 비율대로 줄였습니다")
+    x["tp_stages"] = stages
+    value = {"single": "take_profit_pct", "fixed_stages": "tp_stages", "drop_retrace": "tp_retrace_pct", "atr_mult": "tp_atr_mult"}
+    if x["tp_mode"] == "stages":
+        x["tp_mode"] = "fixed_stages"
+    if "tp_mode" not in rx:                                             # 값만 적었으면 그 방식으로
+        x["tp_mode"] = next((m for m in ("fixed_stages", "single", "drop_retrace", "atr_mult") if rx.get(value[m])), x["tp_mode"])
+    _choose(x, "tp_mode", LC.TP_MODES, old["exit"]["tp_mode"], warn)
+    if x["tp_mode"] == "drop_retrace" and day or x["tp_mode"] in value and not x[value[x["tp_mode"]]]:
+        x["tp_mode"] = "single" if x["take_profit_pct"] else "none"
+        warn("쓸 수 없는 익절 방식을 뺐습니다")
+    _choose(x, "stop_basis", ("touch", "close"), "touch", warn)
+    if x["stop_basis"] == "close" and not (x["stop_loss_pct"] and x["hard_stop_pct"] and x["hard_stop_pct"] > x["stop_loss_pct"]):
+        x["stop_basis"] = "touch"
+        warn("종가 손절에는 그보다 큰 장중 비상 손절이 함께 있어야 해 일반 손절로 바꿨습니다")
+    if x["vwap_loss"] and (b["anchor"] == "vwap" or any("regular" not in L for L in ses.values())):
+        x["vwap_loss"] = False
+        warn("이 설정에는 VWAP 이탈 매도를 쓸 수 없어 뺐습니다")
+    if x["trailing_stop_pct"] is None and x["trailing_activate_pct"] is not None:
+        x["trailing_activate_pct"] = None
+        warn("추적 익절 폭이 없어 추적 익절을 뺐습니다")
+    if hot and (x["force_close_eod"] or x["max_hold_days"] == 1):
+        x["force_close_eod"], x["max_hold_days"] = False, 2
+        warn("장이 끝난 뒤에 사는 전략이라 당일 청산 대신 다음 거래일까지 보유하게 했습니다")
+    if x["tp_mode"] == "none" and not x["force_close_eod"] and all(x[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days")):
+        x["stop_loss_pct"] = DEFAULT_STOP
+        warn(f"매도 조건이 없어 손절 {DEFAULT_STOP}%를 넣었습니다")
+    _choose(z["guardrails"], "halt_cap_scope", LC.SCOPES, old["guardrails"]["halt_cap_scope"], warn)
+
+
+def _valid(z, warn):
+    """검사를 통과할 때까지 범위를 벗어난 숫자를 범위 끝으로. → 정규화한 설정. 고칠 수 없으면 ArenaError 400"""
+    for _ in range(40):
+        try:
+            return LC.normalize_config(LC.normalize_config(z))
+        except ArenaError as e:
+            m = re.match(r"([\w.]+) 는 (\S+)~(\S+) 사이의 (정수|숫자)", e.msg)
+            if m is None:
+                raise
+            *path, key = m[1].split(".")
+            at = z
+            for k in path:
+                at = at[k]
+            lo, hi, v = float(m[2]), float(m[3]), _number(at[key])
+            if v is None:                                               # 비울 수 없는 칸
+                del at[key]
+                continue
+            v = min(hi, max(lo, v))
+            at[key] = int(round(v)) if m[4] == "정수" else v
+            name = LABEL.get(key) or LABEL.get(path[-1] if path else "") or "일부 값"
+            warn(f"{name} 값을 쓸 수 있는 범위로 바꿨습니다: {at[key]:g}")
+    raise ArenaError(400, "bad_strategy_config", "설정으로 바꾸지 못했습니다")
+
+
+def _line(v, most):
+    return " ".join(v.split())[:most].strip() if isinstance(v, str) else ""
+
+
+def build(out, current=None):
+    """AI 의 답(객체) → 응답 {config, initial_krw, summary_1line, tweak_chips, warnings}. 네트워크 없음"""
+    notes = []
+    warn = lambda s: s and s not in notes and notes.append(s)
+    raw = out.get("config")
+    if not isinstance(raw, dict) or not raw:
+        raise ArenaError(503, "ai_failed", "전략을 설정으로 바꾸지 못했습니다. 조금 더 자세히 적어 주세요.")
+    old = copy.deepcopy(current if current is not None and out.get("base") != "new" else BASE)
+    old.pop("owner_user_id", None)
+    z = copy.deepcopy(old)
+    _merge(z, raw, BASE, warn)
+    _repair(z, raw, old, warn)
+    cfg = _valid(z, warn)
+    krw, chips = _number(out.get("initial_krw")), []
+    for c in out.get("tweak_chips") if isinstance(out.get("tweak_chips"), list) else []:
+        c = {"label": _line(c.get("label"), 20), "prompt": _line(c.get("prompt"), 200)} if isinstance(c, dict) else {"label": ""}
+        if c["label"] and c["prompt"] and c["label"] not in [q["label"] for q in chips]:
+            chips.append(c)
+    chips += [dict(c) for c in CHIPS if c["label"] not in [q["label"] for q in chips]]
+    for w in out.get("warnings") if isinstance(out.get("warnings"), list) else []:
+        warn(_line(w, 120))
+    return {"config": cfg, "initial_krw": int(min(1e10, max(1e6, round(krw, -4)))) if krw and krw > 0 else None, "summary_1line": _line(out.get("summary_1line"), 120), "tweak_chips": chips[:3], "warnings": notes[:8]}
+
+
+def draft(prompt, current=None, now=None):
+    """전략 문장 → 설정. current = 검사를 마친 지금 폼의 설정(없으면 None). 실패는 모두 한국어 안내가 붙은 ArenaError"""
+    text = " ".join(prompt.split()) if isinstance(prompt, str) else ""
+    if not text or len(text) > PROMPT_MAX:
+        raise ArenaError(400, "bad_prompt", f"전략을 {PROMPT_MAX}자 안으로 적어 주세요.")
+    if daily_cap() <= 0 or "ai_json" not in D or not D["has_any_ai_key"]():
+        raise ArenaError(503, "ai_off", "지금은 AI로 채우기를 쓸 수 없습니다.")
+    now = time.time() if now is None else now
+    if current is not None:
+        current = LC.to_v2(current)
+    if not _ONE.acquire(blocking=False):                                # 두 번 누르거나 다른 창에서 같이 부른 것. 한도는 안 셈
+        raise ArenaError(429, "ai_busy", "앞의 요청을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.", retry_after=10)
+    try:
+        _take(now)
+        msg = {"request": text, "current_config": {k: v for k, v in current.items() if k != "owner_user_id"} if current else None}
+        try:
+            out = D["ai_json"](SYSTEM, json.dumps(msg, ensure_ascii=False), MAX_TOKENS, "lab_ai_draft", temperature=0.2)
+        except Exception as e:
+            log.warning("[LAB-AI] 호출 실패: %s", type(e).__name__)
+            out = None
+        if not isinstance(out, dict):
+            raise ArenaError(503, "ai_failed", "AI가 답하지 못했습니다. 잠시 후 다시 시도해 주세요.")
+        try:
+            return build(out, current)
+        except ArenaError as e:
+            if e.status == 503:
+                raise
+            log.warning("[LAB-AI] 고칠 수 없는 설정: %s", e.msg)
+        except Exception as e:                                          # 생각하지 못한 모양의 답
+            log.warning("[LAB-AI] 설정 변환 실패: %s: %s", type(e).__name__, e)
+        raise ArenaError(503, "ai_failed", "전략을 설정으로 바꾸지 못했습니다. 다르게 적어 다시 시도해 주세요.")
+    finally:
+        _ONE.release()

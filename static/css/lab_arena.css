@@ -124,6 +124,18 @@ section:first-child > .la-part:first-child { margin-top: 4px; }
 .la-side[aria-busy] > div { opacity: .6; }
 .la-mfoot { padding: 12px 22px; border-top: 1px solid var(--border); }
 .la-form .ar-subtabs { margin: 16px 0 14px; }
+.la-ai { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg2); }
+.la-ai-t { display: block; margin: 0 0 8px; color: var(--text); font-size: 13.5px; font-weight: 700; }
+.la-ai-row { display: flex; align-items: stretch; gap: 8px; }
+.la-ai-row textarea { flex: 1; height: 58px; }
+.la-ai-row .ar-primary-btn { flex: none; min-width: 74px; height: auto; }
+.la-ai .ar-chips { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.la-ai .ar-chip { height: auto; min-height: 28px; padding: 4px 11px; text-align: left; line-height: 1.35; }
+.la-ai .ar-chip:disabled { opacity: .5; cursor: default; }
+#laAiOut { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; line-height: 1.5; }
+.la-ai-sum { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+.la-ai-warn { margin: 6px 0 0; padding: 0 0 0 16px; color: #f59e0b; }
+.la-ai-bad { margin: 0; color: var(--up); }
 .la-tri.la-stages { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .la-preset { align-items: center; margin-top: 14px; font-size: 12.5px; color: var(--text2); }
 .la-preset + .la-warn { margin: 12px 0 0; }

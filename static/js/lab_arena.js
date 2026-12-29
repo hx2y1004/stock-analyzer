@@ -489,9 +489,9 @@
   }
 
   // ── 받기 · 그리기 ─────────────────────────────────────────────────────
-  async function api(path, method, body, base = API) {
-    const o = { credentials: 'same-origin', method: method || 'GET', headers: {} }, stop = method && method !== 'GET' ? null : new AbortController();
-    const t = stop && setTimeout(() => stop.abort(), 20000);                 // 멈춘 조회가 자동 갱신을 막지 않게
+  async function api(path, method, body, base = API, limit = 0) {
+    const o = { credentials: 'same-origin', method: method || 'GET', headers: {} }, stop = method && method !== 'GET' && !limit ? null : new AbortController();
+    const t = stop && setTimeout(() => stop.abort(), limit || 20000);        // 멈춘 조회가 자동 갱신을 막지 않게
     if (stop) o.signal = stop.signal;
     if (body) { o.body = JSON.stringify(body); o.headers['Content-Type'] = 'application/json'; }
     let r, j;
@@ -752,6 +752,42 @@
     $('#laOffset').textContent = F.anchor.value === 'high20_break' ? '돌파 뒤 허용 폭 (%)' : '목표가 조정 (%)';
     $('#laProN').textContent = n; $('#laProN').hidden = !n;
   }
+  // ── AI로 채우기 ───────────────────────────────────────────────────────
+  let aiN = 0;
+  function aiHtml(r) {
+    return `${r.summary_1line ? `<p class="la-ai-sum">${esc(r.summary_1line)}</p>` : ''}${r.warnings.length ? `<ul class="la-ai-warn">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      ${r.tweak_chips.length ? `<div class="ar-chips" role="group" aria-label="보정">${r.tweak_chips.map((c) => `<button type="button" class="ar-chip" data-tweak="${esc(c.prompt)}" title="${esc(c.prompt)}">${esc(c.label)}</button>`).join('')}</div>` : ''}`;
+  }
+  function aiBusy(on) {
+    const go = $('#laAiGo');
+    go.disabled = on; go.textContent = on ? '채우는 중' : '채우기';
+    $('#laAi').toggleAttribute('aria-busy', on);
+    $('#laAi').querySelectorAll('.ar-chip').forEach((c) => { c.disabled = on; });
+  }
+  function aiOut(html) { const o = $('#laAiOut'); o.innerHTML = html; o.hidden = !html; }
+  function aiReset() { aiN++; aiBusy(false); aiOut(''); $('#laAiText').value = ''; }
+  /* keep = 지금 폼의 설정을 바탕으로 고침 */
+  async function aiFill(text, keep) {
+    if ($('#laAiGo').disabled) return;
+    const bad = (m) => aiOut(`<p class="la-ai-bad" role="alert">${esc(m)}</p>`);
+    if (!text.trim()) { bad('전략을 적어 주세요.'); $('#laAiText').focus(); return; }
+    const b = S.edit, body = { prompt: text.trim() }, n = ++aiN;
+    if (keep) {
+      const z = toConfig(readForm(), b ? b.strategy_config : BASE2, true);
+      if (z.error) { bad(z.error); return; }
+      body.current_config = z.config;
+    }
+    aiBusy(true);
+    let r, msg = '';
+    try { r = await api('/ai-draft', 'POST', body, API, 90000); } catch (e) { msg = e.message; }
+    if (n !== aiN) return;                          // 그새 모달을 닫았거나 다른 봇을 열었음
+    aiBusy(false);
+    if (!r) { bad(msg); return; }
+    const F = form().elements;
+    fill(toForm(r.config));
+    if (!b && r.initial_krw) F.initial_krw.value = r.initial_krw.toLocaleString('ko-KR');
+    aiOut(aiHtml(r)); err(''); syncForm(); preview();
+  }
   /* 저장하지 않고 후보만 다시 봄. 서버는 자기 DB 만 읽음 */
   function preview(wait = 350) {
     clearTimeout(pvT);
@@ -770,7 +806,7 @@
   function openForm(b) {
     let v;
     try { v = toForm(b ? b.strategy_config : BASE2); } catch (e) { toast('설정을 읽지 못해 수정할 수 없습니다. 새로 만들고 이 봇은 삭제해 주세요.'); return; }
-    S.edit = b || null;
+    S.edit = b || null; aiReset();
     const F = form().elements;
     fill(v);
     F.name.value = b ? b.name : ''; F.name.disabled = !!b;
@@ -790,7 +826,7 @@
     $('.la-mbody').scrollTop = $('.la-left').scrollTop = 0;
     (b ? $('#laTab_pool') : F.name).focus();
   }
-  function closeForm() { clearTimeout(pvT); pvN++; $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
+  function closeForm() { clearTimeout(pvT); pvN++; aiN++; $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
   async function save(e) {
     e.preventDefault();
     if (S.busy) return;
@@ -891,6 +927,12 @@
       if (!F.name.value.trim()) F.name.value = e.target.textContent.trim();
       err(''); syncForm(); preview(0);
     });
+    const ask = () => aiFill($('#laAiText').value, !!S.edit || Object.entries(toForm(BASE2)).some(([k, v]) => String(readForm()[k]) !== String(v)));      // 손댄 폼이면 지금 설정도 함께 보냄. 새 전략인지 지금 설정을 고치는 말인지는 AI 가 가림
+    $('#laAiGo').addEventListener('click', ask);
+    $('#laAiText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(); } });
+    ['input', 'change'].forEach((k) => $('#laAi').addEventListener(k, (e) => e.stopPropagation()));      // 전략 글은 설정 칸이 아님
+    $('#laAiEx').addEventListener('click', (e) => { const c = e.target.closest('.ar-chip'); if (c) { $('#laAiText').value = c.textContent; aiFill(c.textContent, false); } });
+    $('#laAiOut').addEventListener('click', (e) => { const c = e.target.closest('[data-tweak]'); if (c) aiFill(c.dataset.tweak, true); });
     form().addEventListener('change', (e) => {
       const F = form().elements, x = F.limit_offset_pct;
       if (e.target === F.source && F.source.value === 'market_movers' || e.target === F.anchor && F.anchor.value === 'regular_close') {        // 둘은 늘 함께: 미국 애프터마켓
@@ -914,6 +956,6 @@
     document.addEventListener('visibilitychange', poll);
     poll();
   }
-  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, bookHold, holdTools, TABS, rulesHtml, RULE_BOTS, bookTrades, compareHtml, linked, diffsHtml, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2, PRESETS, preset };
+  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, bookHold, holdTools, TABS, rulesHtml, RULE_BOTS, bookTrades, compareHtml, linked, diffsHtml, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2, PRESETS, preset, aiHtml };
   if ($('#laRoot')) bind();
 })();
