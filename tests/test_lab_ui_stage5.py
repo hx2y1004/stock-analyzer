@@ -65,7 +65,7 @@ def test_files():
     z = node("out.f = Object.keys(L.toForm(L.BASE2));")                                               # 설정의 모든 칸이 화면에 있고, 화면의 모든 칸이 설정에 있음
     assert set(z["f"]) | {"name", "initial_krw"} == names and html.count('name="') == len(names)
     page = read("templates", "ai_bots.html")
-    assert "lab_arena.css?v=7" in page and "lab_arena.js?v=11" in page and "width: 1120px" in css and "wait = 350" in js
+    assert "lab_arena.css?v=8" in page and "lab_arena.js?v=12" in page and "width: 1120px" in css and "wait = 350" in js
     for i in set(re.findall(r"\$\('#(la\w+)", js)):
         assert f'id="{i}"' in html, i
 
@@ -406,11 +406,36 @@ def test_form_config_matches_the_server():
     assert z["ok"][2]["config"]["watchlist"]["manual_tickers"] == ["005930.KS", "000660.KS"] and z["ok"][1]["config"]["sessions"] == ["regular", "pre", "after"]
     full = z["two"][2]["config"]
     assert full["markets"] == ["US", "KR", "KR_ETF"] and full["universe"]["max_watch_per_bot"] == 40 and full["buy"]["entry_window_ny"] == ["09:45", "15:30"] and full["exit"]["tp_mode"] == "single"
-    assert LC.limits(full)["by_market"]["KR"] == {"positions": 2, "weight_pct": 10, "new_per_day": None} and z["two"][4]["config"]["universe"]["max_watch_per_bot"] == 30
+    assert LC.limits(full)["by_market"]["KR"] == {"positions": 2, "weight_pct": 20, "new_per_day": None} and LC.limits(full)["halt_weight_pct"] == 20 and z["two"][4]["config"]["universe"]["max_watch_per_bot"] == 30
     assert all(x.get("error") and x.get("field") and "config" not in x for x in z["bad"]) and "매도 조건을 하나 이상" in z["bad"][0]["error"] and z["bad"][0] == z["bad"][1]
     assert "config" in z["draft"] and z["pro"] == [0, 2, 0] and z["keep"][0] == z["keep"][1] and LC.pending(z["keep"][1])      # 화면에 없는 설정은 그대로 이어 감
     ext, vwap, kr = z["use"]
     assert ext["off"]["day"] and ext["show"]["extended_slippage_bps"] and vwap["off"]["sessions"] and not vwap["show"]["pullback_atr"] and not kr["ext"] and kr["off"]["pool"]
+
+
+def test_evening_dip_preset_and_new_fields():
+    from services import lab_config as LC
+    from test_lab_phase2_pr2b import dip
+    z = node("""const B = L.preset('dip'), f = (o, b = L.BASE2) => ({ ...L.toForm(b), ...o }), t = (o, b = L.BASE2) => L.toConfig(f(o, b), b), S3 = { tp_mode: 'fixed_stages', st1_pct: '5', st1_sell: '30', st2_pct: '10', st2_sell: '30', st3_pct: '20', st3_sell: '40' };
+      out.krw = L.PRESETS.dip.krw; out.dip = t({}, B); out.low = t({ fill_share: '0.3' }, B); out.card = L.rulesHtml(bot({ strategy_config: B })); out.pro = L.proCount(L.toForm(B)) > 5;
+      out.ok = [t(S3), t({ ...S3, st3_pct: '', st3_sell: '' }), t({ tp_mode: 'drop_retrace', tp_retrace_pct: '50' }), t({ tp_mode: 'atr_mult', tp_atr_mult: '2' }), t({ stop_loss_pct: '5', stop_close: true, hard_stop_pct: '12', vwap_loss: true }),
+        t({ max_hold_days: '3', order_near_pct: '2', rsi_max: '70', above_ma50: true, ma120_rising: true, live_vol_ratio_min: '1.5', month_mdd_stop_pct: '10', swap_loss_pct: '7', halt_loss_cap_pct: '1', halt_all: true })];
+      out.back = out.ok.map((x) => L.toConfig(L.toForm(x.config), x.config)); out.cards = out.ok.map((x) => L.rulesHtml(bot({ strategy_config: x.config }))).join('');
+      out.moved = t({ anchor: 'vwap' }, L.toConfig(f({ max_hold_days: '3', order_near_pct: '2', vwap_loss: true }), L.BASE2).config);
+      out.bad = [t({ ...S3, st2_pct: '4' }), t({ ...S3, st3_sell: '50' }), t({ tp_mode: 'fixed_stages' }), t({ tp_mode: 'drop_retrace' }), t({ tp_mode: 'drop_retrace', tp_retrace_pct: '50', anchor: 'high20_break', limit_offset_pct: '1' }), t({ stop_loss_pct: '5', stop_close: true }), t({ stop_loss_pct: '5', stop_close: true, hard_stop_pct: '4' }),
+        t({ force_close_eod: true }, B), t({ m_KR: true }, B), t({ source: 'top_turnover' }, B), t({ s_US_after: false, s_US_regular: true }, B)];""")
+    want = LC.normalize_config(dip())
+    assert z["krw"] == 1_500_000 and z["dip"]["config"] == want == LC.normalize_config(z["dip"]["config"]) and {**want, "fill_share": .3} == z["low"]["config"] and z["pro"] and LC.pending(want) == []
+    lim = LC.limits(want)
+    assert (lim["positions"], lim["watch"], lim["by_market"]["US"]["weight_pct"], lim["halt_weight_pct"]) == (17, 50, 6, None)
+    for x, y in zip(z["ok"], z["back"]):
+        assert "error" not in x and LC.normalize_config(x["config"]) == x["config"] == y["config"], x
+    assert z["ok"][1]["config"]["exit"]["tp_stages"] == [{"pct": 5, "sell_pct": 30}, {"pct": 10, "sell_pct": 30}] and LC.limits(z["ok"][5]["config"])["by_market"]["US"]["weight_pct"] == 2
+    assert LC.normalize_config(z["moved"]["config"])["buy"]["order_near_pct"] is None
+    assert all(x.get("error") and x.get("field") and "config" not in x for x in z["bad"]), z["bad"]
+    clean(z["card"], z["cards"])
+    assert all(t in z["card"] for t in ("그날 본장 급등주 50종목", "-5.0% 가격에 지정가 매수", "목표가의 2% 안으로", "뉴욕 16:01~17:15", "최대 17종목 · 종목당 6%")) and "준비 중" not in z["card"] + z["cards"]
+    assert all(t in z["cards"] for t in ("+5.0% 에 30% · +10.0% 에 30%", "내려온 폭의 50%", "변동폭의 2배", "장중 비상 손절 12%", "VWAP 아래로", "50일선 위 · 120일선 상승 · RSI 70 이하", "종목당 최대 2%", "7% 넘게 잃은"))
 
 
 def test_preview_and_v2_cards():

@@ -113,10 +113,26 @@ def _nocode_bot(a, clones=None):
             "ws_tier_count": sum(z["tier"] == "ws" for z in snap["items"])}
 
 
-def _position(p, fx):
+def _goal_price(a, p):
+    """원장에 익절가를 맡기지 않는 봇(나눠서 익절 · 미리 건 익절 지정가)의 다음 익절가 | None. 화면 표시용이라 못 구하면 비움"""
+    try:
+        cfg = LC.views(_stored(a))[0]
+        st, x = RUN.D["PosState"].query.filter_by(agent_id=a.id, ticker=p.ticker, opened_at=p.opened_at).first(), RUN._x2(cfg)
+        if x.get("tp_mode") == "fixed_stages":
+            done = st.stage_done if st else 0
+            return float(p.avg_price) * (1 + x["tp_stages"][done]["pct"] / 100) if done < len(x["tp_stages"]) else None
+        return RUN.take_profit(cfg, float(p.avg_price), st.ref_price if st else None, st.entry_atr if st else None) if RUN.resting(a, cfg) else None
+    except Exception:
+        return None
+
+
+def _position(p, fx, a=None):
     line, peak, avg = EX.trail_line(p), EX.peak_of(p), EX.d4(p.avg_price)
     act = EX.d4(p.trailing_activate_pct)
-    return {**EX.position_dict(p, fx=fx), "entry_price": s4(avg), "peak_price": s4(peak) if p.trailing_stop_pct is not None else None,
+    z = EX.position_dict(p, fx=fx)
+    if z["take_profit_price"] is None and a is not None and RUN.is_nocode(a) and (tp := _goal_price(a, p)) is not None:
+        z["take_profit_price"] = s4(EX.d4(tp))
+    return {**z, "entry_price": s4(avg), "peak_price": s4(peak) if p.trailing_stop_pct is not None else None,
             "trailing_stop_pct": s4(p.trailing_stop_pct), "trailing_activate_pct": s4(act), "trailing_stop_price": s4(line),      # 추적이 켜진 뒤에만 값이 있음
             "trailing_activate_price": s4(avg * (1 + (act or 0) / 100)) if avg and p.trailing_stop_pct is not None else None}
 
@@ -140,7 +156,7 @@ def detail(agent_id):
     fx, w = EX._fx_valuation(a.id), EX.M("ArenaWallet").query.get(a.id)
     gone = LR.delisted(a.rule_book) if a.rule_book in LR.BOOKS else ()
     out = {"agent": _nocode_bot(a) if RUN.is_nocode(a) else _rule_bot(a.rule_book, a), "runner_enabled": RUN.enabled(), "wallet": EX.wallet_dict(w),
-           "stats": API._stats(a, w, EX._now()), "positions": [{**_position(p, fx), "delisted": p.ticker in gone} for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
+           "stats": API._stats(a, w, EX._now()), "positions": [{**_position(p, fx, a), "delisted": p.ticker in gone} for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
            "orders": [API._public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(50)],
            "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id).order_by(J.id.desc()).limit(50)]}
     if RUN.is_nocode(a):
@@ -225,10 +241,14 @@ def preview():
         missing += n
     S = RUN.D.get("Snapshot")
     at = S.query.with_entities(EX._db().func.max(S.price_updated_at)).filter(S.market.in_(cfg["markets"])).scalar() if S is not None else None
+    if cfg["universe"]["source"] == LC.MOVERS:
+        price_at = max((x["at"] for x in RUN._movers(now)[1].values() if x["at"]), default=None)
+    else:
+        price_at = EX._epoch(at)
     even = LC.breakeven(cfg)
     return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(RUN.deal(lists, lim["watch"]), 1)], "matched": sum(map(len, lists)), "missing": missing,
                       "limits": lim, "breakeven": even is not None and {"win_rate_pct": even, "warn": even >= 50} or None, "pending": LC.pending(cfg),
-                      "price_at": EX._epoch(at), "dry_run_count": _dry_count(a) if a is not None else 0})
+                      "price_at": price_at, "dry_run_count": _dry_count(a) if a is not None else 0})
 
 
 @bp.route("/agents", methods=["POST"])

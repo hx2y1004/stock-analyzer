@@ -1041,6 +1041,23 @@ class LabOrderFillState(db.Model):
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class LabPositionState(db.Model):
+    """커스텀 봇 보유 종목의 익절 진행 상태. opened_at 까지 같아야 같은 보유 — 다 팔고 다시 사면 새 줄, 보유가 끝난 줄은 lab_runner 가 지움"""
+    __tablename__ = "lab_position_state"
+    id          = db.Column(db.Integer, primary_key=True)
+    agent_id    = db.Column(db.Integer, nullable=False)
+    ticker      = db.Column(db.String(30), nullable=False)
+    opened_at   = db.Column(db.DateTime, nullable=False)                     # arena_positions.opened_at
+    entry_price = db.Column(db.Float, nullable=False)                        # 평단. 크게 달라지면 액면분할로 보고 아래 값들을 같은 비율로 고침
+    ref_price   = db.Column(db.Float)                                        # 진입 기준가 (정규장 종가 매수면 그 종가)
+    entry_atr   = db.Column(db.Float)                                        # 살 때의 20일 평균 변동폭
+    peak_price  = db.Column(db.Float)                                        # 보유한 뒤 가장 높았던 가격
+    base_qty    = db.Column(db.Integer)                                      # 나눠서 익절을 시작할 때의 주수 (그 전에는 NULL)
+    stage_done  = db.Column(db.Integer, nullable=False, default=0)           # 끝난 익절 단계
+    updated_at  = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("agent_id", "ticker", "opened_at", name="uq_lab_position_state"),)
+
+
 class LabDryRunSignal(db.Model):
     """커스텀 봇의 가상 매수(dry_run) 기록. 조건을 채운 종목을 하루 한 번만 적고 주문 · 보유에는 아무것도 남기지 않음"""
     __tablename__ = "lab_dry_run_signal"
