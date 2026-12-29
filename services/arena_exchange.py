@@ -79,12 +79,14 @@ TRADE_TICKERS_MAX = 8                                                        # �
 TRADE_GAP_SEC = 9                                                            # 실체결: 같은 종목을 다시 묻기까지 (루프 10초)
 TRADE_BUDGET_SEC = 4                                                         # 실체결: 한 바퀴에 쓰는 조회 시간
 TRADE_SETTLE_SEC = 90                                                        # 실체결: 세션이 바뀐 직후 판정을 쉬는 시간
+TRADES_PAGE = 50                                                             # 토스가 한 번에 주는 최근 체결 수
+NIGHT_KEEP_SEC, NIGHT_GAP_SEC, NIGHT_BAR_LAG_SEC = 600, 180, 20              # 주간거래: 이어 붙인 체결을 두는 시간 · 빠진 구간을 1분봉으로 채우는 시한 · 막 끝난 분봉이 늦게 올 수 있는 시간
 LAB = "lab"                                                                  # ArenaAgent.agent_type — 실험실 계좌
 GUARD_DROP_COOLDOWN = 300
 S2_HITS = 2
 S2_VOL_MULT = 5
 LIMIT_BAND_PCT = Decimal("0.30")                                             # M6: 지정가 ±30% Fat-Finger 차단
-US_S1_SESSIONS = ("regular", "premarket", "afterhours")                     # s1 자동 청산 허용 세션 (overnight 주간거래 제외)
+US_S1_SESSIONS = ("regular", "premarket", "afterhours")                     # s1 자동 청산 허용 세션 (overnight 주간거래는 실체결 계좌만)
 S1_LOG_EVERY_SEC = 600
 WATCHLIST_RESYNC_SEC = 60                                                    # M9: 2번 VM 재시작 대비 워치리스트 주기 재전송
 S2_US_EXT_A_HITS = 3                                                         # M5: 미국 A등급 장외 — 연속 엄격 관통 최소 횟수
@@ -108,6 +110,7 @@ _S2 = {}                           # order_id → {"hits", "vol0", "last"} (+ M5
 _LIMIT_BASE_VOL = {}               # PR 5.1: 대기 지정가 order_id → 접수(또는 첫 평가) 시점 누적 거래량(int) — 메모리만
 _S1LOG = {}                        # pos_id → 마지막 '확인가 없음' 로그 시각 (s1 자동 청산, 로그 도배 방지)
 _PEAK = {}                         # pos_id → {"px" 최고가, "db" 그때의 DB peak_price, "t" 마지막 갱신 시각} — 에이전트 락 안에서만 바꾼다
+_TAPE = {}                         # ticker → 이번 주간거래의 체결 {"start", "rows", "gaps"} (_night_tape)
 _TRADE_AT = {}                     # ticker → 마지막으로 체결을 물어본 시각
 _TRADE_USE = {"t": 0.0, "sec": 0.0}
 _GUARD = {}                        # ticker → 마지막 guard_drop 시각
@@ -1053,8 +1056,9 @@ def check_idem_key(key):
     return key
 
 
-def place_order(agent, body, idem_key=None, now=None):
-    """→ (http_status, dict). 실패는 ArenaError."""
+def place_order(agent, body, idem_key=None, now=None, ready=None):
+    """→ (http_status, dict). 실패는 ArenaError.
+    ready = 커스텀 봇이 한꺼번에 내는 주문에 미리 받아 둔 값 {"band": 가격, "fx": get_rate 의 값}. 이때는 시세 · 환율을 새로 받지 않고 분당 주문 수도 세지 않음(서버 안에서만 씀)"""
     now = _now() if now is None else now
     body = dict(body or {})
     key = check_idem_key(idem_key or body.get("idempotency_key"))
@@ -1067,7 +1071,8 @@ def place_order(agent, body, idem_key=None, now=None):
     ticker, market, side = p["ticker"], p["market"], p["side"]
     p["trailing"] = _parse_trailing(body, side) if is_lab(agent) else None      # 다른 계좌가 보내면 무시
     try:
-        _rate_check(agent.id, now)
+        if ready is None:
+            _rate_check(agent.id, now)
         if side == "BUY":
             if getattr(agent, "is_enabled", None) is False:
                 raise ArenaError(403, "agent_disabled", "꺼져 있는 계좌라 신규 매수를 할 수 없습니다 (매도 · 자동 청산은 가능)")
@@ -1107,6 +1112,8 @@ def place_order(agent, body, idem_key=None, now=None):
             raise ArenaError(400, "grade_c_extended", "유동성 C 등급은 장외 주문이 금지됩니다")
         if grade == "B" and p["order_type"] != "LIMIT":
             raise ArenaError(400, "grade_b_extended", "유동성 B 등급은 장외에 지정가만 가능합니다")
+    if ready is not None:
+        return _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, None, ready["fx"], band_px=ready["band"])
     q = None
     if session != "closed":                                                  # 네트워크 (락 밖) — S4 호가는 국내 시장가만
         q = D["quotes"].get_quote(ticker, need_orderbook=(market == "KR"), now=now)  # S4 시장가 · PR 5.1 국내 지정가 호가 잔량
@@ -1713,8 +1720,9 @@ def process_ticker(ticker, now=None, q=None):
     if not pend and not poss:
         return 0
     market = market_of(ticker)
-    if q is None:
-        q = D["quotes"].get_quote(ticker, now=now)
+    if q is None:                                                             # 주간거래의 실체결 지정가는 체결만 보면 되므로 현재가를 묻지 않음
+        skip = not poss and _is_night(market, now) and all(uses_trade_fill(M("ArenaAgent").query.get(o.agent_id)) for o in pend)
+        q = {} if skip else D["quotes"].get_quote(ticker, now=now)
     price = q.get("price")
     mode = exit_mode(market, q)
     if price is not None and poss:
@@ -1828,11 +1836,11 @@ def _entry_exits(agent, o):
 
 # ── 실체결 (trade_fill_enabled 계좌) ───────────────────────────
 def _session_start(market, now):
-    """지금 세션(장전 · 정규 · 장후)이 시작한 시각 epoch | None (장 닫힘 · 미국 주간거래)."""
+    """지금 세션(장전 · 정규 · 장후 · 미국 주간거래)이 시작한 시각 epoch | None (장 닫힘). 실체결 판정에만 쓴다."""
     import market.market_hours as mh
     dt = datetime.fromtimestamp(now, timezone.utc)
     if market == "US":
-        return mh.session_start_dt("US", dt).timestamp() if mh.us_session(dt) in US_S1_SESSIONS else None
+        return mh.session_start_dt("US", dt).timestamp() if mh.us_session(dt) != "closed" else None
     if mh.kr_session(dt) == "regular":
         d = kst_date(now)
         return datetime(d.year, d.month, d.day, *mh.session_window("KR", d)[0], tzinfo=KST).timestamp()
@@ -1867,9 +1875,88 @@ def _trade_data(ticker, market, now):
         L = [(parse_ts(z.get("timestamp")), *(dec(z.get(k)) for k in keys)) for z in raw]
         return sorted(z for z in L if None not in z and z[0] <= now + 5 and all(x > 0 for x in z[1:]))
     out["toss_trades"] = rows("toss_trades", toss_api.get_trades, ("price", "volume"))
-    if not any(z[0] > start for z in out["toss_trades"] or []):
+    if _is_night(market, now):
+        fetch = lambda: rows("toss_minutes", lambda t: toss_api.get_recent_minutes(t, count=200), ("high", "low", "close", "volume"))
+        out = _night_tape(ticker, out["toss_trades"], start, now, fetch)
+    elif not any(z[0] > start for z in out["toss_trades"] or []):
         out["toss_minutes"] = rows("toss_minutes", toss_api.get_recent_minutes, ("high", "low", "close", "volume"))
     _TRADE_USE["sec"] += time.monotonic() - t0
+    return out
+
+
+def _is_night(market, now):
+    import market.market_hours as mh
+    return market == "US" and mh.us_session(datetime.fromtimestamp(now, timezone.utc)) == "overnight"
+
+
+def _night_tape(ticker, trades, start, now, minutes):
+    """미국 주간거래: 받아 온 체결을 종목마다 이어 붙여 세션 시작 뒤의 것을 모두 갖고 있는다(판정을 쉬는 90초 동안의 것도).
+    한 번에 50건까지만 오므로 그 사이에 빠진 구간은 gaps 에 적고, 그 구간이 걸친 분은 1분봉으로 센다 (_night_trades)."""
+    z = _TAPE.get(ticker)
+    if z is None or z["start"] != start:
+        z = _TAPE[ticker] = {"start": start, "rows": [], "gaps": []}
+        for t in [t for t, x in _TAPE.items() if x["start"] != start]:
+            _TAPE.pop(t, None)
+    got, rows = [x for x in trades or [] if x[0] > start], z["rows"]
+    if got:
+        last = rows[-1][0] if rows else start
+        if len(trades) >= TRADES_PAGE and trades[0][0] > last:
+            z["gaps"].append((last, got[0][0]))
+        old = [x for x in rows if x[0] == last]
+        for x in got:
+            if x[0] == last and x in old:
+                old.remove(x)
+            elif x[0] >= last:
+                rows.append(x)
+        rows[:] = [x for x in rows if x[0] > now - NIGHT_KEEP_SEC or x[0] == rows[-1][0]]
+    gaps = z["gaps"] if rows else [(start, now)]                              # 체결을 하나도 못 받으면(미지원 · 실패 포함) 1분봉만으로
+    return {"toss_trades": list(rows), "toss_minutes": minutes() if gaps and now - gaps[-1][1] < NIGHT_GAP_SEC else None, "toss_gaps": list(gaps)}
+
+
+def _night_trades(o, st, q, now, start):
+    """_new_trades 와 같은 일을 _night_tape 의 자료로. 빠진 구간이 걸친 분은 1분봉이 끝난 뒤에 거래량으로, 나머지는 체결 하나하나로 센다(같은 거래를 두 번 세지 않음)."""
+    auto, buy, lim, made = o.session == "auto", o.side == "BUY", d4(o.limit_price), max(_epoch(o.created_at), start)
+    last, seen, out = max(st.last_trade_ts or 0.0, made), json.loads(st.last_ts_seen_json or "[]"), []
+    through = lambda px: auto or (px < lim if buy else px > lim)
+
+    def take(upto):
+        nonlocal last, seen
+        old, at = [list(x) for x in seen], last
+        for ts, px, vol in q.get("toss_trades") or []:
+            key = [format(px, "f"), format(vol, "f")]
+            if ts < at or ts <= made or ts > upto:
+                continue
+            if ts == at and key in old:
+                old.remove(key)
+                continue
+            last, seen = (last, seen + [key]) if ts == last else (ts, [key])
+            if through(px):
+                out.append((px, vol))
+    bars = q.get("toss_minutes")
+    for a, b in q.get("toss_gaps") or []:
+        if b <= last:
+            continue
+        take(a)
+        if bars is None and now - b >= NIGHT_GAP_SEC:                         # 1분봉을 끝내 못 받음
+            last, seen = b, []
+            continue
+        end = min(-(-b // 60) * 60, now // 60 * 60)                           # 빠진 구간의 마지막 분까지, 아직 안 끝난 분은 다음 차례에
+        if bars is None or end <= last or (not bars or bars[-1][0] < end) and now - end < NIGHT_BAR_LAG_SEC:
+            break
+        for z, hi, lo, close, vol in bars:
+            if last < z <= end:
+                vol = vol * dec(min(60.0, z - last)) / 60                     # 주문 전 · 이미 센 앞부분만큼은 뺌
+                if auto:
+                    out.append((close, vol))
+                elif lo < lim if buy else hi > lim:
+                    whole = hi < lim if buy else lo > lim
+                    out.append((close, vol if whole else vol * ((lim - lo) if buy else (hi - lim)) / (hi - lo)))
+        last, seen = end, []
+        if end < b:
+            break
+    else:
+        take(now + 5)
+    st.last_trade_ts, st.last_ts_seen_json = last, json.dumps(seen)
     return out
 
 
@@ -1925,7 +2012,7 @@ def _trade_fill(agent, o, w, pos, q, now, session, is_nxt, is_etf, grade, fx):
         st = S(order_id=o.id, acc_frac_qty=0)
         _db().session.add(st)
     share, acc, n, value, px = fill_share_of(agent), dec(st.acc_frac_qty) or Decimal(0), 0, Decimal(0), None
-    for px, vol in _new_trades(o, st, q, now, start):
+    for px, vol in (_night_trades if "toss_gaps" in q else _new_trades)(o, st, q, now, start):
         acc += share * vol
         k = min(int(acc), left - n)
         acc, n, value = acc - k, n + k, value + k * (min(ref, px) if auto else ref)
@@ -1974,7 +2061,7 @@ def _s1_exit_price(pos, q, now, grade, thin_ok=False):
     import market.market_hours as mh
     raw = mh.us_session(datetime.fromtimestamp(now, timezone.utc))
     px = None
-    if raw in US_S1_SESSIONS and (raw == "regular" or grade != "C" or thin_ok):        # thin_ok = 실체결 계좌
+    if thin_ok and raw == "overnight" or raw in US_S1_SESSIONS and (raw == "regular" or grade != "C" or thin_ok):        # thin_ok = 실체결 계좌
         # get_quote 가 토스를 먼저 물어보므로 출처가 toss_s1 이 아니면 방금 실패한 것 — 락 안에서 토스를 또 부르지 않는다
         px = q.get("price") if q.get("source") == "toss_s1" else D["quotes"].s1_value(pos.ticker, now)
         if px is None and now - _S1LOG.get(pos.id, 0) >= S1_LOG_EVERY_SEC:

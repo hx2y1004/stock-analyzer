@@ -26,7 +26,7 @@ _LOCK, _ONE, _MEM = threading.Lock(), threading.Semaphore(1), {}        # _MEM =
 BASE = LC.full(LC.normalize_config({"version": 2, "markets": ["US"], "universe": {"source": "rule_us_pool"}, "buy": {"anchor": "pullback_from_high"}, "exit": {}}, need_exit=False))      # 아는 칸 전부
 FIXED = ("version", "owner_user_id")                                    # AI 가 적어도 조용히 버리는 칸
 HIDDEN = {"universe.market_na"}                                         # 폼에 칸이 없어 바꾸면 화면과 저장 값이 달라짐
-WORDS = {"overnight": "미국 주간거래", "extended_close": "장외 종가 기준 매수", "sessions": "거래 시간", "markets": "시장", "source": "종목 고르는 방법", "anchor": "매수 기준"}
+WORDS = {"overnight": "미국 주간거래", "extended_close": "애프터장 마지막 값 기준 매수", "sessions": "거래 시간", "markets": "시장", "source": "종목 고르는 방법", "anchor": "매수 기준"}
 LABEL = {"max_candidates": "감시 종목 수", "max_watch_per_bot": "감시 종목 수", "min_avg_turnover_20d": "20일 평균 거래대금 하한", "reg_change_min_pct": "정규장 등락률 하한", "reg_turnover_usd_min": "하루 거래대금 하한",
          "reg_turnover_usd_max": "하루 거래대금 상한", "pullback_atr": "눌림 폭", "vwap_prefilter_open_pct": "시가 대비 허용 범위", "limit_offset_pct": "목표가 조정", "order_near_pct": "근접 주문", "extended_slippage_bps": "장외 추가 하락 조건",
          "max_positions": "최대 보유 종목 수", "max_positions_by_market": "시장별 보유 종목 수", "max_single_weight_pct": "종목당 비중", "max_weight_by_market": "시장별 비중 상한", "max_new_per_day_by_market": "하루 신규 종목 수",
@@ -54,13 +54,13 @@ SYSTEM = """너는 모의투자 봇의 설정을 채우는 도우미다. 사용�
 
 config 의 칸 (숫자의 %는 모두 5 = 5%, 손절도 양수로 적는다):
 markets: ["US","KR","KR_ETF"] 중 하나 이상(KR_ETF = 한국 ETF)
-sessions: {"US": ["regular","pre","after"] 중, "KR": ["regular","nxt"] 중}. 본장 = regular, 프리마켓 = pre, 애프터장 = after. 미국 주간거래는 쓸 수 없다.
-universe.source: rule_us_pool(미국 대형주, US 만) | top_turnover(거래대금 상위) | market_movers(그날 본장에서 크게 오른 미국 종목을 애프터장에서) | manual(직접 고른 종목)
-universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 종목을 말했을 때만), max_candidates 1~50, min_avg_turnover_20d {"US": 달러, "KR": 원, "KR_ETF": 원}, reg_change_min_pct(그날 정규장 등락률 하한), reg_turnover_usd_min · reg_turnover_usd_max(미국 하루 거래대금 달러), exclude_non_common_us, exclude_half_day_after, exclude_my_holdings(true/false)
+sessions: {"US": ["regular","pre","after"] 중 또는 ["overnight"], "KR": ["regular","nxt"] 중}. 본장 = regular, 프리마켓 = pre, 애프터장 = after, 미국 주간거래(뉴욕 20:00~04:00) = overnight. overnight 는 evening_movers · extended_close 와 함께만 쓰고 다른 시간과 섞지 않는다.
+universe.source: rule_us_pool(미국 대형주, US 만) | top_turnover(거래대금 상위) | market_movers(그날 본장에서 크게 오른 미국 종목을 애프터장에서) | evening_movers(애프터장에서 크게 오른 미국 종목을 이어지는 주간거래에서) | manual(직접 고른 종목)
+universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 종목을 말했을 때만), max_candidates 1~50, min_avg_turnover_20d {"US": 달러, "KR": 원, "KR_ETF": 원}, reg_change_min_pct(그날 정규장 등락률 하한, evening_movers 면 애프터장 등락률), reg_turnover_usd_min · reg_turnover_usd_max(미국 하루 거래대금 달러, evening_movers 면 저녁 거래대금), exclude_non_common_us, exclude_half_day_after, exclude_my_holdings(true/false)
 universe 정렬: sort_by turnover(거래대금) | total_score(종합 점수) | rs_pct(상대강도 RS) | momentum_score | trend_score | fundamental_score | quality_score | upside_pct(목표가 상승여력)
 universe 거르기(true/false): ma_aligned_only(5>20>60일선 정배열), stage2_only(Stage 2 중장기 상승 추세), bb_squeeze_only(볼린저 스퀴즈), profitable_only(흑자 기업만), exclude_leveraged_inverse(레버리지 · 인버스 제외), nxt_only(한국 NXT 거래 종목만)
 universe 거르기(값): cap_rank_max 1~2000(시가총액 상위 몇 위까지), liq_grade_min "A"|"B"(B 면 A·B), exclude_tickers(빼고 싶은 종목 코드), excluded_sectors(빼고 싶은 섹터 이름, sectors 를 받았으면 그 안에서만), momentum_score_min · trend_score_min · fundamental_score_min 0~100, rs_pct_min 0~100(클수록 강함, RS 상위 20% = 80), per_max, pbr_max, high52_gap_max_pct(52주 고가에서 이 % 안쪽)
-buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | ma20_pullback(정배열 종목이 20일선까지 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | high55_break(55일 신고가 돌파, 정규장만) | pivot_break(추세 셋업의 피벗 돌파, 정규장만) | orb_15m(개장 첫 15분 고가 돌파, 정규장만) | rsi_bounce(RSI 가 conditions.rsi_min(기본 30) 이하였다가 다시 넘어설 때) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만)
+buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | ma20_pullback(정배열 종목이 20일선까지 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | high55_break(55일 신고가 돌파, 정규장만) | pivot_break(추세 셋업의 피벗 돌파, 정규장만) | orb_15m(개장 첫 15분 고가 돌파, 정규장만) | rsi_bounce(RSI 가 conditions.rsi_min(기본 30) 이하였다가 다시 넘어설 때) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만) | extended_close(애프터장 마지막 값 기준 지정가, evening_movers 와 함께만)
 buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파 · 반등이면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파 · 반등에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
 buy 비중: sizing_mode equal(균등) | atr_risk(변동성이 클수록 작게, 손절되면 총자산의 risk_pct 0.1~10 % 를 잃는 크기) | score_weight(점수에 비례), min_cash_pct 0~90(늘 남겨 둘 현금)
 buy 분할: split_buy 1_full(한 번에) | 2_pyramid(절반 사고 오르면 절반 더, 불타기) | 2_dip(절반 사고 내리면 절반 더, 물타기) | 3_split(40 · 30 · 30, 내릴 때마다), split_gap_pct 0.5~30(직전 매수가와의 간격 %)
@@ -202,8 +202,20 @@ def _repair(z, raw, old, warn):
         if m not in LC.MARKETS:
             warn(f"지원하지 않는 시장을 뺐습니다: {_word(m)}")
     z["markets"] = z["markets"] or list(old["markets"])
-    _choose(u, "source", LC.SOURCES + (LC.MOVERS,), old["universe"]["source"], warn)
-    _choose(b, "anchor", [a for a in LC.ANCHORS if a != "extended_close"], "pullback_from_high" if old["buy"]["anchor"] == "extended_close" else old["buy"]["anchor"], warn)
+    _choose(u, "source", LC.SOURCES + (LC.MOVERS, LC.EVENING), old["universe"]["source"], warn)
+    _choose(b, "anchor", LC.ANCHORS, old["buy"]["anchor"], warn)
+    # 저녁 급등주 · 애프터장 마지막 값 · 주간거래는 늘 함께. 다른 방법을 골랐으면 주간거래를 뺌
+    rs = raw.get("sessions")
+    us = (rs.get("US") if isinstance(rs, dict) else rs) or ()
+    said, mixed = raw.get("overnight") not in (None, False, "false") or LC.NIGHT in us, any(q in us for q in LC.SESSIONS["US"])
+    pick, other = ru.get("source") == LC.EVENING or rb.get("anchor") == "extended_close", ru.get("source") in LC.SOURCES + (LC.MOVERS,) or rb.get("anchor") in LC.ANCHORS
+    eve = pick or not other and (said and not mixed or old["universe"]["source"] == LC.EVENING and not rs)
+    if eve:
+        u["source"], b["anchor"], z["trade_fill_enabled"] = LC.EVENING, "extended_close", True
+        b["order_near_pct"] = b["entry_window_ny"] = None
+    else:
+        u["source"] = "top_turnover" if u["source"] == LC.EVENING else u["source"]
+        b["anchor"] = "pullback_from_high" if b["anchor"] == "extended_close" else b["anchor"]
     if (u["source"] == LC.MOVERS) != (b["anchor"] == "regular_close"):  # 둘은 늘 함께. AI 가 방금 고른 쪽을 따름
         if ru.get("source") == LC.MOVERS or rb.get("anchor") == "regular_close":
             u["source"], b["anchor"] = LC.MOVERS, "regular_close"
@@ -212,18 +224,17 @@ def _repair(z, raw, old, warn):
         else:
             b["anchor"] = "pullback_from_high"
     hot, day, moved = u["source"] == LC.MOVERS, b["anchor"] in LC.DAY_ONLY, b["anchor"] != old["buy"]["anchor"]
-    if hot and z["markets"] != ["US"]:
+    if (hot or eve) and z["markets"] != ["US"]:
         z["markets"] = ["US"]
-        warn("그날 본장 급등주는 미국만 고를 수 있어 다른 시장을 뺐습니다")
+        warn(f"{'저녁' if eve else '그날 본장'} 급등주는 미국만 고를 수 있어 다른 시장을 뺐습니다")
     lands = [m for m in ("US", "KR") if any(q[:2] == m for q in z["markets"])]
     # 거래 시간
-    rs, ses, night = raw.get("sessions"), {}, raw.get("overnight") not in (None, False, "false")
+    ses = {}
     rs = rs if isinstance(rs, dict) else {m: rs for m in lands} if isinstance(rs, list) else {}
     for m in lands:
         L = rs.get(m) if isinstance(rs.get(m), list) else [rs[m]] if isinstance(rs.get(m), str) else old["sessions"].get(m) or ["regular"]
-        night = night or "overnight" in L
         for q in L:
-            if q != "overnight" and q not in LC.SESSIONS[m]:
+            if q != LC.NIGHT and q not in LC.SESSIONS[m]:
                 warn(f"지원하지 않는 거래 시간을 뺐습니다: {_word(q)}")
         ses[m] = [q for q in LC.SESSIONS[m] if q in L] or ["regular"]
         if day and ses[m] != ["regular"]:
@@ -231,8 +242,10 @@ def _repair(z, raw, old, warn):
             warn("이 매수 기준은 정규장에서만 쓸 수 있어 장외 거래 시간을 뺐습니다")
     if hot and "after" not in ses["US"]:
         ses["US"] = ["after"]
-    if night:
-        warn("미국 주간거래는 아직 쓸 수 없어 뺐습니다")
+    if eve:
+        ses = {"US": [LC.NIGHT]}
+    elif said:
+        warn("미국 주간거래는 저녁 급등주를 살 때만 쓸 수 있어 뺐습니다")
     z["sessions"], z["overnight"] = ses, False
     # 종목
     for k, most in (("manual_tickers", LC.MAX_WATCH), ("pins", LC.MAX_PER_BOT)):
@@ -268,14 +281,14 @@ def _repair(z, raw, old, warn):
         u["reg_turnover_usd_min"], u["reg_turnover_usd_max"] = hi, lo
     # 매수
     if moved and rb.get("limit_offset_pct") is None:                    # 가격 조정값은 매수 기준마다 뜻이 다름
-        b["limit_offset_pct"] = -5 if b["anchor"] == "regular_close" else 1 if b["anchor"] in LC.UPWARD else 0
+        b["limit_offset_pct"] = -5 if b["anchor"] == "regular_close" else -10 if eve else 1 if b["anchor"] in LC.UPWARD else 0
     if b["anchor"] in LC.UPWARD and b["limit_offset_pct"] <= 0:
         b["limit_offset_pct"] = 1
     if (b["anchor"] == "vwap" or b["anchor"] in LC.UPWARD) and b["order_near_pct"] is not None:
         b["order_near_pct"] = None
         if rb.get("order_near_pct") is not None:
             warn("이 매수 기준에는 근접 주문을 쓸 수 없어 뺐습니다")
-    if b["order_near_pct"] is None and u["max_candidates"] > LC.MAX_PER_BOT:
+    if b["order_near_pct"] is None and not eve and u["max_candidates"] > LC.MAX_PER_BOT:
         u["max_candidates"] = LC.MAX_PER_BOT
         warn(f"근접 주문을 쓰지 않는 봇은 {LC.MAX_PER_BOT}종목까지만 감시합니다")
     u["max_watch_per_bot"] = min(LC.MAX_WATCH, max(LC.MAX_PER_BOT, math.ceil(u["max_candidates"])))      # 폼은 두 값을 한 칸으로 씀

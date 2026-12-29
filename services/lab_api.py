@@ -2,6 +2,7 @@
 정식 규칙 봇은 보기만 하고, 커스텀 봇만 만들기 · 복제 · 켜고 끄기 · 설정 변경 · 초기화 · 삭제를 할 수 있음."""
 import json
 import secrets
+from datetime import date
 
 from flask import Blueprint
 
@@ -245,6 +246,9 @@ def preview():
     at = S.query.with_entities(EX._db().func.max(S.price_updated_at)).filter(S.market.in_(cfg["markets"])).scalar() if S is not None else None
     if cfg["universe"]["source"] == LC.MOVERS:
         price_at = max((x["at"] for x in RUN._movers(now)[1].values() if x["at"]), default=None)
+    elif cfg["universe"]["source"] == LC.EVENING:
+        day = RUN.NM.latest(now)[0]
+        price_at = day and RUN.NM._at(date.fromisoformat(day), RUN.MH.US_NIGHT_OPEN)
     else:
         price_at = EX._epoch(at)
     even = LC.breakeven(cfg)

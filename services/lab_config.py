@@ -16,6 +16,7 @@ from services import arena_exchange as EX, lab_rules_eval as LE
 MAX_PER_BOT, MAX_WATCH = 15, 50
 SOURCES = ("rule_us_pool", "top_turnover", "manual")
 MOVERS = "market_movers"                                                # 그날 본장에서 크게 오른 미국 종목 (services/market_movers.py 의 기록, v2 만)
+EVENING, NIGHT = "evening_movers", "overnight"                           # 저녁(애프터장)에 크게 오른 종목을 미국 주간거래에서만 삼 (services/night_movers.py)
 SESSIONS = {"US": ("regular", "pre", "after"), "KR": ("regular", "nxt")}
 MARKETS = ("US", "KR", "KR_ETF")                                        # KR_ETF 는 KR 거래 시간을 같이 씀
 ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close", "high55_break", "ma20_pullback", "orb_15m", "rsi_bounce", "pivot_break")
@@ -40,7 +41,7 @@ NEW = {"universe": UNI_NEW, "guardrails": GUARD_NEW, "buy": BUY_NEW, "exit": EXI
 CLOSE_ONLY_MIN = 15                                                     # exec_freq close_only: 정규장 마감 몇 분 전부터 사는지
 MOVES = ("none", "breakeven", "prev_stage")                             # 익절 단계가 끝난 뒤 손절을 옮길 곳. 첫 단계의 prev_stage 는 본절
 BREAKEVEN = 1.002
-NO_OVERNIGHT = "미국 주간거래(overnight)는 아직 쓸 수 없습니다"
+NO_OVERNIGHT = "미국 주간거래(overnight)는 저녁 급등주(evening_movers)를 고르고 거래 시간을 주간거래 하나로만 정한 봇이 쓸 수 있습니다"
 
 
 def _bad(msg):
@@ -273,16 +274,16 @@ def _v2(cfg, need_exit=True):
         L = raw.get(z, ["regular"])
         if not isinstance(L, list) or not L:
             _bad(f"sessions.{z} 는 비어 있지 않은 목록이어야 합니다")
-        if "overnight" in L:
+        if NIGHT in L and (L != [NIGHT] or not isinstance(cfg.get("universe"), dict) or cfg["universe"].get("source") != EVENING):
             _bad(NO_OVERNIGHT)
-        for x in L:
+        for x in () if NIGHT in L else L:
             _pick(x, f"sessions.{z}", SESSIONS[z])
-        ses[z] = [x for x in SESSIONS[z] if x in L]
+        ses[z] = [x for x in SESSIONS[z] if x in L] or list(L)
 
     u = cfg.get("universe")
     _keys(u, "universe", ("source", "manual_tickers", "pins", "max_candidates", "max_watch_per_bot", "min_avg_turnover_20d", "reg_change_min_pct", "reg_turnover_usd_min",
                           "reg_turnover_usd_max", "exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings", "market_na", "row_missing", *UNI_NEW))
-    source = _pick(u.get("source"), "universe.source", SOURCES + (MOVERS,))
+    source = _pick(u.get("source"), "universe.source", SOURCES + (MOVERS, EVENING))
     manual = _tickers(u.get("manual_tickers", []), "universe.manual_tickers", markets, MAX_WATCH)
     if source == "manual" and not manual:
         _bad("universe.manual_tickers 가 비어 있습니다")
@@ -309,6 +310,13 @@ def _v2(cfg, need_exit=True):
         _bad("regular_close 와 market_movers 는 함께 써야 합니다")
     if source == MOVERS and (markets != ["US"] or "after" not in ses["US"]):
         _bad("market_movers 는 미국 애프터마켓을 켠 봇만 쓸 수 있습니다")
+    if source == EVENING:
+        if anchor != "extended_close" or markets != ["US"] or ses["US"] != [NIGHT]:
+            _bad("evening_movers 는 extended_close · 미국 주간거래와 함께 써야 합니다")
+        if near is not None or b.get("entry_window_ny") is not None:
+            _bad("주간거래 봇은 20:00 에 바로 주문하므로 order_near_pct · entry_window_ny 를 쓸 수 없습니다")
+        if not _bool(cfg, "trade_fill_enabled"):
+            _bad("주간거래는 실제 체결량만큼만 체결(trade_fill_enabled)을 켠 봇만 쓸 수 있습니다")
     c = b.get("conditions") or {}
     _keys(c, "buy.conditions", LE.CONDITIONS)
     cond = {k: _bool(c, k, name=f"buy.conditions.{k}") if w is None else _num(c.get(k), f"buy.conditions.{k}", *w, none=True) for k, w in LE.CONDITIONS.items()}
@@ -451,13 +459,14 @@ def limits(cfg):
         out[m] = {"positions": least(b["max_positions"], b["max_positions_by_market"][m]),
                   "weight_pct": least(b["max_single_weight_pct"], b["max_weight_by_market"][m], None if small else halt), "new_per_day": b["max_new_per_day_by_market"][m]}
     n = len(z["universe"]["manual_tickers"]) if z["universe"]["source"] == "manual" else z["universe"]["max_candidates"]
-    most = z["universe"]["max_watch_per_bot"] if b["order_near_pct"] is not None else MAX_PER_BOT          # 15종목을 넘기는 것은 근접 주문 봇만
+    most = z["universe"]["max_watch_per_bot"] if b["order_near_pct"] is not None or z["universe"]["source"] == EVENING else MAX_PER_BOT          # 15종목을 넘기는 것은 근접 주문 · 주간거래 봇만
     return {"positions": min(b["max_positions"], sum(x["positions"] for x in out.values())), "watch": min(n, most), "halt_weight_pct": halt if small else None, "by_market": out}
 
 
 def pending(cfg):
     """설정으로 저장은 되지만 실행기가 아직 하지 못하는 것. 하나라도 있으면 새로 사지 않음"""
-    return ["장외 종가 기준 매수"] if to_v2(cfg)["buy"]["anchor"] == "extended_close" else []
+    z = to_v2(cfg)
+    return ["장외 종가 기준 매수"] if z["buy"]["anchor"] == "extended_close" and z["universe"]["source"] != EVENING else []
 
 
 def views(cfg):
