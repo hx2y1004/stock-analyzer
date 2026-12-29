@@ -57,6 +57,19 @@ def test_visitors_have_no_lab():
         assert 'class="ar-seg-btn active"' in _tag(html, "arTabArena") and not re.search(r"\shidden>$", _tag(html, "arenaPane")) and not re.search(r"\shidden>$", _tag(html, "arActions")), url
 
 
+def test_lab_links_only_for_the_owner():
+    """실험실로 가는 링크(랭킹 · 종목 상세)는 소유자에게만"""
+    get, own = _page(False), _page(True)
+    for url in ("/", "/stock/NVDA", "/trading"):
+        assert "SA_LAB" not in get(url) and "window.SA_LAB = true" in own(url), url
+    assert "lb-bot-more" not in get("/trading") and "tab=lab" not in get("/trading") and 'class="lb-link lb-bot-more"' in own("/trading")
+    lb, main = _read("static", "js", "leaderboard.js"), _read("static", "js", "main.js")
+    assert "r.is_bot && window.SA_LAB" in lb and lb.count("/ai-bots") == 1 and "${window.SA_LAB ? `<a class=\"bs-link\"" in main and main.count("/ai-bots") == 1
+    row = re.search(r"const nameHtml = .*?;", lb, re.S).group(0)
+    out = _node("const window = {}, _lbEsc = (x) => x, _lbName = (x) => x + '!'; const f = (r) => { %s return nameHtml; }; const b = { is_bot: true, bot_key: 'hybrid', nickname: 'B' }; const a = [f(b), f({ nickname: 'U' })]; window.SA_LAB = true; a.push(f(b), f({ nickname: 'U' })); console.log(JSON.stringify(a));" % row)
+    assert out is None or out == ["B!", "U", '<a class="lb-bot-link" href="/ai-bots#hybrid">B!</a>', "U"]
+
+
 def test_first_paint():
     get = _page(True)
     for url, lab in (("/ai-bots", False), ("/ai-bots?tab=arena", False), ("/ai-bots?tab=x", False), ("/ai-bots?tab=lab", True), ("/ai-bots?tab=quant", True)):

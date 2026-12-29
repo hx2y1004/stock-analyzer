@@ -553,10 +553,13 @@
   <script src="/static/js/pattern.js?v=4"></script>
   <script src="/static/js/chart.js?v=21"></script>
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
+{%- if sees_lab() %}
+  <script>window.SA_LAB = true;</script>
+{%- endif %}
   <script src="/static/js/logo.js?v=2"></script>
   <script src="/static/js/notify.js?v=20"></script>
   <script src="/static/js/alerts.js?v=3"></script>
   <script src="/static/js/disc_explain.js?v=1"></script>
-  <script src="/static/js/main.js?v=186"></script>
+  <script src="/static/js/main.js?v=187"></script>
 </body>
 </html>

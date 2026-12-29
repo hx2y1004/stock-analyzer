@@ -11425,17 +11425,20 @@ def lab_api(slug=None):
     return resp, 200 if data else 404
 
 
+@app.context_processor
+def _lab_flag():
+    """화면에서 실험실(탭 · 링크)을 보여 줄지 = 로그인한 소유자. 표시용일 뿐, 권한은 API 가 다시 검사"""
+    def sees_lab():
+        try:
+            return bool(current_user.is_authenticated and _is_toss_owner())
+        except Exception:
+            return False
+    return {"sees_lab": sees_lab}
+
+
 @app.route("/ai-bots")
 def ai_bots_page():
-    authed = bool(current_user.is_authenticated)
-    # 실험실 탭 · 아레나 관리자 버튼은 소유자에게만 (화면용 힌트일 뿐 — 실제 권한은 /api/arena/v1/admin/* 가 서버에서 다시 검사)
-    is_admin = False
-    if authed:
-        try:
-            is_admin = bool(_is_toss_owner())
-        except Exception:
-            is_admin = False
-    return render_template("ai_bots.html", arena_authenticated=authed, arena_is_admin=is_admin)
+    return render_template("ai_bots.html", arena_authenticated=bool(current_user.is_authenticated), arena_is_admin=_lab_flag()["sees_lab"]())
 
 
 def _intraday_status():

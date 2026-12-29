@@ -59,4 +59,4 @@ def test_time_and_counts_are_never_dropped_on_sector_views():
 
 def test_versions():
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
-    assert "main.js?v=186" in _read("templates", "index.html")
+    assert "main.js?v=187" in _read("templates", "index.html")

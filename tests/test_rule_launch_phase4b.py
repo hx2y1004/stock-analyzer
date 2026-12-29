@@ -546,11 +546,11 @@ def test_words_and_preset_change_only_after_the_switch(world, monkeypatch):
     """전환 전: 'AI 봇' · 'AI 봇 최근 신호' 그대로. 전환 뒤: 'AI' 를 빼고 그 프리셋을 없앰(예전 링크로 와도 걸러지지 않음)"""
     import screening.screener as SC
     box, keys = _screens()
-    assert ['aria-label="AI 봇 표시">' in box, ">AI 봇 포함<" in box, ">AI 봇 성적 자세히 →<" in box, "data-bot=" in box] == [True] * 3 + [False]
+    assert ['aria-label="AI 봇 표시">' in box, ">AI 봇 포함<" in box, "성적 자세히" in box, "data-bot=" in box] == [True] * 2 + [False] * 2      # 성적 링크는 소유자에게만 (test_ai_bots_tabs_sa279)
     assert keys == [p["key"] for p in SC.PRESETS] and "ai_signals" in keys
     monkeypatch.setitem(L._s, "rec", {"done": "2026-12-29"})
     box, now = _screens()
-    assert 'aria-label="봇 표시" data-bot="봇">' in box and ">봇 포함<" in box and ">봇 성적 자세히 →<" in box and "AI" not in box
+    assert 'aria-label="봇 표시" data-bot="봇">' in box and ">봇 포함<" in box and "AI" not in box
     assert now == [k for k in keys if k != "ai_signals"]
     with A.app.app_context():
         o = SC.query({"preset": "ai_signals"})

@@ -78,9 +78,9 @@ async function loadLeaderboard(metric, btn) {
         ? `<img src="${_lbEsc(r.profile_image)}" class="lb-avatar" onerror="this.style.display='none'"/>`
         : `<div class="lb-avatar lb-avatar-fallback">${_lbEsc((r.nickname || '?')[0].toUpperCase())}</div>`;
       const botTag = r.is_bot ? ` <span class="lb-bot-tag" title="알고리즘 검증용 가상 봇 계좌">${word === '봇' ? 'BOT' : 'AI BOT'}</span>` : '';
-      const nameHtml = r.is_bot
+      const nameHtml = r.is_bot && window.SA_LAB          // 봇 성적은 실험실에 있어 소유자에게만 링크
         ? `<a class="lb-bot-link" href="/ai-bots#${encodeURIComponent(r.bot_key || '')}">${_lbEsc(_lbName(r.nickname))}</a>`
-        : _lbEsc(r.nickname);
+        : _lbEsc(r.is_bot ? _lbName(r.nickname) : r.nickname);
       const resetTag = r.reset_count > 0
         ? ` <span class="lb-reset-tag" title="1억 초기화 ${r.reset_count}회">초기화 ${r.reset_count}</span>`
         : '';

@@ -138,7 +138,7 @@ def test_css_container_queries():
 def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
         assert "style.css?v=267" in _read("templates", f"{t}.html"), t
-    assert "main.js?v=186" in _read("templates", "index.html")
+    assert "main.js?v=187" in _read("templates", "index.html")
     assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
 
 
