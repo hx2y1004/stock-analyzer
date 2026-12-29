@@ -40,7 +40,7 @@
   const chipsHtml = (ov, f) => [['all', '전체', botsOf(ov).length], ['rule', '정식 규칙', ov.rule_bots.length], ['nocode', '커스텀', ov.nocode_bots.length]]
     .map(([k, n, c]) => `<button type="button" class="ar-chip${k === f ? ' active' : ''}" data-f="${k}" aria-pressed="${k === f}">${n} (${c})</button>`).join('');
   const kind = (b) => b.type === 'nocode' ? '<span class="ar-badge la-kind la-kind-n">커스텀</span>' : '<span class="ar-badge la-kind">규칙</span>';
-  const mkt = (b) => `<span class="ar-mkt">${esc(b.type === 'rule' ? MKT[b.id] : b.market)}</span>`;
+  const mkt = (b) => `<span class="ar-mkt">${esc(b.type === 'rule' ? MKT[b.id] : [...new Set((b.markets || [b.market]).map((m) => String(m).slice(0, 2)))].reverse().join('+'))}</span>`;
   const badge = (t, live, tip = '') => `<span class="ar-badge ${live ? 'ar-st-approved' : 'ar-st-pending'}"${tip ? ` title="${esc(tip)}"` : ''}>${t}</span>`;
   const stateBadge = (b, runner) => b.type === 'rule' ? (b.preview ? badge('시험 중', 0, '예전 봇을 끄기 전의 장부 · 전환한 뒤에도 보유 · 현금 · 기록이 그대로 이어짐') : badge('가동 중', 1))
     : !b.is_enabled ? badge('꺼짐', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : runner === false ? badge('감시 전용', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : badge('가동 중', 1);
@@ -101,7 +101,7 @@
   function headHtml(ov, b) {
     const acts = b.type === 'rule' ? '' : `<div class="la-acts"><label class="la-switch" title="끄면 새로 사지 않습니다. 보유 종목 매도는 계속합니다"><span>${b.is_enabled ? 'ON' : 'OFF'}</span><input type="checkbox" role="switch" data-toggle="${esc(b.id)}" aria-label="${esc(b.name)} 켜기"${b.is_enabled ? ' checked' : ''} /><i aria-hidden="true"></i></label>
       <button type="button" class="ab-ghost-btn" data-act="clone">복제</button><button type="button" class="ab-ghost-btn" data-act="edit">수정</button><button type="button" class="ab-ghost-btn" data-act="reset">초기화</button><button type="button" class="ab-ghost-btn la-del" data-act="delete">삭제</button></div>`;
-    return `<div class="la-title">${dot(colorOf(ov, b))}<h3 class="card-title">${esc(b.name)}</h3>${kind(b)}${mkt(b)}${ledgerBadge(ov, b)}${stateBadge(b, ov.runner_enabled)}${acts}</div><p class="ar-ins-strategy">${esc(b.type === 'rule' ? (RULE_BOTS[b.id] || {}).line || '' : summary(b).line)}</p>`;
+    return `<div class="la-title">${dot(colorOf(ov, b))}<h3 class="card-title">${esc(b.name)}</h3>${kind(b)}${mkt(b)}${ledgerBadge(ov, b)}${stateBadge(b, ov.runner_enabled)}${b.dry_run ? '<span class="ar-badge">가상 매수</span>' : ''}${acts}</div><p class="ar-ins-strategy">${esc(b.type === 'rule' ? (RULE_BOTS[b.id] || {}).line || '' : summary(b).line)}</p>`;
   }
   /* 요약: 왼쪽 총 평가자산 · 비중, 오른쪽 지표. mix = {us, kr, cash} 원화 (아직 모르면 null) */
   function b1Html(eq, ret, meta, mix, kv) {
@@ -130,7 +130,7 @@
   function nocodeB1(b, d) {
     const st = (d && d.stats) || {}, mix = d ? mixOf(d.positions, (p) => p.market_value_krw, (m) => (num(b.equity_krw) || 0) - m.us - m.kr) : null;
     return b1Html(b.equity_krw, b.return_pct, `${int(b.attempt_no)}회차 · 가동 ${int(b.active_days)}일 · 복제 ${int(b.clone_count)}개`, mix,
-      [['승률', winOf(st)], ['MDD', plain(st.mdd_pct), tone(st.mdd_pct)], ['감시 종목 수', `${int(b.watch_count)}종목`], ['보유 슬롯', `${int(b.positions_count)} / ${int(b.max_slots)}`]]);
+      [['승률', winOf(st)], ['MDD', plain(st.mdd_pct), tone(st.mdd_pct)], ['감시 종목 수', `${int(b.watch_count)}종목`], ['보유 슬롯', `${int(b.positions_count)} / ${int(b.max_slots)}`], (b.dry_run || b.dry_run_count) && ['가상 매수', `${int(b.dry_run_count)}건`]].filter(Boolean));
   }
   const diffsHtml = (rows) => rows && rows.length ? `<div class="ar-table-wrap"><table class="ar-table la-tbl"><thead><tr><th>날짜</th><th class="ar-num">장부</th><th class="ar-num">아레나</th><th class="ar-num" title="아레나 - 장부">격차</th>
       <th class="ar-num" title="${GAP}">체결가 괴리</th><th class="ar-num">체결 / 미체결</th><th class="ar-num">미체결률</th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.trade_date)}</td><td class="ar-num ${tone(r.ledger_return_pct)}">${sign(r.ledger_return_pct)}</td>
@@ -280,19 +280,26 @@
     'kr-intraday': { line: '오후에 점수가 높은 국내 ETF 를 사서 다음 거래일 오전 9시 30분에 매도', rules: ['etf'] } };
   const cardsHtml = (C) => `<div class="la-rules">${C.map((L, i) => `<article class="la-rule"><h4>${CARDS[i]}</h4><ul>${L.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></article>`).join('')}</div>`;
   /* 커스텀 봇 설정 → 한 줄 요약 · 카드 네 장 */
+  const MK = { US: '미국', KR: '한국', KR_ETF: '한국 ETF' }, SN = { regular: '정규장', pre: '프리마켓', after: '애프터마켓', nxt: 'NXT 장전 · 장후' };
   function summary(b) {
-    const c = b.strategy_config;
-    if (!c || !c.entry || !c.exit || !c.watchlist) return { line: '', cards: [] };
-    const w = c.watchlist, e = c.entry, x = c.exit, kr = c.market === 'KR', has = (k) => num(x[k]) != null, vwap = e.anchor === 'vwap', ext = c.sessions.some((s) => s !== 'regular');
-    const ses = `${kr ? '한국' : '미국'} ${c.sessions.map((s) => ({ regular: '정규장', pre: '프리마켓', after: '애프터마켓', nxt: 'NXT 장전 · 장후' }[s] || s)).join(' · ')}`;
-    const src = w.source === 'manual' ? `직접 고른 ${w.manual_tickers.length}종목` : `${w.source === 'rule_us_pool' ? '미국 규칙 봇 후보' : '거래대금 상위'} ${int(w.max_candidates)}종목`;
+    let z;
+    try { z = up(b.strategy_config); } catch (e) { return { line: '', cards: [] }; }
+    const u = z.universe, e = z.buy, x = z.exit, g = z.guardrails, on = (v) => num(v) != null, has = (k) => on(x[k]), many = z.markets.length > 1, cash = (v, m) => m === 'US' ? `$${int(v)}` : `${int(v)}원`, per = (o, f) => z.markets.filter((m) => on(o[m])).map((m) => `${many ? `${MK[m]} ` : ''}${f(o[m], m)}`).join(' · ');
+    const lands = ['US', 'KR'].filter((l) => z.markets.some((m) => m.slice(0, 2) === l)), ext = lands.some((l) => z.sessions[l].some((s) => s !== 'regular'));
+    const ses = lands.map((l) => `${z.markets.filter((m) => m.slice(0, 2) === l).map((m) => MK[m]).join(' · ')} ${z.sessions[l].map((s) => SN[s] || s).join(' · ')}`).join(' · ');
+    const src = u.source === 'manual' ? `직접 고른 ${u.manual_tickers.length}종목` : `${u.source === 'rule_us_pool' ? '미국 규칙 봇 후보' : '거래대금 상위'} ${int(Math.min(u.max_candidates, u.max_watch_per_bot))}종목`;
+    const [short, long] = { pullback_from_high: [`고점 대비 변동폭 ${e.pullback_atr}배 눌림 매수`, `최근 20거래일과 오늘의 고점에서 20일 평균 변동폭의 ${e.pullback_atr}배만큼 내려오면 지정가 매수`], vwap: ['VWAP 눌림 매수', '당일 VWAP 위에 있던 종목이 VWAP까지 내려오면 지정가 매수'],
+      high20_break: ['20일 고점 돌파 매수', `최근 20거래일 고점을 넘으면 그 가격의 ${e.limit_offset_pct}% 위까지 지정가 매수`], regular_close: ['정규장 종가 기준 매수', '정규장 종가 기준 매수 (준비 중이라 아직 매수하지 않음)'], extended_close: ['장외 종가 기준 매수', '장외 종가 기준 매수 (준비 중이라 아직 매수하지 않음)'] }[e.anchor];
     const trail = has('trailing_stop_pct') && `${num(x.trailing_activate_pct) ? `평단보다 ${x.trailing_activate_pct}% 오른 뒤부터 ` : ''}최고가에서 ${x.trailing_stop_pct}% 내리면 매도 (추적 익절)`;
-    const out = [has('take_profit_pct') && `매수가보다 ${x.take_profit_pct}% 오르면 익절`, trail, x.force_close_eod ? '산 날 정규장 마감 전에 모두 매도' : has('max_hold_days') && `산 날 포함 ${int(x.max_hold_days)}거래일째 마감 전에 매도`].filter(Boolean);
-    return { line: [ses, src, vwap ? 'VWAP 눌림 매수' : `고점 대비 변동폭 ${e.pullback_atr}배 눌림 매수`, has('stop_loss_pct') ? `손절 ${x.stop_loss_pct}%` : '가격 손절 없음'].join(' · '),
-      cards: [[ses, src + (w.source === 'manual' ? `: ${w.manual_tickers.join(', ')}` : ''), num(w.min_avg_turnover_20d) ? `20일 평균 거래대금 ${kr ? `${int(w.min_avg_turnover_20d)}원` : `$${int(w.min_avg_turnover_20d)}`} 이상` : '', `최대 ${int(e.max_slots)}종목 · 종목당 ${e.slot_weight_pct}%`].filter(Boolean),
-        [vwap ? '당일 VWAP 위에 있던 종목이 VWAP까지 내려오면 지정가 매수' : `최근 20거래일과 오늘의 고점에서 20일 평균 변동폭의 ${e.pullback_atr}배만큼 내려오면 지정가 매수`, vwap ? `시가에서 ±${e.vwap_prefilter_open_pct}% 안에 있는 종목만` : '', ext ? `정규장 밖에서는 목표가보다 ${+(e.extended_slippage_bps / 100).toFixed(2)}% 더 내려와야 매수` : '', '같은 종목은 하루에 한 번만 매수'].filter(Boolean),
+    const out = [x.tp_mode === 'single' && `매수가보다 ${x.take_profit_pct}% 오르면 익절`, x.tp_mode === 'stages' && '나눠서 익절 (준비 중)', trail, x.force_close_eod ? '산 날 정규장 마감 전에 모두 매도' : has('max_hold_days') && `산 날 포함 ${int(x.max_hold_days)}거래일째 마감 전에 매도`].filter(Boolean);
+    const turn = per(u.min_avg_turnover_20d, (v, m) => num(v) ? cash(v, m) : ''), usd = [on(u.reg_turnover_usd_min) && `$${int(u.reg_turnover_usd_min)} 이상`, on(u.reg_turnover_usd_max) && `$${int(u.reg_turnover_usd_max)} 이하`].filter(Boolean).join(' '), skip = [u.exclude_my_holdings && '내 실제 보유 종목', u.exclude_non_common_us && '미국 워런트 · 우선주'].filter(Boolean).join(' · ');
+    const cap = per(e.max_positions_by_market, (v) => `${int(v)}종목`), wt = per(e.max_weight_by_market, (v) => `${v}%`), fresh = per(e.max_new_per_day_by_market, (v) => `${int(v)}종목`), stop = [g.earnings_block && '실적 발표일 앞뒤 하루', g.disclosure_block && '최근 14일 악재 공시'].filter(Boolean).join(' · ');
+    return { line: [z.dry_run && '가상 매수', ses, src, short, has('stop_loss_pct') ? `손절 ${x.stop_loss_pct}%` : '가격 손절 없음'].filter(Boolean).join(' · '),
+      cards: [[ses, src + (u.source === 'manual' ? `: ${u.manual_tickers.join(', ')}` : ''), u.pins.length && `늘 감시: ${u.pins.join(', ')}`, turn && `20일 평균 거래대금 ${turn} 이상`, on(u.reg_change_min_pct) && `정규장 등락률 ${sign(u.reg_change_min_pct, '%', 1)} 이상`, usd && `미국 하루 거래대금 ${usd}`, skip && `제외: ${skip}`,
+        `최대 ${int(e.max_positions)}종목 · 종목당 ${e.max_single_weight_pct}%`, cap && `시장별 최대 ${cap}`, wt && `시장별 종목당 최대 ${wt}`].filter(Boolean),
+        [long, e.anchor === 'vwap' && `시가에서 ±${e.vwap_prefilter_open_pct}% 안에 있는 종목만`, e.anchor !== 'high20_break' && num(e.limit_offset_pct) && `목표가를 ${sign(e.limit_offset_pct, '%', 1)} 조정`, ext && `정규장 밖에서는 목표가보다 ${+(e.extended_slippage_bps / 100).toFixed(2)}% 더 내려와야 매수`, e.entry_window_ny && `미국은 뉴욕 ${e.entry_window_ny.join('~')} 에만`, fresh && `하루 신규 ${fresh}`, '같은 종목은 하루에 한 번만 매수', z.dry_run && '가상 매수: 주문 없이 기록만'].filter(Boolean),
         out.length ? out : ['익절 · 만기 조건 없음 · 손절로만 매도'],
-        [has('stop_loss_pct') ? `매수가보다 ${x.stop_loss_pct}% 내리면 손절` : '가격 손절 없음', '봇을 끄면 새 매수만 멈추고 보유 종목 매도는 계속']] };
+        [has('stop_loss_pct') ? `매수가보다 ${x.stop_loss_pct}% 내리면 손절` : '가격 손절 없음', stop && `매수하지 않음: ${stop}`, on(g.index_drop_stop_pct) && `지수가 ${g.index_drop_stop_pct}% 내리면 매수 중단`, on(g.big_loss_pause_pct) && `오늘 총자산이 ${g.big_loss_pause_pct}% 줄면 매수 중단`, on(g.halt_loss_cap_pct) && `거래정지 대비 종목당 최대 ${g.halt_loss_cap_pct}%`, z.trade_fill_enabled && `실제 체결량의 ${+(z.fill_share * 100).toFixed(1)}%까지만 체결`, '봇을 끄면 새 매수만 멈추고 보유 종목 매도는 계속'].filter(Boolean)] };
   }
   function rulesHtml(b) {
     if (b.type !== 'rule') { const C = summary(b).cards; return C.length ? cardsHtml(C) : empty('설정을 읽지 못했습니다.'); }
@@ -303,62 +310,139 @@
   // ── 커스텀 봇 상세 ──────────────────────────────────────────────────────
   const clock = (ts) => { const d = new Date(ts * 1000); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((x) => String(x).padStart(2, '0')).join(':'); };
   function watchHtml(w, b) {
-    const L = [...((w && w.items) || [])].sort((x, y) => (num(x.distance_pct) ?? 1e9) - (num(y.distance_pct) ?? 1e9)), kr = b.market === 'KR';
+    const L = [...((w && w.items) || [])].sort((x, y) => (num(x.distance_pct) ?? 1e9) - (num(y.distance_pct) ?? 1e9)), isKr = (t) => /\.(KS|KQ)$/.test(t);
     if (!L.length) return empty(b.is_enabled ? '아직 감시 기록이 없습니다.' : '꺼진 봇은 감시하지 않습니다.');
     return `<p class="la-asof">${w.at ? `${clock(w.at)} 감시 기준` : ''}${w.dropped ? ` · 전체 감시 한도를 넘어 ${int(w.dropped)}종목 제외` : ''}</p>
-      ${stackTable('la-watch', [['c-stock', '종목'], ['c-px', '현재가 · 목표가', 1], ['c-gap', '남은 거리 · 사유']], L.map((x) => { const d = num(x.distance_pct);
+      ${stackTable('la-watch', [['c-stock', '종목'], ['c-px', '현재가 · 목표가', 1], ['c-gap', '남은 거리 · 사유']], L.map((x) => { const d = num(x.distance_pct), kr = isKr(x.ticker);
       return [stockCell(x.ticker, x.name), line1(money(x.price, kr)) + line2(`목표 ${money(x.target_price, kr)}`), line1(plain(d), d != null && d <= 0 ? 'la-near' : '') + line2(esc(x.reason), 'la-reason')]; }))}`;
   }
 
   // ── 설정 ↔ 입력칸 ─────────────────────────────────────────────────────
-  const SESS = { US: ['regular', 'pre', 'after'], KR: ['regular', 'nxt'] };
+  // 서버(services/lab_config.py)의 v1 · v2 와 같은 모양. 화면은 늘 v2 로 다루고, 예전 봇은 v1 으로 적을 수 있으면 v1 으로 돌려줌
+  const SESS = { US: ['regular', 'pre', 'after'], KR: ['regular', 'nxt'] }, MARKETS = ['US', 'KR', 'KR_ETF'], land = (m) => m.slice(0, 2);
   const BASE = { version: 1, market: 'US', sessions: ['regular'], watchlist: { source: 'rule_us_pool', manual_tickers: [], max_candidates: 15, min_avg_turnover_20d: null },
     entry: { order_type: 'LIMIT', anchor: 'pullback_from_high', pullback_atr: 2.5, vwap_prefilter_open_pct: 3, max_slots: 5, slot_weight_pct: 20, extended_slippage_bps: 40 },
     exit: { stop_loss_pct: null, take_profit_pct: null, trailing_activate_pct: null, trailing_stop_pct: null, max_hold_days: null, force_close_eod: false } };
-  const EXITS = ['stop_loss_pct', 'take_profit_pct', 'trailing_activate_pct', 'trailing_stop_pct', 'max_hold_days'];
-  // [칸, 묶음, 이름, 최소, 최대, 정수만, 비워도 됨]
-  const NUMS = [['max_candidates', 'watchlist', '감시 종목 수', 1, 15, 1], ['min_avg_turnover_20d', 'watchlist', '거래대금 하한', 0, 1e15, 0, 1], ['pullback_atr', 'entry', '눌림 폭', 0.1, 20],
-    ['vwap_prefilter_open_pct', 'entry', '시가 대비 허용 범위', 0.1, 30], ['max_slots', 'entry', '최대 보유 종목 수', 1, 20, 1], ['slot_weight_pct', 'entry', '종목당 비중', 1, 100], ['extended_slippage_bps', 'entry', '장외 추가 하락 조건', 0, 500],
-    ['stop_loss_pct', 'exit', '손절', 0.1, 90, 0, 1], ['take_profit_pct', 'exit', '익절', 0.1, 1000, 0, 1], ['trailing_activate_pct', 'exit', '추적 익절 발동', 0, 1000, 0, 1], ['trailing_stop_pct', 'exit', '추적 익절 폭', 0.1, 90, 0, 1],
-    ['max_hold_days', 'exit', '최대 보유 거래일', 1, 250, 1, 1]];
+  const none3 = () => ({ US: null, KR: null, KR_ETF: null }), copy = (z) => JSON.parse(JSON.stringify(z));
+  const BASE2 = { version: 2, markets: ['US'], sessions: { US: ['regular'] }, overnight: false,
+    universe: { source: 'rule_us_pool', manual_tickers: [], pins: [], max_candidates: 15, max_watch_per_bot: 15, min_avg_turnover_20d: none3(), reg_change_min_pct: null, reg_turnover_usd_min: null, reg_turnover_usd_max: null, exclude_non_common_us: false, exclude_half_day_after: false, exclude_my_holdings: false, market_na: 'pass', row_missing: 'exclude' },
+    buy: { anchor: 'pullback_from_high', pullback_atr: 2.5, vwap_prefilter_open_pct: 3, limit_offset_pct: 0, order_near_pct: null, entry_window_ny: null, extended_slippage_bps: 40, max_positions: 5, max_positions_by_market: none3(), max_single_weight_pct: 20, max_weight_by_market: none3(), max_new_per_day_by_market: none3() },
+    guardrails: { halt_loss_cap_pct: null, big_loss_pause_pct: null, index_drop_stop_pct: null, earnings_block: false, disclosure_block: false },
+    exit: { stop_loss_pct: null, tp_mode: 'none', take_profit_pct: null, tp_stages: [], trailing_activate_pct: null, trailing_stop_pct: null, max_hold_days: null, force_close_eod: false }, trade_fill_enabled: false, fill_share: 1, dry_run: false };
+  /* v1 → 같은 일을 하는 v2 */
+  function up(c) {
+    if (c.version === 2) return copy(c);
+    const z = copy(BASE2), m = c.market, w = c.watchlist, e = c.entry;
+    z.markets = [m]; z.sessions = { [m]: c.sessions.slice() };
+    Object.assign(z.universe, { source: w.source, manual_tickers: w.manual_tickers.slice(), max_candidates: w.max_candidates }); z.universe.min_avg_turnover_20d[m] = w.min_avg_turnover_20d;
+    ['anchor', 'pullback_atr', 'vwap_prefilter_open_pct', 'extended_slippage_bps'].forEach((k) => { z.buy[k] = e[k]; });
+    z.buy.max_positions = e.max_slots; z.buy.max_single_weight_pct = e.slot_weight_pct;
+    Object.assign(z.exit, c.exit, { tp_mode: c.exit.take_profit_pct == null ? 'none' : 'single' });
+    ['trade_fill_enabled', 'fill_share', 'dry_run'].forEach((k) => { if (c[k] != null) z[k] = c[k]; });
+    return z;
+  }
+  const flat = (o) => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((x) => [x, v[x]])) : v);
+  /* v2 → v1. v1 으로 적을 수 없으면 null */
+  function down(z) {
+    const m = z.markets[0], u = z.universe, e = z.buy, x = z.exit, c = copy(BASE);
+    if (z.markets.length > 1 || m === 'KR_ETF') return null;
+    c.market = m; c.sessions = z.sessions[m].slice();
+    c.watchlist = { source: u.source, manual_tickers: u.manual_tickers.slice(), max_candidates: u.max_candidates, min_avg_turnover_20d: u.min_avg_turnover_20d[m] };
+    Object.assign(c.entry, { anchor: e.anchor, pullback_atr: e.pullback_atr, vwap_prefilter_open_pct: e.vwap_prefilter_open_pct, extended_slippage_bps: e.extended_slippage_bps, max_slots: e.max_positions, slot_weight_pct: e.max_single_weight_pct });
+    Object.keys(c.exit).forEach((k) => { c.exit[k] = x[k]; });
+    if (z.trade_fill_enabled) c.trade_fill_enabled = true;
+    if (z.fill_share !== 1) c.fill_share = z.fill_share;
+    if (z.dry_run) c.dry_run = true;
+    return u.max_candidates <= 15 && u.manual_tickers.length <= 15 && ['pullback_from_high', 'vwap'].includes(e.anchor) && flat(up(c)) === flat(z) ? c : null;
+  }
+  // [칸, 자리, 이름, 최소, 최대, 정수만, 비워도 됨, 프로]
+  const tri = (key, path, name, lo, hi, whole) => MARKETS.map((m) => [`${key}_${m}`, `${path}.${m}`, `${name} (${MK[m]})`, lo, hi, whole, 1, 1]);
+  const NUMS = [['max_candidates', 'universe.max_candidates', '감시 종목 수', 1, 50, 1], ...tri('turn', 'universe.min_avg_turnover_20d', '거래대금 하한', 0, 1e15), ['reg_change_min_pct', 'universe.reg_change_min_pct', '정규장 등락률 하한', -100, 1000, 0, 1, 1],
+    ['reg_turnover_usd_min', 'universe.reg_turnover_usd_min', '하루 거래대금 하한', 0, 1e13, 0, 1, 1], ['reg_turnover_usd_max', 'universe.reg_turnover_usd_max', '하루 거래대금 상한', 0, 1e13, 0, 1, 1],
+    ['pullback_atr', 'buy.pullback_atr', '눌림 폭', 0.1, 20], ['vwap_prefilter_open_pct', 'buy.vwap_prefilter_open_pct', '시가 대비 허용 범위', 0.1, 30], ['limit_offset_pct', 'buy.limit_offset_pct', '목표가 조정', -30, 30, 0, 0, 1],
+    ['max_positions', 'buy.max_positions', '최대 보유 종목 수', 1, 20, 1], ['max_single_weight_pct', 'buy.max_single_weight_pct', '종목당 비중', 1, 100], ['extended_slippage_bps', 'buy.extended_slippage_bps', '장외 추가 하락 조건', 0, 500, 0, 0, 1],
+    ...tri('pos', 'buy.max_positions_by_market', '시장별 최대 보유', 0, 20, 1), ...tri('wt', 'buy.max_weight_by_market', '시장별 종목당 비중', 1, 100), ...tri('new', 'buy.max_new_per_day_by_market', '하루 신규 매수', 0, 20, 1),
+    ['stop_loss_pct', 'exit.stop_loss_pct', '손절', 0.1, 90, 0, 1], ['take_profit_pct', 'exit.take_profit_pct', '익절', 0.1, 1000, 0, 1], ['trailing_activate_pct', 'exit.trailing_activate_pct', '추적 익절 발동', 0, 1000, 0, 1, 1], ['trailing_stop_pct', 'exit.trailing_stop_pct', '추적 익절 폭', 0.1, 90, 0, 1, 1],
+    ['max_hold_days', 'exit.max_hold_days', '최대 보유 거래일', 1, 250, 1, 1], ['index_drop_stop_pct', 'guardrails.index_drop_stop_pct', '지수 하락 매수 중단', 0.1, 30, 0, 1, 1], ['big_loss_pause_pct', 'guardrails.big_loss_pause_pct', '총자산 감소 매수 중단', 0.1, 100, 0, 1, 1],
+    ['halt_loss_cap_pct', 'guardrails.halt_loss_cap_pct', '거래정지 대비 비중 상한', 1, 100, 0, 1, 1], ['fill_share', 'fill_share', '체결량 중 내 몫', 0.01, 1, 0, 0, 1]];
+  // [칸, 자리, 프로]
+  const BOXES = [['exclude_my_holdings', 'universe.exclude_my_holdings', 1], ['exclude_non_common_us', 'universe.exclude_non_common_us', 1], ['exclude_half_day_after', 'universe.exclude_half_day_after', 1], ['force_close_eod', 'exit.force_close_eod'], ['dry_run', 'dry_run'],
+    ['earnings_block', 'guardrails.earnings_block'], ['disclosure_block', 'guardrails.disclosure_block'], ['trade_fill_enabled', 'trade_fill_enabled', 1]];
+  const at = (z, p) => p.split('.').reduce((o, k) => o[k], z), set = (z, p, v) => { const k = p.split('.'), last = k.pop(); k.reduce((o, x) => o[x], z)[last] = v; };
   function toForm(c) {
-    const f = { market: c.market, source: c.watchlist.source, anchor: c.entry.anchor, manual_tickers: (c.watchlist.manual_tickers || []).join(', '), force_close_eod: !!c.exit.force_close_eod };
-    ['regular', 'pre', 'after', 'nxt'].forEach((s) => { f[`s_${s}`] = c.sessions.includes(s); });
-    NUMS.forEach(([k, g]) => { f[k] = c[g][k] == null ? '' : String(c[g][k]); });
+    const z = up(c), f = { source: z.universe.source, anchor: z.buy.anchor, manual_tickers: z.universe.manual_tickers.join(', '), pins: z.universe.pins.join(', '), row_missing: z.universe.row_missing, win_from: (z.buy.entry_window_ny || [])[0] || '', win_to: (z.buy.entry_window_ny || [])[1] || '' };
+    MARKETS.forEach((m) => { f[`m_${m}`] = z.markets.includes(m); });
+    Object.entries(SESS).forEach(([l, S0]) => S0.forEach((s) => { f[`s_${l}_${s}`] = z.sessions[l] ? z.sessions[l].includes(s) : s === 'regular'; }));
+    NUMS.forEach(([k, p]) => { const v = at(z, p); f[k] = v == null ? '' : String(v); });
+    BOXES.forEach(([k, p]) => { f[k] = at(z, p); });
     return f;
   }
   /* 지금 고른 값으로 쓰이는 칸 · 고를 수 없는 것 */
   function usage(f) {
-    const ses = SESS[f.market].filter((s) => f[`s_${s}`]), ext = ses.some((s) => s !== 'regular'), vwap = f.anchor === 'vwap';
-    return { ses, ext, vwap, show: { manual_tickers: f.source === 'manual', max_candidates: f.source !== 'manual', pullback_atr: !vwap, vwap_prefilter_open_pct: vwap, extended_slippage_bps: ext,
-      s_pre: f.market === 'US', s_after: f.market === 'US', s_nxt: f.market === 'KR' }, off: { vwap: ext, sessions: vwap, pool: f.market !== 'US' } };
+    const markets = MARKETS.filter((m) => f[`m_${m}`]), has = (l) => markets.some((m) => land(m) === l), ses = {};
+    ['US', 'KR'].filter(has).forEach((l) => { ses[l] = SESS[l].filter((s) => f[`s_${l}_${s}`]); });
+    const ext = Object.values(ses).some((L) => L.some((s) => s !== 'regular')), day = f.anchor === 'vwap' || f.anchor === 'high20_break', show = { manual_tickers: f.source === 'manual', max_candidates: f.source !== 'manual', pins: f.source !== 'manual', reg_change_min_pct: f.source !== 'manual',
+      pullback_atr: f.anchor === 'pullback_from_high', vwap_prefilter_open_pct: f.anchor === 'vwap', extended_slippage_bps: ext, ses_US: has('US'), ses_KR: has('KR'), window: has('US'), exclude_non_common_us: has('US'), exclude_half_day_after: has('US') && !!f.s_US_after, fill_share: !!f.trade_fill_enabled,
+      reg_turnover_usd_min: has('US') && f.source !== 'manual', reg_turnover_usd_max: has('US') && f.source !== 'manual' };
+    MARKETS.forEach((m) => { show[`turn_${m}`] = show[`pos_${m}`] = show[`wt_${m}`] = show[`new_${m}`] = markets.includes(m); });
+    return { markets, ses, ext, day, show, off: { day: ext, sessions: day, pool: markets.join() !== 'US' } };
   }
-  /* 입력칸 → 설정. 안 쓰는 칸은 예전 값(base)을 그대로 둔다 */
-  function toConfig(f, base = BASE) {
-    const u = usage(f), c = JSON.parse(JSON.stringify(BASE)), bad = (error) => ({ error });
-    ['trade_fill_enabled', 'fill_share'].forEach((k) => { if (base[k] != null) c[k] = base[k]; });      // 입력칸이 없는 실체결 설정은 그대로 이어 감
-    c.market = f.market; c.sessions = u.ses; c.watchlist.source = f.source; c.entry.anchor = f.anchor; c.exit.force_close_eod = !!f.force_close_eod;
-    if (!u.ses.length) return bad('거래 시간을 하나는 골라 주세요.');
-    if (u.vwap && u.ext) return bad('VWAP 은 정규장에서만 쓸 수 있습니다.');
-    if (f.source === 'rule_us_pool' && f.market !== 'US') return bad('미국 규칙 봇 후보는 미국 봇만 쓸 수 있습니다.');
-    const typed = [...new Set(String(f.manual_tickers || '').toUpperCase().split(/[\s,]+/).filter(Boolean))];
-    if (f.source === 'manual') {
-      if (!typed.length) return bad('감시할 종목 코드를 입력해 주세요.');
-      if (typed.length > 15) return bad('종목은 15개까지 넣을 수 있습니다.');
-      c.watchlist.manual_tickers = typed;
-    } else if (base.market === f.market) c.watchlist.manual_tickers = (base.watchlist.manual_tickers || []).slice();
-    for (const [k, g, name, lo, hi, whole, none] of NUMS) {
-      const t = String(f[k] == null ? '' : f[k]).replace(/,/g, '').trim();
-      if (u.show[k] === false) { c[g][k] = base[g][k]; continue; }
-      if (!t) { if (!none) return bad(`${name} 값을 입력해 주세요.`); c[g][k] = null; continue; }
-      const x = Number(t);
-      if (!isFinite(x) || x < lo || x > hi || (whole && x % 1)) return bad(`${name}: ${lo}~${hi.toLocaleString('ko-KR')} 사이의 ${whole ? '정수' : '숫자'}를 입력해 주세요.`);
-      c[g][k] = x;
+  const codes = (t) => [...new Set(String(t || '').toUpperCase().split(/[\s,]+/).filter(Boolean))];
+  /* 입력칸 → 설정. 안 쓰는 칸은 예전 값(base)을 그대로 둔다. draft = 미리보기(매도 조건이 아직 없어도 됨). 틀리면 {error, field} */
+  function toConfig(f, base = BASE, draft = false) {
+    const u = usage(f), b = up(base), z = copy(b), bad = (error, field) => ({ error, field }), keep = (L) => L.filter((t) => u.markets.some((m) => land(m) === (/\.(KS|KQ)$/.test(t) ? 'KR' : 'US')));
+    if (!u.markets.length) return bad('시장을 하나는 골라 주세요.', 'm_US');
+    z.markets = u.markets; z.sessions = u.ses; z.universe.source = f.source; z.buy.anchor = f.anchor; z.universe.row_missing = f.row_missing;
+    const shut = Object.keys(u.ses).find((l) => !u.ses[l].length);
+    if (shut) return bad('거래 시간을 하나는 골라 주세요.', `s_${shut}_regular`);
+    if (u.day && u.ext) return bad(`${f.anchor === 'vwap' ? 'VWAP' : '20일 고점 돌파'} 은 정규장에서만 쓸 수 있습니다.`.replace('돌파 은', '돌파는'), 'anchor');
+    if (f.source === 'rule_us_pool' && u.off.pool) return bad('미국 규칙 봇 후보는 미국만 고른 봇이 쓸 수 있습니다.', 'source');
+    for (const [k, most] of [['manual_tickers', 50], ['pins', 15]]) {
+      const L = codes(f[k]);
+      if (!u.show[k]) { z.universe[k] = keep(b.universe[k]); continue; }
+      if (k === 'manual_tickers' && !L.length) return bad('감시할 종목 코드를 입력해 주세요.', k);
+      if (L.length > most) return bad(`종목은 ${most}개까지 넣을 수 있습니다.`, k);
+      z.universe[k] = L;
     }
-    const x = c.exit;
-    if (!x.force_close_eod && EXITS.every((k) => k === 'trailing_activate_pct' || x[k] == null)) return bad('매도 조건을 하나 이상 입력해 주세요. (손절 · 익절 · 추적 익절 폭 · 보유 거래일 · 당일 청산)');
-    if (x.trailing_activate_pct != null && x.trailing_stop_pct == null) return bad('추적 익절 발동을 쓰려면 추적 익절 폭도 입력해 주세요.');
-    return { config: c };
+    for (const [k, p, name, lo, hi, whole, blank] of NUMS) {
+      const t = String(f[k] == null ? '' : f[k]).replace(/,/g, '').trim();
+      if (u.show[k] === false) { set(z, p, /_(US|KR|KR_ETF)$/.test(k) ? null : at(b, p)); continue; }
+      if (!t) { if (!blank) return bad(`${name} 값을 입력해 주세요.`, k); set(z, p, null); continue; }
+      const x = Number(t);
+      if (!isFinite(x) || x < lo || x > hi || (whole && x % 1)) return bad(`${name}: ${lo}~${hi.toLocaleString('ko-KR')} 사이의 ${whole ? '정수' : '숫자'}를 입력해 주세요.`, k);
+      set(z, p, x);
+    }
+    BOXES.forEach(([k, p]) => { if (u.show[k] !== false) set(z, p, !!f[k]); });
+    const n = f.source === 'manual' ? z.universe.manual_tickers.length : z.universe.max_candidates, n0 = b.universe.source === 'manual' ? b.universe.manual_tickers.length : b.universe.max_candidates;
+    if (n !== n0) z.universe.max_watch_per_bot = Math.max(15, n);
+    if (u.show.window) {
+      if (!f.win_from !== !f.win_to || (f.win_from && !(f.win_from >= '04:00' && f.win_from < f.win_to && f.win_to <= '20:00'))) return bad('매수 시간은 뉴욕 04:00~20:00 안에서 시작과 끝을 모두 정해 주세요.', 'win_from');
+      z.buy.entry_window_ny = f.win_from ? [f.win_from, f.win_to] : null;
+    }
+    const { reg_turnover_usd_min: lo, reg_turnover_usd_max: hi } = z.universe, x = z.exit;
+    if (lo != null && hi != null && lo > hi) return bad('하루 거래대금 하한이 상한보다 큽니다.', 'reg_turnover_usd_min');
+    if (f.anchor === 'high20_break' && !(z.buy.limit_offset_pct > 0)) return bad('돌파 뒤 허용 폭은 0보다 커야 합니다.', 'limit_offset_pct');
+    x.tp_mode = x.take_profit_pct != null ? 'single' : b.exit.tp_mode === 'stages' ? 'stages' : 'none';
+    if (!draft && !x.force_close_eod && x.tp_mode === 'none' && ['stop_loss_pct', 'trailing_stop_pct', 'max_hold_days'].every((k) => x[k] == null)) return bad('매도 조건을 하나 이상 입력해 주세요. (손절 · 익절 · 추적 익절 폭 · 보유 거래일 · 당일 청산)', 'stop_loss_pct');
+    if (x.trailing_activate_pct != null && x.trailing_stop_pct == null) return bad('추적 익절 발동을 쓰려면 추적 익절 폭도 입력해 주세요.', 'trailing_stop_pct');
+    return { config: (base.version === 1 && down(z)) || z };
+  }
+  /* 기본값과 다른 프로 설정의 수 */
+  function proCount(f) {
+    const u = usage(f), d = toForm(BASE2), diff = (k) => u.show[k] !== false && String(f[k]) !== String(d[k]);
+    return [...NUMS.filter((n) => n[7]), ...BOXES.filter((n) => n[2])].filter(([k]) => k === 'limit_offset_pct' && f.anchor === 'high20_break' ? Number(f[k]) !== 1 : diff(k)).length + ['pins', 'row_missing', 'win_from'].filter(diff).length;
+  }
+
+  // ── 미리보기 ──────────────────────────────────────────────────────────
+  function previewHtml(p) {
+    const L = p.limits, ms = Object.entries(L.by_market), many = ms.length > 1, per = (x) => `최대 ${int(x.positions)}종목 · 종목당 ${x.weight_pct}%${x.new_per_day == null ? '' : ` · 하루 신규 ${int(x.new_per_day)}종목`}`;
+    const caps = many ? [`전체 최대 ${int(L.positions)}종목`, ...ms.map(([m, x]) => `${MK[m]} ${per(x)}`)] : [per({ ...ms[0][1], positions: L.positions })], e = p.breakeven;
+    const notes = [...caps.map((t) => `<li>${esc(t)}</li>`), e ? `<li${e.warn ? ' class="la-bad"' : ''}>본전에 필요한 승률 ${plain(e.win_rate_pct, '%', 1)}${e.warn ? ' · 익절보다 손절이 커서 절반 넘게 이겨야 합니다' : ''}</li>` : '', p.missing ? `<li>데이터가 없어 제외 ${int(p.missing)}개</li>` : '', p.dry_run_count ? `<li>가상 매수 ${int(p.dry_run_count)}건</li>` : '',
+      p.pending.length ? `<li class="la-bad">아직 실행되지 않는 설정: ${esc(p.pending.join(' · '))} · 저장해도 매수하지 않습니다</li>` : ''].join('');
+    const rows = p.rows.map((x) => `<li class="la-pv${x.blocked ? ' is-off' : ''}"${x.blocked ? ` title="${esc(x.blocked)}: 매수하지 않음"` : ''}><span class="la-pv-n">${int(x.rank)}</span><span class="la-pv-id"><b>${esc(x.name)}</b><span class="la-pv-sub">${esc(x.ticker)}${x.badges.map((b) => `<span class="ar-badge la-b-${esc(b.kind)}">${esc(b.label)}</span>`).join('')}</span></span>
+      <span class="la-pv-px"><b>${money(x.price, x.market !== 'US')}</b><span class="${tone(x.change_pct)}">${x.change_pct == null ? '—' : sign(x.change_pct)}</span></span></li>`).join('');
+    return `<h3 class="la-pv-t">지금 감시할 종목 <span>${int(p.rows.length)}${p.matched > p.rows.length ? ` / 조건에 맞는 ${int(p.matched)}` : ''}개</span></h3><ul class="la-pv-notes">${notes}</ul>${rows ? `<ol class="la-pv-list">${rows}</ol>` : empty('조건에 맞는 종목이 없습니다.')}
+      ${rows ? `<p class="la-foot">가격은 ${p.price_at ? `${clock(p.price_at).slice(0, 5)} 기준` : '저장된 값'}${p.rows.some((x) => x.daily_price) ? ' · 등락률이 없는 종목은 하루 한 번 받은 가격' : ''}</p>` : ''}`;
   }
 
   // ── 받기 · 그리기 ─────────────────────────────────────────────────────
@@ -589,23 +673,56 @@
   }
 
   // ── 만들기 · 설정 모달 ────────────────────────────────────────────────
-  let back = null;
-  const form = () => $('#laForm');
+  let back = null, pvT = null, pvN = 0;
+  const form = () => $('#laForm'), LEVEL = 'laLevel';
   const readForm = () => { const o = {}; [...form().elements].forEach((e) => { if (e.name) o[e.name] = e.type === 'checkbox' ? e.checked : e.value; }); return o; };
-  function err(msg) { const e = $('#laErr'); e.textContent = msg || ''; e.hidden = !msg; if (msg) e.scrollIntoView({ block: 'nearest' }); }
+  function err(msg) { const e = $('#laErr'); e.textContent = msg || ''; e.hidden = !msg; }
+  function formTab(k, focus) {
+    $('#laFormTabs').querySelectorAll('[data-ft]').forEach((t) => { const on = t.dataset.ft === k; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; $(`#laPane_${t.dataset.ft}`).hidden = !on; if (on && focus) t.focus(); });
+  }
+  function level(v) {
+    form().classList.toggle('is-easy', v !== 'pro');
+    $('#laLevel').querySelectorAll('[data-lv]').forEach((b) => { const on = b.dataset.lv === v; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
+    try { localStorage.setItem(LEVEL, v); } catch (e) { /* 저장 못 해도 됨 */ }
+  }
+  /* 틀린 칸이 다른 탭이나 프로에 있으면 그리로 옮김 */
+  function goto(field) {
+    const n = field && form().elements[field], pane = n && n.closest('[id^="laPane_"]');
+    if (!n) return;
+    if (n.closest('.la-pro')) level('pro');
+    if (pane) formTab(pane.id.slice(7));
+    n.focus();
+  }
   function syncForm() {
     const F = form().elements, u0 = usage(readForm());
     if (u0.off.pool && F.source.value === 'rule_us_pool') F.source.value = 'top_turnover';
-    const u = usage(readForm());
-    Object.entries(u.show).forEach(([k, on]) => { const n = form().querySelector(`[data-for="${k}"]`); if (n) n.hidden = !on; });
+    const f = readForm(), u = usage(f), n = proCount(f);
+    Object.entries(u.show).forEach(([k, on]) => { const x = form().querySelector(`[data-for="${k}"]`); if (x) x.hidden = !on; });
     F.source.querySelector('[value="rule_us_pool"]').disabled = u.off.pool;
-    F.anchor.querySelector('[value="vwap"]').disabled = u.off.vwap && !u.vwap;
-    ['s_pre', 's_after', 's_nxt'].forEach((k) => { F[k].disabled = u.off.sessions && !F[k].checked; });
-    $('#laCur').textContent = F.market.value === 'KR' ? '원' : '달러';
+    ['vwap', 'high20_break'].forEach((k) => { F.anchor.querySelector(`[value="${k}"]`).disabled = u.off.day && F.anchor.value !== k; });
+    ['US_pre', 'US_after', 'KR_nxt'].forEach((k) => { const x = F[`s_${k}`]; x.disabled = u.off.sessions && !x.checked; });
+    $('#laOffset').textContent = F.anchor.value === 'high20_break' ? '돌파 뒤 허용 폭 (%)' : '목표가 조정 (%)';
+    $('#laProN').textContent = n; $('#laProN').hidden = !n;
+  }
+  /* 저장하지 않고 후보만 다시 봄. 서버는 자기 DB 만 읽음 */
+  function preview(wait = 350) {
+    clearTimeout(pvT);
+    const n = ++pvN, side = $('#laSide');
+    pvT = setTimeout(async () => {
+      const b = S.edit, z = toConfig(readForm(), b ? b.strategy_config : BASE2, true);
+      if (z.error) { side.removeAttribute('aria-busy'); put($('#laPreview'), `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(z.error)}`); return; }
+      side.setAttribute('aria-busy', 'true');
+      let html;
+      try { html = previewHtml(await api('/preview', 'POST', { strategy_config: z.config, ...(b ? { agent_id: b.id } : {}) })); } catch (e) { html = `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(e.message)}`; }
+      if (n !== pvN) return;                        // 그새 다시 바꿨으면 버림
+      side.removeAttribute('aria-busy'); put($('#laPreview'), html);
+    }, wait);
   }
   function openForm(b) {
+    let v;
+    try { v = toForm(b ? b.strategy_config : BASE2); } catch (e) { toast('설정을 읽지 못해 수정할 수 없습니다. 새로 만들고 이 봇은 삭제해 주세요.'); return; }
     S.edit = b || null;
-    const F = form().elements, v = toForm(b ? b.strategy_config : BASE);
+    const F = form().elements;
     Object.entries(v).forEach(([k, x]) => { if (F[k].type === 'checkbox') F[k].checked = x; else F[k].value = x; });
     F.name.value = b ? b.name : ''; F.name.disabled = !!b;
     F.initial_krw.value = '100,000,000';
@@ -614,20 +731,24 @@
     $('#laSave').textContent = b ? '저장' : '만들기';
     $('#laEditNote').hidden = !b;
     if (b) $('#laNextRound').textContent = b.attempt_no + 1;
-    err(''); syncForm();
+    let lv = 'easy';
+    try { lv = localStorage.getItem(LEVEL) || lv; } catch (e) { /* 기본값 */ }
+    level(lv === 'pro' ? 'pro' : 'easy'); formTab('pool'); err(''); syncForm();
+    put($('#laPreview'), '<div class="ab-muted">불러오는 중...</div>');
+    preview(0);
     back = document.activeElement;
     $('#laModal').classList.remove('hidden');
-    $('.la-modal').scrollTop = 0;
-    (b ? F.market : F.name).focus();
+    $('.la-mbody').scrollTop = $('.la-left').scrollTop = 0;
+    (b ? $('#laTab_pool') : F.name).focus();
   }
-  function closeForm() { $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
+  function closeForm() { clearTimeout(pvT); pvN++; $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
   async function save(e) {
     e.preventDefault();
     if (S.busy) return;
-    const f = readForm(), b = S.edit, z = toConfig(f, b ? b.strategy_config : BASE), name = form().elements.name.value.trim(), krw = Number(String(f.initial_krw).replace(/,/g, ''));
-    const wrong = !b && !name ? '이름을 입력해 주세요.' : z.error || (!b && !(krw >= 1e6 && krw <= 1e10 && krw % 1 === 0) ? '시작금은 100만~100억 원 사이의 정수여야 합니다.' : '');
+    const f = readForm(), b = S.edit, z = toConfig(f, b ? b.strategy_config : BASE2), name = form().elements.name.value.trim(), krw = Number(String(f.initial_krw).replace(/,/g, ''));
+    const [wrong, field] = !b && !name ? ['이름을 입력해 주세요.', 'name'] : z.error ? [z.error, z.field] : !b && !(krw >= 1e6 && krw <= 1e10 && krw % 1 === 0) ? ['시작금은 100만~100억 원 사이의 정수여야 합니다.', 'initial_krw'] : [''];
     err(wrong);
-    if (wrong) return;
+    if (wrong) { goto(field); return; }
     const btn = $('#laSave');
     btn.disabled = true;
     let msg = '';
@@ -685,7 +806,7 @@
     m.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { close(); return; }
       if (e.key !== 'Tab') return;
-      const L = [...m.querySelectorAll('button, input, select, textarea')].filter((x) => !x.disabled && x.offsetParent), a = L[0], z = L[L.length - 1];
+      const L = [...m.querySelectorAll('button, input, select, textarea')].filter((x) => !x.disabled && x.offsetParent && x.tabIndex >= 0), a = L[0], z = L[L.length - 1];
       if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
     });
   }
@@ -713,12 +834,21 @@
     window.addEventListener('hashchange', () => { if (S.ov && botsOf(S.ov).some((b) => keyOf(b) === hashKey())) select(hashKey()); });
     bindModal($('#laModal'), closeForm); bindModal($('#laDelModal'), closeDel);
     $('#laDelOk').addEventListener('click', remove);
-    form().addEventListener('change', syncForm);
+    form().addEventListener('change', (e) => {
+      const F = form().elements, x = F.limit_offset_pct;
+      if (e.target === F.anchor) x.value = F.anchor.value === 'high20_break' ? (Number(x.value) > 0 ? x.value : '1') : x.value === '1' ? '0' : x.value;      // 돌파는 허용 폭이 있어야 함
+      syncForm(); preview();
+    });
+    form().addEventListener('input', (e) => { if (!['name', 'initial_krw'].includes(e.target.name)) preview(); });
+    $('#laLevel').addEventListener('click', (e) => { const b = e.target.closest('[data-lv]'); if (b) level(b.dataset.lv); });
+    const ft = $('#laFormTabs');
+    ft.addEventListener('click', (e) => { const t = e.target.closest('[data-ft]'); if (t) formTab(t.dataset.ft); });
+    ft.addEventListener('keydown', (e) => { const L = [...ft.querySelectorAll('[data-ft]')], i = L.indexOf(e.target), n = { ArrowRight: 1, ArrowLeft: L.length - 1 }[e.key]; if (n && i >= 0) { e.preventDefault(); formTab(L[(i + n) % L.length].dataset.ft, true); } });
     form().addEventListener('submit', save);
     new MutationObserver(poll).observe($('#abQuantPane'), { attributes: true, attributeFilter: ['hidden'] });
     document.addEventListener('visibilitychange', poll);
     poll();
   }
-  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, bookHold, holdTools, TABS, rulesHtml, RULE_BOTS, bookTrades, compareHtml, linked, diffsHtml, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, BASE };
+  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, bookHold, holdTools, TABS, rulesHtml, RULE_BOTS, bookTrades, compareHtml, linked, diffsHtml, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2 };
   if ($('#laRoot')) bind();
 })();

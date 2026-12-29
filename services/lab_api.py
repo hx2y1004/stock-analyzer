@@ -5,7 +5,9 @@ import secrets
 
 from flask import Blueprint
 
-from services import arena_api as API, arena_exchange as EX, lab_rules as LR, lab_runner as RUN
+import bots.bot_risk as BR
+from market.us_names import format_display_name
+from services import arena_api as API, arena_exchange as EX, lab_config as LC, lab_rules as LR, lab_runner as RUN
 from services.arena_exchange import ArenaError, s4
 
 bp = Blueprint("lab_api", __name__, url_prefix="/api/arena/v1/lab")
@@ -77,13 +79,34 @@ def _rule_bot(rule_book, a, limit=10):
             "unfilled_pct": round(bad / n * 100, 2) if n else None, "positions_count": _count(a) if a else 0, "max_slots": LR._slots(rule_book), "daily_diffs": rows}
 
 
+def _stored(a):
+    """저장된 설정(정규화). 읽을 수 없으면 원문 그대로 — 목록에서 사라지지 않고 고치거나 지울 수 있게"""
+    z = json.loads(a.strategy_config_json)
+    try:
+        return LC.normalize_config(z)
+    except ArenaError:
+        return z
+
+
+def _dry_count(a):
+    S = RUN.D.get("Signal")
+    return S.query.filter_by(agent_id=a.id, attempt_no=int(a.attempt_no or 1)).count() if S is not None else 0
+
+
 def _nocode_bot(a, clones=None):
     A, now = EX.M("ArenaAgent"), EX._now()
-    cfg, snap, (eq, ret) = json.loads(a.strategy_config_json), RUN.snapshot(a.id), _return_pct(a)
+    cfg, snap, (eq, ret) = _stored(a), RUN.snapshot(a.id), _return_pct(a)
+    cfg.pop("owner_user_id", None)                                      # 서버가 쓰는 값이라 화면에 보내지 않음
     since = API.round_start_of(a)
-    m = cfg.get("market", "US")
+    try:
+        lim = LC.limits(cfg)
+    except Exception:                                                   # 읽을 수 없는 설정
+        lim = {}
+    pools = cfg.get("markets") or [cfg.get("market", "US")]
+    m = pools[0][:2]
     return {"type": "nocode", "id": a.id, "slug": a.slug, "name": a.nickname, "is_enabled": a.is_enabled is not False, "attempt_no": int(a.attempt_no or 1),
-            "market": m, "equity_krw": eq, "return_pct": ret, "positions_count": _count(a), "max_slots": (cfg.get("entry") or {}).get("max_slots"),
+            "market": m, "markets": pools, "equity_krw": eq, "return_pct": ret, "positions_count": _count(a), "max_slots": lim.get("positions"),
+            "dry_run": cfg.get("dry_run") is True, "dry_run_count": _dry_count(a), "pending": LC.pending(cfg) if lim else [],
             "active_days": RUN.trading_days(m, RUN.datetime.fromtimestamp(EX._epoch(since), LR._tz(m)).date(), LR._today(m, now)) if since else 0,
             "clone_count": clones.get(a.id, 0) if clones is not None else A.query.filter(A.cloned_from_agent_id == a.id, A.status != DELETED).count(),
             "cloned_from_agent_id": a.cloned_from_agent_id, "strategy_config": cfg, "watch_count": len(snap["items"]),
@@ -148,9 +171,63 @@ def _name(v):
     return v.strip()
 
 
+def _config(z, need_exit=True):
+    """받은 설정 → 정규화 + 서버가 적는 소유자 번호(v2 만). 화면이 보낸 번호는 쓰지 않음. ArenaAgent.owner_user_id 는 비워 둠(신청 한도에 세지 않게)"""
+    if isinstance(z, dict) and z.get("version") == 2:
+        z = {k: v for k, v in z.items() if k != "owner_user_id"}
+    cfg, u = LC.normalize_config(z, need_exit), API._user()
+    if cfg["version"] == 2 and u is not None:
+        cfg["owner_user_id"] = int(u.id)
+    return cfg
+
+
 def _create(name, cfg, **kw):
     a = EX.create_lab_agent(f"lab-nc-{secrets.token_hex(5)}", name, strategy_config=cfg, **kw)
     return API._resp({"agent": _nocode_bot(a)}, 201)
+
+
+def _preview_row(r, i, cfg, held, now):
+    """미리보기 한 줄. 배지 = 핀 · 실적 D-N · 악재 공시 · 밤샘 보유"""
+    t, kr = r["ticker"], cfg["market"] == "KR"
+    f = {**RUN.facts(cfg, t, now), "earn": r["earn"]}
+    d, B = BR.earnings_blackout([f["earn"]], f["day"], 7, 1), []
+    if r["pin"]:
+        B.append(["pin", "핀"])
+    if d:
+        B.append(["earn", f"실적 {d}"])
+    elif cfg["v2"]["guardrails"]["earnings_block"] and not f["earn"] and cfg["pool"] != "KR_ETF":
+        B.append(["na", "실적일 모름"])
+    if f["news"]:
+        B.append(["news", f["news"]])
+    if t in held:
+        B.append(["held", "밤샘 보유"])
+    return {"rank": i, "ticker": t, "name": (r["name"] or t) if kr else format_display_name(t, r["name"]), "market": cfg["pool"], "price": r["price"], "change_pct": r["change"],
+            "daily_price": r["daily"], "badges": [{"kind": k, "label": v} for k, v in B], "blocked": RUN.blocked(cfg, f)}
+
+
+@bp.route("/preview", methods=["POST"])
+def preview():
+    """설정대로 지금 감시할 종목. 저장하지 않고, 서버 DB 만 읽음(외부 호출 없음). 매도 조건을 아직 안 적었어도 보여 줌"""
+    j = _body(("strategy_config", "agent_id"))
+    cfg, now = _config(j.get("strategy_config"), need_exit=False), EX._now()
+    cfg = LC.to_v2(cfg)
+    a = _agent(j["agent_id"], nocode=True) if isinstance(j.get("agent_id"), int) else None
+    P, held = EX.M("ArenaPosition"), set()
+    if a is not None:
+        for t, m, at in P.query.filter(P.agent_id == a.id, P.qty > 0).with_entities(P.ticker, P.market, P.opened_at):
+            if at and RUN.datetime.fromtimestamp(EX._epoch(at), LR._tz(m)).date() < LR._today(m, now):
+                held.add(t)
+    lim, lists, missing = LC.limits(cfg), [], 0
+    for v in LC.views(cfg):
+        rows, n = RUN.discover(v, now)
+        lists.append([(v, r) for r in rows])
+        missing += n
+    S = RUN.D.get("Snapshot")
+    at = S.query.with_entities(EX._db().func.max(S.price_updated_at)).filter(S.market.in_(cfg["markets"])).scalar() if S is not None else None
+    even = LC.breakeven(cfg)
+    return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(RUN.deal(lists, lim["watch"]), 1)], "matched": sum(map(len, lists)), "missing": missing,
+                      "limits": lim, "breakeven": even is not None and {"win_rate_pct": even, "warn": even >= 50} or None, "pending": LC.pending(cfg),
+                      "price_at": EX._epoch(at), "dry_run_count": _dry_count(a) if a is not None else 0})
 
 
 @bp.route("/agents", methods=["POST"])
@@ -159,7 +236,7 @@ def create():
     krw = j.get("initial_krw", EX.INITIAL_KRW)
     if isinstance(krw, bool) or not isinstance(krw, int) or not 1_000_000 <= krw <= 10_000_000_000:
         raise ArenaError(400, "bad_initial_krw", "시작금은 100만~100억 원 사이의 정수여야 합니다")
-    return _create(_name(j.get("name")), RUN.validate_strategy_config(j.get("strategy_config")), initial_krw=krw, is_enabled=j.get("is_enabled", True))
+    return _create(_name(j.get("name")), _config(j.get("strategy_config")), initial_krw=krw, is_enabled=j.get("is_enabled", True))
 
 
 @bp.route("/agents/<int:agent_id>/clone", methods=["POST"])
@@ -167,7 +244,7 @@ def clone(agent_id):
     """설정 · 시작금을 베낀 새 봇. 똑같은 매매를 두 번 하지 않게 꺼진 채로 만듦(is_enabled 로 바꿀 수 있음)"""
     a, A = _agent(agent_id, nocode=True), EX.M("ArenaAgent")
     j = _body(("name", "strategy_config", "is_enabled"), need_json=False)
-    cfg = RUN.validate_strategy_config(j["strategy_config"] if "strategy_config" in j else json.loads(a.strategy_config_json))
+    cfg = _config(j["strategy_config"] if "strategy_config" in j else json.loads(a.strategy_config_json))
     kw = dict(cloned_from_agent_id=a.id, initial_krw=int(EX.M("ArenaWallet").query.get(a.id).initial_krw), is_enabled=j.get("is_enabled", False))
     if "name" in j:
         return _create(_name(j["name"]), cfg, **kw)
@@ -194,14 +271,19 @@ def patch(agent_id):
     j = _body(("is_enabled", "strategy_config"))
     if not j:
         raise ArenaError(400, "empty", "바꿀 값이 없습니다")
-    cfg = RUN.validate_strategy_config(j["strategy_config"]) if "strategy_config" in j else None
+    cfg = _config(j["strategy_config"]) if "strategy_config" in j else None
     reset = False
     with RUN.GUARD:                                                     # 커스텀 봇이 주문을 넣는 도중에는 바꾸지 않음
         a = _agent(agent_id, nocode=True)
         if "is_enabled" in j:
             a.is_enabled = j["is_enabled"]
-        if cfg is not None and cfg != json.loads(a.strategy_config_json):
-            reset = _has_run(a)
+        old = cfg and _stored(a)
+        if cfg is not None and cfg != old:
+            try:                                                        # 가상 매수 · 안전장치만 바뀌었으면 회차를 이어 감
+                same = LC.core(cfg) == LC.core(old)
+            except Exception:
+                same = False
+            reset = not same and _has_run(a)
             a.strategy_config_json = json.dumps(cfg, ensure_ascii=False)
             RUN.forget(a.id)
         if reset:

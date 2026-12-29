@@ -1,0 +1,329 @@
+"""커스텀 봇 설정(strategy_config_json)의 검사 · 정규화. 네트워크 · DB 없음.
+
+version 1 = 시장 하나 + 눌림 · VWAP 매수(통합 4단계). 저장된 모양과 하는 일을 그대로 지킴.
+version 2 = 여러 시장(US · KR · KR_ETF) · 종목 거르기 · 시장별 상한 · 안전장치 · 가상 매수(커스텀 v2.9).
+  normalize_config : 검사하고 빠진 값을 채운 설정. 저장된 설정을 읽을 때 · 만들 때 · 바꿀 때 · 베낄 때 모두 이것을 지남
+  to_v2 · core     : 두 설정을 같은 모양으로 비교. core 가 다를 때만 새 회차
+  views            : 시장마다 한 장씩 v1 모양으로 편 설정. 실행기는 이것만 보고 움직임
+  limits           : 겹치는 상한은 늘 작은 쪽
+"""
+import copy
+import math
+import re
+
+from services import arena_exchange as EX
+
+MAX_PER_BOT, MAX_WATCH = 15, 50
+SOURCES = ("rule_us_pool", "top_turnover", "manual")
+SESSIONS = {"US": ("regular", "pre", "after"), "KR": ("regular", "nxt")}
+MARKETS = ("US", "KR", "KR_ETF")                                        # KR_ETF 는 KR 거래 시간을 같이 씀
+ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close")
+EXIT_KEYS = ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod")
+NO_OVERNIGHT = "미국 주간거래(overnight)는 아직 쓸 수 없습니다"
+
+
+def _bad(msg):
+    raise EX.ArenaError(400, "bad_strategy_config", msg)
+
+
+def _num(v, name, lo, hi, none=False, whole=False):
+    if v is None and none:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi or whole and v != int(v):
+        _bad(f"{name} 는 {lo}~{hi} 사이의 {'정수' if whole else '숫자'}여야 합니다")
+    return int(v) if whole else v
+
+
+def _keys(z, name, allowed):
+    if not isinstance(z, dict):
+        _bad(f"{name} 는 객체여야 합니다")
+    extra = sorted(str(k) for k in z if k not in allowed)
+    if extra:
+        _bad(f"{name} 에 알 수 없는 키가 있습니다: {', '.join(extra)[:80]}")
+
+
+def _bool(z, key, default=False, name=None):
+    v = z.get(key, default)
+    if not isinstance(v, bool):
+        _bad(f"{name or key} 는 true 또는 false 여야 합니다")
+    return v
+
+
+def _pick(v, name, allowed):
+    if not isinstance(v, str) or v not in allowed:
+        _bad(f"{name} 는 {' · '.join(allowed)} 중 하나여야 합니다")
+    return v
+
+
+def _v1(cfg, need_exit=True):
+    """v1 설정 검사 → 빠진 값을 채운 새 설정. 어긋나면 ArenaError 400. 매도 조건은 기본값을 넣지 않음"""
+    _keys(cfg, "설정", ("version", "market", "sessions", "watchlist", "entry", "exit", "trade_fill_enabled", "fill_share", "dry_run"))
+    market = _pick(cfg.get("market"), "market", ("US", "KR"))
+    ses = cfg.get("sessions", ["regular"])
+    if not isinstance(ses, list) or not ses or len(ses) > len(SESSIONS[market]):
+        _bad("sessions 는 비어 있지 않은 목록이어야 합니다")
+    for x in ses:
+        _pick(x, "sessions", SESSIONS[market])
+    if len(set(ses)) != len(ses):
+        _bad("sessions 에 같은 값이 두 번 있습니다")
+
+    w = cfg.get("watchlist")
+    _keys(w, "watchlist", ("source", "manual_tickers", "max_candidates", "min_avg_turnover_20d"))
+    source, names = _pick(w.get("source"), "watchlist.source", SOURCES), w.get("manual_tickers", [])
+    if not isinstance(names, list) or len(names) > MAX_PER_BOT:
+        _bad(f"watchlist.manual_tickers 는 최대 {MAX_PER_BOT}종목의 목록이어야 합니다")
+    manual = []
+    for t in names:
+        t, m = EX.norm_ticker(t if isinstance(t, str) else None)
+        if m != market:
+            _bad(f"{t} 는 {market} 종목이 아닙니다")
+        if t not in manual:
+            manual.append(t)
+    if source == "manual" and not manual:
+        _bad("watchlist.manual_tickers 가 비어 있습니다")
+    if source == "rule_us_pool" and market != "US":
+        _bad("rule_us_pool 은 미국 봇만 쓸 수 있습니다")
+
+    e = cfg.get("entry")
+    _keys(e, "entry", ("order_type", "anchor", "pullback_atr", "vwap_prefilter_open_pct", "max_slots", "slot_weight_pct", "extended_slippage_bps"))
+    anchor = _pick(e.get("anchor"), "entry.anchor", ("pullback_from_high", "vwap"))
+    if anchor == "vwap" and ses != ["regular"]:
+        _bad("vwap 은 정규장에서만 쓸 수 있습니다")
+
+    x = cfg.get("exit")
+    _keys(x, "exit", ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod"))
+    eod = x.get("force_close_eod", False)
+    if not isinstance(eod, bool):
+        _bad("exit.force_close_eod 는 true 또는 false 여야 합니다")
+    out = {
+        "version": 1, "market": market, "sessions": list(ses),
+        "watchlist": {"source": source, "manual_tickers": manual, "max_candidates": _num(w.get("max_candidates", MAX_PER_BOT), "watchlist.max_candidates", 1, MAX_PER_BOT, whole=True),
+                      "min_avg_turnover_20d": _num(w.get("min_avg_turnover_20d"), "watchlist.min_avg_turnover_20d", 0, 1e15, none=True)},
+        "entry": {"order_type": _pick(e.get("order_type", "LIMIT"), "entry.order_type", ("LIMIT",)), "anchor": anchor,
+                  "pullback_atr": _num(e.get("pullback_atr", 2.5), "entry.pullback_atr", 0.1, 20),
+                  "vwap_prefilter_open_pct": _num(e.get("vwap_prefilter_open_pct", 3.0), "entry.vwap_prefilter_open_pct", 0.1, 30),
+                  "max_slots": _num(e.get("max_slots", 5), "entry.max_slots", 1, 20, whole=True),
+                  "slot_weight_pct": _num(e.get("slot_weight_pct", 20), "entry.slot_weight_pct", 1, 100),
+                  "extended_slippage_bps": _num(e.get("extended_slippage_bps", 40), "entry.extended_slippage_bps", 0, 500)},
+        "exit": {"stop_loss_pct": _num(x.get("stop_loss_pct"), "exit.stop_loss_pct", 0.1, 90, none=True),
+                 "take_profit_pct": _num(x.get("take_profit_pct"), "exit.take_profit_pct", 0.1, 1000, none=True),
+                 "trailing_activate_pct": _num(x.get("trailing_activate_pct"), "exit.trailing_activate_pct", 0, 1000, none=True),
+                 "trailing_stop_pct": _num(x.get("trailing_stop_pct"), "exit.trailing_stop_pct", 0.1, 90, none=True),
+                 "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": eod}}
+    z = out["exit"]
+    if need_exit and not eod and all(z[k] is None for k in ("stop_loss_pct", "take_profit_pct", "trailing_stop_pct", "max_hold_days")):
+        _bad("매도 조건이 하나는 있어야 합니다")
+    if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
+        _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")
+    fill, share = _bool(cfg, "trade_fill_enabled"), _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1)
+    if fill:                                                            # 꺼짐 · 1 은 기본값이라 적지 않음(예전 설정과 같은 모양이라야 저장할 때 새 회차가 안 됨)
+        out["trade_fill_enabled"] = True
+    if share != 1:
+        out["fill_share"] = share
+    if _bool(cfg, "dry_run"):
+        out["dry_run"] = True
+    return out
+
+
+def _by_market(z, key, markets, group, lo, hi, whole=False):
+    """시장마다 따로 적는 값. 안 적은 시장은 None(= 따로 정하지 않음)"""
+    v = z.get(key) or {}
+    _keys(v, f"{group}.{key}", MARKETS)
+    return {m: _num(v.get(m), f"{group}.{key}.{m}", lo, hi, none=True, whole=whole) if m in markets else None for m in MARKETS}
+
+
+def _tickers(names, name, markets, most):
+    if not isinstance(names, list) or len(names) > most:
+        _bad(f"{name} 는 최대 {most}종목의 목록이어야 합니다")
+    out = []
+    for t in names:
+        t, m = EX.norm_ticker(t if isinstance(t, str) else None)
+        if m not in {x[:2] for x in markets}:
+            _bad(f"{t} 는 고른 시장의 종목이 아닙니다")
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def _window(v):
+    if v is None:
+        return None
+    if not isinstance(v, list) or len(v) != 2 or not all(isinstance(x, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x) for x in v) or not "04:00" <= v[0] < v[1] <= "20:00":
+        _bad('buy.entry_window_ny 는 뉴욕 시각 ["09:45", "15:30"] 모양이고 04:00~20:00 안이어야 합니다')
+    return list(v)
+
+
+def _v2(cfg, need_exit=True):
+    _keys(cfg, "설정", ("version", "markets", "sessions", "overnight", "universe", "buy", "guardrails", "exit", "trade_fill_enabled", "fill_share", "dry_run", "owner_user_id"))
+    markets = cfg.get("markets")
+    if not isinstance(markets, list) or not markets or len(markets) > len(MARKETS):
+        _bad("markets 는 비어 있지 않은 목록이어야 합니다")
+    for m in markets:
+        _pick(m, "markets", MARKETS)
+    markets = [m for m in MARKETS if m in markets]                      # 순서 · 중복은 뜻이 없음
+    lands = [z for z in ("US", "KR") if any(m[:2] == z for m in markets)]
+    if _bool(cfg, "overnight"):
+        _bad(NO_OVERNIGHT)
+    raw = cfg.get("sessions") or {}
+    _keys(raw, "sessions", ("US", "KR"))
+    ses = {}
+    for z in lands:
+        L = raw.get(z, ["regular"])
+        if not isinstance(L, list) or not L:
+            _bad(f"sessions.{z} 는 비어 있지 않은 목록이어야 합니다")
+        if "overnight" in L:
+            _bad(NO_OVERNIGHT)
+        for x in L:
+            _pick(x, f"sessions.{z}", SESSIONS[z])
+        ses[z] = [x for x in SESSIONS[z] if x in L]
+
+    u = cfg.get("universe")
+    _keys(u, "universe", ("source", "manual_tickers", "pins", "max_candidates", "max_watch_per_bot", "min_avg_turnover_20d", "reg_change_min_pct", "reg_turnover_usd_min",
+                          "reg_turnover_usd_max", "exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings", "market_na", "row_missing"))
+    source = _pick(u.get("source"), "universe.source", SOURCES)
+    manual = _tickers(u.get("manual_tickers", []), "universe.manual_tickers", markets, MAX_WATCH)
+    if source == "manual" and not manual:
+        _bad("universe.manual_tickers 가 비어 있습니다")
+    if source == "rule_us_pool" and markets != ["US"]:
+        _bad("rule_us_pool 은 미국만 고른 봇이 쓸 수 있습니다")
+    lo, hi = (_num(u.get(f"reg_turnover_usd_{k}"), f"universe.reg_turnover_usd_{k}", 0, 1e13, none=True) for k in ("min", "max"))
+    if lo is not None and hi is not None and lo > hi:
+        _bad("universe.reg_turnover_usd_min 이 max 보다 큽니다")
+
+    b = cfg.get("buy")
+    _keys(b, "buy", ("anchor", "pullback_atr", "vwap_prefilter_open_pct", "limit_offset_pct", "order_near_pct", "entry_window_ny", "extended_slippage_bps", "max_positions",
+                     "max_positions_by_market", "max_single_weight_pct", "max_weight_by_market", "max_new_per_day_by_market"))
+    anchor = _pick(b.get("anchor"), "buy.anchor", ANCHORS)
+    if anchor in ("vwap", "high20_break") and any(L != ["regular"] for L in ses.values()):
+        _bad(f"{anchor} 는 정규장에서만 쓸 수 있습니다")
+    offset = _num(b.get("limit_offset_pct", 1 if anchor == "high20_break" else 0), "buy.limit_offset_pct", -30, 30)
+    if anchor == "high20_break" and offset <= 0:
+        _bad("high20_break 의 limit_offset_pct 는 0보다 커야 합니다 (돌파 가격에서 이만큼까지 따라 삼)")
+
+    g = cfg.get("guardrails") or {}
+    _keys(g, "guardrails", ("halt_loss_cap_pct", "big_loss_pause_pct", "index_drop_stop_pct", "earnings_block", "disclosure_block"))
+
+    x = cfg.get("exit")
+    _keys(x, "exit", EXIT_KEYS + ("tp_mode", "tp_stages"))
+    tp = _num(x.get("take_profit_pct"), "exit.take_profit_pct", 0.1, 1000, none=True)
+    stages = x.get("tp_stages") or []
+    if not isinstance(stages, list) or len(stages) > 5:
+        _bad("exit.tp_stages 는 최대 5단계의 목록이어야 합니다")
+    done = []
+    for z in stages:
+        _keys(z, "exit.tp_stages", ("pct", "sell_pct"))
+        done.append({"pct": _num(z.get("pct"), "exit.tp_stages.pct", 0.1, 1000), "sell_pct": _num(z.get("sell_pct"), "exit.tp_stages.sell_pct", 1, 100)})
+    if any(q["pct"] <= p["pct"] for p, q in zip(done, done[1:])) or sum(z["sell_pct"] for z in done) > 100:
+        _bad("exit.tp_stages 는 pct 가 점점 커지고 sell_pct 의 합이 100 이하여야 합니다")
+    mode = _pick(x.get("tp_mode", "stages" if done else "single" if tp is not None else "none"), "exit.tp_mode", ("none", "single", "stages"))
+    if mode == "single" and tp is None or mode == "stages" and not done:
+        _bad("exit.tp_mode 에 맞는 익절 값이 비어 있습니다")
+    out = {
+        "version": 2, "markets": markets, "sessions": ses, "overnight": False,
+        "universe": {"source": source, "manual_tickers": manual, "pins": _tickers(u.get("pins", []), "universe.pins", markets, MAX_PER_BOT),
+                     "max_candidates": _num(u.get("max_candidates", MAX_PER_BOT), "universe.max_candidates", 1, MAX_WATCH, whole=True),
+                     "max_watch_per_bot": _num(u.get("max_watch_per_bot", MAX_PER_BOT), "universe.max_watch_per_bot", MAX_PER_BOT, MAX_WATCH, whole=True),
+                     "min_avg_turnover_20d": _by_market(u, "min_avg_turnover_20d", markets, "universe", 0, 1e15),
+                     "reg_change_min_pct": _num(u.get("reg_change_min_pct"), "universe.reg_change_min_pct", -100, 1000, none=True), "reg_turnover_usd_min": lo, "reg_turnover_usd_max": hi,
+                     **{k: _bool(u, k, name=f"universe.{k}") for k in ("exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings")},
+                     "market_na": _pick(u.get("market_na", "pass"), "universe.market_na", ("pass", "exclude")),
+                     "row_missing": _pick(u.get("row_missing", "exclude"), "universe.row_missing", ("pass", "exclude"))},
+        "buy": {"anchor": anchor, "pullback_atr": _num(b.get("pullback_atr", 2.5), "buy.pullback_atr", 0.1, 20),
+                "vwap_prefilter_open_pct": _num(b.get("vwap_prefilter_open_pct", 3.0), "buy.vwap_prefilter_open_pct", 0.1, 30), "limit_offset_pct": offset,
+                "order_near_pct": _num(b.get("order_near_pct"), "buy.order_near_pct", 0.1, 30, none=True), "entry_window_ny": _window(b.get("entry_window_ny")),
+                "extended_slippage_bps": _num(b.get("extended_slippage_bps", 40), "buy.extended_slippage_bps", 0, 500),
+                "max_positions": _num(b.get("max_positions", 5), "buy.max_positions", 1, 20, whole=True), "max_positions_by_market": _by_market(b, "max_positions_by_market", markets, "buy", 0, 20, True),
+                "max_single_weight_pct": _num(b.get("max_single_weight_pct", 20), "buy.max_single_weight_pct", 1, 100), "max_weight_by_market": _by_market(b, "max_weight_by_market", markets, "buy", 1, 100),
+                "max_new_per_day_by_market": _by_market(b, "max_new_per_day_by_market", markets, "buy", 0, 20, True)},
+        "guardrails": {**{k: _num(g.get(k), f"guardrails.{k}", lo, hi, none=True) for k, lo, hi in (("halt_loss_cap_pct", 1, 100), ("big_loss_pause_pct", 0.1, 100), ("index_drop_stop_pct", 0.1, 30))},
+                       **{k: _bool(g, k, name=f"guardrails.{k}") for k in ("earnings_block", "disclosure_block")}},
+        "exit": {"stop_loss_pct": _num(x.get("stop_loss_pct"), "exit.stop_loss_pct", 0.1, 90, none=True), "tp_mode": mode, "take_profit_pct": tp, "tp_stages": done,
+                 "trailing_activate_pct": _num(x.get("trailing_activate_pct"), "exit.trailing_activate_pct", 0, 1000, none=True),
+                 "trailing_stop_pct": _num(x.get("trailing_stop_pct"), "exit.trailing_stop_pct", 0.1, 90, none=True),
+                 "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": _bool(x, "force_close_eod", name="exit.force_close_eod")},
+        "trade_fill_enabled": _bool(cfg, "trade_fill_enabled"), "fill_share": _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1), "dry_run": _bool(cfg, "dry_run")}
+    z = out["exit"]
+    if need_exit and not z["force_close_eod"] and mode == "none" and all(z[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days")):
+        _bad("매도 조건이 하나는 있어야 합니다")
+    if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
+        _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")
+    if cfg.get("owner_user_id") is not None:                            # 서버만 적음 (lab_api._own)
+        out["owner_user_id"] = _num(cfg["owner_user_id"], "owner_user_id", 1, 1e12, whole=True)
+    return out
+
+
+def validate_strategy_config(cfg, need_exit=True):
+    """설정 검사 → 빠진 값을 채운 새 설정. 어긋나면 ArenaError 400. 매도 조건은 기본값을 넣지 않음.
+    need_exit=False 는 아직 다 적지 않은 설정의 미리보기에만 씀"""
+    if not isinstance(cfg, dict):
+        _bad("설정은 객체여야 합니다")
+    v = cfg.get("version")
+    if isinstance(v, bool) or v not in (1, 2):
+        _bad("version 은 1 또는 2 여야 합니다")
+    return _v1(cfg, need_exit) if v == 1 else _v2(cfg, need_exit)
+
+
+normalize_config = validate_strategy_config
+
+
+# ── 두 설정 비교 ────────────────────────────────────────────────────────
+def to_v2(cfg):
+    """검사를 마친 설정 → 같은 일을 하는 v2 설정"""
+    if cfg["version"] == 2:
+        return copy.deepcopy(cfg)
+    m, w, e = cfg["market"], cfg["watchlist"], cfg["entry"]
+    return _v2({"version": 2, "markets": [m], "sessions": {m: cfg["sessions"]},
+                "universe": {"source": w["source"], "manual_tickers": w["manual_tickers"], "max_candidates": w["max_candidates"], "min_avg_turnover_20d": {m: w["min_avg_turnover_20d"]}},
+                "buy": {**{k: e[k] for k in ("anchor", "pullback_atr", "vwap_prefilter_open_pct", "extended_slippage_bps")}, "max_positions": e["max_slots"], "max_single_weight_pct": e["slot_weight_pct"]},
+                "exit": cfg["exit"], **{k: cfg[k] for k in ("trade_fill_enabled", "fill_share", "dry_run") if k in cfg}}, need_exit=False)
+
+
+def core(cfg):
+    """바뀌면 새 회차로 시작해야 하는 부분. 가상 매수 · 안전장치 · 소유자 번호는 뺌"""
+    z = to_v2(cfg)
+    return {k: v for k, v in z.items() if k not in ("dry_run", "guardrails", "owner_user_id")}
+
+
+# ── 상한 · 실행용 설정 ──────────────────────────────────────────────────
+def limits(cfg):
+    """겹치는 상한은 모두 작은 쪽 → {positions 전체 보유 종목 수, watch 감시 종목 수, by_market{시장: {positions, weight_pct, new_per_day}}}"""
+    z = to_v2(cfg)
+    b, g, out = z["buy"], z["guardrails"], {}
+    least = lambda *v: min(x for x in v if x is not None)
+    for m in z["markets"]:
+        out[m] = {"positions": least(b["max_positions"], b["max_positions_by_market"][m]),
+                  "weight_pct": least(b["max_single_weight_pct"], b["max_weight_by_market"][m], g["halt_loss_cap_pct"]), "new_per_day": b["max_new_per_day_by_market"][m]}
+    n = len(z["universe"]["manual_tickers"]) if z["universe"]["source"] == "manual" else z["universe"]["max_candidates"]
+    return {"positions": min(b["max_positions"], sum(x["positions"] for x in out.values())), "watch": min(n, z["universe"]["max_watch_per_bot"]), "by_market": out}
+
+
+def pending(cfg):
+    """설정으로 저장은 되지만 실행기가 아직 하지 못하는 것. 하나라도 있으면 새로 사지 않음"""
+    z = to_v2(cfg)
+    return [name for on, name in ((z["buy"]["anchor"] == "regular_close", "정규장 종가 기준 매수"), (z["buy"]["anchor"] == "extended_close", "장외 종가 기준 매수"),
+                                  (z["buy"]["order_near_pct"] is not None, "목표가 근접 시 미리 주문"), (z["exit"]["tp_mode"] == "stages", "나눠서 익절")) if on]
+
+
+def views(cfg):
+    """시장마다 한 장씩 v1 모양으로 편 설정. v1 은 자기 자신 하나 (하던 일이 그대로)"""
+    if cfg["version"] == 1:
+        return [cfg]
+    u, b, x, cap, out = cfg["universe"], cfg["buy"], cfg["exit"], limits(cfg), []
+    for m in cfg["markets"]:
+        out.append({"version": 2, "market": m[:2], "pool": m, "sessions": cfg["sessions"][m[:2]], "dry_run": cfg["dry_run"], "v2": cfg, "limits": cap, "pending": pending(cfg),
+                    "watchlist": {"source": u["source"], "manual_tickers": u["manual_tickers"], "max_candidates": cap["watch"], "min_avg_turnover_20d": u["min_avg_turnover_20d"][m]},
+                    "entry": {**{k: b[k] for k in ("anchor", "pullback_atr", "vwap_prefilter_open_pct", "extended_slippage_bps", "limit_offset_pct")}, "order_type": "LIMIT",
+                              "max_slots": cap["positions"], "slot_weight_pct": cap["by_market"][m]["weight_pct"]},
+                    "exit": {**{k: x[k] for k in EXIT_KEYS}, "take_profit_pct": x["take_profit_pct"] if x["tp_mode"] == "single" else None}})
+    return out
+
+
+def breakeven(cfg):
+    """손절 · 익절만으로 본전이 되는 데 필요한 승률(%). 수수료 · 세금 포함, 여러 시장이면 가장 높은 값. 둘 중 하나가 없으면 None"""
+    z = to_v2(cfg)
+    x, L = z["exit"], z["exit"]["tp_stages"]
+    up = x["take_profit_pct"] if x["tp_mode"] == "single" else sum(s["pct"] * s["sell_pct"] for s in L) / sum(s["sell_pct"] for s in L) if x["tp_mode"] == "stages" else None
+    if up is None or x["stop_loss_pct"] is None:
+        return None
+    cost = max(float(EX.FEE[m[:2]]["buy"] + EX.FEE[m[:2]]["sell"] + (EX.KR_SELL_TAX if m == "KR" else 0)) * 100 for m in z["markets"])
+    return round((x["stop_loss_pct"] + cost) / (x["stop_loss_pct"] + up) * 100, 1)

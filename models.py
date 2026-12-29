@@ -1041,6 +1041,22 @@ class LabOrderFillState(db.Model):
     updated_at        = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class LabDryRunSignal(db.Model):
+    """커스텀 봇의 가상 매수(dry_run) 기록. 조건을 채운 종목을 하루 한 번만 적고 주문 · 보유에는 아무것도 남기지 않음"""
+    __tablename__ = "lab_dry_run_signal"
+    id           = db.Column(db.Integer, primary_key=True)
+    agent_id     = db.Column(db.Integer, nullable=False)
+    attempt_no   = db.Column(db.Integer, nullable=False, default=1)
+    market       = db.Column(db.String(8), nullable=False)                    # US | KR | KR_ETF
+    ticker       = db.Column(db.String(30), nullable=False)
+    trade_date   = db.Column(db.String(10), nullable=False)                   # 그 시장 현지 날짜 YYYY-MM-DD
+    price        = db.Column(db.Float)
+    target_price = db.Column(db.Float)
+    reason       = db.Column(db.String(200))
+    created_at   = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("agent_id", "attempt_no", "ticker", "trade_date", name="uq_lab_dry_run_signal"),)
+
+
 class MarketMoversDaily(db.Model):
     """하루에 크게 움직인 종목 기록 (services/market_movers.py). regular = 미국 본장 종가 · after = 미국 애프터장 · halt = 한국 거래정지"""
     __tablename__ = "market_movers_daily"
