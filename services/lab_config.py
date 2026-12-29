@@ -22,6 +22,14 @@ ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "exten
 EXIT_KEYS = ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod")
 TP_MODES = ("none", "single", "fixed_stages", "drop_retrace", "atr_mult")
 SCOPES = ("small_or_grade_c", "all")
+SORTS = ("turnover", "total_score", "rs_pct", "momentum_score", "trend_score", "fundamental_score", "quality_score", "upside_pct")
+DISC_CATS = ("offering", "insider_sell", "material_8k", "negative_any")
+# 나중에 더한 칸과 그 기본값. 기본값인 칸은 저장하지 않아 예전에 저장한 설정의 모양(core)이 그대로임 → 읽을 때는 full() 로 채움
+UNI_FLAGS = ("ma_aligned_only", "stage2_only", "bb_squeeze_only", "profitable_only", "exclude_leveraged_inverse", "nxt_only")
+UNI_NUMS = {"momentum_score_min": (0, 100), "trend_score_min": (0, 100), "fundamental_score_min": (0, 100), "rs_pct_min": (0, 100), "per_max": (0.1, 1000), "pbr_max": (0.1, 100), "high52_gap_max_pct": (0, 99)}
+UNI_NEW = {"sort_by": "turnover", "cap_rank_max": None, "exclude_tickers": [], "excluded_sectors": [], **dict.fromkeys(UNI_FLAGS, False), "liq_grade_min": None, **dict.fromkeys(UNI_NUMS)}
+GUARD_NEW = {"breadth_min_pct": None, "earnings_block_before_d": 1, "earnings_block_after_d": 1, "disc_block_hours": 336, "disc_block_cats": ["offering", "insider_sell"], "upper_limit_guard_pct": None,
+             "sector_cap_pct": None, "reentry_cooldown_days": None, "loss_streak_pause_cnt": None}
 NO_OVERNIGHT = "미국 주간거래(overnight)는 아직 쓸 수 없습니다"
 
 
@@ -148,6 +156,39 @@ def _tickers(names, name, markets, most):
     return out
 
 
+def _names(v, name, most):
+    """겹치지 않는 짧은 이름의 목록 (섹터)"""
+    if not isinstance(v, list) or len(v) > most or not all(isinstance(x, str) and 1 <= len(x.strip()) <= 40 for x in v):
+        _bad(f"{name} 는 최대 {most}개의 이름 목록이어야 합니다")
+    return sorted({x.strip() for x in v})
+
+
+def _universe_new(u):
+    out = {"sort_by": _pick(u.get("sort_by", "turnover"), "universe.sort_by", SORTS), "cap_rank_max": _num(u.get("cap_rank_max"), "universe.cap_rank_max", 1, 2000, none=True, whole=True),
+           "exclude_tickers": _tickers(u.get("exclude_tickers", []), "universe.exclude_tickers", MARKETS, 50),              # 시장을 껐다 켜도 남게 모든 시장의 종목을 받음
+           "excluded_sectors": _names(u.get("excluded_sectors", []), "universe.excluded_sectors", 30), **{k: _bool(u, k, name=f"universe.{k}") for k in UNI_FLAGS},
+           "liq_grade_min": None if u.get("liq_grade_min") is None else _pick(u["liq_grade_min"], "universe.liq_grade_min", ("A", "B")),
+           **{k: _num(u.get(k), f"universe.{k}", *w, none=True) for k, w in UNI_NUMS.items()}}
+    return {k: v for k, v in out.items() if v != UNI_NEW[k]}
+
+
+def _guard_new(g):
+    cats = g.get("disc_block_cats", GUARD_NEW["disc_block_cats"])
+    if not isinstance(cats, list) or not cats:
+        _bad("guardrails.disc_block_cats 는 비어 있지 않은 목록이어야 합니다")
+    for c in cats:
+        _pick(c, "guardrails.disc_block_cats", DISC_CATS)
+    out = {"breadth_min_pct": _num(g.get("breadth_min_pct"), "guardrails.breadth_min_pct", 1, 99, none=True),
+           "earnings_block_before_d": _num(g.get("earnings_block_before_d", 1), "guardrails.earnings_block_before_d", 0, 14, whole=True),
+           "earnings_block_after_d": _num(g.get("earnings_block_after_d", 1), "guardrails.earnings_block_after_d", 0, 7, whole=True),
+           "disc_block_hours": _num(g.get("disc_block_hours", 336), "guardrails.disc_block_hours", 1, 720, whole=True), "disc_block_cats": [c for c in DISC_CATS if c in cats],
+           "upper_limit_guard_pct": _num(g.get("upper_limit_guard_pct"), "guardrails.upper_limit_guard_pct", 0.1, 30, none=True),
+           "sector_cap_pct": _num(g.get("sector_cap_pct"), "guardrails.sector_cap_pct", 5, 100, none=True),
+           "reentry_cooldown_days": _num(g.get("reentry_cooldown_days"), "guardrails.reentry_cooldown_days", 1, 60, none=True, whole=True),
+           "loss_streak_pause_cnt": _num(g.get("loss_streak_pause_cnt"), "guardrails.loss_streak_pause_cnt", 1, 20, none=True, whole=True)}
+    return {k: v for k, v in out.items() if v != GUARD_NEW[k]}
+
+
 def _window(v):
     if v is None:
         return None
@@ -182,7 +223,7 @@ def _v2(cfg, need_exit=True):
 
     u = cfg.get("universe")
     _keys(u, "universe", ("source", "manual_tickers", "pins", "max_candidates", "max_watch_per_bot", "min_avg_turnover_20d", "reg_change_min_pct", "reg_turnover_usd_min",
-                          "reg_turnover_usd_max", "exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings", "market_na", "row_missing"))
+                          "reg_turnover_usd_max", "exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings", "market_na", "row_missing", *UNI_NEW))
     source = _pick(u.get("source"), "universe.source", SOURCES + (MOVERS,))
     manual = _tickers(u.get("manual_tickers", []), "universe.manual_tickers", markets, MAX_WATCH)
     if source == "manual" and not manual:
@@ -215,7 +256,7 @@ def _v2(cfg, need_exit=True):
     cond = {k: _bool(c, k, name=f"buy.conditions.{k}") if w is None else _num(c.get(k), f"buy.conditions.{k}", *w, none=True) for k, w in LE.CONDITIONS.items()}
 
     g = cfg.get("guardrails") or {}
-    _keys(g, "guardrails", ("halt_loss_cap_pct", "halt_worst_drop_pct", "halt_cap_scope", "big_loss_pause_pct", "month_mdd_stop_pct", "swap_loss_pct", "index_drop_stop_pct", "earnings_block", "disclosure_block"))
+    _keys(g, "guardrails", ("halt_loss_cap_pct", "halt_worst_drop_pct", "halt_cap_scope", "big_loss_pause_pct", "month_mdd_stop_pct", "swap_loss_pct", "index_drop_stop_pct", "earnings_block", "disclosure_block", *GUARD_NEW))
     old = g.get("halt_loss_cap_pct") is not None and "halt_worst_drop_pct" not in g         # 이 칸이 생기기 전에 저장한 봇: 적은 값이 그대로 비중 상한이고 모든 종목에 적용됨
 
     x = cfg.get("exit")
@@ -253,7 +294,7 @@ def _v2(cfg, need_exit=True):
                      "reg_change_min_pct": _num(u.get("reg_change_min_pct"), "universe.reg_change_min_pct", -100, 1000, none=True), "reg_turnover_usd_min": lo, "reg_turnover_usd_max": hi,
                      **{k: _bool(u, k, name=f"universe.{k}") for k in ("exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings")},
                      "market_na": _pick(u.get("market_na", "pass"), "universe.market_na", ("pass", "exclude")),
-                     "row_missing": _pick(u.get("row_missing", "exclude"), "universe.row_missing", ("pass", "exclude"))},
+                     "row_missing": _pick(u.get("row_missing", "exclude"), "universe.row_missing", ("pass", "exclude")), **_universe_new(u)},
         "buy": {"anchor": anchor, "pullback_atr": _num(b.get("pullback_atr", 2.5), "buy.pullback_atr", 0.1, 20),
                 "vwap_prefilter_open_pct": _num(b.get("vwap_prefilter_open_pct", 3.0), "buy.vwap_prefilter_open_pct", 0.1, 30), "limit_offset_pct": offset,
                 "order_near_pct": near, "entry_window_ny": _window(b.get("entry_window_ny")),
@@ -264,7 +305,7 @@ def _v2(cfg, need_exit=True):
         "guardrails": {**{k: _num(g.get(k), f"guardrails.{k}", lo, hi, none=True) for k, lo, hi in (("halt_loss_cap_pct", 0.1, 100), ("big_loss_pause_pct", 0.1, 100), ("month_mdd_stop_pct", 0.1, 100), ("swap_loss_pct", 0.1, 90), ("index_drop_stop_pct", 0.1, 30))},
                        "halt_worst_drop_pct": _num(g.get("halt_worst_drop_pct", 100 if old else 50), "guardrails.halt_worst_drop_pct", 1, 100),
                        "halt_cap_scope": _pick(g.get("halt_cap_scope", "all" if old else SCOPES[0]), "guardrails.halt_cap_scope", SCOPES),
-                       **{k: _bool(g, k, name=f"guardrails.{k}") for k in ("earnings_block", "disclosure_block")}},
+                       **{k: _bool(g, k, name=f"guardrails.{k}") for k in ("earnings_block", "disclosure_block")}, **_guard_new(g)},
         "exit": {"stop_loss_pct": stop, "stop_basis": basis, "hard_stop_pct": hard, "vwap_loss": lost, "tp_mode": mode, "take_profit_pct": tp, "tp_stages": done, "tp_retrace_pct": back, "tp_atr_mult": mult,
                  "trailing_activate_pct": _num(x.get("trailing_activate_pct"), "exit.trailing_activate_pct", 0, 1000, none=True),
                  "trailing_stop_pct": _num(x.get("trailing_stop_pct"), "exit.trailing_stop_pct", 0.1, 90, none=True),
@@ -308,6 +349,13 @@ def to_v2(cfg):
                 "exit": cfg["exit"], **{k: cfg[k] for k in ("trade_fill_enabled", "fill_share", "dry_run") if k in cfg}}, need_exit=False)
 
 
+def full(cfg):
+    """검사를 마친 설정 → 저장할 때 생략한 기본값까지 모두 채운 v2 설정. 실행기 · AI 채우기가 읽음"""
+    z = to_v2(cfg)
+    z["universe"], z["guardrails"] = {**copy.deepcopy(UNI_NEW), **z["universe"]}, {**copy.deepcopy(GUARD_NEW), **z["guardrails"]}
+    return z
+
+
 def core(cfg):
     """바뀌면 새 회차로 시작해야 하는 부분. 가상 매수 · 안전장치 · 소유자 번호는 뺌"""
     z = to_v2(cfg)
@@ -343,6 +391,7 @@ def views(cfg):
     """시장마다 한 장씩 v1 모양으로 편 설정. v1 은 자기 자신 하나 (하던 일이 그대로)"""
     if cfg["version"] == 1:
         return [cfg]
+    cfg = full(cfg)
     u, b, x, cap, out = cfg["universe"], cfg["buy"], cfg["exit"], limits(cfg), []
     for m in cfg["markets"]:
         out.append({"version": 2, "market": m[:2], "pool": m, "sessions": cfg["sessions"][m[:2]], "dry_run": cfg["dry_run"], "v2": cfg, "limits": cap, "pending": pending(cfg),

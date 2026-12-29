@@ -20,10 +20,10 @@ from services.arena_exchange import ArenaError
 log = logging.getLogger("lab_ai_draft")
 
 PROMPT_MAX, DEFAULT_CAP, MAX_TOKENS = 500, 30, 2500
-D = {}                          # ai_json · ai_cache · has_any_ai_key · kr_ticker(6자리 코드 → 티커)
+D = {}                          # ai_json · ai_cache · has_any_ai_key · kr_ticker(6자리 코드 → 티커) · sectors(→ {시장: [섹터 이름]}, 없어도 됨)
 _LOCK, _ONE, _MEM = threading.Lock(), threading.Semaphore(1), {}        # _MEM = {날짜: 오늘 쓴 수}
 
-BASE = LC.normalize_config({"version": 2, "markets": ["US"], "universe": {"source": "rule_us_pool"}, "buy": {"anchor": "pullback_from_high"}, "exit": {}}, need_exit=False)
+BASE = LC.full(LC.normalize_config({"version": 2, "markets": ["US"], "universe": {"source": "rule_us_pool"}, "buy": {"anchor": "pullback_from_high"}, "exit": {}}, need_exit=False))      # 아는 칸 전부
 FIXED = ("version", "owner_user_id")                                    # AI 가 적어도 조용히 버리는 칸
 HIDDEN = {"universe.market_na"}                                         # 폼에 칸이 없어 바꾸면 화면과 저장 값이 달라짐
 WORDS = {"overnight": "미국 주간거래", "extended_close": "장외 종가 기준 매수", "sessions": "거래 시간", "markets": "시장", "source": "종목 고르는 방법", "anchor": "매수 기준"}
@@ -33,7 +33,12 @@ LABEL = {"max_candidates": "감시 종목 수", "max_watch_per_bot": "감시 종
          "entry_window_ny": "매수 시간", "stop_loss_pct": "손절", "hard_stop_pct": "장중 비상 손절", "take_profit_pct": "익절", "tp_stages": "나눠서 익절", "tp_retrace_pct": "되돌림 익절", "tp_atr_mult": "변동폭 익절",
          "trailing_activate_pct": "추적 익절 발동", "trailing_stop_pct": "추적 익절 폭", "max_hold_days": "최대 보유 거래일", "rsi_min": "RSI 하한", "rsi_max": "RSI 상한", "high55_gap_max_pct": "55일 고가와의 거리",
          "live_vol_ratio_min": "거래량 배수", "ret120_min_pct": "120일 수익률", "halt_loss_cap_pct": "거래정지 손실 한도", "halt_worst_drop_pct": "거래정지 뒤 하락 가정", "big_loss_pause_pct": "하루 손실 매수 중단",
-         "month_mdd_stop_pct": "이번 달 낙폭 매수 중단", "swap_loss_pct": "종목 교체", "index_drop_stop_pct": "지수 하락 매수 중단", "fill_share": "체결량 중 내 몫", "manual_tickers": "직접 고른 종목", "pins": "늘 감시할 종목"}
+         "month_mdd_stop_pct": "이번 달 낙폭 매수 중단", "swap_loss_pct": "종목 교체", "index_drop_stop_pct": "지수 하락 매수 중단", "fill_share": "체결량 중 내 몫", "manual_tickers": "직접 고른 종목", "pins": "늘 감시할 종목",
+         "sort_by": "정렬 기준", "cap_rank_max": "시가총액 순위", "exclude_tickers": "제외 종목", "excluded_sectors": "제외 섹터", "ma_aligned_only": "이평 정배열", "stage2_only": "Stage 2 상승 추세", "bb_squeeze_only": "볼린저 스퀴즈",
+         "profitable_only": "흑자 기업만", "exclude_leveraged_inverse": "레버리지 · 인버스 제외", "nxt_only": "NXT 거래 종목만", "liq_grade_min": "최소 유동성 등급", "momentum_score_min": "모멘텀 점수 하한", "trend_score_min": "추세 점수 하한",
+         "fundamental_score_min": "펀더멘털 점수 하한", "rs_pct_min": "상대강도 하한", "per_max": "PER 상한", "pbr_max": "PBR 상한", "high52_gap_max_pct": "52주 고가와의 거리", "breadth_min_pct": "시장 폭 하한",
+         "earnings_block_before_d": "실적 발표 전 차단 일수", "earnings_block_after_d": "실적 발표 뒤 차단 일수", "disc_block_hours": "악재 공시 차단 시간", "disc_block_cats": "악재 공시 종류", "upper_limit_guard_pct": "상한가 근접 차단",
+         "sector_cap_pct": "섹터 비중 상한", "reentry_cooldown_days": "손실 매도 뒤 재매수 금지", "loss_streak_pause_cnt": "연속 손실 매수 중단"}
 CHIPS = [{"label": "손절 더 짧게", "prompt": "손절 폭을 지금보다 줄여 줘"}, {"label": "종목당 비중 줄이기", "prompt": "종목당 비중을 지금의 절반으로 줄여 줘"}, {"label": "보유 기간 짧게", "prompt": "최대 보유 거래일을 지금보다 짧게 해 줘"}]
 DEFAULT_STOP = 8
 
@@ -49,11 +54,15 @@ markets: ["US","KR","KR_ETF"] 중 하나 이상(KR_ETF = 한국 ETF)
 sessions: {"US": ["regular","pre","after"] 중, "KR": ["regular","nxt"] 중}. 본장 = regular, 프리마켓 = pre, 애프터장 = after. 미국 주간거래는 쓸 수 없다.
 universe.source: rule_us_pool(미국 대형주, US 만) | top_turnover(거래대금 상위) | market_movers(그날 본장에서 크게 오른 미국 종목을 애프터장에서) | manual(직접 고른 종목)
 universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 종목을 말했을 때만), max_candidates 1~50, min_avg_turnover_20d {"US": 달러, "KR": 원, "KR_ETF": 원}, reg_change_min_pct(그날 정규장 등락률 하한), reg_turnover_usd_min · reg_turnover_usd_max(미국 하루 거래대금 달러), exclude_non_common_us, exclude_half_day_after, exclude_my_holdings(true/false)
+universe 정렬: sort_by turnover(거래대금) | total_score(종합 점수) | rs_pct(상대강도 RS) | momentum_score | trend_score | fundamental_score | quality_score | upside_pct(목표가 상승여력)
+universe 거르기(true/false): ma_aligned_only(5>20>60일선 정배열), stage2_only(Stage 2 중장기 상승 추세), bb_squeeze_only(볼린저 스퀴즈), profitable_only(흑자 기업만), exclude_leveraged_inverse(레버리지 · 인버스 제외), nxt_only(한국 NXT 거래 종목만)
+universe 거르기(값): cap_rank_max 1~2000(시가총액 상위 몇 위까지), liq_grade_min "A"|"B"(B 면 A·B), exclude_tickers(빼고 싶은 종목 코드), excluded_sectors(빼고 싶은 섹터 이름, sectors 를 받았으면 그 안에서만), momentum_score_min · trend_score_min · fundamental_score_min 0~100, rs_pct_min 0~100(클수록 강함, RS 상위 20% = 80), per_max, pbr_max, high52_gap_max_pct(52주 고가에서 이 % 안쪽)
 buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만)
 buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
 buy.conditions: above_ma20, above_ma50, above_ma120, ma120_rising(true/false), rsi_min, rsi_max, high55_gap_max_pct(55일 고가에서 이 % 안쪽), live_vol_ratio_min(평소 같은 시각 거래량의 배수), ret120_min_pct
 exit: stop_loss_pct, stop_basis "touch"|"close"(close 면 hard_stop_pct 를 더 크게), tp_mode none|single|fixed_stages|drop_retrace|atr_mult, take_profit_pct, tp_stages [{"pct": 수익률, "sell_pct": 파는 비율} 최대 3개, 비율 합 100 이하], tp_retrace_pct, tp_atr_mult, trailing_activate_pct, trailing_stop_pct, max_hold_days(산 날 = 1), force_close_eod(당일 청산), vwap_loss
-guardrails: earnings_block(실적 발표일 앞뒤 하루 매수 안 함), disclosure_block(최근 14일 악재 공시 제외), index_drop_stop_pct, big_loss_pause_pct, month_mdd_stop_pct, swap_loss_pct, halt_loss_cap_pct, halt_worst_drop_pct
+guardrails: earnings_block(실적 발표일 앞뒤 매수 안 함) + earnings_block_before_d 0~14 · earnings_block_after_d 0~7(기본 1 · 1), disclosure_block(악재 공시 종목 제외) + disc_block_hours 1~720(기본 336 = 14일) · disc_block_cats [offering(유상증자), insider_sell(내부자 대량 매도), material_8k(미국 주요 경영사항), negative_any(부정 공시 전체)] 중
+guardrails: breadth_min_pct 1~99(시장 폭 = 오른 종목 비율이 이 % 아래면 매수 중단), sector_cap_pct 5~100(한 섹터 비중 상한), upper_limit_guard_pct(한국 상한가까지 이 % 안이면 매수 안 함), reentry_cooldown_days 1~60(손실로 판 종목을 다시 사지 않는 거래일), loss_streak_pause_cnt 1~20(오늘 손실 매도가 이만큼 이어지면 매수 중단), index_drop_stop_pct, big_loss_pause_pct, month_mdd_stop_pct, swap_loss_pct, halt_loss_cap_pct, halt_worst_drop_pct
 trade_fill_enabled(실제 체결량만큼만 체결, 소형주 · 장외에 권함), fill_share 0.01~1, dry_run(주문 없이 기록만)
 참고: 55일 신고가 돌파는 high20_break + high55_gap_max_pct 0~1 로 가장 가깝게 옮기고 warnings 에 그렇게 옮겼다고 적는다. 매도 조건은 하나 이상 있어야 한다."""
 
@@ -124,8 +133,8 @@ def _merge(base, raw, tpl, warn, path=""):
             v = {"true": True, "false": False, 1: True, 0: False}.get(v.strip().lower() if isinstance(v, str) else v) if isinstance(v, (str, int)) else None
             if v is not None:
                 base[k] = v
-        elif isinstance(t, (str, list)) or k == "entry_window_ny":
-            if v is not None or k == "entry_window_ny":
+        elif isinstance(t, (str, list)) or k in ("entry_window_ny", "liq_grade_min"):
+            if v is not None or k in ("entry_window_ny", "liq_grade_min"):
                 base[k] = v
         elif v is None:
             base[k] = copy.deepcopy(t)                                  # 비움 = 기본값
@@ -212,6 +221,19 @@ def _repair(z, raw, old, warn):
         u["source"] = "top_turnover"
     for k in ("market_na", "row_missing"):
         _choose(u, k, ("pass", "exclude"), old["universe"][k], warn)
+    u["exclude_tickers"] = _tickers(u["exclude_tickers"], warn)[:50]
+    known = [n for m in lands for n in ((D["sectors"]() if D.get("sectors") else {}).get(m) or ())]
+    sectors = []
+    for n in u["excluded_sectors"] if isinstance(u["excluded_sectors"], list) else []:
+        n = _line(n, 40)
+        hit = [n] if not known or n in known else [q for q in known if n and (n in q or q in n)]
+        sectors += hit
+        if not hit:
+            warn(f"없는 섹터 이름을 뺐습니다: {_word(n)}")
+    u["excluded_sectors"] = [n for n in dict.fromkeys(sectors) if n][:30]
+    _choose(u, "sort_by", LC.SORTS, old["universe"]["sort_by"], warn)
+    u["liq_grade_min"] = str(u["liq_grade_min"]).strip().upper() if u["liq_grade_min"] else None
+    _choose(u, "liq_grade_min", (None, "A", "B"), old["universe"]["liq_grade_min"], warn)
     lo, hi = u["reg_turnover_usd_min"], u["reg_turnover_usd_max"]
     if lo is not None and hi is not None and lo > hi:
         u["reg_turnover_usd_min"], u["reg_turnover_usd_max"] = hi, lo
@@ -273,6 +295,15 @@ def _repair(z, raw, old, warn):
     if x["tp_mode"] == "none" and not x["force_close_eod"] and all(x[k] is None for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days")):
         x["stop_loss_pct"] = DEFAULT_STOP
         warn(f"매도 조건이 없어 손절 {DEFAULT_STOP}%를 넣었습니다")
+    g, rg = z["guardrails"], part("guardrails")
+    for on, keys in (("earnings_block", ("earnings_block_before_d", "earnings_block_after_d")), ("disclosure_block", ("disc_block_hours", "disc_block_cats"))):
+        if on not in rg and any(rg.get(k) is not None for k in keys):   # 세부 값만 적었으면 켠 것으로 봄
+            g[on] = True
+    cats = g["disc_block_cats"] if isinstance(g["disc_block_cats"], list) else []
+    for c in cats:
+        if c not in LC.DISC_CATS:
+            warn(_skip(c))
+    g["disc_block_cats"] = [c for c in LC.DISC_CATS if c in cats] or list(old["guardrails"]["disc_block_cats"])
     _choose(z["guardrails"], "halt_cap_scope", LC.SCOPES, old["guardrails"]["halt_cap_scope"], warn)
 
 
@@ -311,7 +342,7 @@ def build(out, current=None):
     raw = out.get("config")
     if not isinstance(raw, dict) or not raw:
         raise ArenaError(503, "ai_failed", "전략을 설정으로 바꾸지 못했습니다. 조금 더 자세히 적어 주세요.")
-    old = copy.deepcopy(current if current is not None and out.get("base") != "new" else BASE)
+    old = LC.full(current if current is not None and out.get("base") != "new" else BASE)
     old.pop("owner_user_id", None)
     z = copy.deepcopy(old)
     _merge(z, raw, BASE, warn)
@@ -343,6 +374,8 @@ def draft(prompt, current=None, now=None):
     try:
         _take(now)
         msg = {"request": text, "current_config": {k: v for k, v in current.items() if k != "owner_user_id"} if current else None}
+        if D.get("sectors"):
+            msg["sectors"] = D["sectors"]()
         try:
             out = D["ai_json"](SYSTEM, json.dumps(msg, ensure_ascii=False), MAX_TOKENS, "lab_ai_draft", temperature=0.2)
         except Exception as e:

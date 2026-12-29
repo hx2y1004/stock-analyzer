@@ -189,22 +189,39 @@ def _create(name, cfg, **kw):
 
 
 def _preview_row(r, i, cfg, held, now):
-    """미리보기 한 줄. 배지 = 핀 · 실적 D-N · 악재 공시 · 밤샘 보유"""
-    t, kr = r["ticker"], cfg["market"] == "KR"
+    """미리보기 한 줄. 배지 = 핀 · 실적 D-N · 악재 공시 · 밤샘 보유 · 추세. score = 고른 정렬 기준의 값(거래대금순이면 종합 점수)"""
+    t, kr, g = r["ticker"], cfg["market"] == "KR", cfg["v2"]["guardrails"]
     f = {**RUN.facts(cfg, t, now), "earn": r["earn"]}
-    d, B = BR.earnings_blackout([f["earn"]], f["day"], 7, 1), []
+    d, B = BR.earnings_blackout([f["earn"]], f["day"], max(7, g["earnings_block_before_d"]), max(1, g["earnings_block_after_d"])), []
     if r["pin"]:
         B.append(["pin", "핀"])
     if d:
         B.append(["earn", f"실적 {d}"])
-    elif cfg["v2"]["guardrails"]["earnings_block"] and not f["earn"] and cfg["pool"] != "KR_ETF":
+    elif g["earnings_block"] and not f["earn"] and cfg["pool"] != "KR_ETF":
         B.append(["na", "실적일 모름"])
     if f["news"]:
         B.append(["news", f["news"]])
     if t in held:
         B.append(["held", "밤샘 보유"])
+    B += [["tech", n] for k, n in (("stage2", "Stage 2"), ("aligned", "정배열"), ("squeeze", "스퀴즈")) if r.get(k)]
+    by, cap = cfg["v2"]["universe"]["sort_by"], r.get("upper") or (None, None)
+    by = "total_score" if by == "turnover" else by
     return {"rank": i, "ticker": t, "name": (r["name"] or t) if kr else format_display_name(t, r["name"]), "market": cfg["pool"], "price": r["price"], "change_pct": r["change"],
-            "daily_price": r["daily"], "badges": [{"kind": k, "label": v} for k, v in B], "blocked": RUN.blocked(cfg, f)}
+            "daily_price": r["daily"], "badges": [{"kind": k, "label": v} for k, v in B], "blocked": RUN.blocked(cfg, f) or RUN._near_upper(g, cfg["market"], r["price"], *cap, now),
+            "sector_name": r.get("sector"), "liq_grade": RUN._grade(cfg["pool"], r), "score": r.get(by), "score_by": by}
+
+
+def sectors():
+    """표에 있는 섹터 이름 → {시장: [이름]}. 제외 섹터 고르기 · AI 채우기가 씀"""
+    S = RUN.D.get("Snapshot")
+    rows = S.query.filter(S.sector_name.isnot(None)).with_entities(S.market, S.sector_name).distinct().all() if S is not None else ()
+    return {m: sorted(n for k, n in rows if k == m and n) for m in ("US", "KR")}
+
+
+@bp.route("/meta")
+def meta():
+    """만들기 화면이 고를 수 있는 값"""
+    return API._resp({"sectors": sectors(), "sort_by": list(LC.SORTS), "disc_block_cats": list(LC.DISC_CATS)})
 
 
 @bp.route("/preview", methods=["POST"])
