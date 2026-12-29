@@ -25,6 +25,8 @@ log = logging.getLogger("lab_rules")
 # 장부(봇/몫) → 계좌 이름. 시작금은 rule_trader.BOOKS, 칸 수는 장부 객체에서 읽음. 조용한 소형주 · 혼합은 이번 단계에서 뺌
 BOOKS = {"rule_us_lead/us": ("lab-us-lead", "실험실 실적 주도주"), "rule_us_intraday/day": ("lab-us-day", "실험실 미국 하루 보유"),
          "rule_us_intraday/earn": ("lab-us-earn", "실험실 미국 실적 급등주"), "rule_kr_intraday/day": ("lab-kr-day", "실험실 한국 장중 ETF")}
+# 장부(봇/몫) → 실체결 설정 {"trade_fill_enabled": True, "fill_share": 0.1}. 비어 있으면 모두 예전 체결 방식
+BOOK_OPTS = {}
 MAX_SEND = 2                    # 한 번에 보내는 주문 수 (아레나 자동 청산이 밀리지 않게)
 MIN_GAP = 5                     # nudge 로 루프가 자주 깨어나도 이보다 자주 돌지 않음(초)
 WAIT_FILL = 185                 # 미체결로 보고 취소하기까지 (같은 종목 매수 간격 180초보다 길어야 함)
@@ -298,9 +300,9 @@ def _save(j, now, **kw):
 def _settle(j, now):
     """주문의 지금 상태를 할 일에 옮김"""
     o = EX.M("ArenaOrder").query.get(j.order_id)
-    if o is not None and o.status == "FILLED":
+    if o is not None and o.status == "FILLED" and (j.side == "BUY" or o.fill_qty >= o.req_qty):      # 매도가 일부만 됐으면 남은 것을 다시 냄
         _save(j, now, status="filled", fill_price=float(o.fill_price), fill_qty=o.fill_qty, last_error=None)
-    elif o is None or o.status != "PENDING":
+    elif o is None or o.status not in EX.OPEN:
         _again(j, now)
 
 
@@ -495,7 +497,7 @@ def fit_qty(agent, market, inst, session, px, now, share, cash_ratio=None, shrin
         want = Decimal(EX.equity_krw(agent.id, w, fx if market == "US" else None)) * share / fx
     tv = dec(inst.get("avg_turnover_20d"))
     caps = {"한 몫이 1주 값보다 작음": want * SLOT_BUFFER / px, "현금이 모자람": cash / (px * (1 + fee + (EX.SLIP_BPS["C"] / 10000 if market == "KR" else 0)))}
-    if tv is not None:
+    if tv is not None and not EX.uses_trade_fill(agent):
         caps["거래대금 한도가 1주 값보다 작음"] = tv * EX.TURNOVER_PCT[session] / px
     why = min(caps, key=caps.get)
     return int((caps[why] * Decimal("0.98") ** shrink).to_integral_value(ROUND_FLOOR)), why

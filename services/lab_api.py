@@ -234,7 +234,7 @@ def delete(agent_id):
     with RUN.GUARD:                                                     # 이 봇의 새 주문이 끼어들지 않게
         if _count(a):
             raise held
-        for (i,) in O.query.filter_by(agent_id=agent_id, status="PENDING").with_entities(O.id).all():
+        for (i,) in O.query.filter(O.agent_id == agent_id, O.status.in_(EX.OPEN)).with_entities(O.id).all():
             try:
                 EX.cancel_order(a, i)
             except ArenaError as e:                                     # 그새 체결됐으면 아래에서 다시 봄

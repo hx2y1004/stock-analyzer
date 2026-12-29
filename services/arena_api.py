@@ -143,7 +143,7 @@ def account_payload(a, now=None):
     eq = EX.equity_krw(a.id, w, fx, positions=pos)
     init = int(w.initial_krw) if w else EX.INITIAL_KRW
     start = int(a.daily_start_equity_krw or init)
-    pend = O.query.filter_by(agent_id=a.id, status="PENDING").order_by(O.id).all()
+    pend = O.query.filter(O.agent_id == a.id, O.status.in_(EX.OPEN)).order_by(O.id).all()
     return {"agent": dict({"slug": a.slug, "nickname": a.nickname, "kill_switch_on": bool(a.kill_switch_on)}, **round_info(a, eq)),
             "wallet": EX.wallet_dict(w) if w else None, "equity_krw": eq,
             "cum_return_pct": round((eq - init) / init * 100, 4) if init else None,

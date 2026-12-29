@@ -230,16 +230,16 @@
     const A = acctData(d.arena);
     return A.bad + (A.bad && !A.orders.length ? '' : ordersHtml(A.orders, A.journals)) + foldHtml(`규칙 장부 체결 보기 <span>${int(d.book.trades_total)}건</span>`, bookTrades(d.book));
   }
-  const REASON = { user_cancel: '미체결로 취소', lab_reset: '초기화로 취소', day_expired: '당일 만료' };
+  const REASON = { user_cancel: '미체결로 취소', lab_reset: '초기화로 취소', day_expired: '당일 만료', partial_cancelled: '일부 체결 후 취소', partial_expired: '일부 체결 후 만료' };
   const kst = (ts) => num(ts) == null ? '—' : new Date((num(ts) + 32400) * 1000).toISOString().slice(2, 16).replace('T', ' ').replace(/-/g, '.');
-  const ST = { FILLED: '체결', PENDING: '대기', CANCELLED: '취소', EXPIRED: '만료', REJECTED: '거부' };
+  const ST = { FILLED: '체결', PENDING: '대기', PARTIAL: '부분 체결', CANCELLED: '취소', EXPIRED: '만료', REJECTED: '거부' };
   function ordersHtml(L, journals) {
     if (!L || !L.length) return empty('주문 내역이 없습니다.');
     const J = {};
     (journals || []).forEach((j) => { J[j.id] = j.headline; });
     return stackTable('ar-ord-table', ORD('종목 · 시각', '실현손익 · 비용'), L.slice(0, RECENT).map((o) => {
-      const done = o.status === 'FILLED', kr = o.currency === 'KRW', [txt, c] = sideOf(o.side === 'SELL'), g = num(o.realized_pnl_krw), cost = (num(o.fee_krw) || 0) + (num(o.tax_krw) || 0), why = J[o.journal_id] || '';
-      const rate = kr ? 1 : num(o.fx_rate), amt = done && num(o.fill_price) != null && num(o.fill_qty) && rate ? num(o.fill_price) * num(o.fill_qty) * rate : null, badge = `<span class="ar-badge ar-os-${esc(String(o.status || '').toLowerCase())}">${esc(ST[o.status] || o.status)}</span>`;
+      const live = o.status === 'PARTIAL', done = o.status === 'FILLED' || live, part = done && num(o.fill_qty) < num(o.req_qty), kr = o.currency === 'KRW', [txt, c] = sideOf(o.side === 'SELL'), g = num(o.realized_pnl_krw), cost = (num(o.fee_krw) || 0) + (num(o.tax_krw) || 0), why = J[o.journal_id] || '';
+      const rate = kr ? 1 : num(o.fx_rate), amt = done && num(o.fill_price) != null && num(o.fill_qty) && rate ? num(o.fill_price) * num(o.fill_qty) * rate : null, badge = `<span class="ar-badge ar-os-${live ? 'pending' : esc(String(o.status || '').toLowerCase())}">${part ? `부분 체결 (${int(o.fill_qty)}/${int(o.req_qty)}주)` : esc(ST[o.status] || o.status)}</span>`;
       const px = done ? `${money(o.fill_price, kr)} × ${int(o.fill_qty)}` : `${num(o.limit_price) == null ? '시장가' : `지정 ${money(o.limit_price, kr)}`} × ${int(o.req_qty)}`;
       return [stockCell(o.ticker, o.name) + line2(`<span class="ar-only-narrow"><span class="${c}">${txt}</span> ${badge} · </span>${kst(done ? o.filled_at : o.created_at)}`) + (o.reject_reason ? line2(esc(REASON[o.reject_reason] || o.reject_reason), 'ar-reject') : ''),
         `<div${why ? ` title="${esc(why)}"` : ''}>${line1(txt, c)}${line2(badge)}</div>`, line1(px) + line2(amt == null ? `수수료 ${wonOf(cost)}` : `체결금액 ${wonOf(amt)}`) + (g == null ? '' : line2(`실현 ${gain(g)}`, `ar-only-narrow ${tone(g)}`)), line1(g == null ? '—' : gain(g), tone(g)) + line2(`비용 ${wonOf(cost)}`)];
@@ -336,6 +336,7 @@
   /* 입력칸 → 설정. 안 쓰는 칸은 예전 값(base)을 그대로 둔다 */
   function toConfig(f, base = BASE) {
     const u = usage(f), c = JSON.parse(JSON.stringify(BASE)), bad = (error) => ({ error });
+    ['trade_fill_enabled', 'fill_share'].forEach((k) => { if (base[k] != null) c[k] = base[k]; });      // 입력칸이 없는 실체결 설정은 그대로 이어 감
     c.market = f.market; c.sessions = u.ses; c.watchlist.source = f.source; c.entry.anchor = f.anchor; c.exit.force_close_eod = !!f.force_close_eod;
     if (!u.ses.length) return bad('거래 시간을 하나는 골라 주세요.');
     if (u.vwap && u.ext) return bad('VWAP 은 정규장에서만 쓸 수 있습니다.');

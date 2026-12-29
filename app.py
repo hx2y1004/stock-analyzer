@@ -10186,7 +10186,7 @@ from flask_login import current_user as _arena_cu
 
 _ARENA_MODELS = {n: getattr(_arena_models, n) for n in (
     "ArenaAgent", "ArenaWallet", "ArenaPosition", "ArenaOrder", "ArenaFxLog", "ArenaJournal", "ArenaEquitySnapshot",
-    "ArenaLiquidityCache", "ArenaMirrorPosition", "ArenaConfig",
+    "ArenaLiquidityCache", "ArenaMirrorPosition", "ArenaConfig", "LabOrderFillState",
     "ArenaOAuthClient", "ArenaOAuthCode", "ArenaOAuthToken")}
 
 
@@ -10336,6 +10336,7 @@ with app.app_context():
 splits.D.update({k: _ARENA_MODELS[k] for k in ("ArenaPosition", "ArenaOrder", "ArenaWallet", "ArenaMirrorPosition")})
 splits.D["arena_lock"] = arena_exchange.split_lock
 splits.D["arena_peak"] = arena_exchange.split_peak
+splits.D["arena_close"] = arena_exchange._close_remainder
 app.register_blueprint(arena_api.bp)
 arena_exchange.start_scheduler(app)
 
