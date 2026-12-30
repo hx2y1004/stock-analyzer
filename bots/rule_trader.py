@@ -542,11 +542,16 @@ def _odd(market, r):
     return not (.69 < r < 1.31 if market == "KR" else .6 < r < 1.67)
 
 
+def _needs_to20_fix(rb, p, day):
+    """조용한 소형주: 살 종목은 있는데 거래대금 자료가 하나도 없어 오늘 목표가 빈 채로 끝난 계획. 다시 정하면 to20 이나 why 가 남으므로 한 번만"""
+    return SPEC[rb][0] == "small" and p["set"] == day and not p["target"] and bool(p["want"]) and not p["why"] and not any(p["to20"].get(t) for t in p["want"])
+
+
 def decide(market, day, minute, late=False):
     """목표를 아직 안 정한 계좌마다 시가로 목표 주수를 정함. 시가가 없는 종목이 있으면 개장 30분까지 기다림. late = 시가를 끝내 못 받아 새로 사지 않고 이어 가던 것만"""
-    L = [(rb, a, p) for rb, a in agents(market).items() if (p := plan(rb, a))["set"] != day]
+    L = [(rb, a, p) for rb, a in agents(market).items() if (p := plan(rb, a))["set"] != day or not late and _needs_to20_fix(rb, p, day)]
     core, fx = [z for z in L if SPEC[z[0]][0] in CORE], _fx(market)
-    names = _names(L)
+    names, back, to20 = _names(L), {}, {}
     quotes = R.kr_quotes() if market == "KR" and core and not late else {}
     px, sp = day_bars(names, day) if names and not late else ({}, {})
     listed = set(quotes) or _listed(market)
@@ -560,12 +565,16 @@ def decide(market, day, minute, late=False):
     if miss and minute < OPEN_ALL:
         R._mem["retry"][f"open {market}"] = time.time() + 180
         return 0
+    if market == "KR" and not late:                 # 예전 장부에서 이어받은 종목 등 거래대금이 빈 것은 전 거래일 기준으로 다시 받음
+        miss_to20, new = {t for rb, _, p in core if SPEC[rb][0] == "small" for t in (*p["want"], *p["sell"], *p["buy"]) if not p["to20"].get(t)}, {a: z for z, a in back.items()}
+        C = closes({new.get(t, t) for t in miss_to20}, str(MH.prev_trading_day(market, date.fromisoformat(day)))) if miss_to20 else {}
+        to20 = {back.get(t, t): round(v[1]) for t, v in C.items() if v[1] > 0}
     for rb, a, _ in L:
-        update(rb, a, lambda p: _decide(rb, a, p, market, day, fx, px, sp, quotes, late))
+        update(rb, a, lambda p: _decide(rb, a, p, market, day, fx, px, sp, quotes, late, to20))
     return len(L)
 
 
-def _decide(rb, a, p, market, day, fx, px, sp, quotes, late):
+def _decide(rb, a, p, market, day, fx, px, sp, quotes, late, to20):
     kind, prev = SPEC[rb][0], str(MH.prev_trading_day(market, date.fromisoformat(day)))
     H, ok = holdings(a), p["for"] == day and not late          # ok = 어젯밤 계산이 오늘 것이고 시가도 있음
     p["splits"] = [[t, d] for t, h in H.items() for d, _ in sp.get(t, []) if d > (h.day or day)]
@@ -586,6 +595,7 @@ def _decide(rb, a, p, market, day, fx, px, sp, quotes, late):
     else:                                           # 상 · 하한가: 오늘 기준가(상한가와 하한가의 가운데)에서 29% 이상
         base = {t: (q["upper"] + q["lower"]) / 2 for t, q in quotes.items() if t in P and q["upper"] and q["lower"]}
         b.bc, old = max(b.bc, PAD["KR"]), dict(p["want"])
+        p["to20"].update({t: to20[t] for t in (*old, *p["sell"], *p["buy"]) if t in to20 and not p["to20"].get(t)})
         b.at_open(P, p["to20"], {t for t, v in base.items() if P[t] >= v * 1.29}, {t for t, v in base.items() if P[t] <= v * .71})
         now, p["target"], p["want"] = {t for _, w, t, *_ in b.log if w == "사기"}, {t: q[0] for t, q in b.main.items()}, {}
         for t in dict.fromkeys((*old, *b.given)):   # 산 순서대로. 오늘 목표를 다 못 채우면 다음 거래일에 계좌의 산 돈을 다시 재서 이어 감
@@ -597,6 +607,8 @@ def _decide(rb, a, p, market, day, fx, px, sp, quotes, late):
         p["todo"] = False
     if odd and not p["why"]:
         p["why"] = f"분할 확인 필요 {', '.join(sorted(odd))}"
+    if kind == "small" and p["want"] and not p["why"] and not any(p["to20"].get(t) for t in p["want"]):
+        p["why"] = "거래대금(to20) 자료 없음"
 
 
 def goals(rb, p, H, now):
@@ -825,6 +837,8 @@ def urgent(now):
                 return f"late {m}", lambda: decide(m, day, k, True), {}
             if ok(f"open {m}"):
                 return f"open {m}", lambda: decide(m, day, k), {}
+        elif any(_needs_to20_fix(rb, p, day) for rb, _, p, _ in P) and ok(f"open {m}"):      # 개장 60분이 지났어도 한 번 다시 정함
+            return f"open {m}", lambda: decide(m, day, k), {}
         for rb, a, p, kind in P:
             if kind == "day" and n == FULL and p["for"] == day and times[0] - PRE <= k <= times[0] and _memo.get(f"pre {m}") != day and ok(f"intra pre {m}"):
                 return f"intra pre {m}", lambda: pre_step(rb, a, day, k), {}
@@ -848,7 +862,7 @@ def report():
     for rb, a in agents().items():
         p, (bot, sub) = plan(rb, a), rb.split("/")
         out.append({"bot": NAMES[bot] + (f" ({SUBS[sub]})" if len(BOOKS[bot]) > 1 else ""), "account": a.slug, **{k: p[k] for k in ("as_of", "for", "set", "status", "why", "eq", "target", "sell", "dsell", "buy", "dip", "want", "due", "gone")},
-                    "next_check": p["next"], "holdings": {t: {"shares": h.qty, "avg": h.avg, "since": h.day} for t, h in holdings(a).items()},
+                    "next_check": p["next"], "to20_count": len(p["to20"]), "holdings": {t: {"shares": h.qty, "avg": h.avg, "since": h.day} for t, h in holdings(a).items()},
                     "orders": [{"at": EX._epoch(o.created_at), "ticker": o.ticker, "side": o.side, "status": o.status, "qty": o.req_qty, "filled": o.fill_qty, "price": EX.s4(o.fill_price), "why": o.reject_reason}
                                for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(40)]})
     return {"launch": L.status(), "calc": R.state().get("calc"), "books": out}
