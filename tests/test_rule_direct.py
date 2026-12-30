@@ -694,6 +694,56 @@ def test_take_over_in_the_middle_of_the_day(rules):
     assert (p["due"], p["target"], p["pool"], p["k"]) == ({"AAA": "2026-12-24"}, {"AAA": 10}, ["AAA"], -1) and not orders(UDAY)
 
 
+def no_to20(rules):
+    """예전 장부에서 이어받아 살 종목은 있는데 거래대금(to20)이 빈 조용한 소형주 · 혼합 한국"""
+    px()
+    LR._agents(CLOCK["t"])
+    M.AiCache.query.filter(M.AiCache.cache_key.like("rule_plan:%")).delete(synchronize_session=False)
+    rules["to20"] = 1e8                                                                              # 하루 5% = 5,000주
+    rules["quotes"] = {t: dict(open=1000., halted=False, upper=1300., lower=700.) for t in rules["kr"]}
+    for rb in (SMALL, MIXK):
+        old_book(rb, "2026-12-23", {t: [2000, 1000., 5] for t in rules["kr"]}, {"status": "wait", "for": "2026-12-24", "fills": []}, bought=dict.fromkeys(rules["kr"], "2026-12-23"), next="2027-06-10")
+
+
+def test_missing_turnover_is_filled_before_the_target(rules):
+    no_to20(rules)
+    assert set(plan(SMALL)["want"]) == set(rules["kr"]) and plan(SMALL)["to20"] == {}
+    seen, real = [], T.closes
+    T.closes = lambda L_, day: seen.append((sorted(L_), day)) or real(L_, day)                       # 되돌리기는 rules 의 monkeypatch 가 함
+    T.decide("KR", "2026-12-24", 7)
+    assert seen == [(sorted(rules["kr"]), "2026-12-23")]                                              # 전 거래일 기준으로 한 번
+    for rb in (SMALL, MIXK):
+        p = plan(rb)
+        assert set(p["target"]) == set(rules["kr"]) and all(1900 <= q <= 2100 for q in p["target"].values()) and p["to20"] == dict.fromkeys(rules["kr"], 10 ** 8) and not p["why"]
+    assert all(b["to20_count"] == 2 for b in T.report()["books"] if b["bot"] in ("조용한 소형주", "혼합 (한국)"))
+
+
+@pytest.mark.parametrize("got", [True, False])
+def test_day_that_ended_empty_without_turnover_is_redone_once(rules, monkeypatch, got):
+    no_to20(rules)
+    for rb in (SMALL, MIXK, KDAY):
+        T.update(rb, acct(rb), lambda p: p.update(set="2026-12-24", status="done", target={}))
+    if not got:
+        monkeypatch.setattr(T, "closes", lambda L_, day: {})
+    runs, real = [], T.decide
+    monkeypatch.setattr(T, "decide", lambda *a, **k: runs.append((a[2:], k)) or real(*a, **k))
+    assert at(kst(24, 10, 15)) == ["open KR"] and runs == [((75,), {})]                               # 개장 60분이 지났어도 늦음(late)으로 포기하지 않음
+    for rb in (SMALL, MIXK):
+        p = plan(rb)
+        assert (bool(p["target"]), p["why"]) == ((True, "") if got else (False, "거래대금(to20) 자료 없음")) and set(p["want"]) == set(rules["kr"])
+    assert at(kst(24, 10, 16)) == at(kst(24, 11)) == [] and len(runs) == 1
+    arena(6)
+    assert sorted(o.ticker for o in orders(SMALL)) == (rules["kr"] if got else [])                    # 그날 바로 주문
+
+
+def test_late_account_does_not_use_up_the_redo(rules):
+    """한 계좌는 아직 안 정했고 다른 계좌는 빈 채로 끝났을 때: 늦은 계좌만 포기하고 그다음에 다시 정함"""
+    no_to20(rules)
+    T.update(SMALL, acct(SMALL), lambda p: p.update(set="2026-12-24", status="done", target={}))
+    assert at(kst(24, 10, 15)) == ["late KR", "open KR"]
+    assert plan(SMALL)["target"] and not plan(SMALL)["why"] and "60분" in plan(MIXK)["why"]
+
+
 # ── 순위 계좌 · 보유 배지 · 알림 ─────────────────────────────────────────
 PH = M.PaperHolding
 
