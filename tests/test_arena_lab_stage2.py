@@ -143,7 +143,7 @@ def test_trailing_attached_on_s2_later_fill():
         EX.process_ticker(US)
     p = P2.pos(a, US)
     assert (p.trailing_stop_pct, p.trailing_activate_pct, p.take_profit_price) == (Dec("4"), Dec("2"), Dec("150"))
-    assert p.peak_price == p.avg_price == Dec("99")
+    assert p.peak_price == p.avg_price == Dec("100")
     toss(110)
     assert EX.trail_line(P2.pos(a, US)) == Dec("105.6")
     toss(105)

@@ -187,13 +187,13 @@ def test_real_fill_comes_before_the_tier1_book_and_works_without_a_price():
     assert (one(i).status, one(i).fill_qty) == ("PARTIAL", 30)
 
 
-def test_custom_bot_pending_limit_has_no_price_improvement():
+def test_pending_limit_has_no_price_improvement_for_any_account():
     x, b = P2.mk_agent(), lab(on=False)
     P2.t1(KR, 71000)
     ids = [P2.place(z, "k", qty=10)[1]["order"]["id"] for z in (x, b)]
     P2.t1(KR, 69500)
     go()
-    assert [one(i).fill_price for i in ids] == [Dec(69500), Dec(70000)]
+    assert [one(i).fill_price for i in ids] == [Dec(70000), Dec(70000)]
 
 
 def test_new_session_waits_and_ignores_the_previous_session():

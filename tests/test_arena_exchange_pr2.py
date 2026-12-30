@@ -618,7 +618,8 @@ def test_s2_tier2_limit_needs_two_crossings_and_volume():
     qv(); EX.process_ticker("005930.KS")
     models.db.session.expire_all()
     o = models.ArenaOrder.query.get(b["order"]["id"])
-    assert o.status == "FILLED" and o.fill_price == Decimal("69900") and o.quote_source == "toss_s1"   # M6 가격 개선 min(현재가, 지정가)
+    assert o.status == "FILLED" and o.fill_price == Decimal("70000") and o.quote_source == "toss_s1"   # 대기 지정가는 지정가 그대로
+    assert arena_quotes._LAST["005930.KS"][0] == Decimal("69900")                    # 평가용 마지막 가격은 시장가
 
 
 def test_s4_market_orderbook_t5_and_toss_only_rejected():
@@ -1137,7 +1138,7 @@ def test_m5_us_ext_a_buy_fills_after_3_strict_hits_30s():
     assert EX._S2[oid]["strict_hits"] == 2 and EX._S2[oid]["first_strict_ts"] == CLOCK["t"] - 15
     _run(["99.80"], start=CLOCK["t"] + 15)                                          # 3회 · 30초
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("99.80") and o.quote_source == "toss_s1"   # M6 min(현재가, 지정가)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00") and o.quote_source == "toss_s1"   # 지정가 그대로
     assert oid not in EX._S2
 
 
@@ -1146,7 +1147,7 @@ def test_m5_us_ext_a_sell_fills_strict_above():
     oid = _us_ext_order(a, key="m5s", side="SELL", limit="100.00")
     _run(["100.10", "100.20", "100.05"])
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("100.05")                  # M6 max(현재가, 지정가)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")                  # 지정가 그대로
 
 
 def test_m5_count_or_time_short_stays_pending():
@@ -1233,10 +1234,10 @@ def test_m5_existing_s2_volume_path_still_fills_us_ext():
     assert _status(oid).status == "PENDING"
     _run(["99.90"], start=CLOCK["t"] + 5, vol=1005)                                 # 증가 5 ≥ 1주 × 5
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("99.90")                   # M6 min(현재가, 지정가)
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")                  # 지정가 그대로
 
 
-# ── M6: 지정가 ±30% Fat-Finger 차단 · S2 가격 개선 ─────────────────────────────
+# ── M6: 지정가 ±30% Fat-Finger 차단 · 대기 지정가 = 지정가 체결 ─────────────────────────────
 def test_m6_us_fat_finger_800_and_70_rejected_with_current_price():
     a = mk_agent()
     CLOCK["t"] = US_OPEN
@@ -1306,17 +1307,38 @@ def test_m6_open_api_error_body_has_current_price():
     assert "현재가(130)" in body["message"]
 
 
-def test_m6_s2_price_improvement_sell_volume_path():
+def test_pending_sell_volume_path_fills_at_limit():
     a = mk_agent()
     oid = _us_ext_order(a, key="m6s", side="SELL", limit="100.00", grade="B")
     _run(["100.40"], vol=1000)
-    _run(["100.30"], start=CLOCK["t"] + 5, vol=1005)                                # 2회 + 거래량 5 → max(100.30, 100)
+    _run(["100.30"], start=CLOCK["t"] + 5, vol=1005)                                # 2회 + 거래량 5
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("100.30")
+    assert o.status == "FILLED" and o.fill_price == Decimal("100.00")
 
 
-def test_m6_stale_hallucinated_pending_buy_fills_at_current_price():
-    """이미 접수돼 있던 환각 대기 주문(NVDA $800 매수)이 S2 로 체결돼도 현재가로 체결."""
+@pytest.mark.parametrize("side,first,later", [("BUY", 71000, 69500), ("SELL", 69000, 70500)])
+def test_pending_kr_limit_fills_at_limit_not_at_the_better_quote(side, first, later):
+    """대기하던 주문은 1호가가 더 유리해져도 지정가로, 접수 때 바로 맞는 주문은 1호가로 체결."""
+    a = mk_agent()
+    if side == "SELL":
+        models.db.session.add(models.ArenaPosition(agent_id=a.id, ticker="005930.KS", market="KR", currency="KRW", qty=20, reserved_qty=0,
+                                                   avg_price=Decimal("60000"), cost_basis_krw=1_200_000))
+        models.db.session.commit()
+    t1("005930.KS", first, deep=True)
+    oid = place(a, "k", side=side, qty=10, limit_price="70000")[1]["order"]["id"]
+    assert _status(oid).status == "PENDING"
+    CLOCK["t"] += 200
+    t1("005930.KS", later, deep=True)
+    EX.process_ticker("005930.KS")
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal("70000")
+    assert arena_quotes._LAST["005930.KS"][0] == Decimal(later)
+    st, b = place(a, "now", side=side, qty=10, limit_price="70000")
+    assert st == 201 and Decimal(b["order"]["fill_price"]) == Decimal(later)
+
+
+def test_pending_limit_far_from_the_market_keeps_the_market_price_for_valuation():
+    """대기 지정가는 시장가와 멀어도 지정가로 체결되지만, 모든 계좌가 같이 쓰는 평가용 마지막 가격은 시장가 (새 주문은 ±30% 밖이면 거절)."""
     a = mk_agent()
     oid = _us_ext_order(a, key="m6h")
     o = models.ArenaOrder.query.get(oid)
@@ -1326,7 +1348,8 @@ def test_m6_stale_hallucinated_pending_buy_fills_at_current_price():
     models.db.session.commit()
     _run(["129.00", "129.10", "129.20"])                                            # 장외 A등급 3회 · 30초
     o = _status(oid)
-    assert o.status == "FILLED" and o.fill_price == Decimal("129.20")
+    assert o.status == "FILLED" and o.fill_price == Decimal("800.00")
+    assert arena_quotes._LAST["AAPL"][0] == Decimal("129.20")
 
 
 # ── M8: 재시작 직후 보유 포지션 최종가 자동 복구 ─────────────────────────────
