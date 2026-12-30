@@ -1308,6 +1308,8 @@ def _place_locked(agent, p, journal, key, h, now, inst, is_etf, grade, session, 
                     fill_px = ref
                 elif not uses_trade_fill(agent):                              # 실체결 계좌의 지정가는 접수 뒤의 체결만 센다
                     fill_px = marketable_limit_price(o, q, is_etf)
+                    if fill_px is None:
+                        o.confirmed_price = _crossed_price(o, q)              # 바로 체결됐어야 할 주문만 접수 때 시장가를 남긴다 (체결되면 체결 근거로 덮임)
                 if fill_px is not None:
                     _apply_fill(o, w, pos, qty, fill_px, fx, now, q, is_etf, take_profit=p["tp"],
                                 trailing=p.get("trailing"))
@@ -1354,6 +1356,27 @@ def _ob_fill(o, ob, lim):
     return px if (ok and enough) else None
 
 
+def _touch(o, q):
+    """지금 이 주문이 만날 시장가: 호가가 있으면 매수 ask1 · 매도 bid1, 없으면 현재가."""
+    px = (q.get("orderbook") or {}).get("ask1" if o.side == "BUY" else "bid1")
+    return px if px is not None else q.get("price")
+
+
+def _crossed_price(o, q):
+    """접수 때 이미 시장가를 넘은 지정가면 그 시장가, 호가창에서 기다릴 주문이면 None."""
+    px, lim = _touch(o, q), d4(o.limit_price)
+    return d4(px) if px is not None and (px < lim if o.side == "BUY" else px > lim) else None
+
+
+def pending_fill_price(o, q):
+    """대기 지정가의 체결가. 기다리던 주문은 지정가 그대로. 접수 때 이미 시장가를 넘었는데 확인이 늦어 대기한 주문은 지금 시장가로,
+    단 늦은 덕에 접수 때 시장가(o.confirmed_price)보다 유리해지지는 않는다."""
+    lim, at, px = d4(o.limit_price), d4(o.confirmed_price), _touch(o, q)
+    if at is None or px is None:
+        return lim
+    return min(lim, max(d4(px), at)) if o.side == "BUY" else max(lim, min(d4(px), at))
+
+
 def marketable_limit_price(o, q, is_etf):
     """접수 즉시 체결 가능한 지정가 (T4/T5 · PR 5.1 유동성 확인).
     · 호가가 있으면: 매수 ask1 ≤ 지정가 AND ask1 잔량 ≥ 주문 수량 → ask1 (매도는 bid1 ≥ 지정가 AND bid1 잔량 ≥ 수량 → bid1).
@@ -1376,7 +1399,7 @@ def marketable_limit_price(o, q, is_etf):
 
 def pending_limit_fill(o, q, now=None):
     """대기 지정가(T4) 체결 판정 (PR 5.1). → 지정가 | None. 이미 걸려 있던 주문은 내 지정가가 먼저 체결되어야 가격이 그 너머로
-    움직이므로, 지금 호가 · 현재가가 더 유리해도 체결가는 늘 지정가다 (접수 즉시 체결 marketable_limit_price 만 1호가).
+    움직이므로, 지금 호가 · 현재가가 더 유리해도 지정가다 (접수 때 이미 시장가를 넘은 주문만 pending_fill_price 가 고친다).
     ① 호가가 있고 1호가 가격 · 잔량 조건을 채우면.
     ② 1티어 확인가 + 누적 거래량이 있으면: 가격 교차(매수 px ≤ 지정가 · 매도 px ≥ 지정가) AND 접수 후 거래량 증가 ≥ 주문 수량.
        기준 거래량이 없으면(재시작 · 접수 때 거래량 없음) 이번 값을 기준으로 저장하고 다음 틱부터 판정.
@@ -1796,7 +1819,7 @@ def _process_agent_ticker(aid, ticker, market, now, q, mode):
             if fill is not None:
                 if o.market == "US" and not fx:
                     continue
-                fill = d4(o.limit_price)                                      # 대기 지정가는 모든 계좌가 지정가 그대로 (유리한 값으로 고쳐 주지 않는다)
+                fill = pending_fill_price(o, q)                               # 모든 계좌 같음: 기다리던 지정가는 지정가 그대로
                 tp, trailing = _entry_exits(agent, o)
                 _apply_fill(o, w, pos, int(o.req_qty) - int(o.fill_qty or 0), fill, fx, now, q, is_etf, take_profit=tp, trailing=trailing,
                             mark=price)                                       # 평가는 지정가가 아니라 지금 시장가로

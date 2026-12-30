@@ -618,7 +618,7 @@ def test_s2_tier2_limit_needs_two_crossings_and_volume():
     qv(); EX.process_ticker("005930.KS")
     models.db.session.expire_all()
     o = models.ArenaOrder.query.get(b["order"]["id"])
-    assert o.status == "FILLED" and o.fill_price == Decimal("70000") and o.quote_source == "toss_s1"   # 대기 지정가는 지정가 그대로
+    assert o.status == "FILLED" and o.fill_price == Decimal("69900") and o.quote_source == "toss_s1"   # 접수 때 이미 시장가(69,900)를 넘은 주문
     assert arena_quotes._LAST["005930.KS"][0] == Decimal("69900")                    # 평가용 마지막 가격은 시장가
 
 
@@ -1335,6 +1335,62 @@ def test_pending_kr_limit_fills_at_limit_not_at_the_better_quote(side, first, la
     assert arena_quotes._LAST["005930.KS"][0] == Decimal(later)
     st, b = place(a, "now", side=side, qty=10, limit_price="70000")
     assert st == 201 and Decimal(b["order"]["fill_price"]) == Decimal(later)
+
+
+def _us_crossed(a, side, limit, at_px):
+    """미국 실시간이 꺼진 때(토스 확인가만): 시장가를 넘긴 지정가도 대기로 들어간다. → order id"""
+    CLOCK["t"] = US_OPEN
+    BARS["AAPL"] = (100, 2_000_000)
+    if side == "SELL":
+        models.db.session.add(models.ArenaPosition(agent_id=a.id, ticker="AAPL", market="US", currency="USD", qty=5,
+                                                   reserved_qty=0, avg_price=Decimal("90"), cost_basis_krw=585000))
+        models.db.session.commit()
+    QUOTES["AAPL"] = {"tier": 0, "status": "stale", "confirmed_price": None, "s3_fallback_required": False}
+    _toss("AAPL", at_px)
+    st, b = place(a, "x", ticker="AAPL", side=side, qty=1, limit_price=limit)
+    assert st == 202 and b["order"]["status"] == "PENDING"
+    return b["order"]["id"]
+
+
+@pytest.mark.parametrize("side,limit,at_px,now_px,want", [
+    ("BUY", "101", 100, "100.40", "100.40"),       # 접수 뒤 불리해진 만큼은 그대로 냄
+    ("BUY", "101", 100, "99.00", "100"),           # 늦은 덕에 접수 때보다 싸게 사지 않음
+    ("BUY", "100", 100, "99.00", "100"),           # 시장가와 같은 지정가 = 지정가
+    ("BUY", "99", 100, "98.00", "99"),             # 기다리던 주문 = 지정가
+    ("SELL", "99", 100, "99.60", "99.60"),
+    ("SELL", "99", 100, "101.00", "100"),
+    ("SELL", "101", 100, "102.00", "101"),
+])
+def test_order_already_through_the_market_fills_at_the_market_without_a_free_gain(side, limit, at_px, now_px, want):
+    a = mk_agent()
+    oid = _us_crossed(a, side, limit, at_px)
+    _run([now_px], start=CLOCK["t"] + 200, vol=1000)
+    _run([now_px], start=CLOCK["t"] + 5, vol=1005)
+    o = _status(oid)
+    assert o.status == "FILLED" and o.fill_price == Decimal(want)
+    assert o.confirmed_price == Decimal(now_px)                                     # 체결 뒤에는 체결 근거 그대로
+
+
+@pytest.mark.parametrize("ask,later,want", [("70000", 70300, "70300"), ("70000", 69900, "70000"), ("70600", 69900, "70500")])
+def test_kr_thin_book_judges_by_the_first_ask(ask, later, want):
+    """1호가 잔량이 모자라 대기한 국내 매수: 시장가는 현재가가 아니라 매도 1호가. 1호가가 지정가보다 비쌌으면 기다리던 주문."""
+    a = mk_agent()
+    t1("005930.KS", 69900, ob={"ask1": ask, "bid1": "69900", "ask1_qty": "1", "bid1_qty": "500"})
+    oid = place(a, "k", qty=10, limit_price="70500")[1]["order"]["id"]
+    assert _status(oid).status == "PENDING"
+    CLOCK["t"] += 10
+    t1("005930.KS", later)
+    EX.process_ticker("005930.KS")
+    assert _status(oid).fill_price == Decimal(want)
+
+
+def test_order_placed_while_closed_fills_at_limit():
+    a = mk_agent()
+    CLOCK["t"] = KR_SUNDAY
+    t1("005930.KS", 70000)
+    st, b = place(a, "c", qty=10, limit_price="70500")
+    assert st == 202 and _status(b["order"]["id"]).confirmed_price is None
+    assert EX.pending_fill_price(_status(b["order"]["id"]), {"price": Decimal("69000")}) == Decimal("70500")
 
 
 def test_pending_limit_far_from_the_market_keeps_the_market_price_for_valuation():
