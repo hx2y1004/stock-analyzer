@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -58,5 +59,5 @@ def test_time_and_counts_are_never_dropped_on_sector_views():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
-    assert "main.js?v=187" in _read("templates", "index.html")
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
+    assert ver(_read("templates", "index.html"), "main.js") >= 187

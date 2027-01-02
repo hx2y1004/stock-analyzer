@@ -18,12 +18,23 @@
   :root { --spring: linear(0, 0.036 4%, 0.253 12%, 0.72 25%, 0.92 32%, 1.03 40%, 1.066 48%, 1.056 57%, 1.013 75%, 0.998 88%, 1); }
 }
 
+/* 라이트 모드 (sa-v306): 흰 유리. 위 @supports 안의 값보다 우선한다 */
+:root[data-color-mode="light"] {
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-blur: blur(16px);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --glass-on: rgba(49, 130, 246, 0.14);
+  --glass-on-rim: inset 0 0 0 1px rgba(49, 130, 246, 0.24);
+  --glass-on-text: var(--accent);
+  --glass-nav-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
 /* ── ① 하단 플로팅 독 ── */
 .sa-glass-dock { display: none; position: fixed; left: 0; right: 0; bottom: var(--dock-b); z-index: 90; margin-inline: auto;
   width: min(430px, calc(100vw - 24px)); height: var(--dock-h); padding: 5px; box-sizing: border-box; border-radius: 999px;
   grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), var(--glass-rim);
+  border: 1px solid rgba(var(--ink), 0.16); box-shadow: var(--shadow-raised, 0 14px 36px rgba(0, 0, 0, 0.58)), var(--glass-rim);
   transition: width 0.42s var(--spring), height 0.42s var(--spring), opacity 0.16s ease-out;
   -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
 /* 켜진 탭 알약: 자리는 --sa-i(0~4), 손가락을 따라가는 몫은 --sa-drag */
@@ -33,7 +44,7 @@
 .sa-dock-link { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0;
   border-radius: 999px; color: var(--text2); text-decoration: none; transition: color 0.16s ease-out; -webkit-touch-callout: none; }
 .sa-dock-link svg { flex: none; }
-.sa-dock-link.active { color: #fff; }
+.sa-dock-link.active { color: var(--glass-on-text, #fff); }
 .sa-dock-link:active svg { transform: scale(0.9); }
 .sa-dock-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .sa-dock-label { max-height: 14px; font-size: 10.5px; font-weight: 600; line-height: 14px; white-space: nowrap;
@@ -59,7 +70,7 @@
   animation: hs-in 0.22s var(--ease-ui); transform-origin: right center; }
 .hs-form[hidden] { display: none; }
 .hs-box { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 720px; height: 40px; padding: 0 4px 0 13px; box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; background: rgba(255, 255, 255, 0.07); box-shadow: var(--glass-rim); color: var(--text2); }
+  border: 1px solid rgba(var(--ink), 0.16); border-radius: 999px; background: rgba(var(--ink), 0.07); box-shadow: var(--glass-rim); color: var(--text2); }
 .hs-box:focus-within { border-color: var(--accent); }
 .hs-box > svg { flex: none; }
 .hs-input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text);
@@ -67,14 +78,14 @@
 .hs-input::placeholder { color: var(--text3); }
 .hs-cancel { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--text2);
   font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
-.hs-cancel:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
-.hs-scrim { position: fixed; inset: 0; z-index: 95; background: rgba(5, 8, 13, 0.5); }
+.hs-cancel:hover { background: rgba(var(--ink), 0.08); color: var(--text); }
+.hs-scrim { position: fixed; inset: 0; z-index: 95; background: var(--overlay, rgba(5, 8, 13, 0.5)); }
 .hs-scrim[hidden], .hs-panel[hidden], .hs-msg[hidden] { display: none; }
 /* 헤더 안에 두면 헤더의 흐림에 막혀 뒤 화면이 흐려지지 않는다 → body 바로 아래에 둔다. top · max-height 는 JS 가 잰다 */
 .hs-panel { position: fixed; top: 56px; left: 0; right: 0; z-index: 950; margin: 6px auto 0; width: min(720px, calc(100vw - 2 * var(--page-pad)));
   max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 6px; border-radius: 18px; background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
-  border: 1px solid rgba(255, 255, 255, 0.16); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), var(--glass-rim); animation: hs-drop 0.16s var(--ease-ui); }
+  border: 1px solid rgba(var(--ink), 0.16); box-shadow: var(--shadow-raised, 0 14px 36px rgba(0, 0, 0, 0.58)), var(--glass-rim); animation: hs-drop 0.16s var(--ease-ui); }
 .hs-item { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 5px 10px; box-sizing: border-box; border-radius: 12px;
   color: var(--text); text-decoration: none; }
 .hs-item:hover, .hs-item[aria-selected="true"] { background: var(--glass-on); }
@@ -85,7 +96,7 @@
 .hs-quick { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 10px; }
 .hs-quick[hidden] { display: none; }
 .hs-quick-label { flex: 0 0 100%; color: var(--text2); font-size: 12px; }
-.hs-chip { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.08);
+.hs-chip { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(var(--ink), 0.08);
   color: var(--text); font-size: 13.5px; font-weight: 600; text-decoration: none; transition: background-color 0.15s; }
 .hs-chip:hover { background: var(--glass-on); }
 .hs-chip:active { background: rgba(49, 130, 246, 0.36); }
@@ -112,11 +123,11 @@ body.home-mode .market-dashboard, body.stock-mode .result { padding-top: var(--p
   .has-basket .sc-toast { bottom: calc(var(--dock-b) + var(--dock-h) + 72px); }
 }
 @media (min-width: 901px) {
-  .header-inner > .nav { gap: 2px; padding: 3px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: var(--glass-bg);
-    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3), var(--glass-rim); }
+  .header-inner > .nav { gap: 2px; padding: 3px; border: 1px solid rgba(var(--ink), 0.14); border-radius: 999px; background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-nav-shadow, 0 4px 14px rgba(0, 0, 0, 0.3)), var(--glass-rim); }
   .nav-link { padding: 6px 16px; border-radius: 999px; }
-  .nav-link:hover { background: rgba(255, 255, 255, 0.07); }
-  .nav-link.active, .nav-link.active:hover { background: var(--glass-on); color: #fff; box-shadow: var(--glass-on-rim); }
+  .nav-link:hover { background: rgba(var(--ink), 0.07); }
+  .nav-link.active, .nav-link.active:hover { background: var(--glass-on); color: var(--glass-on-text, #fff); box-shadow: var(--glass-on-rim); }
   .nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 

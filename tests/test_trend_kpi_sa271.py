@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -37,8 +38,8 @@ def test_template_labels_and_versions():
     assert ">현재 추세 수익률 <span>(익일 시가 기준)</span></p>" in html        # 첫 화면에 종료 포함이 먼저 보이지 않음
     assert "누적 검증" not in html                               # 안내 패널도 새 버튼 이름과 같은 말
     assert "종료 포함은 목록과 관계없이 모든 신호를" in html
-    assert "screener.js?v=56" in html and "screener.js?v=50" not in html
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert ver(html, "screener.js") >= 56 and "screener.js?v=50" not in html
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
 
 
 def test_js_default_mode_is_live():

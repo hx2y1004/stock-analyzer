@@ -671,6 +671,22 @@
   // ── 프로필 메뉴 (헤더 우측 아바타 → 드롭다운: 이름·이메일 · 알림 설정 · 로그아웃) ──────────────
   // 서버(_auth_area.html)가 같은 마크업을 먼저 그리고, 각 페이지 JS 가 /api/me 뒤에 SAProfile.html(user) 로 다시 그린다.
   const CARET = '<svg class="profile-caret" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  // 화면 테마 3단 버튼 (_auth_area.html 과 같은 마크업). 누르는 동작 · 켜진 표시 갱신은 theme.js, 라이트 모드가 꺼져 있으면 CSS 로 숨김
+  const THEMES = [
+    ['system', '시스템', '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],
+    ['light', '라이트', '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'],
+    ['dark', '다크', '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'],
+  ];
+  function themeHTML() {
+    let cur = 'system';
+    try { const v = localStorage.getItem('sa_theme'); if (v === 'light' || v === 'dark') cur = v; } catch (e) { /* 저장소를 못 쓰면 theme.js 가 기억하는 값 */ cur = window.SATheme ? SATheme.getPreference() : 'dark'; }
+    return `<div class="pd-theme" role="group" aria-label="화면 테마" data-pref="${cur}">
+          <span class="pd-theme-label" aria-hidden="true">화면 테마</span>
+          <div class="pd-theme-track"><span class="pd-theme-pill" aria-hidden="true"></span>
+            ${THEMES.map(([k, n, d]) => `<button type="button" class="pd-theme-btn" role="menuitemradio" aria-checked="${k === cur}" data-theme-set="${k}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg><span>${n}</span></button>`).join('')}
+          </div>
+        </div>`;
+  }
   function profileHTML(u) {
     u = u || {};
     const name = u.name || '사용자';
@@ -683,6 +699,7 @@
       </button>
       <div class="profile-dropdown" id="profileDropdown" role="menu" aria-label="계정" hidden>
         <div class="pd-head"><span class="pd-name">${esc(name)}</span>${u.email ? `<span class="pd-email">${esc(u.email)}</span>` : ''}</div>
+        ${themeHTML()}
         <button type="button" class="pd-item" role="menuitem" data-act="notify">알림 설정</button>
         <a class="pd-item pd-logout" role="menuitem" href="/auth/logout">로그아웃</a>
       </div>
@@ -719,10 +736,16 @@
     if (!m || m.hidden) return;
     if (ev.key === 'Escape') { ev.preventDefault(); closeProfile(true); return; }
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const items = [...m.querySelectorAll('[role="menuitem"]')];
+      const items = [...m.querySelectorAll('[role^="menuitem"]')].filter((x) => x.getClientRects().length);   // 숨은 테마 버튼 제외
       const i = items.indexOf(document.activeElement);
       const n = ev.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
       ev.preventDefault(); items[n].focus();
+    }
+    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {     // 나란히 놓인 테마 버튼 사이
+      const g = document.activeElement && document.activeElement.closest('.pd-theme');
+      if (!g) return;
+      const bs = [...g.querySelectorAll('[role="menuitemradio"]')];
+      ev.preventDefault(); bs[(bs.indexOf(document.activeElement) + (ev.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length].focus();
     }
     if (ev.key === 'Tab') closeProfile(false);
   });

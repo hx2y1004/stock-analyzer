@@ -4,6 +4,7 @@ import os
 import re
 import sys
 from datetime import date, timedelta
+from asset_ver import ver
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pytest
@@ -653,4 +654,4 @@ def test_screen_table_and_round_trip():
 def test_preset_name_and_versions():
     h = open(os.path.join(S4.ROOT, "templates/_lab_arena.html"), encoding="utf-8").read()
     p = open(os.path.join(S4.ROOT, "templates/ai_bots.html"), encoding="utf-8").read()
-    assert "미국 대형주 VWAP 단타" in h and "나스닥 VWAP" not in h and "lab_arena.css?v=12" in p and "lab_arena.js?v=17" in p
+    assert "미국 대형주 VWAP 단타" in h and "나스닥 VWAP" not in h and ver(p, "lab_arena.css") >= 12 and ver(p, "lab_arena.js") >= 17

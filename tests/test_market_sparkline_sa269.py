@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+from asset_ver import sw_ver, ver
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -137,9 +138,9 @@ def test_css_container_queries():
 # ── 5) 에셋 버전 ─────────────────────────────────────────────────────────────
 def test_asset_versions():
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
-    assert "main.js?v=187" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
+    assert ver(_read("templates", "index.html"), "main.js") >= 187
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
 
 
 if __name__ == "__main__":

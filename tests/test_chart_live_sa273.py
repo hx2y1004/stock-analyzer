@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -202,5 +203,5 @@ def test_wiring_and_versions():
     assert poll.index("d.market_open === false") < poll.index("_liveChartTick(")                                        # 마감 전환이 먼저
     assert "_syncChartAfterSilent(data.chart, iv);" in _fn(js, "_silentRefreshAnalysis")
     html = _read("templates", "index.html")
-    assert "chart.js?v=21" in html and "main.js?v=187" in html
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert ver(html, "chart.js") >= 21 and ver(html, "main.js") >= 187
+    assert sw_ver(_read("static", "service-worker.js")) >= 305

@@ -12,6 +12,7 @@ import sys
 import numpy as np
 import pandas as pd
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -289,9 +290,9 @@ def test_old_gauge_removed():
 def test_guardrails_and_versions():
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 220 and not re.search(r"transition:\s*all", CSS)
     assert CSS.count("{") == CSS.count("}") and '"arena"' not in MAIN and "'arena'" not in MAIN
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and "main.js?v=187" in INDEX and A._ANALYZE_VER == "v25"
+    assert sw_ver(_read("static", "service-worker.js")) >= 305 and ver(INDEX, "main.js") >= 187 and A._ANALYZE_VER == "v25"
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@
 
   <!-- PWA -->
   <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#0b0e14" />
   <meta name="application-name" content="StockAnalyzer" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -17,8 +16,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="/static/css/style.css?v=267" />
-  <link rel="stylesheet" href="/static/css/nav_glass.css?v=3" />
+  {% include '_theme_boot.html' %}
+  <link rel="stylesheet" href="/static/css/style.css?v=268" />
+  <link rel="stylesheet" href="/static/css/nav_glass.css?v=4" />
   <script src="/static/js/nav_glass.js?v=2"></script>
   <script>
     if ('serviceWorker' in navigator) {
@@ -248,7 +248,8 @@
   {% include "_footer.html" %}
   <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
   <script src="/static/js/logo.js?v=2"></script>
-  <script src="/static/js/notify.js?v=20"></script>
+  <script src="/static/js/theme.js?v=1"></script>
+  <script src="/static/js/notify.js?v=21"></script>
 {%- if current_user.is_authenticated %}
   <script src="/static/js/alerts.js?v=3"></script>
   <script src="/static/js/ui.js?v=3"></script>

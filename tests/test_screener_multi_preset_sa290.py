@@ -11,6 +11,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -174,7 +175,7 @@ def test_static_parts():
     click = SCR[SCR.index("$$('.sc-preset').forEach((b) => b.addEventListener"):SCR.index("$('#fSort').innerHTML")]
     assert "m-open" not in click and "matchMedia" not in click                                       # 모바일에서 이어 누를 수 있게 접지 않는다
     assert ".shape-cell { display: flex; align-items: center; gap: 6px;" in _read("static", "css", "style.css")
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and "screener.js?v=56" in _read("templates", "screener.html")
+    assert sw_ver(_read("static", "service-worker.js")) >= 305 and ver(_read("templates", "screener.html"), "screener.js") >= 56
     for t in ("index", "screener", "ai_bots", "trading", "portfolio"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
     assert "style.css?v=265" not in "".join(_read("templates", f) for f in os.listdir(os.path.join(ROOT, "templates")) if f.endswith(".html"))

@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 import time
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -659,7 +660,7 @@ def test_missing_note_in_page():
     assert 'id="fundMissing" class="fund-missing" hidden' in html and "재무 자료 일부 누락" in html
     assert "fm.hidden = !(stock.fund_missing && stock.fund_missing.length)" in js
     assert ".fund-missing[hidden] { display: none; }" in _read("static", "css", "style.css")
-    assert "main.js?v=187" in html and "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert ver(html, "main.js") >= 187 and sw_ver(_read("static", "service-worker.js")) >= 305
 
 
 if __name__ == "__main__":

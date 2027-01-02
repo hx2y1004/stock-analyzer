@@ -14,6 +14,7 @@ from datetime import datetime
 
 import pandas as pd
 import pytest
+from asset_ver import ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -403,7 +404,7 @@ def test_screen_parts():
     for k, name in (("level", "지지·저항"), ("pattern", "패턴")):
         assert f'<button type="button" class="ind-chip" data-ind="{k}" aria-pressed="false">{name}</button>' in index
     at = [index.index(f"/static/js/{f}?v=") for f in ("level.js", "pattern.js", "chart.js")]
-    assert at == sorted(at) and "level.js?v=2" in index and "pattern.js?v=4" in index and "chart.js?v=21" in index
+    assert at == sorted(at) and ver(index, "level.js") >= 2 and ver(index, "pattern.js") >= 4 and ver(index, "chart.js") >= 21
     assert "level: false, pattern: false" in chart and "function closedCount(data)" in chart and "closedCount(data);" in chart
     assert len(SC.PRESETS) == 10 and SC.PRESETS[-1]["key"] == "chart_shape" and SC.PRESETS[-1]["sort"] == "shape"
     assert "function shapeSpark(x, w, h)" in scr and "지금은 거의 완성된 모양이 없어요. 장이 끝나면 새로 찾아요." in scr

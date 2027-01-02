@@ -60,7 +60,7 @@ check("실전 국내 인버스 ETF는 기타 ETF 분류로 매매차익 과세(1
 css = open(os.path.join(ROOT, "static", "css", "style.css"), encoding="utf-8").read()
 pr3 = css[css.index("PR 3 (/ai-bots v2.3"):]
 check("gradient" not in pr3, "PR 3 CSS 그라데이션 없음")
-check("#3182f6" in pr3 and "#f04452" in pr3 and "#14b8a6" in pr3, "PR 3 CSS 팔레트 (숏 파랑 · 상승 빨강 · 활성 teal)")
+check("var(--down)" in pr3 and "var(--up)" in pr3 and "var(--teal)" in pr3, "PR 3 CSS 팔레트 (숏 파랑 · 상승 빨강 · 활성 teal)")
 
 # ── ③ 프론트 (node) ─────────────────────────────────────────────────────────
 HARNESS = r"""

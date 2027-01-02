@@ -9,6 +9,7 @@ import threading
 import time
 import zipfile
 from datetime import datetime, timedelta
+from asset_ver import ver
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER"):
@@ -493,7 +494,7 @@ def test_frozen_and_wiring():
     assert _m and int(_m.group(1)) >= 234                     # 이후 릴리즈가 올려도 깨지지 않게
     for t, before in (("screener.html", "screener.js?v="), ("index.html", "main.js?v=")):
         h = open(os.path.join(root, "templates", t), encoding="utf-8").read()
-        assert 0 < h.find("disc_explain.js?v=1") < h.find(before), t
+        assert ver(h, "disc_explain.js") >= 1 and 0 < h.find("disc_explain.js?v=") < h.find(before), t
 
 
 if __name__ == "__main__":

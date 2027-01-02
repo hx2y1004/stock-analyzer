@@ -11,6 +11,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -215,10 +216,10 @@ def test_css_rules_and_versions():
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
     pages = {p: _read("templates", p) for p in ("index.html", "screener.html", "ai_bots.html", "portfolio.html", "trading.html")}
     for p, h in pages.items():
-        assert "style.css?v=267" in h and "logo.js?v=2" in h, p
-    assert "main.js?v=187" in pages["index.html"] and "trading.js?v=79" in pages["trading.html"]
-    assert "js/ai_bots.js" not in pages["ai_bots.html"] and "arena.js?v=19" in pages["ai_bots.html"]
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+        assert ver(h, "style.css") >= 267 and ver(h, "logo.js") >= 2, p
+    assert ver(pages["index.html"], "main.js") >= 187 and ver(pages["trading.html"], "trading.js") >= 79
+    assert "js/ai_bots.js" not in pages["ai_bots.html"] and ver(pages["ai_bots.html"], "arena.js") >= 19
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
 
 
 if __name__ == "__main__":

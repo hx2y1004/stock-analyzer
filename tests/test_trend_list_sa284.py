@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -292,7 +293,7 @@ def test_sub_badge_code_removed():
 def test_state_and_price_colours():
     """상태 배지는 앰버 · 파랑 · 초록 · 빨강, 가격 · 수익률은 한국식(상승 빨강 · 하락 파랑)."""
     rule = lambda sel: re.search(r"^%s \{([^}]*)\}" % re.escape(sel), CSS, re.M).group(1)
-    tone = {"pre": "var(--yellow)", "new": "#60a5fa", "on": "var(--green)", "broken": "var(--up)"}
+    tone = {"pre": "var(--yellow)", "new": "var(--info)", "on": "var(--green)", "broken": "var(--up)"}
     for k, c in tone.items():
         for sel in (f'.tr-states button.st-{k}[aria-pressed="true"]', f".tr-state.st-{k}", f".tr-guide-row.st-{k} dt"):
             assert c in rule(sel), (sel, rule(sel))
@@ -312,8 +313,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=56" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
+    assert ver(_read("templates", "screener.html"), "screener.js") >= 56 and sw_ver(_read("static", "service-worker.js")) >= 305
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 
