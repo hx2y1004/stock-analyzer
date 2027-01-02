@@ -16,12 +16,13 @@ from services import arena_exchange as EX, lab_rules_eval as LE
 MAX_PER_BOT, MAX_WATCH = 15, 50
 SOURCES = ("rule_us_pool", "top_turnover", "manual")
 MOVERS = "market_movers"                                                # 그날 본장에서 크게 오른 미국 종목 (services/market_movers.py 의 기록, v2 만)
+SURGE, DAY_OPEN = "kr_prev_surge", "kr_day_open"                        # 전 거래일에 크게 오른 한국 종목을 다음 날 시가 기준으로 삼 (market_movers 의 한국 기록)
 EVENING, NIGHT = "evening_movers", "overnight"                           # 저녁(애프터장)에 크게 오른 종목을 미국 주간거래에서만 삼 (services/night_movers.py)
 SESSIONS = {"US": ("regular", "pre", "after"), "KR": ("regular", "nxt")}
 MARKETS = ("US", "KR", "KR_ETF")                                        # KR_ETF 는 KR 거래 시간을 같이 씀
-ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close", "high55_break", "ma20_pullback", "orb_15m", "rsi_bounce", "pivot_break")
+ANCHORS = ("pullback_from_high", "vwap", "high20_break", "regular_close", "extended_close", "high55_break", "ma20_pullback", "orb_15m", "rsi_bounce", "pivot_break", DAY_OPEN)
 UPWARD = ("high20_break", "high55_break", "orb_15m", "pivot_break", "rsi_bounce")      # 목표가 위로 올라설 때 사는 것. limit_offset_pct = 따라 살 허용 폭
-DAY_ONLY = ("vwap", "high20_break", "high55_break", "orb_15m", "pivot_break")            # 정규장 전용
+DAY_ONLY = ("vwap", "high20_break", "high55_break", "orb_15m", "pivot_break", DAY_OPEN)            # 정규장 전용
 NO_DROP = ("vwap", "ma20_pullback") + UPWARD                                             # 되돌릴 낙폭이 없어 drop_retrace 를 못 쓰는 것
 SPLITS = {"1_full": (1,), "2_pyramid": (.5, .5), "2_dip": (.5, .5), "3_split": (.4, .3, .3)}      # 차수마다 사는 비율. 2_pyramid 만 오를 때, 나머지는 내릴 때 더 삼
 EXIT_KEYS = ("stop_loss_pct", "take_profit_pct", "trailing_activate_pct", "trailing_stop_pct", "max_hold_days", "force_close_eod")
@@ -34,13 +35,14 @@ UNI_FLAGS = ("ma_aligned_only", "stage2_only", "bb_squeeze_only", "profitable_on
 UNI_NUMS = {"momentum_score_min": (0, 100), "trend_score_min": (0, 100), "fundamental_score_min": (0, 100), "rs_pct_min": (0, 100), "per_max": (0.1, 1000), "pbr_max": (0.1, 100), "high52_gap_max_pct": (0, 99),
             "macd_hist_min": (-100, 100), "strong_bull_min": (0, 100), "stoch_k_min": (0, 100), "stoch_k_max": (0, 100), "atr_pct_min": (0, 100), "atr_pct_max": (0, 100)}      # 이 줄과 ma120_rising_only · golden_cross_only = 전일 일봉 지표 (lab_rules_eval.pre_tests)
 UNI_NUMS.update(short_pct_min=(0, 100), short_pct_max=(0, 100))
+UNI_NUMS.update(prev_turnover_krw_min=(0, 1e15), min_price_krw=(0, 1e8))      # 한국만: 전 거래일(가장 최근 마감) 거래대금 · 주가 하한(원)
 UNI_INTS = {"kr_foreign_streak_min": (1, 20), "kr_inst_streak_min": (1, 20), "earn_beat_streak_min": (1, 20), "theme_buzz_min": (1, 100)}      # 이 줄과 short_pct_* · kr_foreign_5d_only = 수급 · 실적 · 뉴스 (lab_rules_eval.flow_tests)
 UNI_RANGES = LE.PRE_RANGES + ("short_pct",)                              # 하한 · 상한이 모두 있는 것
 UNI_NEW = {"sort_by": "turnover", "cap_rank_max": None, "exclude_tickers": [], "excluded_sectors": [], **dict.fromkeys(UNI_FLAGS, False), "liq_grade_min": None, **dict.fromkeys(UNI_NUMS), **dict.fromkeys(UNI_INTS)}
 GUARD_NEW = {"breadth_min_pct": None, "earnings_block_before_d": 1, "earnings_block_after_d": 1, "disc_block_hours": 336, "disc_block_cats": ["offering", "insider_sell"], "upper_limit_guard_pct": None,
              "sector_cap_pct": None, "reentry_cooldown_days": None, "loss_streak_pause_cnt": None}
-BUY_NEW = {"sizing_mode": "equal", "risk_pct": None, "min_cash_pct": None, "split_buy": "1_full", "split_gap_pct": None, "weekdays": None, "open_wait_min": None, "close_cut_min": None, "exec_freq": "intraday_20s", "rules": []}
-EXIT_NEW = {"stop_mode": "fixed", "stop_atr_mult": None, "stop_swing_days": None, "sell_before_earnings": False, "stale_hold_days": None, "stale_min_pnl_pct": 0.0, "rules": []}
+BUY_NEW = {"sizing_mode": "equal", "risk_pct": None, "min_cash_pct": None, "split_buy": "1_full", "split_gap_pct": None, "weekdays": None, "open_wait_min": None, "close_cut_min": None, "exec_freq": "intraday_20s", "entry_window_kr": None, "rules": []}
+EXIT_NEW = {"stop_mode": "fixed", "stop_atr_mult": None, "stop_swing_days": None, "sell_before_earnings": False, "stale_hold_days": None, "stale_min_pnl_pct": 0.0, "max_hold_minutes": None, "rules": []}
 NEW = {"universe": UNI_NEW, "guardrails": GUARD_NEW, "buy": BUY_NEW, "exit": EXIT_NEW}
 CLOSE_ONLY_MIN = 15                                                     # exec_freq close_only: 정규장 마감 몇 분 전부터 사는지
 MOVES = ("none", "breakeven", "prev_stage")                             # 익절 단계가 끝난 뒤 손절을 옮길 곳. 첫 단계의 prev_stage 는 본절
@@ -234,7 +236,8 @@ def _buy_new(b, anchor, ses):
            "min_cash_pct": _num(b.get("min_cash_pct"), "buy.min_cash_pct", 0, 90, none=True), "split_buy": _pick(b.get("split_buy", "1_full"), "buy.split_buy", tuple(SPLITS)),
            "split_gap_pct": _num(b.get("split_gap_pct"), "buy.split_gap_pct", 0.5, 30, none=True), "weekdays": None if days == [0, 1, 2, 3, 4] else days,
            "open_wait_min": _num(b.get("open_wait_min"), "buy.open_wait_min", 0, 120, none=True, whole=True), "close_cut_min": _num(b.get("close_cut_min"), "buy.close_cut_min", 0, 120, none=True, whole=True),
-           "exec_freq": _pick(b.get("exec_freq", "intraday_20s"), "buy.exec_freq", ("intraday_20s", "close_only", "weekly")), "rules": _rules(b.get("rules") or [], "buy.rules", LE.BUY_INDS, 8)}
+           "exec_freq": _pick(b.get("exec_freq", "intraday_20s"), "buy.exec_freq", ("intraday_20s", "close_only", "weekly")),
+           "entry_window_kr": _window(b.get("entry_window_kr"), "entry_window_kr", "한국", "09:00", "15:30"), "rules": _rules(b.get("rules") or [], "buy.rules", LE.BUY_INDS, 8)}
     if out["sizing_mode"] == "atr_risk" and out["risk_pct"] is None:
         _bad("sizing_mode atr_risk 는 risk_pct 와 함께 써야 합니다")
     if out["split_buy"] != "1_full" and out["split_gap_pct"] is None:
@@ -249,17 +252,18 @@ def _exit_new(x):
     out = {"stop_mode": mode, "stop_atr_mult": _num(x.get("stop_atr_mult"), "exit.stop_atr_mult", 0.5, 10, none=True),
            "stop_swing_days": _num(5 if mode == "swing_low" and x.get("stop_swing_days") is None else x.get("stop_swing_days"), "exit.stop_swing_days", 2, 30, none=True, whole=True),
            "sell_before_earnings": _bool(x, "sell_before_earnings", name="exit.sell_before_earnings"), "stale_hold_days": _num(x.get("stale_hold_days"), "exit.stale_hold_days", 1, 250, none=True, whole=True),
-           "stale_min_pnl_pct": _num(x.get("stale_min_pnl_pct", 0.0), "exit.stale_min_pnl_pct", -50, 100), "rules": _rules(x.get("rules") or [], "exit.rules", LE.SELL_INDS, 6, sell=True)}
+           "stale_min_pnl_pct": _num(x.get("stale_min_pnl_pct", 0.0), "exit.stale_min_pnl_pct", -50, 100),
+           "max_hold_minutes": _num(x.get("max_hold_minutes"), "exit.max_hold_minutes", 1, 390, none=True, whole=True), "rules": _rules(x.get("rules") or [], "exit.rules", LE.SELL_INDS, 6, sell=True)}
     if mode == "atr" and out["stop_atr_mult"] is None:
         _bad("stop_mode atr 는 stop_atr_mult 와 함께 써야 합니다")
     return {k: v for k, v in out.items() if v != EXIT_NEW[k]}
 
 
-def _window(v):
+def _window(v, name="entry_window_ny", where="뉴욕", lo="04:00", hi="20:00"):
     if v is None:
         return None
-    if not isinstance(v, list) or len(v) != 2 or not all(isinstance(x, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x) for x in v) or not "04:00" <= v[0] < v[1] <= "20:00":
-        _bad('buy.entry_window_ny 는 뉴욕 시각 ["09:45", "15:30"] 모양이고 04:00~20:00 안이어야 합니다')
+    if not isinstance(v, list) or len(v) != 2 or not all(isinstance(x, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x) for x in v) or not lo <= v[0] < v[1] <= hi:
+        _bad(f'buy.{name} 는 {where} 시각 ["09:45", "15:30"] 모양이고 {lo}~{hi} 안이어야 합니다')
     return list(v)
 
 
@@ -290,7 +294,7 @@ def _v2(cfg, need_exit=True):
     u = cfg.get("universe")
     _keys(u, "universe", ("source", "manual_tickers", "pins", "max_candidates", "max_watch_per_bot", "min_avg_turnover_20d", "reg_change_min_pct", "reg_turnover_usd_min",
                           "reg_turnover_usd_max", "exclude_non_common_us", "exclude_half_day_after", "exclude_my_holdings", "market_na", "row_missing", *UNI_NEW))
-    source = _pick(u.get("source"), "universe.source", SOURCES + (MOVERS, EVENING))
+    source = _pick(u.get("source"), "universe.source", SOURCES + (MOVERS, EVENING, SURGE))
     manual = _tickers(u.get("manual_tickers", []), "universe.manual_tickers", markets, MAX_WATCH)
     if source == "manual" and not manual:
         _bad("universe.manual_tickers 가 비어 있습니다")
@@ -317,6 +321,10 @@ def _v2(cfg, need_exit=True):
         _bad("regular_close 와 market_movers 는 함께 써야 합니다")
     if source == MOVERS and (markets != ["US"] or "after" not in ses["US"]):
         _bad("market_movers 는 미국 애프터마켓을 켠 봇만 쓸 수 있습니다")
+    if (anchor == DAY_OPEN) != (source == SURGE):
+        _bad("kr_day_open 과 kr_prev_surge 는 함께 써야 합니다")
+    if source == SURGE and markets != ["KR"]:
+        _bad("kr_prev_surge 는 한국만 고른 봇이 쓸 수 있습니다")
     if source == EVENING:
         if anchor != "extended_close" or markets != ["US"] or ses["US"] != [NIGHT]:
             _bad("evening_movers 는 extended_close · 미국 주간거래와 함께 써야 합니다")
@@ -397,7 +405,7 @@ def _v2(cfg, need_exit=True):
                  "max_hold_days": _num(x.get("max_hold_days"), "exit.max_hold_days", 1, 250, none=True, whole=True), "force_close_eod": _bool(x, "force_close_eod", name="exit.force_close_eod"), **more},
         "trade_fill_enabled": _bool(cfg, "trade_fill_enabled"), "fill_share": _num(cfg.get("fill_share", 1), "fill_share", 0.01, 1), "dry_run": _bool(cfg, "dry_run")}
     z = out["exit"]
-    if need_exit and not z["force_close_eod"] and mode == "none" and fixed and all(z.get(k) in (None, []) for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days", "stale_hold_days", "rules")):
+    if need_exit and not z["force_close_eod"] and mode == "none" and fixed and all(z.get(k) in (None, []) for k in ("stop_loss_pct", "trailing_stop_pct", "max_hold_days", "stale_hold_days", "max_hold_minutes", "rules")):
         _bad("매도 조건이 하나는 있어야 합니다")
     if z["trailing_activate_pct"] is not None and z["trailing_stop_pct"] is None:
         _bad("trailing_activate_pct 는 trailing_stop_pct 와 함께 써야 합니다")

@@ -70,12 +70,12 @@
               <div id="laAiOut" aria-live="polite" hidden></div>
               </section>
               <div class="la-pane la-top la-wide"><label data-for="name">이름<input name="name" maxlength="32" autocomplete="off" /></label><label data-for="initial_krw">시작금 (원)<input name="initial_krw" inputmode="numeric" /></label></div>
-              <div class="ar-chips la-preset la-wide" id="laPreset" role="group" aria-label="프리셋"><span>프리셋</span><button type="button" class="ar-chip" data-preset="dip">저녁 급락 줍기</button><button type="button" class="ar-chip" data-preset="night">주간거래 급락 줍기</button><button type="button" class="ar-chip" data-preset="lead">미·한 주도주 20일 돌파</button><button type="button" class="ar-chip" data-preset="scalp">미국 대형주 VWAP 단타</button><button type="button" class="ar-chip" data-preset="krpull">한국 대형주 추세·눌림</button></div>
+              <div class="ar-chips la-preset la-wide" id="laPreset" role="group" aria-label="프리셋"><span>프리셋</span><button type="button" class="ar-chip" data-preset="dip">저녁 급락 줍기</button><button type="button" class="ar-chip" data-preset="night">주간거래 급락 줍기</button><button type="button" class="ar-chip" data-preset="kropen">한국 개장 급락 줍기 (60분 컷)</button><button type="button" class="ar-chip" data-preset="lead">미·한 주도주 20일 돌파</button><button type="button" class="ar-chip" data-preset="scalp">미국 대형주 VWAP 단타</button><button type="button" class="ar-chip" data-preset="krpull">한국 대형주 추세·눌림</button></div>
               <div class="la-field"><span>시장</span><div class="la-checks"><label><input type="checkbox" name="m_US" />미국</label><label><input type="checkbox" name="m_KR" />한국</label><label><input type="checkbox" name="m_KR_ETF" />한국 ETF</label></div></div>
               <div class="la-field" data-for="ses_US"><span>미국 거래 시간</span><div class="la-checks"><label><input type="checkbox" name="s_US_regular" />정규장</label><label><input type="checkbox" name="s_US_pre" />프리마켓</label><label><input type="checkbox" name="s_US_after" />애프터마켓</label><label><input type="checkbox" name="s_US_overnight" />주간거래</label></div></div>
               <div class="la-field" data-for="ses_KR"><span>한국 거래 시간</span><div class="la-checks"><label><input type="checkbox" name="s_KR_regular" />정규장</label><label><input type="checkbox" name="s_KR_nxt" />NXT 장외</label></div></div>
               <div class="la-tip la-wide" id="laNight" hidden><span>주간거래는 저녁 급등주를 애프터장 마지막 값 기준으로, 실제 체결량만큼만 사는 봇에서 쓸 수 있어 그 칸들을 함께 맞췄습니다.</span><button type="button" class="ab-ghost-btn" id="laNightGo">주간거래 급락 줍기 프리셋으로 채우기</button></div>
-              <label>고르는 방법<select name="source"><option value="rule_us_pool">미국 규칙 봇 후보</option><option value="top_turnover">거래대금 상위</option><option value="market_movers">그날 본장 급등주 (미국 애프터마켓)</option><option value="evening_movers">저녁 급등주 (미국 주간거래)</option><option value="manual">직접 입력</option></select></label>
+              <label>고르는 방법<select name="source"><option value="rule_us_pool">미국 규칙 봇 후보</option><option value="top_turnover">거래대금 상위</option><option value="market_movers">그날 본장 급등주 (미국 애프터마켓)</option><option value="evening_movers">저녁 급등주 (미국 주간거래)</option><option value="kr_prev_surge">전일 급등주 (한국 정규장)</option><option value="manual">직접 입력</option></select></label>
               <label data-for="max_candidates">감시 종목 수 (근접 주문 · 주간거래는 50, 그 밖은 15까지)<input name="max_candidates" inputmode="numeric" /></label>
               <label class="la-wide" data-for="manual_tickers">종목 코드 (쉼표나 줄바꿈으로 구분, 최대 50개)<textarea name="manual_tickers" rows="3" autocapitalize="characters" spellcheck="false"></textarea></label>
               <p class="la-tip la-wide" id="laCover" aria-live="polite" hidden></p>
@@ -119,6 +119,8 @@
                   <label data-for="liq_grade_min">최소 유동성 등급<select name="liq_grade_min"><option value="">제한 없음</option><option value="B">B 이상</option><option value="A">A만</option></select></label>
                   <div class="la-field la-wide"><span>20일 평균 거래대금 하한 (미국은 달러, 한국은 원)</span><div class="la-tri"><label data-for="turn_US">미국<input name="turn_US" inputmode="decimal" placeholder="제한 없음" /></label><label data-for="turn_KR">한국<input name="turn_KR" inputmode="decimal" placeholder="제한 없음" /></label><label data-for="turn_KR_ETF">한국 ETF<input name="turn_KR_ETF" inputmode="decimal" placeholder="제한 없음" /></label></div></div>
                   <label data-for="reg_change_min_pct"><span id="laChgT">정규장 등락률 하한 (%)</span><input name="reg_change_min_pct" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="prev_turnover_krw_min">전일 거래대금 하한 (원, 한국)<input name="prev_turnover_krw_min" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="min_price_krw">주가 하한 (원, 한국)<input name="min_price_krw" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="reg_turnover_usd_min"><span id="laUsd0">미국 하루 거래대금 하한 (달러)</span><input name="reg_turnover_usd_min" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="reg_turnover_usd_max"><span id="laUsd1">미국 하루 거래대금 상한 (달러)</span><input name="reg_turnover_usd_max" inputmode="decimal" placeholder="제한 없음" /></label>
                 </div></section>
@@ -131,7 +133,7 @@
               </details>
             </div>
             <div class="la-pane" id="laPane_buy" role="tabpanel" aria-labelledby="laTab_buy" hidden>
-              <label>목표가 기준<select name="anchor"><option value="pullback_from_high">고점 대비 눌림</option><option value="vwap">VWAP (정규장만)</option><option value="ma20_pullback">20일선 눌림 (정배열)</option><option value="high20_break">20일 고점 돌파 (정규장만)</option><option value="high55_break">55일 신고가 돌파 (정규장만)</option><option value="pivot_break">피벗 돌파 (정규장만)</option><option value="orb_15m">개장 15분 고가 돌파 (정규장만)</option><option value="rsi_bounce">RSI 과매도 반등</option><option value="regular_close">정규장 종가 (미국 애프터마켓)</option><option value="extended_close">애프터장 마지막 값 (미국 주간거래)</option></select></label>
+              <label>목표가 기준<select name="anchor"><option value="pullback_from_high">고점 대비 눌림</option><option value="vwap">VWAP (정규장만)</option><option value="ma20_pullback">20일선 눌림 (정배열)</option><option value="high20_break">20일 고점 돌파 (정규장만)</option><option value="high55_break">55일 신고가 돌파 (정규장만)</option><option value="pivot_break">피벗 돌파 (정규장만)</option><option value="orb_15m">개장 15분 고가 돌파 (정규장만)</option><option value="rsi_bounce">RSI 과매도 반등</option><option value="regular_close">정규장 종가 (미국 애프터마켓)</option><option value="extended_close">애프터장 마지막 값 (미국 주간거래)</option><option value="kr_day_open">당일 시가 (한국 정규장)</option></select></label>
               <p class="la-tip la-wide" id="laAnchorNote" hidden></p>
               <label data-for="pullback_atr">눌림 폭 (20일 평균 변동폭의 배수)<input name="pullback_atr" inputmode="decimal" /></label>
               <label data-for="vwap_prefilter_open_pct">시가 대비 허용 범위 (±%)<input name="vwap_prefilter_open_pct" inputmode="decimal" /></label>
@@ -150,6 +152,7 @@
                   <label data-for="close_cut_min">마감 전 매수 중단 (분)<input name="close_cut_min" inputmode="numeric" placeholder="없음" /></label>
                   <div class="la-field"><span>매수 요일</span><div class="la-days"><label><input type="checkbox" name="wd_0" />월</label><label><input type="checkbox" name="wd_1" />화</label><label><input type="checkbox" name="wd_2" />수</label><label><input type="checkbox" name="wd_3" />목</label><label><input type="checkbox" name="wd_4" />금</label></div></div>
                   <div class="la-field" data-for="window"><span>매수 시간 (뉴욕)</span><div class="la-time"><input type="time" name="win_from" aria-label="시작" /><span>~</span><input type="time" name="win_to" aria-label="끝" /></div></div>
+                  <div class="la-field" data-for="window_kr"><span>매수 시간 (한국)</span><div class="la-time"><input type="time" name="wkr_from" aria-label="시작" /><span>~</span><input type="time" name="wkr_to" aria-label="끝" /></div></div>
                 </div></section>
                 <section class="la-sec"><h4>자금 · 시장별 한도</h4><div class="la-pane">
                   <label data-for="min_cash_pct">최소 현금 (%)<input name="min_cash_pct" inputmode="decimal" placeholder="제한 없음" /></label>
@@ -184,7 +187,9 @@
               <div class="la-rr la-wide" id="laRR" hidden></div>
               <p class="la-warn la-wide" id="laRisk" hidden></p>
               <label>최대 보유 거래일<input name="max_hold_days" inputmode="numeric" placeholder="없음" /></label>
+              <label>최대 보유 시간 (분, 1~390)<input name="max_hold_minutes" inputmode="numeric" placeholder="없음" /></label>
               <div class="la-field"><span>당일 청산</span><div class="la-checks"><label><input type="checkbox" name="force_close_eod" />마감 전 모두 매도</label></div></div>
+              <p class="la-tip la-wide" data-for="cutnote" hidden><span>보유 시간이 지나 파는 주문도 실제 체결량만큼만 체결되어, 거래가 적은 종목은 몇 분에 걸쳐 나눠 팔릴 수 있습니다.</span></p>
               <details class="la-adv la-wide"><summary>고급 설정<span class="ar-subtab-n" data-adv-n hidden></span><svg class="fold-chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg></summary>
                 <section class="la-sec"><h4>손절 · 추적 익절</h4><div class="la-pane">
                   <div class="la-field"><span>매도 방식</span><div class="la-checks"><label data-for="stop_close"><input type="checkbox" name="stop_close" />손절은 마감 무렵에만</label><label data-for="vwap_loss"><input type="checkbox" name="vwap_loss" />VWAP 이탈 시 매도</label></div></div>
