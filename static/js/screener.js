@@ -314,9 +314,9 @@
     const vs = x.line.concat(...gs.map((g) => [g[1], g[3]]));
     const lo = Math.min(...vs), hi = Math.max(...vs), span = (hi - lo) || 1, denom = last || 1;
     const X = (i) => (2 + (i / denom) * (w - 4)).toFixed(1), Y = (v) => (2 + (1 - (v - lo) / span) * (h - 4)).toFixed(1);
-    const seg = (g, extra) => `<line x1="${X(g[0])}" y1="${Y(g[1])}" x2="${X(g[2])}" y2="${Y(g[3])}" stroke="#f3f6fb" ${extra}/>`;
+    const seg = (g, extra) => `<line x1="${X(g[0])}" y1="${Y(g[1])}" x2="${X(g[2])}" y2="${Y(g[3])}" stroke="var(--text)" ${extra}/>`;
     return `<svg class="shape" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" stroke-linecap="round" aria-hidden="true" focusable="false">`
-      + `<polyline points="${x.line.map((v, i) => X(i) + ',' + Y(v)).join(' ')}" stroke="#7d8ca1" stroke-width="1.2" stroke-linejoin="round"/>`
+      + `<polyline points="${x.line.map((v, i) => X(i) + ',' + Y(v)).join(' ')}" stroke="var(--text-soft3, #7d8ca1)" stroke-width="1.2" stroke-linejoin="round"/>`
       + x.segs.map((g) => seg(g, 'stroke-width="1.6"')).join('') + x.thin.map((g) => seg(g, 'stroke-width="1" stroke-dasharray="3 3" opacity=".6"')).join('') + '</svg>';
   }
   function sigCoverage(d, kind) {
@@ -507,7 +507,7 @@
 
   // ── 비교 ───────────────────────────────────────────────────────────────
   const names = {};
-  const COLORS = ['#3987e5', '#d95926', '#199e70'];       // 다크 배경 검증 팔레트 (봇 대시보드와 동일 계열)
+  const COLORS = ['#3987e5', '#d95926', '#199e70'];       // 어두운 바탕 · 흰 바탕 모두 명암비 3 이상이라 테마와 관계없이 같은 색
 
   function renderPicked() {
     $('#cmpPicked').innerHTML = S.cmp.length ? S.cmp.map((t, i) =>
@@ -611,10 +611,11 @@
     const wrap = $('#cmpChart');
     if (!wrap || !window.LightweightCharts) return;
     if (!chart) {
+      const look = window.SATheme.chart();
       chart = LightweightCharts.createChart(wrap, {
         autoSize: true,
-        layout: { background: { color: 'transparent' }, textColor: '#8b949e', fontFamily: 'inherit' },
-        grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(240,246,252,0.06)' } },
+        layout: { background: { color: 'transparent' }, textColor: look.text, fontFamily: 'inherit' },
+        grid: { vertLines: { visible: false }, horzLines: { color: look.grid } },
         rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false }, crosshair: { mode: 0 },
         localization: { priceFormatter: (v) => (v == null || !isFinite(v)) ? '' : `${v > 0 ? '+' : ''}${v.toFixed(1)}%` },
       });
@@ -638,6 +639,10 @@
     $('#cmpRetTable').innerHTML = `<table class="ab-table"><thead><tr><th>종목</th><th class="num">3M</th><th class="num">6M</th><th class="num">1Y</th></tr></thead><tbody>${
       d.items.map((it) => `<tr><td>${esc(it.name)}</td>${['3M', '6M', '1Y'].map((k) => `<td class="num ${dir((it.returns || {})[k])}">${pct((it.returns || {})[k], 1)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
+  window.addEventListener('sa:themechange', () => {
+    const look = window.SATheme.chart();
+    if (chart) chart.applyOptions({ layout: { textColor: look.text }, grid: { horzLines: { color: look.grid } } });
+  });
   function legend(param) {
     const el = $('#cmpLegend'); if (!el) return;
     el.innerHTML = lines.map(({ s, it, data, color }) => {
@@ -1047,7 +1052,7 @@
     if (!v || v.length < 2) return '<span class="tr-spark2 empty" aria-hidden="true"></span>';
     const w = 120, h = 40, p = 2, st = (w - p * 2) / (v.length - 1);
     const pts = v.map((y, j) => `${(p + j * st).toFixed(1)},${(p + (1 - y) * (h - p * 2)).toFixed(1)}`);
-    const color = v[v.length - 1] >= v[0] ? '#f04452' : '#3182f6';   // 가격 선은 상태와 관계없이 한국식 등락색
+    const color = v[v.length - 1] >= v[0] ? 'var(--up)' : 'var(--down)';   // 가격 선은 상태와 관계없이 한국식 등락색
     const id = `trg${k}`;
     return `<svg class="tr-spark2" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>

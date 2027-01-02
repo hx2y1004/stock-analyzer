@@ -19,24 +19,40 @@
   const INTRA_IVS = ['5m', '10m', '1h'];
   const REG_OPEN = { 'Asia/Seoul': 540, 'America/New_York': 570, 'Asia/Tokyo': 540, 'Asia/Hong_Kong': 570 };   // 정규장 시작 (거래소 현지 분)
   const REG_CLOSE = { 'Asia/Seoul': 930, 'America/New_York': 960, 'Asia/Tokyo': 930, 'Asia/Hong_Kong': 960 };  // 정규장 마감
-  const EXT_COLOR = '#cbd5e1';        // 장외 가격 표시 (sa-v278)
-  const BB_LINE = '#f0c35c', BB_MID = 'rgba(240,195,92,0.45)', BB_FILL = 'rgba(215,206,158,0.12)';   // 볼린저 밴드: 위아래 선 · 중심선 · 사이 채움
-  // 이동평균선: 긴 기간일수록 굵게, 긴 것부터 그려 짧은 선이 위에 온다
-  const MA_LINES = [['ma120', '#9333b5', 2], ['ma60', '#17a5a6', 2], ['ma20', '#d9273b', 1.5], ['ma5', '#0b9a60', 1.5]];
-  // 일목 구름: [선행스팬 A 선, 선행스팬 B 선, A 가 위일 때 채움, B 가 위일 때 채움] — 봉 색(빨강↑/초록↑)을 따라간다
-  const CLOUD = {
-    kr: ['#f0727c', '#4f93ea', 'rgba(207,175,175,0.45)', 'rgba(165,185,207,0.45)'],
-    us: ['#5cbf72', '#f0727c', 'rgba(172,205,180,0.4)', 'rgba(207,175,175,0.45)'],
+  // 화면 테마별 차트 색. render 가 시작할 때 P 에 담는다 (테마가 바뀌면 세 차트를 통째로 다시 그림)
+  // grid: 격자는 구름 · 볼린저 채움 위에 그려진다 → 불투명한 색이면 밝은 구름 안에서 검은 십자로 보여 늘 비치는 색을 쓴다
+  // ma: 긴 기간일수록 굵게, 긴 것부터 그려 짧은 선이 위에 온다 / bb: [위아래 선, 중심선, 사이 채움] / lines: [전환선, 기준선, 후행선]
+  // cloud: [선행스팬 A 선, 선행스팬 B 선, A 가 위일 때 채움, B 가 위일 때 채움] — 봉 색(빨강↑/초록↑)을 따라간다
+  const DARK = {
+    bg: '#161b22', text: '#8b949e', border: '#30363d', grid: 'rgba(255,255,255,0.03)', ext: '#cbd5e1',
+    candle: { us: { up: '#3fb950', down: '#f85149' }, kr: { up: '#f04452', down: '#3182f6' } },      // 초록↑ 빨강↓ / 빨강↑ 파랑↓
+    line: '#58a6ff', rsi: '#bc8cff', macd: '#58a6ff', signal: '#f0a500',
+    bb: ['#f0c35c', 'rgba(240,195,92,0.45)', 'rgba(215,206,158,0.12)'],
+    ma: [['ma120', '#9333b5', 2], ['ma60', '#17a5a6', 2], ['ma20', '#d9273b', 1.5], ['ma5', '#0b9a60', 1.5]],
+    cloud: {
+      kr: ['#f0727c', '#4f93ea', 'rgba(207,175,175,0.45)', 'rgba(165,185,207,0.45)'],
+      us: ['#5cbf72', '#f0727c', 'rgba(172,205,180,0.4)', 'rgba(207,175,175,0.45)'],
+    },
+    lines: ['#eeac4b', '#2bb97f', '#8b95a1'],
   };
-  const TENKAN = '#eeac4b', KIJUN = '#2bb97f', CHIKOU = '#8b95a1';      // 전환선 · 기준선 · 후행선
+  const LIGHT = {
+    bg: '#ffffff', text: '#4e5968', border: 'rgba(15,23,42,0.12)', grid: 'rgba(15,23,42,0.07)', ext: '#475569',
+    candle: { us: { up: '#15803d', down: '#dc2626' }, kr: { up: '#d11a3d', down: '#2563eb' } },
+    line: '#1d6fd8', rsi: '#7c3aed', macd: '#1d6fd8', signal: '#a16207',
+    bb: ['#b7791f', 'rgba(183,121,31,0.5)', 'rgba(217,160,60,0.12)'],
+    ma: [['ma120', '#9333b5', 2], ['ma60', '#0f8a8b', 2], ['ma20', '#d9273b', 1.5], ['ma5', '#0b8a55', 1.5]],
+    cloud: {
+      kr: ['#d9505d', '#2f74d6', 'rgba(224,90,104,0.16)', 'rgba(60,125,220,0.16)'],
+      us: ['#2f9a4b', '#d9505d', 'rgba(47,154,75,0.16)', 'rgba(224,90,104,0.16)'],
+    },
+    lines: ['#c27803', '#16935f', '#7b8794'],
+  };
+  const _chartPalette = () => ((document.documentElement || {}).dataset || {}).colorMode === 'light' ? LIGHT : DARK;
+  let P = DARK;
   const INTRA_BARS = 100;
   const TZ_LABEL = { 'Asia/Seoul': 'KST', 'America/New_York': 'ET' };
   // 분·시간봉 화면 표시 시간대 (X축 · 크로스헤어 · 범례). 세션 · 거래일 판정은 거래소 현지 시계(S.tz, _exDates)로 따로 한다
   const DISPLAY_TZ = 'Asia/Seoul';
-  const COLORS = {
-    us: { up: '#3fb950', down: '#f85149' },          // 초록 상승 / 빨강 하락
-    kr: { up: '#f04452', down: '#3182f6' },          // 빨강 상승 / 파랑 하락
-  };
   const store = {
     get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
@@ -71,7 +87,7 @@
   const isUSD = () => !isKRW() && (stock().currency || 'USD') === 'USD';
   const exchTz = () => (isKRW() ? 'Asia/Seoul' : { JPY: 'Asia/Tokyo', HKD: 'Asia/Hong_Kong' }[stock().currency] || 'America/New_York');
   const scheme = () => (S.color === 'auto' ? (isKRW() ? 'kr' : 'us') : S.color);
-  const palette = () => COLORS[scheme()];
+  const palette = () => P.candle[scheme()];
 
   // ── 분·시간봉 시간 ─────────────────────────────────────────────────────────
   // LWC 는 Unix 초를 UTC 시계로 그린다 → 'tz 벽시계 시각을 UTC 로 본 값'으로 옮겨 그린다 (서머타임도 봉마다 Intl 로 계산).
@@ -195,12 +211,12 @@
         const x0 = x + (x - ts.logicalToCoordinate(i - 1)) / 2;      // 마지막 봉의 오른쪽 끝
         target.useMediaCoordinateSpace(({ context: ctx, mediaSize: { width } }) => {
           if (x >= width) return;                     // 마지막 봉이 화면 밖 (지난 구간을 보는 중)
-          ctx.strokeStyle = ctx.fillStyle = EXT_COLOR;
+          ctx.strokeStyle = ctx.fillStyle = P.ext;
           ctx.lineWidth = 1; ctx.setLineDash([2, 2]);
           ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(width, y); ctx.stroke();
           ctx.setLineDash([]);
           ctx.font = '600 10px sans-serif'; ctx.textAlign = 'right';
-          ctx.lineWidth = 3; ctx.strokeStyle = '#161b22';
+          ctx.lineWidth = 3; ctx.strokeStyle = P.bg;
           ctx.strokeText('장외', width - 3, y - 5); ctx.fillText('장외', width - 3, y - 5);
         });
       },
@@ -208,19 +224,17 @@
   };
 
   // ── 차트 생성 ────────────────────────────────────────────────────────────
-  // 격자는 구름 · 볼린저 채움 위에 그려진다 → 불투명한 어두운 색이면 밝은 구름 안에서 검은 십자로 보여 비치는 흰색을 쓴다
-  const GRID = 'rgba(255,255,255,0.03)';
   function baseOptions(el, height, timeVisible) {
     return {
       width: el.clientWidth || el.parentElement.clientWidth || 600,
       height,
       localization: Object.assign({ locale: 'ko-KR', priceFormatter: fmtNum },
         S.intra ? { timeFormatter: (t) => isoOf(t).slice(0, 16).replace('T', ' ') + ' ' + TZ_LABEL[DISPLAY_TZ] } : {}),   // 크로스헤어 시간 라벨 YYYY-MM-DD HH:MM KST
-      layout: { background: { color: '#161b22' }, textColor: '#8b949e', fontSize: isMobile() ? 11 : 12 },
-      grid: { vertLines: { color: GRID }, horzLines: { color: GRID } },
+      layout: { background: { color: P.bg }, textColor: P.text, fontSize: isMobile() ? 11 : 12 },
+      grid: { vertLines: { color: P.grid }, horzLines: { color: P.grid } },
       crosshair: { mode: LWC.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#30363d', minimumWidth: isMobile() ? 56 : 70 },
-      timeScale: { borderColor: '#30363d', visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad, tickMarkMaxCharacterLength: S.tickLen,
+      rightPriceScale: { borderColor: P.border, minimumWidth: isMobile() ? 56 : 70 },
+      timeScale: { borderColor: P.border, visible: timeVisible, timeVisible: !!S.intra, secondsVisible: false, rightOffset: S.pad, tickMarkMaxCharacterLength: S.tickLen,
         tickMarkFormatter: (time, type) => (!S.intra && type > S.tickUnit ? '' : null),      // 고른 간격보다 작은 단위의 글자가 끝에 홀로 남지 않게
         minBarSpacing: 0.02, fixLeftEdge: false, lockVisibleTimeRangeOnResize: true },
       // 모바일 핵심: 세로 드래그는 페이지 스크롤로 넘기고, 가로 드래그만 차트 이동
@@ -342,7 +356,7 @@
       main.setData(dates.map((d, i) => (data.close[i] != null && data.open[i] != null
         ? { time: d, open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i] } : { time: d })));
     } else {
-      main = chart.addLineSeries({ color: '#58a6ff', lineWidth: 2, priceLineVisible: false, priceFormat: priceFormat() });
+      main = chart.addLineSeries({ color: P.line, lineWidth: 2, priceLineVisible: false, priceFormat: priceFormat() });
       main.setData(withGaps(dates, data.close));
     }
     // 캔들은 위 80%, 거래량은 아래 약 18%에 겹쳐 그림
@@ -361,21 +375,21 @@
     paintExt();
 
     if (S.cloud) {
-      const [ca, cb, up, down] = CLOUD[scheme()], close = data.close;
+      const [ca, cb, up, down] = P.cloud[scheme()], close = data.close;
       main.attachPrimitive(new CloudPrimitive(S.cloud, up, down, [ca, cb]));
-      [[data.tenkan, TENKAN], [data.kijun, KIJUN], [close.map((_, i) => close[i + 26]), CHIKOU]].forEach(([v, color]) => {
-        chart.addLineSeries({ ...ind, color, lineWidth: 1 }).setData(withGaps(dates, v));
+      [data.tenkan, data.kijun, close.map((_, i) => close[i + 26])].forEach((v, k) => {
+        chart.addLineSeries({ ...ind, color: P.lines[k], lineWidth: 1 }).setData(withGaps(dates, v));
       });
     }
     if (S.ind.bb) {      // 위아래 선 사이를 옅게 채운 띠 (중심선은 MA20 과 같은 값이라 MA 를 켜면 그 선에 덮인다)
-      const up = data.bb_upper || [], lo = data.bb_lower || [];
-      main.attachPrimitive(new CloudPrimitive(dates.map((_, i) => (up[i] != null && lo[i] != null ? { a: up[i], b: lo[i] } : null)), BB_FILL, BB_FILL));
-      [[up, BB_LINE], [data.bb_mid, BB_MID], [lo, BB_LINE]].forEach(([v, color]) => {
+      const up = data.bb_upper || [], lo = data.bb_lower || [], [edge, mid, fill] = P.bb;
+      main.attachPrimitive(new CloudPrimitive(dates.map((_, i) => (up[i] != null && lo[i] != null ? { a: up[i], b: lo[i] } : null)), fill, fill));
+      [[up, edge], [data.bb_mid, mid], [lo, edge]].forEach(([v, color]) => {
         chart.addLineSeries({ ...ind, color, lineWidth: 1 }).setData(withGaps(dates, v));
       });
     }
     if (S.ind.ma) {
-      MA_LINES.forEach(([k, color, lineWidth]) => {
+      P.ma.forEach(([k, color, lineWidth]) => {
         chart.addLineSeries({ ...ind, color, lineWidth }).setData(withGaps(dates, data[k]));
       });
     }
@@ -392,7 +406,7 @@
   function renderRSI(data, h, last) {
     const wrap = $('rsiChart');
     const rec = addChart(wrap, h, last, 'osc');
-    const s = rec.chart.addLineSeries({ color: '#bc8cff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+    const s = rec.chart.addLineSeries({ color: P.rsi, lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     s.setData(withGaps(data.dates, data.rsi));
     s.createPriceLine({ price: 70, color: 'rgba(248,81,73,0.55)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
     s.createPriceLine({ price: 30, color: 'rgba(63,185,80,0.55)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
@@ -401,7 +415,7 @@
     rec.label = (i) => {
       const v = data.rsi[i];
       const zone = v == null ? '' : v >= 70 ? ' <span class="cl-hot">과매수</span>' : v <= 30 ? ' <span class="cl-cold">과매도</span>' : '';
-      return `<b>RSI(14)</b> <span class="cl-v" style="color:#bc8cff">${v == null ? '—' : v.toFixed(1)}</span>${zone}`;
+      return `<b>RSI(14)</b> <span class="cl-v" style="color:${P.rsi}">${v == null ? '—' : v.toFixed(1)}</span>${zone}`;
     };
     return rec;
   }
@@ -413,14 +427,14 @@
     const hist = rec.chart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false, priceFormat: priceFormat() });
     hist.setData(data.dates.map((d, i) => (data.macd_hist[i] != null
       ? { time: d, value: data.macd_hist[i], color: hexA(data.macd_hist[i] >= 0 ? pal.up : pal.down, 0.7) } : { time: d })));
-    const m = rec.chart.addLineSeries({ color: '#58a6ff', lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+    const m = rec.chart.addLineSeries({ color: P.macd, lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     m.setData(withGaps(data.dates, data.macd));
-    rec.chart.addLineSeries({ color: '#f0a500', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false })
+    rec.chart.addLineSeries({ color: P.signal, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false })
       .setData(withGaps(data.dates, data.macd_signal));
     rec.series = m;
     rec.legend = addLegend(wrap);
-    rec.label = (i) => `<b>MACD</b> <span class="cl-v" style="color:#58a6ff">${fmtNum(data.macd[i])}</span>`
-      + ` <span class="cl-sub">시그널 <span style="color:#f0a500">${fmtNum(data.macd_signal[i])}</span></span>`;
+    rec.label = (i) => `<b>MACD</b> <span class="cl-v" style="color:${P.macd}">${fmtNum(data.macd[i])}</span>`
+      + ` <span class="cl-sub">시그널 <span style="color:${P.signal}">${fmtNum(data.macd_signal[i])}</span></span>`;
     return rec;
   }
 
@@ -615,6 +629,7 @@
   // ── 렌더 ────────────────────────────────────────────────────────────────
   function render(data, keepView) {
     if (!data || !data.dates || !LWC) return;
+    P = _chartPalette();
     const prevRange = keepView && S.main ? S.main.chart.timeScale().getVisibleLogicalRange() : null;
     const prevKey = S.range, prevPad = S.pad;
     S.intra = !!data.intraday;
@@ -861,7 +876,7 @@
       if (S.extLine) S.candle.removePriceLine(S.extLine);
       S.extLine = null;
     } else if (S.extLine) S.extLine.applyOptions(o);
-    else S.extLine = S.candle.createPriceLine(Object.assign(o, { color: EXT_COLOR, lineVisible: false, title: '' }));
+    else S.extLine = S.candle.createPriceLine(Object.assign(o, { color: P.ext, lineVisible: false, title: '' }));
   }
   // 마지막 봉이 보이는 동안은 점선이 화면 밖으로 나가지 않게 가격 범위에 넣는다
   function extScale(original) {
@@ -918,6 +933,7 @@
   // ── main.js 가 부르는 전역 함수 ───────────────────────────────────────────
   window.renderCharts = function (data) { bindToolbar(); fresh(); render(data, false); };
   window.setChartType = function (type) { S.type = type; if (S.data) render(S.data, true); };
+  window.addEventListener('sa:themechange', () => { if (S.data) render(S.data, true); });      // 색은 만들 때 정해지므로 메인 · RSI · MACD 를 보던 자리 그대로 다시 그린다
   window.SAChart = { state: S, applyRange, resetView, setFullscreen, fitTo, render: (d) => render(d || S.data, true), liveTick, reload, setExt };
   if (document.readyState !== 'loading') bindToolbar(); else document.addEventListener('DOMContentLoaded', bindToolbar);
 })();

@@ -13,7 +13,7 @@
   const POLE = 0.15, PDAY = 10, FWAIT = 5, FLIFE = 20, BACK = 0.5;
   const NAME = ['상승 쐐기', '하락 쐐기', '상승 삼각형', '하락 삼각형', '대칭 삼각형', '박스', '깃발'];
   const WAY = [-1, 1, 1, -1, 0, 0, 1];
-  const COLOR = '#f3f6fb', THIN = 'rgba(243,246,251,.5)';
+  const COLORS = { dark: ['#f3f6fb', 'rgba(243,246,251,.5)'], light: ['#191f28', 'rgba(25,31,40,.5)'] };      // [모양 선 · 이름, 보조 점선]
   const least = (X, a, b) => { let v = X[a]; for (let i = a + 1; i < b; i++) if (X[i] < v) v = X[i]; return v; };   // X[a..b) 최솟값
 
   function pivots(L, w) {
@@ -367,6 +367,7 @@
     const ix = [];
     for (let i = 0; i < n; i++) if (data.high[i] != null && data.low[i] != null && data.close[i] != null) ix.push(i);
     const at = ix.slice(-BARS), all = shapes(at.map((i) => data.high[i]), at.map((i) => data.low[i]), at.map((i) => data.close[i]));
+    const [COLOR, THIN] = COLORS[((document.documentElement || {}).dataset || {}).colorMode] || COLORS.dark;
     const who = (window._lastStock || {}).ticker || '';
     if (who !== owner) { owner = who; chosen = ''; }
     if (!all.length) return null;

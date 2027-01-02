@@ -291,7 +291,7 @@ function renderSummary(d) {
 // ── 자산 변화 차트 ─────────────────────────────────────────────────────────
 let _ahChart = null;
 let _ahSeriesMe = null, _ahSeriesKospi = null, _ahSeriesSp = null;
-let _ahCurrentDays = 30;
+let _ahCurrentDays = 30, _ahLast = null;
 const _bdToStr = (t) => typeof t === 'string' ? t : (t && t.year ? `${t.year}-${pad2(t.month)}-${pad2(t.day)}` : '');
 
 async function loadAssetHistory(days, btn) {
@@ -308,7 +308,16 @@ async function loadAssetHistory(days, btn) {
 
 const _ahFmtPct = (p) => (p == null || isNaN(p)) ? '—' : (p > 0 ? '+' : '') + p.toFixed(2) + '%';
 
+// 테마가 바뀌면 선 · 축 색이 모두 달라져 차트를 새로 만든다
+window.addEventListener('sa:themechange', () => {
+  if (!_ahChart || !_ahLast) return;
+  _ahChart.remove(); _ahChart = null;
+  renderAssetHistoryChart(_ahLast);
+});
+
 function renderAssetHistoryChart(data) {
+  _ahLast = data;
+  const ink = window.SATheme.ink, ME = '#22c55e', KOSPI = '#3b82f6', SP = '#f59e0b';
   const wrap = document.getElementById('assetHistoryChart');
   const empty = document.getElementById('ahEmpty');
   const summary = document.getElementById('ahSummary');
@@ -326,16 +335,17 @@ function renderAssetHistoryChart(data) {
   if (empty) empty.classList.add('hidden');
   if (!_ahChart) {
     const pctFmt = { type: 'custom', formatter: (p) => (p >= 0 ? '+' : '') + p.toFixed(2) + '%' };
+    const look = window.SATheme.chart({ text: '#9aa4b2', grid: 'rgba(255,255,255,0.04)', border: '#2a3340' });
     _ahChart = LightweightCharts.createChart(wrap, {
       autoSize: true,
-      layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#9aa4b2', fontSize: 11 },
-      rightPriceScale: { borderColor: '#2a3340' },
+      layout: { background: { type: 'solid', color: 'transparent' }, textColor: look.text, fontSize: 11 },
+      rightPriceScale: { borderColor: look.border },
       timeScale: {
-        borderColor: '#2a3340', timeVisible: false, rightOffset: 2,
+        borderColor: look.border, timeVisible: false, rightOffset: 2,
         // X축: '19일' 대신 '11/19' (90D·전체에서도 월을 바로 알 수 있게)
         tickMarkFormatter: (t) => { const s = _bdToStr(t); return s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : ''; },
       },
-      grid: { vertLines: { color: 'rgba(255,255,255,0.04)' }, horzLines: { color: 'rgba(255,255,255,0.04)' } },
+      grid: { vertLines: { color: look.grid }, horzLines: { color: look.grid } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       localization: {
         locale: 'ko-KR',
@@ -344,9 +354,9 @@ function renderAssetHistoryChart(data) {
       },
       handleScroll: { vertTouchDrag: false },
     });
-    _ahSeriesMe    = _ahChart.addLineSeries({ color: '#22c55e', lineWidth: 2, title: '', priceFormat: pctFmt });
-    _ahSeriesKospi = _ahChart.addLineSeries({ color: '#3b82f6', lineWidth: 1, title: '', lastValueVisible: false, priceLineVisible: false, priceFormat: pctFmt });
-    _ahSeriesSp    = _ahChart.addLineSeries({ color: '#f59e0b', lineWidth: 1, title: '', lastValueVisible: false, priceLineVisible: false, priceFormat: pctFmt });
+    _ahSeriesMe    = _ahChart.addLineSeries({ color: ink(ME), lineWidth: 2, title: '', priceFormat: pctFmt });
+    _ahSeriesKospi = _ahChart.addLineSeries({ color: ink(KOSPI), lineWidth: 1, title: '', lastValueVisible: false, priceLineVisible: false, priceFormat: pctFmt });
+    _ahSeriesSp    = _ahChart.addLineSeries({ color: ink(SP), lineWidth: 1, title: '', lastValueVisible: false, priceLineVisible: false, priceFormat: pctFmt });
     _ahSeriesMe.createPriceLine({ price: 0, color: '#5a6675', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
   }
   const toSeries = (arr, key) => arr.filter(p => p && p.date && p[key] != null).map(p => ({ time: p.date, value: p[key] }));
@@ -358,9 +368,9 @@ function renderAssetHistoryChart(data) {
   const me = last(snaps), ks = last(kospi), sp = last(sp500);
   if (summary) {
     const parts = [];
-    if (me != null) parts.push(`<span style="color:#22c55e">내 ${_ahFmtPct(me)}</span>`);
-    if (ks != null) parts.push(`<span style="color:#3b82f6">KOSPI ${_ahFmtPct(ks)}</span>`);
-    if (sp != null) parts.push(`<span style="color:#f59e0b">S&amp;P ${_ahFmtPct(sp)}</span>`);
+    if (me != null) parts.push(`<span style="color:${ink(ME, 4.5)}">내 ${_ahFmtPct(me)}</span>`);
+    if (ks != null) parts.push(`<span style="color:${ink(KOSPI, 4.5)}">KOSPI ${_ahFmtPct(ks)}</span>`);
+    if (sp != null) parts.push(`<span style="color:${ink(SP, 4.5)}">S&amp;P ${_ahFmtPct(sp)}</span>`);
     summary.innerHTML = parts.join(' &nbsp;·&nbsp; ');
   }
 }

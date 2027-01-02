@@ -45,7 +45,8 @@
   const stateBadge = (b, runner) => b.type === 'rule' ? (b.preview ? badge('시작 전', 0) : badge('가동 중', 1))
     : !b.is_enabled ? badge('꺼짐', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : runner === false ? badge('감시 전용', 0, '새로 사지 않음 · 보유 종목 매도는 계속') : badge('가동 중', 1);
   const NC = ['#a3e635', '#fb7185', '#c084fc', '#fde047', '#e7e5e4', '#fb923c'];                 // 커스텀 봇 선 색 (규칙 봇은 서버가 준 색)
-  const colorOf = (ov, b) => b.type === 'nocode' ? NC[Math.max(0, ov.nocode_bots.findIndex((x) => x.id === b.id)) % NC.length] : /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#8b949e';
+  const ink = (c) => window.SATheme ? window.SATheme.ink(c) : c;                                    // 라이트 모드에서만 흰 바탕에 보이게 어둡게
+  const colorOf = (ov, b) => ink(b.type === 'nocode' ? NC[Math.max(0, ov.nocode_bots.findIndex((x) => x.id === b.id)) % NC.length] : /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : '#8b949e');
   const dot = (c) => `<span class="ar-dot" style="background:${esc(c)}" aria-hidden="true"></span>`;
   function rowHtml(ov, b, sel) {
     const on = keyOf(b) === sel, { eq, ret } = totalOf(ov, b), st = stateBadge(b, ov.runner_enabled);
@@ -86,7 +87,7 @@
     const L = botsOf(ov, f).map((b) => ({ id: keyOf(b), name: b.name, color: colorOf(ov, b), dash: 0, data: cutTo(lineData(ov, b, curves, today)) })).filter((x) => x.data.length);
     if (L.length) BENCH.forEach(([k, name, color, dash]) => {                                   // 지수는 규칙 봇 응답에 들어 있는 것 (반반 지수는 두 지수를 섞은 것이라 뺌)
       const all = ov.rule_bots.filter(({ index: x }) => x && String(x.name).startsWith(k) && !/반반/.test(x.name)).map((b) => cutTo(from0(b, b.index.data))).sort((a, b) => b.length - a.length);
-      if (all.length && all[0].length) L.push({ id: `i:${k}`, name, color, dash, data: all[0] });
+      if (all.length && all[0].length) L.push({ id: `i:${k}`, name, color: ink(color), dash, data: all[0] });
     });
     return L;
   }
@@ -695,8 +696,9 @@
   function ensureChart() {
     const box = $('#laChart'), LC = window.LightweightCharts;
     if (chart || !LC) return chart;
-    chart = LC.createChart(box, { autoSize: true, layout: { background: { color: 'transparent' }, textColor: '#8b949e', fontFamily: 'inherit' },
-      grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(240,246,252,0.06)' } }, rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: 0.14 } },
+    const look = window.SATheme.chart();
+    chart = LC.createChart(box, { autoSize: true, layout: { background: { color: 'transparent' }, textColor: look.text, fontFamily: 'inherit' },
+      grid: { vertLines: { visible: false }, horzLines: { color: look.grid } }, rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: 0.1, bottom: 0.14 } },
       timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const [, m, d] = timeStr(t).split('-'); return `${+m}/${+d}`; } }, crosshair: { mode: 0 }, handleScroll: false, handleScale: false,
       ...(LC.TrackingModeExitMode ? { trackingMode: { exitMode: LC.TrackingModeExitMode.OnTouchEnd } } : {}),
       localization: { locale: 'ko-KR', timeFormatter: timeStr, priceFormatter: (v) => sign(v) } });
@@ -1230,6 +1232,12 @@
     form().addEventListener('submit', save);
     new MutationObserver(poll).observe($('#abQuantPane'), { attributes: true, attributeFilter: ['hidden'] });
     document.addEventListener('visibilitychange', poll);
+    window.addEventListener('sa:themechange', () => {
+      if (!S.ov) return;
+      const look = window.SATheme.chart();
+      if (chart) chart.applyOptions({ layout: { textColor: look.text }, grid: { horzLines: { color: look.grid } } });
+      paintList(); paintDetail(); paintChart();
+    });
     poll();
   }
   window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, holdTools, TABS, rulesHtml, RULE_BOTS, linked, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, proDiff, LEGACY, legacyMoves, legacyHtml, dupes, sizeText, rrHtml, stepSums, anchorNote, coverText, previewHtml, NUMS, BOXES, BASE, BASE2, IND, ruleRow, PRESETS, preset, aiHtml, slim };

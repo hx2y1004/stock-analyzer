@@ -64,8 +64,12 @@
   --overlay: rgba(15, 23, 42, 0.42); --stage-bg: #f8fafc; --scroll-thumb: rgba(15, 23, 42, 0.22); --scroll-thumb-hover: rgba(15, 23, 42, 0.4);
   --header-bg: rgba(255, 255, 255, 0.88); --legend-bg: rgba(255, 255, 255, 0.82); --surface-toast: #ffffff; --theme-pill: #ffffff; --hover-bg: #eef1f4; --track: #c4cbd4;
   --text-strong: #191f28; --text-soft: #333d4b; --text-soft2: #4e5968; --text-soft3: #6b7684;
+  --bub-gold: #d97706; --bub-auto: #0284c7; --bub-news: #334155; --bub-line: rgba(255, 255, 255, 0.55); --bub-flat1: #64748b; --bub-flat2: #475569; --hm-flat-c: #64748b;
+  --sig-buy1: rgba(21, 128, 61, 0.05); --sig-buy2: rgba(21, 128, 61, 0.1); --sig-neu: rgba(180, 83, 9, 0.05); --sig-sell1: rgba(220, 38, 38, 0.05); --sig-sell2: rgba(220, 38, 38, 0.08);
+  --thead: #f2f4f6; --amber: #b45309;
   --medal2: #64748b; --medal3: #9a5b1f; --up-mute: #9f4f5b; --down-mute: #4f6d92;
 }
+:root[data-color-mode="light"] .md-idx-spark-base { stroke: rgba(15, 23, 42, 0.26); }
 :root[data-color-mode="light"] .analysis-full-card { --text: #191f28; --text2: #4e5968; }
 
 /* 테마를 바꿀 때만 화면 전체를 부드럽게 섞는다 (theme.js 가 data-theme-vt 를 잠깐 붙임 — 메뉴 이동 전환 속도는 nav_glass.css 그대로) */
@@ -7774,7 +7778,7 @@ body.al-lock { overflow: hidden; }
 .hm-bubbles > svg { display: block; }
 .hm-bub-empty { display: grid; place-items: center; }
 .hm-bub { cursor: pointer; outline: none; }
-.hm-bub .hm-bub-fill { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; transition: filter .15s, stroke .15s; }
+.hm-bub .hm-bub-fill { stroke: var(--bub-line, rgba(255, 255, 255, 0.14)); stroke-width: 1; transition: filter .15s, stroke .15s; }
 .hm-bub:hover .hm-bub-fill, .hm-bub:focus-visible .hm-bub-fill { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.38); stroke-width: 1; }
 /* 링은 원래 반지름 안쪽에 바깥부터 골드(20일 주도) → 점선(자동 포착) → 흰 링(뉴스 급증). 자리는 main.js 가 정한다 */
 .hm-bub .hm-bub-lead-ring { stroke: var(--bub-gold); stroke-width: 2; }
@@ -7973,7 +7977,7 @@ a.pm-title:hover { text-decoration: underline; }
 /* 섹터맵 칸 색: 시장별 변수 (KR 기본 · US 는 [data-mkt="US"]) — 테마 버블은 main.js 가 같은 표(_HM_PAL)로 그라데이션 */
 #mdHeatmap, #mdHeatmapHint, .pg-home {
   --hm-up1: #9F1239; --hm-up2: #BE123C; --hm-up3: #F04452;
-  --hm-dn1: #1E40AF; --hm-dn2: #1D4ED8; --hm-dn3: #3182F6; --hm-flat: #30363d;
+  --hm-dn1: #1E40AF; --hm-dn2: #1D4ED8; --hm-dn3: #3182F6; --hm-flat: var(--hm-flat-c, #30363d);
 }
 #mdHeatmap[data-mkt="US"], #mdHeatmapHint[data-mkt="US"] {
   --hm-up1: #166534; --hm-up2: #15803D; --hm-up3: #22C55E;
@@ -10201,7 +10205,7 @@ a.mb-disc-link:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* 스택 표: 고정 레이아웃 · 가로 스크롤 없음 · 머리글만 살짝 밝게 */
 .ar-stack-wrap { overflow-x: visible; }
 .ar-stack { table-layout: fixed; width: 100%; }
-.ar-stack thead tr { background: #181E2B; }
+.ar-stack thead tr { background: var(--thead, #181E2B); }
 .ar-stack th { overflow: hidden; text-overflow: ellipsis; }
 .ar-stack td { padding-top: 8px; padding-bottom: 8px; overflow: hidden; vertical-align: top; }
 .ar-stack tbody tr td { background: transparent; }
