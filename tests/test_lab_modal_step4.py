@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lab_ui_stage5 import node, read
 
-LEGACY = {"ma_align", "ts_stage2_sqz", "trend_score", "ts_rs_pct", "high52_near"}
+LEGACY = {"ma_align", "ts_stage2_sqz", "trend_score", "ts_rs_pct", "high52_near", "golden_cross", "macd_gc", "strong_bull", "stoch_k", "atr_pct"}
 RULE = "const R = (...L) => JSON.stringify(L.map(([op, ind, cmp, v], i) => ({ op: i ? op : 'FIRST', ind, cmp, val: v }))), F = (o) => ({ ...L.toForm(L.BASE2), source: 'top_turnover', ...o });"
 
 
@@ -37,7 +37,7 @@ def test_css_sizes_and_colors():
     assert "min-height: 44px" in small and "font-size: 16px" in css
 
 
-def test_legacy_is_only_the_five_duplicates():
+def test_legacy_is_only_the_duplicates():
     z = node(RULE + """
       out.keys = Object.keys(L.LEGACY);
       out.fresh = L.ruleRow('buy', { op: 'FIRST', ind: 'rsi14', cmp: '<=', val: 30 }, 0);

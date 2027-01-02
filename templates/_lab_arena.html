@@ -93,6 +93,16 @@
                   <label data-for="fundamental_score_min">펀더멘털 점수 하한 (0~100)<input name="fundamental_score_min" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="high52_gap_max_pct">52주 고가에서 이 안쪽 (%)<input name="high52_gap_max_pct" inputmode="decimal" placeholder="제한 없음" /></label>
                 </div></section>
+                <section class="la-sec" data-for="pre"><h4>전일 일봉 지표</h4><div class="la-pane">
+                  <div class="la-field la-wide"><span>추세 신호</span><div class="la-checks"><label data-for="ma120_rising_only"><input type="checkbox" name="ma120_rising_only" />120일선 상승 중</label><label data-for="golden_cross_only"><input type="checkbox" name="golden_cross_only" />최근 5일 골든크로스</label></div></div>
+                  <label data-for="macd_hist_min">MACD 히스토그램 (종가 대비 %, 이 값보다 클 때. 0 = 양수)<input name="macd_hist_min" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="strong_bull_min">전일 양봉의 종가 위치 하한 (0~100, 70 = 고가 근처)<input name="strong_bull_min" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="stoch_k_min">스토캐스틱 %K 하한 (0~100)<input name="stoch_k_min" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="stoch_k_max">스토캐스틱 %K 상한 (0~100)<input name="stoch_k_max" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="atr_pct_min">하루 평균 변동폭 하한 (%)<input name="atr_pct_min" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <label data-for="atr_pct_max">하루 평균 변동폭 상한 (%)<input name="atr_pct_max" inputmode="decimal" placeholder="제한 없음" /></label>
+                  <p class="la-tip la-wide"><span>장이 끝난 뒤 하루 한 번, 시장별 거래대금 상위 400종목 · 한국 ETF 50종목 · 그날의 급등주만 계산합니다. 하루 변동폭은 1단계가 전일 종가 기준(2단계는 현재가 기준)이라 미세한 차이가 있을 수 있습니다.</span></p>
+                </div></section>
                 <section class="la-sec"><h4>재무 · 유동성</h4><div class="la-pane">
                   <label data-for="per_max">PER 상한<input name="per_max" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="pbr_max">PBR 상한<input name="pbr_max" inputmode="decimal" placeholder="제한 없음" /></label>
@@ -140,14 +150,14 @@
                   <div class="la-field la-wide"><span>시장별 하루 신규 매수 종목 수</span><div class="la-tri"><label data-for="new_US">미국<input name="new_US" inputmode="numeric" placeholder="제한 없음" /></label><label data-for="new_KR">한국<input name="new_KR" inputmode="numeric" placeholder="제한 없음" /></label><label data-for="new_KR_ETF">한국 ETF<input name="new_KR_ETF" inputmode="numeric" placeholder="제한 없음" /></label></div></div>
                 </div></section>
                 <section class="la-sec"><h4>추가 조건</h4><div class="la-pane">
-                  <div class="la-field la-wide"><span>추가 조건</span><div class="la-checks"><label><input type="checkbox" name="above_ma20" />20일선 위</label><label><input type="checkbox" name="above_ma50" />50일선 위</label><label><input type="checkbox" name="above_ma120" />120일선 위</label><label><input type="checkbox" name="ma120_rising" />120일선 상승 중</label></div></div>
+                  <div class="la-field la-wide"><span>추가 조건</span><div class="la-checks"><label><input type="checkbox" name="above_ma20" />20일선 위</label><label><input type="checkbox" name="above_ma50" />50일선 위</label><label><input type="checkbox" name="above_ma120" />120일선 위</label><label><input type="checkbox" name="ma120_rising" />120일선 상승 중 (1단계에도 있음)</label></div></div>
                   <label data-for="rsi_min"><span id="laRsiMinT">RSI 하한 (14일)</span><input name="rsi_min" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="rsi_max">RSI 상한 (14일)<input name="rsi_max" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="high55_gap_max_pct">55일 고가에서 이 안쪽 (%)<input name="high55_gap_max_pct" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="ret120_min_pct">120일 수익률 하한 (%)<input name="ret120_min_pct" inputmode="decimal" placeholder="제한 없음" /></label>
                   <label data-for="live_vol_ratio_min">거래량, 평소 같은 시각의 배수 (정규장)<input name="live_vol_ratio_min" inputmode="decimal" placeholder="제한 없음" /></label>
                   <p class="la-tip la-wide" id="laDup" hidden></p>
-                  <div class="la-field la-wide"><span>매수 조건식 (그리고가 또는보다 먼저 묶임)</span><input type="hidden" name="buy_rules" /><div id="laBuyRules"></div><button type="button" class="ab-ghost-btn la-radd" id="laBuyAdd">+ 매수 조건 추가</button><div id="laLegacy"></div><div class="la-tip"><span>이평 정배열 · Stage 2 + 볼린저 스퀴즈 · 추세 점수 · 상대강도 · 52주 고가는 1단계에서 후보를 고를 때 거릅니다.</span><button type="button" class="ab-ghost-btn" id="laToPool">1단계 필터로 가기</button></div></div>
+                  <div class="la-field la-wide"><span>매수 조건식 (그리고가 또는보다 먼저 묶임)</span><input type="hidden" name="buy_rules" /><div id="laBuyRules"></div><button type="button" class="ab-ghost-btn la-radd" id="laBuyAdd">+ 매수 조건 추가</button><div id="laLegacy"></div><div class="la-tip"><span>이평 정배열 · Stage 2 + 볼린저 스퀴즈 · 추세 점수 · 상대강도 · 52주 고가와 골든크로스 · MACD · 전일 강한 양봉 · 스토캐스틱 · 하루 변동폭은 1단계에서 후보를 고를 때 거릅니다.</span><button type="button" class="ab-ghost-btn" id="laToPool">1단계 필터로 가기</button></div></div>
                 </div></section>
               </details>
             </div>

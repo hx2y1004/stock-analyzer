@@ -8,6 +8,7 @@ LAB_RUNNER_ENABLED=1 일 때만 새로 삼(기본 0). 손절 · 익절 · 추적
 규칙 봇의 계산(rule_data._LOCK)이 도는 동안에는 1분봉을 받지 않음.
   grow   : 나눠서 매수(split_buy)의 2 · 3차. 새 매수와 같은 제한(매수 시간 · 안전장치 · LAB_RUNNER_ENABLED)을 따름
   open_night : 주간거래 봇(저녁 급등주)의 지정가를 뉴욕 20:00:00 에 한꺼번에 냄 (services/night_movers.py 가 부름, 놓치면 tick 이)
+  prefill : 전일 확정 지표(골든크로스 · MACD …)를 장 마감 30분 뒤부터 남는 시간에 조금씩 계산해 ai_cache lab_prefilter:{시장}:{기준일} 한 줄로. 후보 고르기 · 미리보기는 이 줄을 읽기만 함
 수급 · 실적 · 공매도(_late)는 다른 조건을 모두 채워 막 사거나 팔 종목만, 뒤에서(D["bg"]) 받아 30분 동안 다시 씀 — 받는 동안 이 루프는 기다리지 않고 다음 차례에 봄.
 """
 import json
@@ -54,11 +55,15 @@ BAD_NEWS = {"offering": "유상증자", "insider_sell": "내부자 매도", "mat
 LEVERED = re.compile(r"레버리지|인버스|곱버스|(?<![A-Z0-9])(2X|3X|ULTRA|ULTRAPRO|ULTRASHORT)(?![A-Z0-9])")      # 분류 기록이 없는 종목은 이름으로 (arena_worker classify_leverage 와 같은 낱말)
 RAW = {"regular": "regular", "premarket": "pre", "afterhours": "after"}     # 미국 주간거래(overnight)는 session(night=True) 만 앎
 
+PRE_TOP, PRE_ETF, PRE_PART = 400, 50, 40      # 전일 지표를 만들어 두는 종목: 시장별 거래대금 상위 · 한국 ETF · 한 번에 이어 보는 수
+PRE_TTL, PRE_KEEP = 300, 7      # 저장한 줄을 메모리에서 다시 쓰는 시간(초) · 보관 기간(일)
+PRE_WAIT = "전일 지표 준비 중"
 LATE_TTL, LATE_MISS, LATE_MAX = 1800, 300, 200      # 뒤에서 받은 값: 다시 쓰는 시간 · 못 받았을 때 쉬는 시간(초) · 최대 항목 수
 
-D = {}                          # db · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have) · Snapshot · Disclosure · Holding · Signal · PosState · Movers · Trend · Liquidity · Breadth · Lead(ScreenerSignal) · bg(함수를 뒤에서 실행) · late{이름: 종목 → 값}
+D = {}                          # db · Universe · prices(종목들) · daily(종목) · minutes(종목, 시장, 날, until, have) · Snapshot · Disclosure · Holding · Signal · PosState · Movers · Trend · Liquidity · Breadth · Lead(ScreenerSignal) · bg(함수를 뒤에서 실행) · late{이름: 종목 → 값} · ai_cache(전일 지표)
 _MEM = {"last": 0.0}
 _SRC, _DAY, _LIVE, _MIN, _TIER, _WAIT, _SNAP, _LATE = {}, {}, {}, {}, {}, {}, {}, {}
+_PRE, _BUILD, _PRE_LOCK = {}, {}, threading.Lock()       # 시장마다 읽어 둔 전일 지표 · 만드는 중인 것
 GUARD = threading.RLock()       # 주문 한 건과 설정 변경 · 초기화가 겹치지 않게
 OPENING = threading.Lock()      # 20:00 의 첫 주문은 한 곳에서만
 CLOSES = ("regular_close", "extended_close")        # 끝난 장의 마지막 값에서 정한 폭만큼 떨어진 지정가를 걸어 두는 매수
@@ -68,7 +73,7 @@ def init(deps):
     D.update(deps)
     _MEM.clear()
     _MEM["last"] = 0.0
-    for m in (_SRC, _DAY, _LIVE, _MIN, _TIER, _WAIT, _SNAP, _LATE):
+    for m in (_SRC, _DAY, _LIVE, _MIN, _TIER, _WAIT, _SNAP, _LATE, _PRE, _BUILD):
         m.clear()
 
 
@@ -336,8 +341,13 @@ def _grade(pool, r):
     return r.get("grade") or (EX.grade_of(pool[:2], r["turnover"]) if r.get("turnover") else None)
 
 
-def discover(cfg, now):
-    """v2 설정 한 장의 후보를 로컬 DB 만으로 고름 → (줄들, 데이터가 없어 뺀 수). 줄 = {ticker, name, price, change, earn, daily, pin}, 핀 → 고른 정렬 기준(기본 거래대금) 큰 순.
+def _uses_pre(cfg):
+    """전일 확정 지표로 후보를 거르는 봇인지. 직접 고른 종목은 거르지 않음"""
+    return "v2" in cfg and cfg["v2"]["universe"]["source"] != "manual" and bool(LE.pre_tests(cfg["v2"]["universe"]))
+
+
+def discover(cfg, now, need=None):
+    """v2 설정 한 장의 후보를 로컬 DB 만으로 고름(전일 지표도 저장해 둔 것만 읽음). need = 전일 지표만 없는 종목을 담아 받을 목록 → (줄들, 데이터가 없어 뺀 수). 줄 = {ticker, name, price, change, earn, daily, pin}, 핀 → 고른 정렬 기준(기본 거래대금) 큰 순.
     시장에 아예 없는 값(ETF 의 실적일 · 등락률, 한국의 달러 거래대금)은 market_na, 이 종목만 비어 있는 값은 row_missing 을 따름"""
     import services.market_movers as MM
     z, pool, L = cfg["v2"], cfg["pool"], _local(cfg["pool"], now)
@@ -363,7 +373,8 @@ def discover(cfg, now):
              (u["liq_grade_min"] is not None, False, lambda r, v: _grade(pool, r), lambda x: x <= u["liq_grade_min"]),
              (u["nxt_only"], pool == "US", lambda r, v: r.get("nxt"), bool),
              (g["earnings_block"], pool == "KR_ETF", lambda r, v: r["earn"], lambda x: True)]                  # 실적일이 가까운 종목은 줄에 남기고 살 때 막음
-    tests, out = [x[1:] for x in tests if x[0]], []
+    tests, out, pre = [x[1:] for x in tests if x[0]], [], LE.pre_tests(u)
+    made = _pre(pool[:2], now)["rows"] if pre else {}
     key = None if hot or u["source"] == "manual" else u["sort_by"]
     names = [(t, None) for t in own(u["manual_tickers"])] if u["source"] == "manual" else sorted(((t, x["turnover"]) for t, x in L.items()), key=lambda x: (-(x[1] or 0), x[0])) if hot else _source(u["source"], pool, now, 2000)
     if key and key != "turnover":                                       # 값이 없는 종목은 뒤로, 같으면 거래대금 큰 순
@@ -385,6 +396,14 @@ def discover(cfg, now):
                     missing += no
                 elif not ok(x):
                     no = True
+                if no:
+                    break
+            if not no and pre and t not in made and need is not None:
+                need.append(t)
+            for k, ok in () if no else pre:
+                x = (made.get(t) or {}).get(k)
+                no = u["row_missing"] == "exclude" if x is None else not ok(x)
+                missing += no and x is None
                 if no:
                     break
             if no:
@@ -490,6 +509,123 @@ def _load_daily(tickers, now, sec=DAILY_SEC):
         now_row = next((r for r in rows if r[0] == today and today > done), None)
         if blind and now_row:
             L["open"], L["high"] = now_row[1], max(now_row[2], L.get("high") or 0)
+
+
+# ── 전일 확정 지표 (1단계 사전 필터) ────────────────────────────────────
+def _pre_key(m, day):
+    return f"lab_prefilter:{m}:{day}"
+
+
+def _pre(m, now):
+    """저장해 둔 전일 지표 → {ready, day 기준일, rows{종목: LE.prefilter 의 값}}. 새 거래일의 것이 다 만들어질 때까지는 그 전 거래일의 것을 씀. 읽기만 하고 외부 호출 없음"""
+    done, hit = _done_day(m, now), _PRE.get(m)
+    if hit and hit["done"] == done and 0 <= now - hit["at"] < (PRE_TTL if hit["ready"] else 60):
+        return hit
+    get = lambda d: (D["ai_cache"].get(_pre_key(m, d), use_mem=False) or [None])[0] if D.get("ai_cache") else None
+    day, cur = done, get(done)
+    if not (cur and cur["full"]):
+        day = MH.prev_trading_day(m, done)
+        old = get(day)
+        cur = {"full": bool(old and old["full"]), "rows": {**(old or {}).get("rows", {}), **(cur or {}).get("rows", {})}}
+    hit = _PRE[m] = {"done": done, "at": now, "ready": cur["full"], "day": day, "rows": cur["rows"]}
+    return hit
+
+
+def _save_pre(m, day, rows, now, full=False):
+    """그날의 줄에 더해 저장. full = 정해 둔 범위를 다 계산함"""
+    with _PRE_LOCK:                                                     # 저녁 급등주(night_movers)는 다른 스레드에서 더함
+        old = (D["ai_cache"].get(_pre_key(m, day), use_mem=False) or [None])[0] or {"full": False, "rows": {}}
+        D["ai_cache"].put(_pre_key(m, day), None, "lab_prefilter", {"at": now, "full": full or old["full"], "rows": {**old["rows"], **rows}}, None, PRE_KEEP * 86400, use_mem=False, purge_expired_same_type=True)
+        _PRE.pop(m, None)
+
+
+def _collect(tickers, m, now, sec, drop=False):
+    """일봉을 받아 전일 지표로 → (값들, 시간이 모자라 못 본 종목, 자료가 없는 종목). drop = 감시하지 않는 종목의 일봉은 메모리에 남기지 않음"""
+    had, done, rows, rest, bad = set(_DAY), _done_day(m, now), {}, [], []
+    _load_daily(tickers, now, sec)
+    for t in tickers:
+        z = _DAY.get(t)
+        if z and z["key"] == done:
+            rows[t] = LE.prefilter(z["ind"])
+            if drop and t not in had:
+                _DAY.pop(t, None)
+        else:
+            (bad if z and z["key"] is None and now < z["retry"] else rest).append(t)
+    if drop and D.get("daily") is None:
+        import services.toss_api as toss
+        for t in tickers:
+            toss._daily_cache.pop(toss.to_toss_symbol(t), None)
+    return rows, rest, bad
+
+
+def _pre_scope(bots, m, now):
+    """봇의 후보와 상관없이 늘 만들어 두는 종목: 거래대금 상위 + 한국 ETF + 켜진 봇의 핀"""
+    L = [t for t, _ in _source("top_turnover", m, now, PRE_TOP)] + ([t for t, _ in _source("top_turnover", "KR_ETF", now, PRE_ETF)] if m == "KR" else [])
+    return L and list(dict.fromkeys(L + [t for a, cfg in bots if a.is_enabled is not False and "v2" in cfg for t in cfg["v2"]["universe"]["pins"] if EX.market_of(t) == m]))
+
+
+def _prefill(bots, now, sec):
+    """이번 차례에 남은 시간(sec)만큼 전일 지표를 만듦. 그날 급등주 봇의 후보(범위 밖의 소형주)가 먼저"""
+    if D.get("ai_cache") is None or sec <= 0 or R._LOCK.locked():       # 규칙 봇이 자료를 받는 중이면 양보
+        return
+    end = time.monotonic() + sec
+    for v in (v for a, cfg in bots if a.is_enabled is not False for v in cfg["views"]):
+        if _uses_pre(v) and v["v2"]["universe"]["source"] in (LC.MOVERS, LC.EVENING):
+            need = []
+            discover(v, now, need)
+            need = [t for t in need[:LC.MAX_WATCH] if now >= (_DAY.get(t) or {}).get("retry", 0)]
+            rows = _collect(need, "US", now, end - time.monotonic())[0] if need else {}
+            if rows:
+                _save_pre("US", _done_day("US", now), rows, now)
+    for m in sorted(("US", "KR"), key=lambda m: session(m, now) is None):
+        day, b = _done_day(m, now), _BUILD.get(m)
+        if b is None or b["day"] != day:
+            p = _pre(m, now)
+            L = [] if p["ready"] and p["day"] == day else _pre_scope(bots, m, now)
+            if not L and not p["ready"]:                                # 종목 표가 아직 비어 있음
+                continue
+            b = _BUILD[m] = {"day": day, "todo": L, "rows": {}, "bad": [], "size": len(L), "at": 0, "tries": 0}
+        if not b["todo"] or now < b["at"]:
+            continue
+        while b["todo"]:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            rows, rest, bad = _collect(b["todo"][:PRE_PART], m, now, left, drop=True)
+            b["rows"].update(rows)
+            b["bad"] += bad
+            b["todo"] = rest + b["todo"][PRE_PART:]
+        ok = len(b["rows"]) * 2 >= b["size"]                            # 절반도 못 받았으면 시세 장애로 보고 저장하지 않음 (예전 값을 계속 씀)
+        if ok:
+            _save_pre(m, day, b["rows"], now, full=True)
+        log.info("[RUNNER] 전일 지표 %s %s: %d/%d종목", m, day, len(b["rows"]), b["size"])
+        b["tries"] += 1
+        if b["bad"] and (not ok or b["tries"] < 3):
+            b.update(todo=b["bad"], bad=[], at=now + RETRY)
+        elif ok:
+            b["rows"] = {}
+
+
+def warm_pre(names):
+    """주간거래 전(19:50 이전)에 저녁 급등주의 전일 지표를 더해 둠. names() = 그때의 후보. 전일 지표를 쓰는 주간거래 봇이 없으면 아무것도 하지 않음 → 더한 수"""
+    if D.get("ai_cache") is None or not any(a.is_enabled is not False and _is_night(cfg) and any(map(_uses_pre, cfg["views"])) for a, cfg in _bots()):
+        return 0
+    now = EX._now()
+    have = _pre("US", now)["rows"]
+    L = [t for t in names() if t not in have]
+    rows = _collect(L, "US", now, 120)[0] if L else {}
+    if rows:
+        _save_pre("US", _done_day("US", now), rows, now)
+    return len(rows)
+
+
+def pre_cover(cfg, now):
+    """후보 가운데 전일 지표가 있는 종목 수 → {ready, day, have, total} | None(쓰지 않는 봇). 화면의 미리보기용"""
+    if not _uses_pre(cfg):
+        return None
+    p, src = _pre(cfg["pool"][:2], now), cfg["v2"]["universe"]["source"]
+    L = NM.latest(now)[1] if src == LC.EVENING else _movers(now)[1] if src == LC.MOVERS else [t for t, _ in _source(src, cfg["pool"], now, 2000)]
+    return {"ready": p["ready"], "day": str(p["day"]), "have": sum(t in p["rows"] for t in L), "total": len(L)}
 
 
 def _observe(t, px, ts, now):
@@ -1753,6 +1889,8 @@ def _gate(a, cfg, px, now):
         return "아직 실행되지 않는 설정: " + " · ".join(cfg["pending"])
     if why := _time_gate(cfg, now):
         return why
+    if _uses_pre(cfg) and not _pre(m, now)["ready"]:                    # 저장해 둔 것이 하나도 없는 첫 기동 때만
+        return PRE_WAIT
     if g["index_drop_stop_pct"] is not None:
         x = _index_drop(m, px, now)
         if x is None or x <= -g["index_drop_stop_pct"]:
@@ -1847,7 +1985,9 @@ def watch(bots, now, on, left, first=False):
     px = _prices(names) if keep and names else {}
     for t, (p, ts) in px.items():
         _observe(t, p, ts, now)
+    t0 = time.monotonic()
     _load_daily([] if first else sorted(index) + sorted(daily - index, key=lambda t: session(EX.market_of(t), now) is None), now)      # 지금 거래 중인 시장부터
+    _MEM["daily"] = time.monotonic() - t0
     want = {p.ticker: -1 for p in held_px if session(p.market, now) == "regular"}      # 1분봉 몫은 보유 종목이 먼저
     for a, cfg in live:
         for k, v in enumerate(cfg["views"]):
@@ -1903,13 +2043,14 @@ def watch(bots, now, on, left, first=False):
                         for x in (sig, new) if dry else (wait, new):
                             x.add(t)
                         z["reason"] = "가상 매수 기록됨" if dry else "주문함"
-        _SNAP[aid] = {"at": now, "session": opened or "closed", "items": items, "dropped": sum(t not in keep for t in mine[aid])}
+        wait_pre = any(_uses_pre(v) and not _pre(v["market"], now)["ready"] for v in whole["views"])
+        _SNAP[aid] = {"at": now, "session": opened or "closed", "items": items, "dropped": sum(t not in keep for t in mine[aid]), "notice": PRE_WAIT if wait_pre else None}
     return n
 
 
 def snapshot(agent_id):
     """화면용 감시 상태(메모리). 아직 한 번도 안 돌았으면 빈 목록"""
-    return _SNAP.get(agent_id) or {"at": None, "session": None, "items": [], "dropped": 0}
+    return _SNAP.get(agent_id) or {"at": None, "session": None, "items": [], "dropped": 0, "notice": None}
 
 
 def forget(agent_id):
@@ -1979,7 +2120,7 @@ def tick(now=None):
     open_night(now)
     if 0 <= now - _MEM["last"] < CYCLE:
         return 0
-    _MEM["last"] = now
+    _MEM.update(last=now, daily=0)
     s, n = D["db"].session, 0
     try:
         bots = _bots()
@@ -1992,6 +2133,7 @@ def tick(now=None):
         day = NM.night_day(now)                                         # 20:00 의 첫 주문이 끝나기 전에는 그 봇을 같이 보지 않음 (빈 자리를 두 곳에서 세지 않게)
         n += watch([(a, cfg) for a, cfg in bots if day is None or not _is_night(cfg) or _MEM.get("night") == day], now, on, MAX_SEND - n)
         _clean(now)
+        _prefill(bots, now, DAILY_SEC - _MEM["daily"])
     except Exception as e:
         s.rollback()
         log.warning("[RUNNER] %s: %s", type(e).__name__, e)

@@ -237,11 +237,12 @@ def preview():
         for t, m, at in P.query.filter(P.agent_id == a.id, P.qty > 0).with_entities(P.ticker, P.market, P.opened_at):
             if at and RUN.datetime.fromtimestamp(EX._epoch(at), LR._tz(m)).date() < LR._today(m, now):
                 held.add(t)
-    lim, lists, missing = LC.limits(cfg), [], 0
+    lim, lists, missing, pre = LC.limits(cfg), [], 0, []
     for v in LC.views(cfg):
         rows, n = RUN.discover(v, now)
         lists.append([(v, r) for r in rows])
         missing += n
+        pre += filter(None, [RUN.pre_cover(v, now)])
     S = RUN.D.get("Snapshot")
     at = S.query.with_entities(EX._db().func.max(S.price_updated_at)).filter(S.market.in_(cfg["markets"])).scalar() if S is not None else None
     if cfg["universe"]["source"] == LC.MOVERS:
@@ -254,7 +255,8 @@ def preview():
     even = LC.breakeven(cfg)
     return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(RUN.deal(lists, lim["watch"]), 1)], "matched": sum(map(len, lists)), "missing": missing,
                       "limits": lim, "breakeven": even is not None and {"win_rate_pct": even, "warn": even >= 50} or None, "pending": LC.pending(cfg),
-                      "price_at": price_at, "dry_run_count": _dry_count(a) if a is not None else 0})
+                      "price_at": price_at, "prefilter": {"ready": all(x["ready"] for x in pre), "day": min(x["day"] for x in pre), "have": sum(x["have"] for x in pre), "total": sum(x["total"] for x in pre)} if pre else None,
+                      "dry_run_count": _dry_count(a) if a is not None else 0})
 
 
 @bp.route("/ai-draft", methods=["POST"])

@@ -1,6 +1,7 @@
 """미국 주간거래(뉴욕 20:00~04:00)에 살 저녁 급등주 — 애프터장 마지막 값과 16~20시 거래대금을 20:00 전에 정해 그 주간거래 동안 고정한다.
 
 후보는 market_movers_daily 의 session "after" 기록. 그 기록의 값은 늦을 수 있어 토스로 다시 확인한다.
+- pre   19:40 : 전일 지표로 거르는 주간거래 봇이 있을 때만, 그때까지의 급등주 일봉 지표를 미리 더해 둠(D["pre"] = lab_runner.warm_pre)
 - warm  19:57 : 지금 값으로 크게 오른 종목만 추리고 1분봉으로 16시부터의 거래대금을 셈. 종목 정보 · 환율도 미리 받아 둠
 - final 19:59 : 1분봉을 이어 받고, 20:00 직전까지 현재가를 물어 마지막 값을 정해 저장 → 20:00:00 에 바로 주문(D["open"])
 - late        : 20:00 뒤에 켜졌는데 기록이 없으면 1분봉만으로 같은 값을 구함. 일요일 · 휴일 저녁에는 직전 거래일의 기록을 읽어 20:00 에 주문만 함
@@ -12,11 +13,11 @@ from datetime import datetime, timedelta, timezone
 
 import market.market_hours as mh
 
-D = {}                          # app · db · ai_cache · Movers · submit · floor()(봇들이 정한 가장 낮은 상승률) · ready(종목들)(주문 준비) · open()(주문) · prices(종목들) · bars(종목, 끝)
+D = {}                          # app · db · ai_cache · Movers · submit · floor()(봇들이 정한 가장 낮은 상승률) · ready(종목들)(주문 준비) · open()(주문) · pre(후보를 주는 함수)(전일 지표) · prices(종목들) · bars(종목, 끝)
 FLOOR, SLACK = 20, 4            # 기본 상승률 하한 %, 마감 직전에 넘을 수 있어 미리 봐 두는 폭
 MOST = 50                       # 1분봉을 받을 종목 수
 KEEP_DAYS = 14
-WARM_SEC, FINAL_SEC, GAP = 180, 55, 0.2      # 20:00 몇 초 전부터, 토스 요청 사이 간격
+WARM_SEC, FINAL_SEC, GAP, PRE_SEC = 180, 55, 0.2, (1200, 600)      # 20:00 몇 초 전부터, 토스 요청 사이 간격
 _JOB = threading.Lock()
 _mem = {"done": {}, "retry": 0.0, "bars": {}, "picks": {}, "miss": {}}
 
@@ -186,6 +187,10 @@ def warm(day, now):
     return len(L)
 
 
+def pre(day, now):
+    return D["pre"](lambda: list(_shortlist(day, _floor())))
+
+
 def final(day, now, clock=time.time, sleep=time.sleep):
     """20:00 직전까지 마지막 값을 확인해 저장"""
     a, b, floor = _at(day, (16, 0)), _at(day, mh.US_NIGHT_OPEN), _floor()
@@ -244,6 +249,10 @@ def _due(now):
     """지금 할 일 → (이름, 저녁의 날짜) | None"""
     done, n = _mem["done"], _ny(now)
     left = _at(n.date(), mh.US_NIGHT_OPEN) - now
+    if D.get("pre") and PRE_SEC[1] < left <= PRE_SEC[0] and _mem["retry"] <= now:
+        today = n.date()
+        if mh.is_trading_day("US", today) and full_day(today) and done.get("pre") != (str(today), str(today)):
+            return "pre", today
     if 0 < left <= WARM_SEC:
         today, opens = n.date(), mh.us_session(now=_ny(now + left)) == "overnight"
         if mh.is_trading_day("US", today):
@@ -287,7 +296,7 @@ def _run(job, day, now):
                         D["ready"](list(rows))
                     n = len(rows)
                 else:
-                    n = {"warm": warm, "final": final, "settle": settle, "late": late}[job](day, now)
+                    n = {"pre": pre, "warm": warm, "final": final, "settle": settle, "late": late}[job](day, now)
                 _mem["done"][job] = str(day), str(day if job == "settle" else here)
                 _log(f"{job} {day}: {n}종목 ({time.monotonic() - t0:.1f}초)")
                 if job == "open" or job == "final" and mh.us_session(_ny(b)) == "overnight":

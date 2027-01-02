@@ -36,7 +36,8 @@ LABEL = {"max_candidates": "감시 종목 수", "max_watch_per_bot": "감시 종
          "month_mdd_stop_pct": "이번 달 낙폭 매수 중단", "swap_loss_pct": "종목 교체", "index_drop_stop_pct": "지수 하락 매수 중단", "fill_share": "체결량 중 내 몫", "manual_tickers": "직접 고른 종목", "pins": "늘 감시할 종목",
          "sort_by": "정렬 기준", "cap_rank_max": "시가총액 순위", "exclude_tickers": "제외 종목", "excluded_sectors": "제외 섹터", "ma_aligned_only": "이평 정배열", "stage2_only": "Stage 2 상승 추세", "bb_squeeze_only": "볼린저 스퀴즈",
          "profitable_only": "흑자 기업만", "exclude_leveraged_inverse": "레버리지 · 인버스 제외", "nxt_only": "NXT 거래 종목만", "liq_grade_min": "최소 유동성 등급", "momentum_score_min": "모멘텀 점수 하한", "trend_score_min": "추세 점수 하한",
-         "fundamental_score_min": "펀더멘털 점수 하한", "rs_pct_min": "상대강도 하한", "per_max": "PER 상한", "pbr_max": "PBR 상한", "high52_gap_max_pct": "52주 고가와의 거리", "breadth_min_pct": "시장 폭 하한",
+         "fundamental_score_min": "펀더멘털 점수 하한", "rs_pct_min": "상대강도 하한", "per_max": "PER 상한", "pbr_max": "PBR 상한", "high52_gap_max_pct": "52주 고가와의 거리", "ma120_rising_only": "120일선 상승", "golden_cross_only": "골든크로스",
+         "macd_hist_min": "MACD 히스토그램 하한", "strong_bull_min": "전일 강한 양봉", "stoch_k_min": "스토캐스틱 하한", "stoch_k_max": "스토캐스틱 상한", "atr_pct_min": "하루 변동폭 하한", "atr_pct_max": "하루 변동폭 상한", "breadth_min_pct": "시장 폭 하한",
          "earnings_block_before_d": "실적 발표 전 차단 일수", "earnings_block_after_d": "실적 발표 뒤 차단 일수", "disc_block_hours": "악재 공시 차단 시간", "disc_block_cats": "악재 공시 종류", "upper_limit_guard_pct": "상한가 근접 차단",
          "sector_cap_pct": "섹터 비중 상한", "reentry_cooldown_days": "손실 매도 뒤 재매수 금지", "loss_streak_pause_cnt": "연속 손실 매수 중단",
          "sizing_mode": "종목별 비중 방식", "risk_pct": "종목당 위험", "min_cash_pct": "최소 현금", "split_buy": "분할 매수", "split_gap_pct": "분할 간격", "weekdays": "매수 요일", "open_wait_min": "개장 후 대기", "close_cut_min": "마감 전 매수 중단", "exec_freq": "실행 주기",
@@ -60,6 +61,7 @@ universe: manual_tickers(미국 AAPL · 한국 005930.KS 모양, 사용자가 �
 universe 정렬: sort_by turnover(거래대금) | total_score(종합 점수) | rs_pct(상대강도 RS) | momentum_score | trend_score | fundamental_score | quality_score | upside_pct(목표가 상승여력)
 universe 거르기(true/false): ma_aligned_only(5>20>60일선 정배열), stage2_only(Stage 2 중장기 상승 추세), bb_squeeze_only(볼린저 스퀴즈), profitable_only(흑자 기업만), exclude_leveraged_inverse(레버리지 · 인버스 제외), nxt_only(한국 NXT 거래 종목만)
 universe 거르기(값): cap_rank_max 1~2000(시가총액 상위 몇 위까지), liq_grade_min "A"|"B"(B 면 A·B), exclude_tickers(빼고 싶은 종목 코드), excluded_sectors(빼고 싶은 섹터 이름, sectors 를 받았으면 그 안에서만), momentum_score_min · trend_score_min · fundamental_score_min 0~100, rs_pct_min 0~100(클수록 강함, RS 상위 20% = 80), per_max, pbr_max, high52_gap_max_pct(52주 고가에서 이 % 안쪽)
+universe 전일 일봉 지표: ma120_rising_only(true/false, 120일선 상승), golden_cross_only(true/false, 최근 5거래일 안 5·20일선 또는 20·60일선 골든크로스), macd_hist_min(MACD 히스토그램이 종가의 이 % 보다 클 때, 양수 전환 = 0), strong_bull_min 0~100(전일 양봉의 종가 위치, 강한 양봉 = 70), stoch_k_min · stoch_k_max 0~100, atr_pct_min · atr_pct_max(하루 평균 변동폭 %)
 buy.anchor: pullback_from_high(20일 고점에서 눌렸을 때) | ma20_pullback(정배열 종목이 20일선까지 눌렸을 때) | vwap(당일 VWAP 까지 내려왔을 때, 정규장만) | high20_break(20일 고점 돌파, 정규장만) | high55_break(55일 신고가 돌파, 정규장만) | pivot_break(추세 셋업의 피벗 돌파, 정규장만) | orb_15m(개장 첫 15분 고가 돌파, 정규장만) | rsi_bounce(RSI 가 conditions.rsi_min(기본 30) 이하였다가 다시 넘어설 때) | regular_close(정규장 종가 기준 지정가, market_movers 와 함께만) | extended_close(애프터장 마지막 값 기준 지정가, evening_movers 와 함께만)
 buy: pullback_atr(눌림 폭 = 20일 평균 변동폭의 배수, 0.1~20), limit_offset_pct(목표가 조정 -30~30. 종가 -5% 매수면 -5, 돌파 · 반등이면 뒤따라 살 허용 폭 양수), order_near_pct(목표가까지 이만큼 남았을 때만 주문, vwap · 돌파 · 반등에는 못 씀), entry_window_ny ["HH:MM","HH:MM"](뉴욕 시각), max_positions 1~20, max_single_weight_pct 1~100, max_positions_by_market · max_weight_by_market · max_new_per_day_by_market {시장: 숫자}
 buy 비중: sizing_mode equal(균등) | atr_risk(변동성이 클수록 작게, 손절되면 총자산의 risk_pct 0.1~10 % 를 잃는 크기) | score_weight(점수에 비례), min_cash_pct 0~90(늘 남겨 둘 현금)
@@ -73,7 +75,7 @@ exit.rules: 최대 6줄, buy.rules 와 같은 모양 + "sell_pct" 100|50|30. ind
 guardrails: earnings_block(실적 발표일 앞뒤 매수 안 함) + earnings_block_before_d 0~14 · earnings_block_after_d 0~7(기본 1 · 1), disclosure_block(악재 공시 종목 제외) + disc_block_hours 1~720(기본 336 = 14일) · disc_block_cats [offering(유상증자), insider_sell(내부자 대량 매도), material_8k(미국 주요 경영사항), negative_any(부정 공시 전체)] 중
 guardrails: breadth_min_pct 1~99(시장 폭 = 오른 종목 비율이 이 % 아래면 매수 중단), sector_cap_pct 5~100(한 섹터 비중 상한), upper_limit_guard_pct(한국 상한가까지 이 % 안이면 매수 안 함), reentry_cooldown_days 1~60(손실로 판 종목을 다시 사지 않는 거래일), loss_streak_pause_cnt 1~20(오늘 손실 매도가 이만큼 이어지면 매수 중단), index_drop_stop_pct, big_loss_pause_pct, month_mdd_stop_pct, swap_loss_pct, halt_loss_cap_pct, halt_worst_drop_pct
 trade_fill_enabled(실제 체결량만큼만 체결, 소형주 · 장외에 권함), fill_share 0.01~1, dry_run(주문 없이 기록만)
-참고: 55일 신고가 돌파는 buy.anchor "high55_break" 로 적는다. 외국인 3일 연속 순매수는 buy.rules 의 kr_foreign_streak >= 3 으로 적는다. 매도 조건은 하나 이상 있어야 한다.""".replace("__BUY__", _LINES(LE.BUY_INDS)).replace("__SELL__", _LINES(LE.SELL_INDS))
+참고: 골든크로스 · MACD · 전일 강한 양봉 · 스토캐스틱 · 하루 변동폭 조건은 universe 칸으로 적는다(source 가 manual 이거나 다른 조건과 "또는" 으로 묶일 때만 buy.rules). 55일 신고가 돌파는 buy.anchor "high55_break" 로 적는다. 외국인 3일 연속 순매수는 buy.rules 의 kr_foreign_streak >= 3 으로 적는다. 매도 조건은 하나 이상 있어야 한다.""".replace("__BUY__", _LINES(LE.BUY_INDS)).replace("__SELL__", _LINES(LE.SELL_INDS))
 
 
 def init(deps):
@@ -279,6 +281,10 @@ def _repair(z, raw, old, warn):
     lo, hi = u["reg_turnover_usd_min"], u["reg_turnover_usd_max"]
     if lo is not None and hi is not None and lo > hi:
         u["reg_turnover_usd_min"], u["reg_turnover_usd_max"] = hi, lo
+    for k in LE.PRE_RANGES:
+        lo, hi = u[f"{k}_min"], u[f"{k}_max"]
+        if lo is not None and hi is not None and lo > hi:
+            u[f"{k}_min"], u[f"{k}_max"] = hi, lo
     # 매수
     if moved and rb.get("limit_offset_pct") is None:                    # 가격 조정값은 매수 기준마다 뜻이 다름
         b["limit_offset_pct"] = -5 if b["anchor"] == "regular_close" else -10 if eve else 1 if b["anchor"] in LC.UPWARD else 0

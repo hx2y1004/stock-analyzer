@@ -30,8 +30,9 @@ SCOPES = ("small_or_grade_c", "all")
 SORTS = ("turnover", "total_score", "rs_pct", "momentum_score", "trend_score", "fundamental_score", "quality_score", "upside_pct")
 DISC_CATS = ("offering", "insider_sell", "material_8k", "negative_any")
 # 나중에 더한 칸과 그 기본값. 기본값인 칸은 저장하지 않아 예전에 저장한 설정의 모양(core)이 그대로임 → 읽을 때는 full() 로 채움
-UNI_FLAGS = ("ma_aligned_only", "stage2_only", "bb_squeeze_only", "profitable_only", "exclude_leveraged_inverse", "nxt_only")
-UNI_NUMS = {"momentum_score_min": (0, 100), "trend_score_min": (0, 100), "fundamental_score_min": (0, 100), "rs_pct_min": (0, 100), "per_max": (0.1, 1000), "pbr_max": (0.1, 100), "high52_gap_max_pct": (0, 99)}
+UNI_FLAGS = ("ma_aligned_only", "stage2_only", "bb_squeeze_only", "profitable_only", "exclude_leveraged_inverse", "nxt_only", "ma120_rising_only", "golden_cross_only")
+UNI_NUMS = {"momentum_score_min": (0, 100), "trend_score_min": (0, 100), "fundamental_score_min": (0, 100), "rs_pct_min": (0, 100), "per_max": (0.1, 1000), "pbr_max": (0.1, 100), "high52_gap_max_pct": (0, 99),
+            "macd_hist_min": (-100, 100), "strong_bull_min": (0, 100), "stoch_k_min": (0, 100), "stoch_k_max": (0, 100), "atr_pct_min": (0, 100), "atr_pct_max": (0, 100)}      # 이 줄과 위의 마지막 두 켜고 끄기 = 전일 일봉 지표 (lab_rules_eval.pre_tests)
 UNI_NEW = {"sort_by": "turnover", "cap_rank_max": None, "exclude_tickers": [], "excluded_sectors": [], **dict.fromkeys(UNI_FLAGS, False), "liq_grade_min": None, **dict.fromkeys(UNI_NUMS)}
 GUARD_NEW = {"breadth_min_pct": None, "earnings_block_before_d": 1, "earnings_block_after_d": 1, "disc_block_hours": 336, "disc_block_cats": ["offering", "insider_sell"], "upper_limit_guard_pct": None,
              "sector_cap_pct": None, "reentry_cooldown_days": None, "loss_streak_pause_cnt": None}
@@ -180,6 +181,9 @@ def _universe_new(u):
            "excluded_sectors": _names(u.get("excluded_sectors", []), "universe.excluded_sectors", 30), **{k: _bool(u, k, name=f"universe.{k}") for k in UNI_FLAGS},
            "liq_grade_min": None if u.get("liq_grade_min") is None else _pick(u["liq_grade_min"], "universe.liq_grade_min", ("A", "B")),
            **{k: _num(u.get(k), f"universe.{k}", *w, none=True) for k, w in UNI_NUMS.items()}}
+    for k in LE.PRE_RANGES:
+        if None not in (out[f"{k}_min"], out[f"{k}_max"]) and out[f"{k}_min"] > out[f"{k}_max"]:
+            _bad(f"universe.{k}_min 이 max 보다 큽니다")
     return {k: v for k, v in out.items() if v != UNI_NEW[k]}
 
 
