@@ -806,31 +806,47 @@ function _packCircles(rs, aspect) {
   return P;
 }
 
+// 버블맵에 올릴 테마: 고정 테마는 20일 주도 + 당일 |등락률| 큰 순으로 12개, 자동 포착(is_auto)은 2개까지. 값이 없는 테마는 맨 뒤
+const BUB_FIXED = 12, BUB_AUTO = 2;
+function _themePick(d) {
+  const all = (d.themes || []).filter((x) => x && x.id);
+  const lead = new Set((d.leading_themes || []).map((t) => t.id));
+  const mag = (x) => (x.change_pct == null ? -1 : Math.abs(x.change_pct));
+  const top = (list, n) => list.slice().sort((a, b) => lead.has(b.id) - lead.has(a.id) || mag(b) - mag(a)).slice(0, n);
+  const fixedAll = all.filter((x) => !x.is_auto);
+  const fixed = top(fixedAll, BUB_FIXED), auto = top(all.filter((x) => x.is_auto), BUB_AUTO);
+  return { shown: [...fixed, ...auto], fixed: fixed.length, auto: auto.length, pool: d.theme_pool_count || fixedAll.length };
+}
+
 function _themeHint(d) {
   const hint = document.getElementById('mdHeatmapHint');
   if (!hint) return;
-  const th = d.themes || [];
+  const { shown: th, fixed, auto, pool } = _themePick(d);   // 상승 · 하락 수와 범례는 화면에 보이는 버블 기준
   const up = th.filter((x) => x.change_pct > 0).length, dn = th.filter((x) => x.change_pct < 0).length;
   // 뉴스 급증 테마가 있을 때만 범례: 10px 인라인 SVG 이중 원 (이모지 · 유니코드 기호는 OS 글꼴마다 달라 쓰지 않음)
   const hot = th.some((x) => x.is_hot_news) ? ' · <span class="hm-hot-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
     + '<circle cx="5" cy="5" r="4.4" fill="none" stroke="currentColor" stroke-width="1.1"/><circle cx="5" cy="5" r="2.4" fill="currentColor"/></svg>뉴스 급증</span>' : '';
   // 20일 주도 Top 2 골드 링 범례 (종목 상세 '20일 주도' 배지와 같은 기준) — 있을 때만
-  const lead = (d.leading_themes || []).length ? ' · <span class="hm-lead-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
-    + '<circle cx="5" cy="5" r="4.2" fill="none" stroke="#fbbf24" stroke-width="1.4"/><circle cx="5" cy="5" r="2.2" fill="#fbbf24"/></svg>20일 주도<span data-drop="4"> Top 2</span></span>' : '';
-  hint.innerHTML = _hmScale() + `<span data-drop="2">세부 테마 <b>${th.length}</b>개 · </span><span data-drop="5">상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span></span>${hot}${lead}`
+  const lead = (d.leading_themes || []).some((t) => th.some((x) => x.id === t.id)) ? ' · <span class="hm-lead-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
+    + '<circle cx="5" cy="5" r="4.2" fill="none" style="stroke:var(--bub-gold)" stroke-width="1.4"/><circle cx="5" cy="5" r="2.2" style="fill:var(--bub-gold)"/></svg>20일 주도<span data-drop="4"> Top 2</span></span>' : '';
+  // 자동 포착 세부업종이 있을 때만: 점선 원 범례
+  const autoLg = auto ? ' · <span class="hm-auto-legend"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">'
+    + '<circle cx="5" cy="5" r="4.2" fill="none" stroke-width="1.4" stroke-dasharray="2.2 1.6"/></svg>자동<span data-drop="4"> 포착</span></span>' : '';
+  const count = `풀 ${pool}개 중 ${fixed}개${auto ? ` + 자동 ${auto}개` : ''}`;
+  hint.innerHTML = _hmScale() + `<span data-drop="2">세부 테마 ${count} · </span><span data-drop="5">상승 <span class="up">${up}</span> · 하락 <span class="down">${dn}</span></span>${hot}${autoLg}${lead}`
     + '<span class="md-hint-sub" data-drop="1"> · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목</span>';
-  hint.title = `세부 테마 ${th.length}개 · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목`;
+  hint.title = `세부 테마 ${count} · 당일 등락률 기준 · 원 크기 = 등락 강도 · 클릭하면 구성 종목`;
   _fitHint(hint);
 }
 
 function renderThemeBubbles(d, el, W, H) {
   _themeHint(d);
-  const th = (d.themes || []).filter((x) => x && x.id);
+  const th = _themePick(d).shown;
   if (!th.length) { el.innerHTML = `<div class="hm-bubbles hm-bub-empty" style="height:${H}px"><div class="empty-state">세부 테마 자료를 모으는 중이에요</div></div>`; return; }
   const absMax = Math.max(1, ...th.map((x) => Math.abs(x.change_pct || 0)));
   const cap = Math.min(absMax, 15);                                   // 극단값 하나가 나머지를 눌러 버리지 않게
-  // 반지름(상대값): √|%| 로 키우되 최소 0.42 · 최대 1.0 (보합·자료 없음도 이름이 들어갈 크기)
-  const rel = (c) => 0.42 + 0.58 * Math.sqrt(Math.min(Math.abs(c || 0), cap) / cap);
+  // 반지름(상대값): 최소 0.34 · 최대 1.0 (약 2.94배 차이 — 보합 · 자료 없음도 이름이 들어갈 크기)
+  const rel = (c) => 0.34 + 0.66 * Math.pow(Math.min(Math.abs(c || 0), cap) / cap, 0.72);
   const order = th.map((x, i) => ({ i, r: rel(x.change_pct) })).sort((a, b) => b.r - a.r);
   const GAP = 0.035;                                                  // 원 사이 틈 (상대값)
   const packed = _packCircles(order.map((o) => o.r + GAP), W / H);
@@ -846,23 +862,24 @@ function renderThemeBubbles(d, el, W, H) {
     const r = Math.max(4, (p.r - GAP) * s), cx = p.x * s + ox, cy = p.y * s + oy;
     const c = x.change_pct, cTxt = c == null ? '—' : fmtPct(c);
     const name = x.name;
-    // 뉴스 급증: 원래 반지름 안에 이중 링 (바깥 링 + 2~2.5px 어두운 틈 + 줄인 채움 원) — 옆 원 · SVG 경계를 넘지 않게
-    // 20일 주도 Top 2: 바깥 골드 링 (r-1). 뉴스 급증과 겹치면 골드(r-1) → 흰 링(r-3.6) → 채움(r-6)
-    const lead = leadMap[x.id];
-    const gold = !!lead && r >= 16, ring = !!x.is_hot_news && r >= 16;
-    const fr = gold && ring ? r - 6 : (gold || ring) ? r - 4 : r;
-    const wr = gold ? r - 3.6 : r - 0.75;
+    // 링은 모두 원래 반지름 안쪽에 바깥부터 골드(20일 주도) → 점선(자동 포착) → 흰 링(뉴스 급증) 순서로 겹친다.
+    // 색 · 굵기 · 점선은 CSS(.hm-bub-*-ring), 겹치는 수만큼 채움 원(fr)을 줄여 어두운 틈을 남긴다
+    const lead = leadMap[x.id], big = r >= 16;
+    const rings = [lead && 'lead', x.is_auto && 'auto', x.is_hot_news && 'news'].filter((k) => k && big);
+    const r0 = rings[0] === 'lead' ? 1 : 0.75;                        // 골드만 굵기 2
+    const ringSvg = rings.map((k, i) => `<circle class="hm-bub-${k}-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r - r0 - 2.6 * i).toFixed(1)}" fill="none"/>`).join('');
+    const fr = r - [0, 4, 6, 8.6][rings.length];
     const fs = Math.max(8, Math.min(17, fr * 0.3));
     const label = `${x.name} ${cTxt} · 대표주 ${x.total_count || 0}종목 중 상승 ${x.adv_count || 0}`
       + (x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : '') + (x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : '')
-      + (lead ? ` · 20일 주도 ${lead.rank}위` : '');
+      + (lead ? ` · 20일 주도 ${lead.rank}위` : '') + (x.is_auto ? ' · 자동 포착 세부업종' : '');
     return `<g class="hm-bub" tabindex="0" role="button" data-theme="${escapeHtmlMain(x.id)}" aria-label="${escapeHtmlMain(label)}">
       <title>${escapeHtmlMain(label)}</title>
-      ${gold ? `<circle class="hm-bub-lead-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r - 1).toFixed(1)}" fill="none" stroke="rgba(251, 191, 36, 0.92)" stroke-width="2"/>` : ''}
-      ${ring ? `<circle class="hm-bub-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${wr.toFixed(1)}" fill="none" stroke="rgba(241, 245, 249, 0.82)" stroke-width="1.5"/>` : ''}
+      ${ringSvg}
       <circle class="hm-bub-fill" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${fr.toFixed(1)}" fill="url(#hmBg-${_bubCls(c)})" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
       <text class="hm-bub-nm" x="${cx.toFixed(1)}" y="${(cy - fs * 0.12).toFixed(1)}" font-size="${fs.toFixed(1)}" data-r="${fr.toFixed(1)}" data-cy="${cy.toFixed(1)}">${escapeHtmlMain(name)}</text>
       <text class="hm-bub-pc" x="${cx.toFixed(1)}" y="${(cy + fs * 1.02).toFixed(1)}" font-size="${(fs * 0.92).toFixed(1)}" data-r="${fr.toFixed(1)}">${cTxt}</text>
+      ${x.is_auto && r >= 26 ? `<text class="hm-bub-tag" x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" font-size="${Math.max(8, Math.min(11, fs * 0.62)).toFixed(1)}">자동</text>` : ''}
     </g>`;
   }).join('');
   el.innerHTML = `<div class="hm-bubbles" style="height:${H}px"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="세부 테마 버블맵">`
@@ -884,7 +901,7 @@ function renderThemeBubbles(d, el, W, H) {
   };
   el.querySelectorAll('.hm-bub').forEach((g) => {
     const nm = g.querySelector('.hm-bub-nm'), pc = g.querySelector('.hm-bub-pc');
-    const r = Number(nm.dataset.r), cx = nm.getAttribute('x'), cy = Number(nm.dataset.cy), maxW = r * 1.72;
+    const r = Number(nm.dataset.r), cx = nm.getAttribute('x'), cy = Number(nm.dataset.cy), maxW = r * 1.72, wide = r * 1.84;   // wide: 작은 원에서 이름을 줄임표로 자르기 전 마지막 한계
     const fs0 = Number(nm.getAttribute('font-size'));
     const w = (t) => Math.max(...[...(t.children.length ? t.children : [t])].map((x) => x.getComputedTextLength()));
     const fit = (t, minFs, lim) => {
@@ -894,9 +911,9 @@ function renderThemeBubbles(d, el, W, H) {
     };
     let two = false;
     const full = nm.textContent;
-    if (!fit(nm, 9, maxW)) {
+    if (!fit(nm, Math.max(9, fs0 * 0.72), maxW)) {          // 글자가 많이 작아지면 한 줄보다 두 줄이 읽기 쉽다
       const sp = split2(full);
-      if (sp && r >= 22) {                                 // 두 줄: 원 위아래로 갈수록 폭이 좁아지므로 한계를 조금 더 낮게
+      if (sp && r >= 18) {                                 // 두 줄: 원 위아래로 갈수록 폭이 좁아지므로 한계를 조금 더 낮게
         nm.textContent = '';
         nm.setAttribute('font-size', fs0);
         [sp.a, sp.b].forEach((line, k) => {
@@ -904,21 +921,26 @@ function renderThemeBubbles(d, el, W, H) {
           ts.setAttribute('x', cx); ts.setAttribute('dy', k ? '1.08em' : '0'); ts.textContent = line;
           nm.appendChild(ts);
         });
-        two = fit(nm, 8, r * 1.5);
+        two = fit(nm, 8, r * 1.5) || w(nm) <= r * 1.66;
         if (!two) { nm.textContent = full; nm.setAttribute('font-size', 8); }
       }
-      if (!two && !fit(nm, 8, maxW)) {
+      if (!two && !fit(nm, 8, wide)) {
         let n = full.length - 1;
-        while (n > 1) { nm.textContent = full.slice(0, n) + '…'; if (nm.getComputedTextLength() <= maxW) break; n--; }
-        if (nm.getComputedTextLength() > maxW || r < 14) nm.textContent = '';
+        while (n > 1) { nm.textContent = full.slice(0, n) + '…'; if (nm.getComputedTextLength() <= wide) break; n--; }
+        if (nm.getComputedTextLength() > wide || r < 14) nm.textContent = '';
       }
     }
     fit(pc, 7, maxW);
     const nfs = Number(nm.getAttribute('font-size')), pfs = Number(pc.getAttribute('font-size'));
-    if (!nm.textContent) { pc.setAttribute('y', (cy + pfs * 0.35).toFixed(1)); return; }
-    // 글자 덩어리(이름 1~2줄 + 등락률)의 세로 가운데를 원 중심에: 첫 줄 기준선 = 위쪽 끝 + 글자 높이 0.8
-    const lines = two ? 2 : 1, total = nfs * (lines - 1) * 1.08 + nfs * 0.8 + pfs * 1.12;
-    const y1 = cy - total / 2 + nfs * 0.8;
+    const tag = g.querySelector('.hm-bub-tag');
+    if (!nm.textContent) { if (tag) tag.remove(); pc.setAttribute('y', (cy + pfs * 0.35).toFixed(1)); return; }
+    // 글자 덩어리('자동' + 이름 1~2줄 + 등락률)의 세로 가운데를 원 중심에: 첫 줄 기준선 = 위쪽 끝 + 글자 높이 0.8
+    const lines = two ? 2 : 1, body = nfs * (lines - 1) * 1.08 + nfs * 0.8 + pfs * 1.12;
+    const tfs = tag ? Number(tag.getAttribute('font-size')) : 0;
+    let tagH = tag ? tfs * 1.3 : 0;
+    if (tag && body + tagH > r * 1.72) { tag.remove(); tagH = 0; }        // 링이 여러 개라 안쪽이 좁으면 이름이 먼저
+    const total = body + tagH, y1 = cy - total / 2 + tagH + nfs * 0.8;
+    if (tagH) tag.setAttribute('y', (cy - total / 2 + tfs * 0.8).toFixed(1));
     nm.setAttribute('y', y1.toFixed(1));
     pc.setAttribute('y', (y1 + nfs * (lines - 1) * 1.08 + pfs * 1.12).toFixed(1));
   });
@@ -959,7 +981,7 @@ function openThemeDrill(id) {
       <span class="sm-chg ${c > 0 ? 'up' : c < 0 ? 'down' : ''}">${c == null ? '—' : fmtPct(c)}</span>
       ${lead ? `<span class="sm-lead-chip" title="최근 20일 주도 테마 ${lead.rank}위 (20일 ${fmtPct(lead.ret20)})">🔥 20일 주도 ${lead.rank}위</span>` : ''}
       ${breadthTxt}
-      <span class="sm-basis">세부 테마 대표주 ${mem.length}종목 ${tot >= 7 ? '절사평균(최고·최저 제외)' : '중앙값'}${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
+      <span class="sm-basis">${x.is_auto ? `자동 포착 세부업종 ${mem.length}종목` : `세부 테마 대표주 ${mem.length}종목`} ${tot >= 7 ? '절사평균(최고·최저 제외)' : '중앙값'}${x.ret20 != null ? ` · 20일 ${fmtPct(x.ret20)}` : ''}${x.sector ? ` · ${escapeHtmlMain(x.sector)}` : ''}${x.is_hot_news ? ` · 뉴스 평소 ${Number(x.buzz_ratio).toFixed(1)}배` : ''}</span>
     </div>
     <div class="sm-bar" role="img" aria-label="상승 ${adv}, 보합 ${unch}, 하락 ${dec}">
       <i class="sm-adv" style="width:${adv / n * 100}%"></i><i class="sm-unch" style="width:${unch / n * 100}%"></i><i class="sm-dec" style="width:${dec / n * 100}%"></i>

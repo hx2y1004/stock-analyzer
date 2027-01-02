@@ -43,6 +43,10 @@
   --warn: #fbbf24;
   --info: #60a5fa;
   --teal: #14b8a6;
+  /* 테마 버블맵 링: 20일 주도 · 자동 포착 · 뉴스 급증 */
+  --bub-gold: rgba(251,191,36,0.92);
+  --bub-auto: #38bdf8;
+  --bub-news: rgba(241,245,249,0.82);
   --radius: 12px;
   --shadow: 0 2px 12px rgba(0,0,0,0.4);
   --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);   /* 탭 · 아코디언 · 팝오버 공통 감속 (sa-v282) */
@@ -7772,12 +7776,17 @@ body.al-lock { overflow: hidden; }
 .hm-bub { cursor: pointer; outline: none; }
 .hm-bub .hm-bub-fill { stroke: rgba(255, 255, 255, 0.14); stroke-width: 1; transition: filter .15s, stroke .15s; }
 .hm-bub:hover .hm-bub-fill, .hm-bub:focus-visible .hm-bub-fill { filter: brightness(1.12); stroke: rgba(255, 255, 255, 0.38); stroke-width: 1; }
-/* 뉴스 급증(is_hot_news): 원래 반지름 안쪽 이중 링 — 바깥 링 + 어두운 틈 + 줄인 채움 원 */
-.hm-bub .hm-bub-ring { stroke: rgba(241, 245, 249, 0.82); stroke-width: 1.5; transition: stroke .15s; }
-.hm-bub:hover .hm-bub-ring, .hm-bub:focus-visible .hm-bub-ring { stroke: rgba(241, 245, 249, 0.98); }
+/* 링은 원래 반지름 안쪽에 바깥부터 골드(20일 주도) → 점선(자동 포착) → 흰 링(뉴스 급증). 자리는 main.js 가 정한다 */
+.hm-bub .hm-bub-lead-ring { stroke: var(--bub-gold); stroke-width: 2; }
+.hm-bub .hm-bub-auto-ring { stroke: var(--bub-auto); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.hm-bub .hm-bub-news-ring { stroke: var(--bub-news); stroke-width: 1.5; transition: filter .15s; }
+.hm-bub:hover .hm-bub-news-ring, .hm-bub:focus-visible .hm-bub-news-ring { filter: brightness(1.12); }
+.hm-auto-legend { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hm-auto-legend svg { flex: none; stroke: var(--bub-auto); }
 .hm-hot-legend { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .hm-hot-legend svg { flex: none; }
 .hm-bub text { fill: #fff; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.18); stroke-width: 2px; }
+.hm-bub-tag { font-weight: 700; opacity: .85; }
 .hm-bub-nm { font-weight: 800; letter-spacing: -0.02em; }
 .hm-bub-pc { font-weight: 700; font-variant-numeric: tabular-nums; opacity: .95; }
 
@@ -9161,7 +9170,6 @@ button.lead-badge:focus-visible { outline: 2px solid rgba(251, 191, 36, .6); out
 .lead-popover .lp-list > div:last-child { padding-bottom: 0; }
 .lead-popover dt { font-size: 13px; font-weight: 700; }
 .lead-popover dd { margin: 2px 0 0; font-size: 12px; color: var(--text2); font-variant-numeric: tabular-nums; }
-.hm-bub .hm-bub-lead-ring { stroke: rgba(251, 191, 36, 0.92); stroke-width: 2; }
 .hm-lead-legend { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--warn); }
 .hm-lead-legend svg { flex: none; }
 .sm-lead-chip { font-size: 11.5px; font-weight: 700; color: var(--warn); background: rgba(251, 191, 36, .14);
