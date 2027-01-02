@@ -130,8 +130,8 @@ def test_every_group_has_transparent_active_and_matching_indicator():
     assert ".ab-vtabs > .tab-ind { border-radius: 8px; }" in SLIDE and ".hm-mode > .tab-ind { border-radius: 6px; }" in SLIDE
     assert ".tr-kpi-mode > .tab-ind { border-radius: 6px; background: rgba(var(--ink), 0.1); }" in SLIDE
     # 원래 활성 색이 다른 묶음: 기간 토글(파랑) · 홈과 실험실 기간(회색)
-    order = [SLIDE.index(s) for s in (".ah-period-tabs > .tab-ind { border-radius: 6px; background: var(--accent); }", ".pg-home .ah-period-tabs > .tab-ind { background: var(--bg3); }",
-                                      ".ah-period-tabs.ab-periods > .tab-ind { border-radius: 7px; background: var(--bg3); }")]
+    order = [SLIDE.index(s) for s in (".ah-period-tabs > .tab-ind { border-radius: 6px; background: var(--accent); }", ".pg-home .ah-period-tabs > .tab-ind { background: var(--sel-bg, var(--bg3)); }",
+                                      ".ah-period-tabs.ab-periods > .tab-ind { border-radius: 7px; background: var(--sel-bg, var(--bg3)); }")]
     assert order == sorted(order)
     assert ".lb-bot-filter > .tab-ind { border: 1px solid var(--text2); border-radius: var(--radius-ctrl); }" in SLIDE
     assert ".tab-slide { position: relative; isolation: isolate; }" in SLIDE          # 버튼의 z-index 가 팝오버 · 자동완성 위로 새지 않게

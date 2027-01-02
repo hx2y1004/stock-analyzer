@@ -8,7 +8,7 @@ import subprocess
 
 from asset_ver import sw_ver, ver
 from test_chart_bb_band_sa294 import RUN, STUB
-from test_theme_sa306 import BOOT, CSS, DARK, LIGHT, _read, need_node
+from test_theme_sa306 import CSS, DARK, LIGHT, _read, need_node
 
 LAB = _read("static", "css", "lab_arena.css")
 
@@ -67,8 +67,7 @@ def test_bubble_and_surfaces():
         assert code.count("{") == code.count("}") and not [d for d in re.split(r"[;{}]", code) if d.count("(") != d.count(")")]
 
 
-def test_pages_use_shared_colors_and_stay_off():
-    assert "window.SA_LIGHT_ENABLED = false;" in BOOT
+def test_pages_use_shared_colors():
     for f in ("arena", "lab_arena", "trading", "screener"):
         js = _read("static", "js", f"{f}.js")
         assert "window.SATheme.chart(" in js and "sa:themechange" in js and "textColor: '#" not in js, f
