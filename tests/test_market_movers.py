@@ -263,6 +263,41 @@ def test_kr_halts_are_saved_whatever_the_change():
         MM.collect_halts(DAY)                                               # 목록이 덜 왔으면 적지 않음
 
 
+def test_kr_surge_is_saved_next_to_the_halts(monkeypatch):
+    """거래정지 줄과 따로, 오른 보통주 가운데 상장 252거래일이 지난 것만 regular 로"""
+    up = lambda c, rate="20.0", px="5000", to="40000000000", stop="N", **kw: {**kr(c, stop, rate=rate, chg="800", px=px, **kw), "tradeAmount": to, "manageStatusGb": "0", "listedDate": "20200101"}
+    L = [up("100010"), up("100020", so="1"), up("100030", rate="14.9"), up("100040", to="29900000000"), up("100050", px="999"), up("100060", stop="Y"), up("100070", ty="RT"), up("100085"), {**up("100090"), "manageStatusGb": "1"}, up("100100"), {**up("100110"), "listedDate": "20261224"}]
+    full, n, asked = [kr(f"{i:06d}", "N") for i in range(500)], {"100010.KS": 252, "100020.KQ": 251, "100100.KS": 251}, []
+    WEB["domestic"] = lambda u: L if "startIdx=5" in u else full
+    days = [str(d.date()) for d in pd.bdate_range(end="2026-12-25", periods=252)]
+
+    def dl(ts, start, end):
+        asked.append((ts, start, end))
+        assert not M.db.session().in_transaction()                        # 일봉을 받는 동안 DB 연결을 잡지 않음
+        F = frame({t: {d: (1, 1, 1, 0) for d in days[-n[t]:]} for t in ts if t in n})
+        return F
+    n["100100.KS"] = 250                                                   # 오늘까지 251일
+    assert MM.collect_halts(DAY, dl) == 1
+    R = rows("regular")
+    assert set(R) == {"100010.KS", "100020.KQ"} and set(rows("halt")) == {"100060.KS"}      # 오늘 봉이 아직 없어도 오늘을 셈
+    r = R["100010.KS"]
+    assert (r.market, r.change_pct, r.close_price, r.turnover_krw, r.is_common) == ("KR", 20, 5000, 4e10, True)
+    assert asked == [(["100010.KS", "100020.KQ", "100100.KS", "100110.KS"], "2025-11-23", "2026-12-29")]
+
+
+def test_kr_surge_download_failure_is_raised(monkeypatch):
+    L = [{**kr("100010", "N", rate="20", chg="800"), "tradeAmount": "40000000000", "listedDate": "20200101"}, kr("100060")]
+    WEB["domestic"] = lambda u: L if "startIdx=5" in u else [kr(f"{i:06d}", "N") for i in range(500)]
+    with pytest.raises(OSError):
+        MM.collect_halts(DAY, lambda *k: (_ for _ in ()).throw(OSError("끊김")))
+    with pytest.raises(RuntimeError):
+        MM.collect_halts(DAY, lambda *k: pd.DataFrame())                   # 오래된 종목의 일봉이 비어 옴
+    assert set(rows("halt")) == {"100060.KS"} and rows("regular") == {}
+    monkeypatch.setattr(MM, "_download", lambda *k: (_ for _ in ()).throw(OSError("끊김")))
+    MM._mem["done"] = {"close": DAY, "final": DAY, "fill_US": DAY, "fill_KR": DAY}
+    assert MM.tick(kst(15, 40)) == ("halt", DAY) and "halt" not in MM._mem["done"]
+    assert MM.tick(kst(15, 41)) is None and MM.tick(kst(16, 11)) == ("halt", DAY)      # 30분 뒤 다시
+
 # ── 저장소 · 연결 ───────────────────────────────────────────────────────
 def test_postgres_upsert_sql():
     from sqlalchemy.dialects import postgresql

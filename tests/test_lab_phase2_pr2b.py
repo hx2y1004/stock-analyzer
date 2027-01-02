@@ -175,11 +175,11 @@ def test_dip_expires_and_sells_at_the_next_close():
     CLOCK["t"] = et(15, 38, d=16)
     set_px("AAA", 18.)
     go(n=2)
-    assert orders(side="SELL")[-1].idempotency_key.endswith("sell:s1:1")
+    assert orders(side="SELL")[-1].idempotency_key.endswith("2026-12-15:AAA:sell:s1:2")
     CLOCK["t"] = et(15, 40, d=16)
     go()
     L = orders(side="SELL")
-    assert [o.status for o in L] == ["EXPIRED", "CANCELLED", "PENDING"] and L[-1].idempotency_key.endswith("2026-12-16:AAA:sell:1") and L[-1].req_qty == n and float(L[-1].limit_price) == 17.94
+    assert [o.status for o in L] == ["EXPIRED", "CANCELLED", "PENDING"] and L[-1].idempotency_key.endswith("2026-12-15:AAA:sell:1") and L[-1].req_qty == n and float(L[-1].limit_price) == 17.94
     tr(18, 10 ** 6)
     go()
     assert pos(a) is None

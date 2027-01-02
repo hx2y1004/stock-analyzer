@@ -299,7 +299,7 @@ def test_presets_and_form():
       out.f = f({ sort_by: 'rs_pct', cap_rank_max: '200', exclude_tickers: 'aapl 005930.ks', excluded_sectors: '금융|기술', stage2_only: true, liq_grade_min: 'A', per_max: '15', disclosure_block: true, disc_block_hours: '48', dc_material_8k: true, dc_offering: false, breadth_min_pct: '45' });
       out.none = f({ disclosure_block: true, dc_offering: false, dc_insider_sell: false }); out.over = f({ cap_rank_max: '2001' });
       out.rules = L.rulesHtml({ strategy_config: out.f.config, type: 'nocode' }); out.sum = L.PRESETS && L.proCount({ ...L.toForm(L.BASE2), source: 'top_turnover', stage2_only: true, dc_material_8k: true, disclosure_block: true });""")
-    assert len(z["keys"]) >= 4 and z["dip"]["config"] == LC.normalize_config(dip())
+    assert len(z["keys"]) == 6 and z["dip"]["config"] == LC.normalize_config(dip())
     for k in z["keys"]:
         c = z[k]["config"]
         assert LC.normalize_config(c) == c and not LC.pending(c), k

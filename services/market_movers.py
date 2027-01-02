@@ -4,7 +4,7 @@
 - final : 마감 20분 뒤 한 번 더. 마감 단일가 체결이 늦게 반영된 종가 · 거래대금을 바로잡음
 - after : 애프터장 동안 1분마다. 전체 목록을 조금씩 돌며(약 12분에 한 바퀴) 문턱을 넘은 종목을 찾고 상위 30종목은 매분 다시 봄 → "after"
           한 번이라도 문턱을 넘으면 남고, 값은 마지막으로 본 것
-- halt  : 한국 정규장 마감 10분 뒤. 거래정지(tradeStopYn) 종목 전부 → "halt"
+- halt  : 한국 정규장 마감 10분 뒤. 거래정지(tradeStopYn) 종목 전부 → "halt". 같은 목록에서 그날 급등한 보통주(KR_SURGE)도 → "regular" (커스텀 봇의 한국 개장 급락 줍기 후보)
 - fill_* : 다음 거래일 시가 · 종가를 야후 일봉으로 한꺼번에 채움
 
 새 스레드 없음: tick() 은 시각만 보고 할 일 하나를 app 의 공용 풀에 넘긴다. 예외는 여기서 끝난다. 끄기: MARKET_MOVERS=0
@@ -26,6 +26,8 @@ US_EXCH = {"NYQ", "NMS", "NGM", "NCM", "ASE", "PCX", "BTS", "TEX"}
 #            이름, 시총 하한($), 본장 문턱 %, 애프터장 문턱 %
 CAPS = (("mega", 2e11, 3, 2), ("large", 1e10, 5, 3), ("mid", 2e9, 7, 4), ("small", 3e8, 10, 6), ("micro", 0, 15, 8))
 GAINER_PCT = 16                    # 저녁 급락 줍기 후보: 본장 상승률
+KR_SURGE = {"change": 15, "turnover": 3e10, "price": 1000, "bars": 252}      # 한국 개장 급락 줍기 후보: 상승률 % · 거래대금(원) · 종가(원) 하한 · 상장 뒤 거래일 수
+KR_LOOKBACK = 400                  # 상장 거래일 수를 셀 일봉을 받는 기간(일). 약 268거래일
 MIN_TURNOVER = 1e5                 # 이보다 적게 거래된 종목은 적지 않음 (후보 구간 $20만~$500만 보다 넉넉히)
 AFTER_JUMP = 10                    # 애프터장에서 이만큼(%) 오른 종목은 본장 거래대금과 관계없이 적음
 CLOSE_WAIT, FINAL_WAIT, HALT_WAIT = 5, 1200, 600       # 정규장 마감 뒤 몇 초
@@ -236,24 +238,56 @@ def collect_after(day):
     return save(day, "US", "after", list(fresh.values()))
 
 
-def collect_halts(day):
-    """한국 거래정지 종목 전부 (등락률 무관). 네이버 전 종목 요청 6건"""
-    out, n = [], 0
+def collect_halts(day, download=None):
+    """한국 거래정지 종목 전부(등락률 무관)와 그날 급등한 보통주. 네이버 전 종목 요청 6건을 같이 씀"""
+    out, up, listed, n = [], [], {}, 0
     for p in range(12):
         L = _json(NAVER_KR.format(page=p))
         n += len(L)
         for x in L:
-            if x.get("tradeStopYn") != "Y" or str(x.get("sosok")) not in ("0", "1"):         # 코넥스(2)는 뺌
+            if str(x.get("sosok")) not in ("0", "1"):                  # 코넥스(2)는 뺌
                 continue
             px, chg, code, nm = _num(x.get("nowPrice")), _num(x.get("prevChangePrice")) or 0, x["itemcode"], x["itemname"]
-            out.append(dict(ticker=code + (".KS" if str(x["sosok"]) == "0" else ".KQ"), name=nm[:120], cap_bucket=None,
+            z = dict(ticker=code + (".KS" if str(x["sosok"]) == "0" else ".KQ"), name=nm[:120], cap_bucket=None,
                             is_common=x.get("type") in ("ST", "FS", "DR") and code[-1] == "0" and "스팩" not in nm, prev_close=px - chg if px else None, close_price=px,
-                            change_pct=_num(x.get("prevChangeRate")), volume=_num(x.get("tradeVolume")), turnover_krw=_num(x.get("tradeAmount")), sample_interval_sec=0))
+                            change_pct=_num(x.get("prevChangeRate")), volume=_num(x.get("tradeVolume")), turnover_krw=_num(x.get("tradeAmount")), sample_interval_sec=0)
+            if x.get("tradeStopYn") == "Y":
+                out.append(z)
+            elif z["is_common"] and str(x.get("manageStatusGb") or "0") == "0" and (z["change_pct"] or 0) >= KR_SURGE["change"] and (z["turnover_krw"] or 0) >= KR_SURGE["turnover"] and (px or 0) >= KR_SURGE["price"]:
+                up.append(z)                                           # 관리종목 · 정리매매(0 이 아닌 값)는 뺌
+                listed[z["ticker"]] = str(x.get("listedDate") or "")
         if len(L) < 500:
             break
     if n < 2000:
         raise RuntimeError(f"한국 목록이 덜 옴 {n}")
-    return save(day, "KR", "halt", out)
+    done = save(day, "KR", "halt", out)
+    D["db"].session.commit()                                           # 일봉을 받는 동안 DB 연결을 잡아 두지 않음
+    old, lost = _old_enough([z["ticker"] for z in up], day, listed, download) if up else (set(), [])
+    save(day, "KR", "regular", [z for z in up if z["ticker"] in old])
+    if lost:                                                           # 받은 것은 저장해 두고, 못 받은 종목 때문에 나중에 다시 함
+        raise RuntimeError("한국 급등주 일봉을 못 받음: " + ", ".join(lost)[:120])
+    return done
+
+
+def _old_enough(names, day, listed, download=None):
+    """→ (상장한 지 KR_SURGE["bars"] 거래일이 지난 종목, 일봉을 못 받은 종목). listed = {종목: 상장일 YYYYMMDD}. 받기 자체가 실패하면 예외를 그대로 올림"""
+    last, ok, lost = datetime.strptime(day, "%Y-%m-%d").date(), set(), []
+    for i in range(0, len(names), CHUNK):
+        part = names[i:i + CHUNK]
+        if i and download is None:
+            time.sleep(PAUSE)
+        df = (download or _download)(part, str(last - timedelta(days=KR_LOOKBACK)), str(last + timedelta(days=1)))
+        for t in part:
+            try:
+                bars = {str(k)[:10] for k in df[t].dropna(subset=["Close"]).index} | {day}      # 오늘 봉은 아직 없을 수 있음
+            except (KeyError, TypeError):
+                bars = {day}
+            if len(bars) >= KR_SURGE["bars"]:
+                ok.add(t)
+            elif len(bars) == 1 and not listed.get(t, "") > (last - timedelta(days=30)).strftime("%Y%m%d"):      # 갓 상장한 종목은 일봉이 없는 것이 정상
+                lost.append(t)
+        del df
+    return ok, lost
 
 
 def _download(tickers, start, end):

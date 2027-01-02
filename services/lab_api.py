@@ -248,6 +248,9 @@ def preview():
     at = S.query.with_entities(EX._db().func.max(S.price_updated_at)).filter(S.market.in_(cfg["markets"])).scalar() if S is not None else None
     if cfg["universe"]["source"] == LC.MOVERS:
         price_at = max((x["at"] for x in RUN._movers(now)[1].values() if x["at"]), default=None)
+    elif cfg["universe"]["source"] == LC.SURGE:                         # 한국은 15:30 마감 값
+        day = RUN._movers(now, "KR")[0]
+        price_at = day and RUN._window("KR", date.fromisoformat(day))[1]
     elif cfg["universe"]["source"] == LC.EVENING:
         day = RUN.NM.latest(now)[0]
         price_at = day and RUN.NM._at(date.fromisoformat(day), RUN.MH.US_NIGHT_OPEN)
