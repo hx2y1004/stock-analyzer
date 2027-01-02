@@ -119,6 +119,27 @@ def _more(rows, c, n, ma):
     return out
 
 
+# ── 1단계 사전 필터 (전일 확정 지표) ────────────────────────────────────
+PRE_RANGES = ("stoch_k", "atr_pct")       # 하한 · 상한이 모두 있는 것
+
+
+def prefilter(ind):
+    """끝난 일봉의 지표 → 1단계 거르기에 쓰는 값. 켜고 끄는 둘만 참 · 거짓이고 나머지는 숫자 그대로(문턱은 봇마다 다름). 모르는 값은 None. atr_pct 는 전일 종가 기준"""
+    g = ind.get
+    flag = lambda key, x: None if g(key) is None else bool(x)
+    return {"date": str(g("date")), "golden_cross": flag("golden_cross", g("golden_cross")), "ma120_rising": flag("ma120", (g("ma120") or 0) > (g("ma120_before") or 0)),
+            "macd_hist": g("macd_hist"), "strong_bull": g("strong_bull"), "stoch_k": g("stoch_k"), "atr_pct": g("atr20") / g("close") * 100 if g("atr20") and g("close") else None}
+
+
+def pre_tests(u):
+    """켜 둔 전일 지표 거르기 → [(값 이름, 통과하는지)]. MACD 만 '보다 클 때', 나머지는 그 값을 포함"""
+    out = [(k, bool) for k in ("ma120_rising", "golden_cross") if u.get(f"{k}_only")]
+    for key, name, cmp in (("macd_hist_min", "macd_hist", ">"), ("strong_bull_min", "strong_bull", ">="), ("stoch_k_min", "stoch_k", ">="), ("stoch_k_max", "stoch_k", "<="), ("atr_pct_min", "atr_pct", ">="), ("atr_pct_max", "atr_pct", "<=")):
+        if u.get(key) is not None:
+            out.append((name, lambda x, v=u[key], ok=CMP[cmp]: ok(x, v)))
+    return out
+
+
 def swing_low(ind, n):
     """끝난 일봉 마지막 n 개의 가장 낮은 값 | None"""
     L = (ind or {}).get("lows") or []

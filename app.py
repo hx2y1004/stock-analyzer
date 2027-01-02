@@ -10427,12 +10427,12 @@ import services.lab_runner as lab_runner
 import services.lab_api as lab_api
 lab_runner.init({"db": db, "Universe": RuleUniverse, "Snapshot": ScreenerSnapshot, "Disclosure": DisclosureEvent, "Holding": Holding,
                  "Signal": _arena_models.LabDryRunSignal, "PosState": _arena_models.LabPositionState, "Movers": _arena_models.MarketMoversDaily,
-                 "Trend": TrendSetup, "Liquidity": _arena_models.ArenaLiquidityCache, "Breadth": MarketBreadthDaily, "Lead": ScreenerSignal,
+                 "Trend": TrendSetup, "Liquidity": _arena_models.ArenaLiquidityCache, "Breadth": MarketBreadthDaily, "Lead": ScreenerSignal, "ai_cache": ai_cache,
                  "bg": lambda f: _BG_EXEC.submit(_with_app_context, f)})
 # 주간거래 급락 줍기: 저녁 급등주를 20:00(뉴욕) 전에 정해 두고 20:00:00 에 주문
 import services.night_movers as night_movers
 night_movers.init({"app": app, "db": db, "ai_cache": ai_cache, "Movers": _arena_models.MarketMoversDaily, "submit": _BG_EXEC.submit,
-                   "floor": lab_runner.night_floor, "ready": lab_runner.warm_night, "open": lab_runner.open_night})
+                   "floor": lab_runner.night_floor, "ready": lab_runner.warm_night, "open": lab_runner.open_night, "pre": lab_runner.warm_pre})
 lab_api.AI.init({"ai_json": _ai_json, "ai_cache": ai_cache, "has_any_ai_key": _has_any_ai_key, "kr_ticker": lambda code: _toss_symbol_to_ticker(code, "KR"), "sectors": lab_api.sectors})
 app.register_blueprint(lab_api.bp)
 
