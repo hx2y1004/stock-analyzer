@@ -140,6 +140,16 @@ def pre_tests(u):
     return out
 
 
+def flow_tests(u):
+    """켜 둔 수급 · 실적 · 뉴스 거르기 → [(값 이름, 값이 있는 시장, 통과하는지)]. 값은 스크리너가 모아 둔 표와 테마 뉴스 표의 것 (lab_runner._lead)"""
+    out = [("kr_foreign_5d", ("KR",), bool)] if u.get("kr_foreign_5d_only") else []
+    for key, name, pools, cmp in (("kr_foreign_streak_min", "kr_foreign_streak", ("KR",), ">="), ("kr_inst_streak_min", "kr_inst_streak", ("KR",), ">="), ("earn_beat_streak_min", "earn_beat_streak", _STOCK, ">="),
+                                  ("short_pct_min", "short_pct", _STOCK, ">="), ("short_pct_max", "short_pct", _STOCK, "<="), ("theme_buzz_min", "theme_buzz_24h", _STOCK, ">=")):
+        if u.get(key) is not None:
+            out.append((name, pools, lambda x, v=u[key], ok=CMP[cmp]: ok(x, v)))
+    return out
+
+
 def swing_low(ind, n):
     """끝난 일봉 마지막 n 개의 가장 낮은 값 | None"""
     L = (ind or {}).get("lows") or []
@@ -273,6 +283,13 @@ def eval_buy_rules(rules, vals, pool, na_pass=True):
             need += [r["ind"] for r, x in zip(g, got) if x is None]
         why = why or next((BUY_INDS[r["ind"]][0] for r, x in zip(g, got) if not x), "")
     return (None if need else False), why, need
+
+
+def late_state(rules, vals, pool, na_pass=True):
+    """매수 조건식의 수급 · 실적 줄만 지금 아는 값으로 봄 → True(막지 않음) · False(맞지 않음) · None(아직 모름)"""
+    got = [[_hit(r, vals) for r in g if r["ind"] in LATE] for _, g in _groups(rules, BUY_INDS, pool, na_pass)]
+    L = [False if False in g else None if None in g else True for g in got]
+    return not L or True in L or (None if None in L else False)
 
 
 def eval_sell_rules(rules, vals, pool, fired=()):

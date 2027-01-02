@@ -346,8 +346,8 @@ def _uses_pre(cfg):
     return "v2" in cfg and cfg["v2"]["universe"]["source"] != "manual" and bool(LE.pre_tests(cfg["v2"]["universe"]))
 
 
-def discover(cfg, now, need=None):
-    """v2 설정 한 장의 후보를 로컬 DB 만으로 고름(전일 지표도 저장해 둔 것만 읽음). need = 전일 지표만 없는 종목을 담아 받을 목록 → (줄들, 데이터가 없어 뺀 수). 줄 = {ticker, name, price, change, earn, daily, pin}, 핀 → 고른 정렬 기준(기본 거래대금) 큰 순.
+def discover(cfg, now, need=None, count=False):
+    """v2 설정 한 장의 후보를 로컬 DB 만으로 고름(전일 지표도 저장해 둔 것만 읽음). need = 전일 지표만 없는 종목을 담아 받을 목록 → (줄들, 데이터가 없어 뺀 수). 줄 = {ticker, name, price, change, earn, daily, pin}. count = 단계마다 남은 수도 셋째 값으로 줌(미리보기용). 핀 → 고른 정렬 기준(기본 거래대금) 큰 순.
     시장에 아예 없는 값(ETF 의 실적일 · 등락률, 한국의 달러 거래대금)은 market_na, 이 종목만 비어 있는 값은 row_missing 을 따름"""
     import services.market_movers as MM
     z, pool, L = cfg["v2"], cfg["pool"], _local(cfg["pool"], now)
@@ -374,7 +374,9 @@ def discover(cfg, now, need=None):
              (u["nxt_only"], pool == "US", lambda r, v: r.get("nxt"), bool),
              (g["earnings_block"], pool == "KR_ETF", lambda r, v: r["earn"], lambda x: True)]                  # 실적일이 가까운 종목은 줄에 남기고 살 때 막음
     tests, out, pre = [x[1:] for x in tests if x[0]], [], LE.pre_tests(u)
-    made = _pre(pool[:2], now)["rows"] if pre else {}
+    made, flow = _pre(pool[:2], now)["rows"] if pre else {}, LE.flow_tests(u)
+    lead = _lead(pool, now) if flow else None
+    step = {"total": 0, "after_base": 0, "after_daily": 0, "after_flow": 0, "missing": 0, "unknown": 0}      # missing = 기본 · 전일 지표 자료가 없어 뺀 수, unknown = 수급 · 실적을 아직 모르는 수
     key = None if hot or u["source"] == "manual" else u["sort_by"]
     names = [(t, None) for t in own(u["manual_tickers"])] if u["source"] == "manual" else sorted(((t, x["turnover"]) for t, x in L.items()), key=lambda x: (-(x[1] or 0), x[0])) if hot else _source(u["source"], pool, now, 2000)
     if key and key != "turnover":                                       # 값이 없는 종목은 뒤로, 같으면 거래대금 큰 순
@@ -382,6 +384,7 @@ def discover(cfg, now, need=None):
         names = sorted(names, key=lambda x: (score(x) is None, -(score(x) or 0), -(x[1] or 0), x[0]))
     for t, v in [(t, None) for t in pins] + [x for x in names if x[0] not in pins]:
         r = row(t, t in pins)
+        step["total"] += 1
         if _code(t) in mine or _code(t) in drop:                        # 제외 종목은 핀 · 직접 입력보다 먼저
             continue
         if not r["pin"] and u["source"] != "manual":                    # 직접 고른 종목은 거르지 않음
@@ -398,6 +401,7 @@ def discover(cfg, now, need=None):
                     no = True
                 if no:
                     break
+            step["after_base"] += not no
             if not no and pre and t not in made and need is not None:
                 need.append(t)
             for k, ok in () if no else pre:
@@ -408,8 +412,23 @@ def discover(cfg, now, need=None):
                     break
             if no:
                 continue
+            step["after_daily"] += 1
+            got = [None if x is None else ok(x) for k, pools, ok in flow if pool in pools for x in [lead(t).get(k)]]
+            na = len(got) < len(flow) and u["market_na"] == "exclude"
+            if na or False in got:
+                continue
+            if None in got:
+                step["unknown"] += 1
+                if u["row_missing"] == "exclude":
+                    continue
+        else:
+            step["after_base"] += 1
+            step["after_daily"] += 1
+        step["after_flow"] += 1
         out.append(r)
-    return out, missing
+    step["missing"] = missing
+    missing += step["unknown"] if u["row_missing"] == "exclude" else 0
+    return (out, missing, step) if count else (out, missing)
 
 
 def candidates(cfg, now):
@@ -866,14 +885,64 @@ def _saved(t, key, now):
 
 def _theme_buzz(t, now):
     """이 종목이 든 테마의 24시간 뉴스 건수 가운데 가장 큰 것 | None (로컬 DB, 어제 것까지)"""
+    f = D.get("theme")
+    return _memo(("theme", t), now, lambda: f(t), LATE_TTL) if f is not None else _themes(now).get(t.upper())
+
+
+def _themes(now):
+    """테마에 든 종목마다의 24시간 뉴스 건수 {종목: 가장 큰 값 | None(아직 모으지 못함)}. 표를 한 번만 읽음"""
     def load():
-        f = D.get("theme")
-        if f is not None:
-            return f(t)
         import analysis.theme_news as TN
-        L = TN.rows_for([x["id"] for x in TN.themes_of(t)], days=1)
-        return max((r[1] for v in L.values() for r in v[-1:] if r[1] is not None), default=None)
-    return _memo(("theme", t), now, load, LATE_TTL)
+        L, out = TN.rows_for([x["id"] for x in TN.themes()], days=1), {}
+        for x in TN.themes():
+            n = next((r[1] for r in L.get(x["id"], [])[-1:]), None)
+            for t in map(str.upper, x.get("tickers", [])):
+                out[t] = n if out.get(t) is None else max(out[t], n or 0)
+        return out
+    return _memo(("themes",), now, load, LATE_TTL)
+
+
+LEAD_AGE = {"flow": 86400, "earn": 86400, "short": 4 * 86400}      # 스크리너가 받은 지 이보다(초) 오래된 값은 모르는 것으로 봄
+
+
+def _lead(pool, now):
+    """1단계 수급 · 실적 · 뉴스 거르기에 쓰는 값 → 함수(종목 → {지표: 값}). 스크리너 선행지표 표(ScreenerSignal)와 테마 뉴스 표만 읽고 밖에 묻지 않음. 모르는 값은 넣지 않고, 어느 테마에도 없는 종목의 뉴스는 0건"""
+    S = D.get("Lead")
+
+    def load():
+        out = {}
+        if S is None or pool == "KR_ETF":
+            return out
+        new = lambda at, k: at is not None and now - EX._epoch(at) <= LEAD_AGE[k]
+        q = S.query.filter(S.market == pool).with_entities(S.ticker, S.flow_foreign_streak, S.flow_inst_streak, S.flow_foreign_5d, S.flow_updated_at, S.earn_beat_streak, S.earn_updated_at, S.short_pct, S.short_bal_pct, S.short_updated_at)
+        for t, a, b, five, f_at, beat, e_at, us, kr, s_at in q:
+            z = {"earn_beat_streak": beat if new(e_at, "earn") else None, "short_pct": (kr if pool == "KR" else us) if new(s_at, "short") else None}
+            if new(f_at, "flow"):
+                z.update(kr_foreign_streak=a if a is None else max(0, a), kr_inst_streak=b if b is None else max(0, b), kr_foreign_5d=five if five is None else int(five > 0))
+            out[t] = {k: v for k, v in z.items() if v is not None}
+        return out
+    rows = _memo(("leads", pool), now, load)
+    try:
+        news = _themes(now)
+    except Exception as e:
+        EX._db().session.rollback()
+        log.warning("[RUNNER] 테마 뉴스: %s", type(e).__name__)
+        return lambda t: rows.get(t, {})
+    return lambda t: {**rows.get(t, {}), "theme_buzz_24h": news.get(t.upper(), 0)}
+
+
+def late_cover(cfg, t, now):
+    """미리보기: 매수 조건식(2단계)에 남은 수급 · 실적 줄을 저장된 값으로만 봄 → True(맞음) · False · None(확인 전) · 'off'(그런 줄이 없음)"""
+    z = cfg["v2"]
+    need = {r["ind"] for r in z["buy"]["rules"]} & LE.LATE
+    if not need:
+        return "off"
+    vals = {k: v for k, v in _lead(cfg["pool"], now)(t).items() if k in need and v is not None}
+    for k in need - set(vals) - {"theme_buzz_24h"}:                     # 실행기가 이미 받아 둔 값
+        got = _LATE.get((LATE_FROM[k].__name__, t))
+        if got and got["got"] and now - got["at"] < LATE_TTL:
+            vals[k] = got["got"].get(k)
+    return LE.late_state(z["buy"]["rules"], vals, cfg["pool"], z["universe"]["market_na"] == "pass")
 
 
 def _late(t, need, now):

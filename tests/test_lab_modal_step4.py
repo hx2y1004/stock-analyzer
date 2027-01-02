@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_lab_ui_stage5 import node, read
 
-LEGACY = {"ma_align", "ts_stage2_sqz", "trend_score", "ts_rs_pct", "high52_near", "golden_cross", "macd_gc", "strong_bull", "stoch_k", "atr_pct"}
+LEGACY = {"ma_align", "ts_stage2_sqz", "trend_score", "ts_rs_pct", "high52_near", "golden_cross", "macd_gc", "strong_bull", "stoch_k", "atr_pct", "kr_foreign_streak", "kr_inst_streak", "kr_foreign_5d", "earn_beat_streak", "short_pct", "theme_buzz_24h"}
 RULE = "const R = (...L) => JSON.stringify(L.map(([op, ind, cmp, v], i) => ({ op: i ? op : 'FIRST', ind, cmp, val: v }))), F = (o) => ({ ...L.toForm(L.BASE2), source: 'top_turnover', ...o });"
 
 
@@ -100,6 +100,6 @@ def test_fields_follow_the_market():
       out.us = ['ses_US', 'ses_KR', 'turn_US', 'turn_KR', 'reg_turnover_usd_min', 'upper_limit_guard_pct'].map((k) => us[k]);
       out.kr = ['ses_US', 'ses_KR', 'turn_US', 'turn_KR', 'reg_turnover_usd_min', 'upper_limit_guard_pct'].map((k) => kr[k]);
       out.tp = [S({ tp_mode: 'single' }).tp_atr_mult, S({ tp_mode: 'atr_mult' }).tp_atr_mult];
-      out.cover = [L.coverText(F({}), { matched: 9, missing: 0 }), L.coverText(F({ trend_score_min: '60' }), { matched: 9, missing: 3 })];""")
+      out.cover = [L.coverText(F({}), { matched: 9, missing: 0, funnel: { missing: 0, unknown: 0 } }), L.coverText(F({ trend_score_min: '60' }), { matched: 9, missing: 3, funnel: { missing: 3, unknown: 0 } })];""")
     assert z["us"] == [True, False, True, False, True, False] and z["kr"] == [False, True, False, True, False, True]
     assert z["tp"] == [False, True] and z["cover"][0] == "" and "9개" in z["cover"][1] and "3개" in z["cover"][1]
