@@ -406,7 +406,7 @@ def test_evening_dip_preset_and_new_fields():
 def test_ai_fill_ui():
     html, js, css = read("templates", "_lab_arena.html"), read("static", "js", "lab_arena.js"), read("static", "css", "lab_arena.css")
     box = html[html.index('id="laAi"'):html.index("</section>", html.index('id="laAi"'))]
-    assert html.index('id="laModal"') < html.index('id="laAi"') < html.index('id="laFormTabs"') and "✨ AI로 채우기" in box and 'id="laAiText"' in box and 'id="laAiGo"' in box and 'aria-live="polite"' in box
+    assert html.index('id="laModal"') < html.index('id="laFormTabs"') < html.index('id="laPane_pool"') < html.index('id="laAi"') < html.index('id="laPane_buy"') and "✨ AI로 채우기" in box and 'id="laAiText"' in box and 'id="laAiGo"' in box and 'aria-live="polite"' in box
     assert len(re.findall(r'class="ar-chip">[^<]+<', box)) == 4 and "name=" not in box                  # 전략 글은 설정 칸이 아님
     assert "'/ai-draft', 'POST'" in js and "go.disabled = on" in js and ".la-ai-row" in css
     z = node("""out.h = L.aiHtml({ summary_1line: '급등주를 <b>싸게</b>', warnings: ['뺐습니다 <img>'], tweak_chips: [{ label: '손절 짧게', prompt: '손절을 "5%"로' }, { label: 'B', prompt: 'b' }, { label: 'C', prompt: 'c' }] });
@@ -423,7 +423,7 @@ def test_preview_and_v2_cards():
       const c = { ...L.BASE2, markets: ['US', 'KR'], sessions: { US: ['regular', 'after'], KR: ['regular'] }, dry_run: true, buy: { ...L.BASE2.buy, anchor: 'high20_break', limit_offset_pct: 1, max_new_per_day_by_market: { US: 2, KR: null, KR_ETF: null } }, exit: { ...L.BASE2.exit, stop_loss_pct: 5 }, guardrails: { ...L.BASE2.guardrails, earnings_block: true } }, b = bot({ strategy_config: c, markets: ['US', 'KR'], dry_run: true, dry_run_count: 3 });
       out.c = L.rulesHtml(b) + L.headHtml({ nocode_bots: [b], rule_bots: [], runner_enabled: true }, b) + L.nocodeB1(b, null);""")
     clean(*z.values())
-    assert all(t in z["a"] for t in ("2 / 조건에 맞는 30개", "전체 최대 4종목", "미국 최대 3종목 · 종목당 8%", "한국 ETF 최대 1종목 · 종목당 8% · 하루 신규 1종목", "67.3%", "la-bad", "제외 7개", "가상 매수 2건", "A&amp;B &lt;i&gt;", "la-pv is-off", "$100.50", "41,000원", "하루 한 번 받은 가격"))
+    assert all(t in z["a"] for t in ("2 / 조건에 맞는 30개", "전체 최대 4종목", "미국 최대 3종목 · 종목당 8%", "한국 ETF 최대 1종목 · 종목당 8% · 하루 신규 1종목", "67.3%", "la-bad", "<span>자료가 없어 제외</span><b>7개</b>", "<span>조건에 맞는 종목</span><b>30개</b>", "<span>감시 (최대 15)</span><b>2개</b>", "가상 매수 2건", "A&amp;B &lt;i&gt;", "la-pv is-off", "$100.50", "41,000원", "하루 한 번 받은 가격"))
     assert "최대 5종목 · 종목당 8%" in z["b"] and "나눠서 익절" in z["b"] and "저장해도 매수하지 않습니다" in z["b"] and "조건에 맞는 종목이 없습니다" in z["b"] and "절반 넘게" not in z["b"]
     assert all(t in z["c"] for t in ("미국 정규장 · 애프터마켓 · 한국 정규장", "그 가격의 1% 위까지", "하루 신규 미국 2종목", "실적 발표일 D-1 ~ D+1", '<span class="ar-badge">가상 매수</span>', "3건", "KR+US"))
 

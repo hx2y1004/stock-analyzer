@@ -401,6 +401,7 @@
     ...['ma_aligned_only', 'stage2_only', 'bb_squeeze_only', 'profitable_only', 'exclude_leveraged_inverse', 'nxt_only'].map((k) => [k, `universe.${k}`, 1])];
   const STAGES = [1, 2, 3], CATS = { offering: '유상증자', insider_sell: '내부자 매도', material_8k: '미국 주요 8-K', negative_any: '부정 공시 전체' }, SORT_BY = { turnover: '거래대금', total_score: '종합 점수', rs_pct: '상대강도', momentum_score: '모멘텀', trend_score: '추세', fundamental_score: '펀더멘털', quality_score: '퀄리티', upside_pct: '상승여력' };
   const MINE = ['sort_by', 'liq_grade_min', 'exclude_tickers', 'excluded_sectors', ...Object.keys(CATS).map((k) => `dc_${k}`), 'sizing_mode', 'split_buy', 'exec_freq', 'buy_rules', 'sell_rules', 'st1_move', 'st2_move', 'st3_move', ...DAYS.map((_, i) => `wd_${i}`)];      // NUMS · BOXES 밖의 새 칸
+  const BASIC = ['sizing_mode', 'risk_pct', 'tp_retrace_pct', 'tp_atr_mult', 'st1_move', 'st2_move', 'st3_move'];      // 접히지 않는 칸
   const hours = (h) => h % 24 ? `${h}시간` : `${h / 24}일`, earnT = (b, a) => `실적 발표일 D-${b} ~ D+${a}`;
   const at = (z, p) => p.split('.').reduce((o, k) => o[k], z), set = (z, p, v) => { const k = p.split('.'), last = k.pop(); k.reduce((o, x) => o[x], z)[last] = v; };
   function toForm(c) {
@@ -521,23 +522,103 @@
     if (x.trailing_activate_pct != null && x.trailing_stop_pct == null) return bad('추적 익절 발동을 쓰려면 추적 익절 폭도 입력해 주세요.', 'trailing_stop_pct');
     return { config: (base.version === 1 && down(z)) || slim(z) };
   }
-  /* 기본값과 다른 프로 설정의 수 */
-  function proCount(f) {
+  /* 기본값과 다른 고급 설정의 이름들 (고급에서 기본 칸으로 나온 비중 방식 · 익절 방식은 뺌) */
+  function proDiff(f) {
     const u = usage(f), d = toForm(BASE2), diff = (k) => u.show[k.startsWith('dc_') ? 'disc_cats' : k === 'excluded_sectors' ? 'sectors' : k.endsWith('_move') ? 'stages' : k] !== false && String(f[k]) !== String(d[k]);
-    return [...NUMS.filter((n) => n[7]), ...BOXES.filter((n) => n[2])].filter(([k]) => k === 'limit_offset_pct' && u.up ? Number(f[k]) !== 1 : diff(k)).length + ['pins', 'row_missing', 'win_from', 'tp_mode', 'stop_close', 'halt_all', ...MINE].filter(diff).length;
+    return [...[...NUMS.filter((n) => n[7] && !BASIC.includes(n[0])), ...BOXES.filter((n) => n[2])].filter(([k]) => k === 'limit_offset_pct' && u.up ? Number(f[k]) !== 1 : diff(k)).map((x) => x[0]), ...['pins', 'row_missing', 'win_from', 'stop_close', 'halt_all', ...MINE].filter((k) => !BASIC.includes(k) && diff(k))];
   }
+  const proCount = (f) => proDiff(f).length;
+
+  // ── 입력 도움 (저장하는 값은 바꾸지 않음) ──────────────────────────────
+  const val = (v) => { const t = String(v == null ? '' : v).replace(/,/g, '').trim(); return t === '' || !isFinite(t) ? null : Number(t); }, r1 = (v) => +v.toFixed(1);
+  /* 1단계에 같은 칸이 있어 새 조건식 줄에서는 숨기는 지표 → [1단계 칸들, 방향(0 = 켜고 끄기 · 1 이상 · -1 이하), 최소, 최대, 1단계 이름].
+     IND 에는 그대로 두어 이미 저장한 조건식은 예전처럼 보이고 저장됨 */
+  const LEGACY = { ma_align: [['ma_aligned_only'], 0, 0, 1, '이평 정배열'], ts_stage2_sqz: [['stage2_only', 'bb_squeeze_only'], 0, 0, 1, 'Stage 2 상승 추세 · 볼린저 스퀴즈'], trend_score: [['trend_score_min'], 1, 0, 100, '추세 점수 하한'],
+    ts_rs_pct: [['rs_pct_min'], 1, 0, 100, '상대강도 하한'], high52_near: [['high52_gap_max_pct'], -1, 0, 99, '52주 고가에서 이 안쪽'] };
+  /* 조건식에 남아 있는 LEGACY 지표마다 1단계로 옮길 수 있는지 → [{ind, text, why(못 옮기는 까닭) | set(1단계 칸 값) · rules(남는 조건식)}].
+     '또는' 묶음 모두에 똑같은 줄이 있을 때만 결과가 그대로: (가 그리고 나) 또는 (가 그리고 다) = 가 그리고 (나 또는 다) */
+  function legacyMoves(f) {
+    const L = JSON.parse(f.buy_rules || '[]'), G = [];
+    L.forEach((r, i) => { if (!i || r.op === 'OR') G.push([]); G[G.length - 1].push(r); });
+    return Object.keys(LEGACY).filter((k) => L.some((r) => r.ind === k)).map((k) => {
+      const [cells, dir, lo, hi, name] = LEGACY[k], ups = ['>=', '>'], out = { ind: k, text: indOf('buy', k)[0] };
+      const fits = (r) => { const v = val(r.val); return r.ind === k && v != null && (dir ? (dir > 0 ? ups : ['<=', '<']).includes(r.cmp) && v >= lo && v <= hi : r.cmp === '>=' ? v > 0 && v <= 1 : r.cmp === '>' && v >= 0 && v < 1); };
+      const same = (a, b) => a.ind === b.ind && a.cmp === b.cmp && val(a.val) === val(b.val), good = L.filter(fits), one = good.find((r) => G.every((g) => g.some((x) => same(x, r))));
+      if (f.source === 'manual') return { ...out, why: '직접 고른 종목은 1단계에서 거르지 않아 옮길 수 없습니다' };
+      if (!good.length) return { ...out, why: '비교 방향이나 값이 1단계 칸과 달라 옮길 수 없습니다' };
+      if (!one) return { ...out, why: "모든 '또는' 묶음에 같은 조건이 있어야 옮길 수 있습니다" };
+      const left = G.map((g) => g.filter((r) => !same(r, one)));
+      if (G.length > 1 && left.some((g) => !g.length)) return { ...out, why: "이 조건만 있는 '또는' 묶음이 있어 옮길 수 없습니다" };
+      const v = val(one.val), set1 = Object.fromEntries(cells.map((c) => { const old = val(f[c]); return [c, !dir ? true : String(old == null ? v : dir > 0 ? Math.max(old, v) : Math.min(old, v))]; }));
+      return { ...out, to: dir ? `${name} ${set1[cells[0]]}` : name, set: set1, rules: JSON.stringify(left.flatMap((g, i) => g.map((r, j) => ({ ...r, op: j ? 'AND' : i ? 'OR' : 'FIRST' })))) };
+    });
+  }
+  function legacyHtml(f) {
+    const L = legacyMoves(f), go = L.some((x) => x.set), etf = f.m_KR_ETF && L.some((x) => x.set && x.ind === 'ma_align');
+    const more = [String(f.pins || '').trim() && '핀으로 정한 종목은 1단계에서 거르지 않습니다', etf && '한국 ETF는 1단계 정배열 자료가 없어 거르지 않습니다', f.row_missing === 'pass' && '자료가 없는 종목도 통과합니다'].filter(Boolean);
+    return L.map((x) => `<div class="la-tip"><span><b>${esc(x.text)}</b> ${x.set ? `→ 1단계 ${esc(x.to)}` : esc(x.why)}</span>${x.set ? `<button type="button" class="ab-ghost-btn" data-move="${esc(x.ind)}">1단계로 옮기기</button>` : ''}</div>`).join('')
+      + (go && more.length ? `<p class="la-foot">옮기면 ${esc(more.join(' · '))}.</p>` : '');
+  }
+  /* 추가 조건 칸과 조건식에 같은 지표가 함께 있는 것 */
+  function dupes(f) {
+    const has = new Set(JSON.parse(f.buy_rules || '[]').map((r) => r.ind)), on = (k) => val(f[k]) != null;
+    return [[f.above_ma20, 'ma20_disp', '20일선'], [(on('rsi_min') && f.anchor !== 'rsi_bounce') || on('rsi_max'), 'rsi14', 'RSI'], [on('high55_gap_max_pct'), 'high55_break', '55일 고가'], [on('live_vol_ratio_min'), 'vol_ratio', '거래량 배수']].filter(([a, k]) => a && has.has(k)).map((x) => x[2]);
+  }
+  /* 변동성에 맞춘 비중의 어림값. 실행기(lab_runner _weight)와 같은 식: 종목당 위험 ÷ 손절까지의 폭, 종목당 · 시장별 상한까지만 */
+  function sizeText(f) {
+    if (f.sizing_mode !== 'atr_risk') return '';
+    const risk = val(f.risk_pct), cap = val(f.max_single_weight_pct), ATR = 3, mul = val(f.stop_atr_mult), sl = val(f.stop_close ? f.hard_stop_pct : f.stop_loss_pct);
+    if (!(risk > 0) || !(cap > 0)) return '종목당 위험을 적으면 예상 비중을 보여 줍니다.';
+    if (f.stop_mode === 'atr' && !(mul > 0)) return '3단계에서 손절 배수를 적으면 예상 비중을 보여 줍니다.';
+    const [width, from] = f.stop_mode === 'atr' ? [mul * ATR, `하루 변동폭이 ${ATR}%인 종목이면 `] : f.stop_mode === 'swing_low' ? [7, '최근 저점이 매수가보다 7% 아래인 종목이면 '] : sl > 0 ? [sl, ''] : [2 * ATR, `손절이 없어 변동폭의 2배로 계산 · 하루 변동폭이 ${ATR}%인 종목이면 `];
+    const raw = risk / width * 100, by = usage(f).markets.map((m) => [m, Math.min(cap, val(f[`wt_${m}`]) || cap)]), one = by.every((x) => x[1] === by[0][1]), w = (c) => `약 ${r1(Math.min(raw, c))}%`, cut = by.some((x) => raw > x[1]);
+    return `${from}손절 -${r1(width)}% 기준 ${one ? w(by.length ? by[0][1] : cap) : by.map(([m, c]) => `${MK[m]} ${w(c)}`).join(' · ')}${cut ? ` (계산값 ${r1(raw)}%, 상한까지만)` : ''}`;
+  }
+  function rrHtml(f) {
+    const a = f.stop_mode === 'fixed' ? val(f.stop_loss_pct) : null, b = f.tp_mode === 'single' ? val(f.take_profit_pct) : null;
+    if (!(a > 0 && b > 0)) return '';
+    const w = Math.min(92, Math.max(8, a / (a + b) * 100));
+    return `<div class="la-rr-t"><span class="ar-down">손절 -${a}%</span><b>손익비 1 : ${+(b / a).toFixed(2)}</b><span class="ar-up">익절 +${b}%</span></div><div class="la-rr-b" aria-hidden="true"><i class="is-lose" style="width:${w.toFixed(1)}%"></i><i class="is-win"></i></div>`;
+  }
+  const ANCHOR_S = { pullback_from_high: '고점 눌림', vwap: 'VWAP 눌림', ma20_pullback: '20일선 눌림', high20_break: '20일 돌파', high55_break: '55일 돌파', pivot_break: '피벗 돌파', orb_15m: '개장 15분 돌파', rsi_bounce: 'RSI 반등', regular_close: '정규장 종가', extended_close: '애프터장 마지막 값' };
+  const FILTERS = ['cap_rank_max', 'liq_grade_min', 'rs_pct_min', 'momentum_score_min', 'trend_score_min', 'fundamental_score_min', 'per_max', 'pbr_max', 'high52_gap_max_pct', 'ma_aligned_only', 'stage2_only', 'bb_squeeze_only', 'profitable_only', 'exclude_leveraged_inverse', 'nxt_only', 'reg_change_min_pct', 'reg_turnover_usd_min', 'reg_turnover_usd_max', 'turn_US', 'turn_KR', 'turn_KR_ETF', 'excluded_sectors', 'exclude_non_common_us'];
+  const filterN = (f, u = usage(f)) => f.source === 'manual' ? 0 : FILTERS.filter((k) => u.show[k === 'excluded_sectors' ? 'sectors' : k] !== false && f[k] !== false && String(f[k] == null ? '' : f[k]).trim() !== '').length;
+  /* 왼쪽 단계 목록에 보이는 지금 설정 한 줄씩 */
+  function stepSums(f) {
+    const u = usage(f), n = filterN(f, u), rules = (k) => JSON.parse(f[k] || '[]').length, v = (k) => val(f[k]), j = (...L) => L.filter(Boolean).join(' · ');
+    const src = { rule_us_pool: '규칙 봇 후보', top_turnover: '거래대금 상위', market_movers: '본장 급등주', evening_movers: '저녁 급등주', manual: `직접 고른 ${codes(f.manual_tickers).length}종목` }[f.source];
+    const stop = f.stop_mode === 'atr' ? `손절 변동폭 ${f.stop_atr_mult || '?'}배` : f.stop_mode === 'swing_low' ? '저점 손절' : v('stop_loss_pct') != null && `손절 ${v('stop_loss_pct')}%`;
+    const tp = f.tp_mode === 'single' ? v('take_profit_pct') != null && `익절 ${v('take_profit_pct')}%` : { fixed_stages: '나눠서 익절', drop_retrace: '되돌림 익절', atr_mult: '변동폭 익절' }[f.tp_mode];
+    const halts = ['index_drop_stop_pct', 'big_loss_pause_pct', 'month_mdd_stop_pct', 'breadth_min_pct', 'loss_streak_pause_cnt', 'sector_cap_pct', 'reentry_cooldown_days', 'upper_limit_guard_pct', 'halt_loss_cap_pct'].filter((k) => u.show[k] !== false && v(k) != null).length;
+    return { pool: j(u.markets.map((m) => MK[m]).join('+') || '시장 없음', src, n && `필터 ${n}`), buy: j(ANCHOR_S[f.anchor], `${f.max_positions || '?'}종목 × ${f.max_single_weight_pct || '?'}%`, f.sizing_mode === 'atr_risk' && '변동성 비중', rules('buy_rules') && `조건식 ${rules('buy_rules')}`),
+      sell: j(stop, tp, v('trailing_stop_pct') != null && '추적 익절', f.force_close_eod ? '당일 청산' : v('max_hold_days') != null && `${v('max_hold_days')}거래일`, rules('sell_rules') && `조건식 ${rules('sell_rules')}`) || '매도 조건 없음',
+      guard: j(f.dry_run && '가상 매수', f.earnings_block && '실적 회피', f.disclosure_block && '공시 회피', f.trade_fill_enabled && '실제 체결량', halts && `한도 ${halts}`) || '기본값' };
+  }
+  function anchorNote(f) {
+    const off = val(f.limit_offset_pct), at1 = off == null ? '정한 폭만큼 떨어진' : `${sign(off, '%', 1)}`;
+    return { regular_close: `미국 정규장이 끝난 뒤 그날 종가의 ${at1} 가격에 지정가로 삽니다 (폭은 고급 설정의 목표가 조정). 그날 본장 급등주 · 애프터마켓과 늘 함께 쓰고, 조기 폐장일에는 사지 않습니다.`,
+      extended_close: `주간거래가 시작하는 뉴욕 20:00에 애프터장 마지막 값의 ${at1} 가격에 지정가를 겁니다 (폭은 고급 설정의 목표가 조정). 저녁 급등주 · 주간거래와 늘 함께 씁니다.`,
+      rsi_bounce: `어제 RSI(14)가 ${val(f.rsi_min) || 30} 이하였다가 오늘 다시 넘어서면 삽니다. 반등 기준선은 고급 설정의 추가 조건에서 바꿉니다.` }[f.anchor] || '';
+  }
+  /* 1단계 조건에 쓸 자료가 얼마나 있는지. 서버가 주는 것은 전체 합계뿐이라 조건마다 나누지는 못함 */
+  const coverText = (f, p) => !filterN(f) ? '' : f.row_missing === 'pass' ? `1단계 조건에 맞는 종목 ${int(p.matched)}개 (자료가 없는 종목도 포함)` : `1단계 조건에 맞는 종목 ${int(p.matched)}개 · 자료가 없어 빠진 종목 ${int(p.missing)}개`;
 
   // ── 미리보기 ──────────────────────────────────────────────────────────
+  const pvSum = (p) => `조건 통과 ${int(p.matched)} · 감시 ${int(p.rows.length)}${p.missing ? ` · 자료 없음 ${int(p.missing)}` : ''}`;
+  function funnelHtml(p) {
+    const top = Math.max(p.matched, p.missing, 1), row = (k, name, n) => `<li class="is-${k}"><span>${name}</span><b>${int(n)}개</b><i style="width:${(n / top * 100).toFixed(1)}%"></i></li>`;
+    return `<ul class="la-fn">${p.missing ? row('miss', '자료가 없어 제외', p.missing) : ''}${row('ok', '조건에 맞는 종목', p.matched)}${row('watch', `감시 (최대 ${int(p.limits.watch)})`, p.rows.length)}</ul>`;
+  }
   function previewHtml(p) {
     const L = p.limits, ms = Object.entries(L.by_market), many = ms.length > 1, per = (x) => `최대 ${int(x.positions)}종목 · 종목당 ${x.weight_pct}%${x.new_per_day == null ? '' : ` · 하루 신규 ${int(x.new_per_day)}종목`}`;
     const caps = many ? [`전체 최대 ${int(L.positions)}종목`, ...ms.map(([m, x]) => `${MK[m]} ${per(x)}`)] : [per({ ...ms[0][1], positions: L.positions })], e = p.breakeven;
     const halt = L.halt_weight_pct != null && ms.some(([, x]) => x.weight_pct > L.halt_weight_pct) ? `<li>소형주 · C등급은 종목당 ${+L.halt_weight_pct.toFixed(2)}%</li>` : '';
-    const notes = [...caps.map((t) => `<li>${esc(t)}</li>`), halt, e ? `<li${e.warn ? ' class="la-bad"' : ''}>본전에 필요한 승률 ${plain(e.win_rate_pct, '%', 1)}${e.warn ? ' · 익절보다 손절이 커서 절반 넘게 이겨야 합니다' : ''}</li>` : '', p.missing ? `<li>데이터가 없어 제외 ${int(p.missing)}개</li>` : '', p.dry_run_count ? `<li>가상 매수 ${int(p.dry_run_count)}건</li>` : '',
+    const notes = [...caps.map((t) => `<li>${esc(t)}</li>`), halt, e ? `<li${e.warn ? ' class="la-bad"' : ''}>본전에 필요한 승률 ${plain(e.win_rate_pct, '%', 1)}${e.warn ? ' · 익절보다 손절이 커서 절반 넘게 이겨야 합니다' : ''}</li>` : '', p.dry_run_count ? `<li>가상 매수 ${int(p.dry_run_count)}건</li>` : '',
       p.pending.length ? `<li class="la-bad">아직 실행되지 않는 설정: ${esc(p.pending.join(' · '))} · 저장해도 매수하지 않습니다</li>` : ''].join('');
     const info = (x) => { const t = [x.sector_name, x.liq_grade && `유동성 ${x.liq_grade}`, num(x.score) != null && `${SORT_BY[x.score_by] || '점수'} ${+num(x.score).toFixed(1)}${x.score_by === 'upside_pct' ? '%' : ''}`].filter(Boolean).join(' · '); return t ? `<span class="la-pv-info">${esc(t)}</span>` : ''; };
     const rows = p.rows.map((x) => `<li class="la-pv${x.blocked ? ' is-off' : ''}"${x.blocked ? ` title="${esc(x.blocked)}: 매수하지 않음"` : ''}><span class="la-pv-n">${int(x.rank)}</span><span class="la-pv-id"><b>${esc(x.name)}</b><span class="la-pv-sub">${esc(x.ticker)}${x.badges.map((b) => `<span class="ar-badge la-b-${esc(b.kind)}">${esc(b.label)}</span>`).join('')}</span>${info(x)}</span>
       <span class="la-pv-px"><b>${money(x.price, x.market !== 'US')}</b><span class="${tone(x.change_pct)}">${x.change_pct == null ? '—' : sign(x.change_pct)}</span></span></li>`).join('');
-    return `<h3 class="la-pv-t">지금 감시할 종목 <span>${int(p.rows.length)}${p.matched > p.rows.length ? ` / 조건에 맞는 ${int(p.matched)}` : ''}개</span></h3><ul class="la-pv-notes">${notes}</ul>${rows ? `<ol class="la-pv-list">${rows}</ol>` : empty('조건에 맞는 종목이 없습니다.')}
+    return `<h3 class="la-pv-t">지금 감시할 종목 <span>${int(p.rows.length)}${p.matched > p.rows.length ? ` / 조건에 맞는 ${int(p.matched)}` : ''}개</span></h3>${funnelHtml(p)}<ul class="la-pv-notes">${notes}</ul>${rows ? `<ol class="la-pv-list">${rows}</ol>` : empty('조건에 맞는 종목이 없습니다.')}
       ${rows ? `<p class="la-foot">가격은 ${p.price_at ? `${clock(p.price_at).slice(0, 5)} 기준` : '저장된 값'}${p.rows.some((x) => x.daily_price) ? ' · 등락률이 없는 종목은 하루 한 번 받은 가격' : ''}</p>` : ''}`;
   }
 
@@ -771,27 +852,88 @@
   let back = null, pvT = null, pvN = 0, anchorWas = '';
   const form = () => $('#laForm'), LEVEL = 'laLevel';
   const readForm = () => { const o = {}; [...form().elements].forEach((e) => { if (e.name) o[e.name] = e.type === 'checkbox' ? e.checked : e.value; }); return o; };
-  function err(msg) { const e = $('#laErr'); e.textContent = msg || ''; e.hidden = !msg; }
+  function err(msg, field) {
+    const e = $('#laErr');
+    if ($('#laErrT').textContent !== (msg || '')) $('#laErrT').textContent = msg || '';
+    S.bad = field || ''; $('#laErrGo').hidden = !field; e.hidden = !msg;
+  }
+  const paneOf = (field) => { const n = field && form().elements[field], p = n && n.closest('[id^="laPane_"]'); return p ? p.id.slice(7) : ''; };
   function formTab(k, focus) {
     $('#laFormTabs').querySelectorAll('[data-ft]').forEach((t) => { const on = t.dataset.ft === k; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; $(`#laPane_${t.dataset.ft}`).hidden = !on; if (on && focus) t.focus(); });
+    $('.la-left').scrollTop = 0;
   }
+  /* 간편 = 고급 설정을 접어 둠, 프로 = 모두 펼침. 접혀 있어도 단계마다 따로 펼칠 수 있음 */
   function level(v) {
-    form().classList.toggle('is-easy', v !== 'pro');
+    form().querySelectorAll('.la-adv').forEach((d) => { d.open = v === 'pro'; });
     $('#laLevel').querySelectorAll('[data-lv]').forEach((b) => { const on = b.dataset.lv === v; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); });
     try { localStorage.setItem(LEVEL, v); } catch (e) { /* 저장 못 해도 됨 */ }
   }
-  /* 틀린 칸이 다른 탭이나 프로에 있으면 그리로 옮김 */
+  /* 그 칸이 있는 단계를 열고, 접힌 고급 설정을 펼치고, 가운데로 옮겨 잠깐 테두리를 보여 줌 */
+  let hitT = null;
   function goto(field) {
-    const n = field && form().elements[field], pane = n && n.closest('[id^="laPane_"]');
+    let n = field && form().elements[field];
     if (!n) return;
-    if (n.closest('.la-pro')) level('pro');
-    if (pane) formTab(pane.id.slice(7));
-    n.focus();
+    const pane = paneOf(field), m = /^(buy|sell)_rules$/.exec(field);
+    if (m) n = [...ruleBox(m[1]).querySelectorAll('[data-r="val"]')].find((x) => !(Math.abs(val(x.value) ?? NaN) <= 100000)) || ruleAdd(m[1]);
+    sheet(false);
+    if (pane) formTab(pane);
+    const d = n.closest('details'), box = n.closest('.la-rl, label') || n;
+    if (d) d.open = true;
+    n.focus({ preventScroll: true }); box.scrollIntoView({ block: 'center' });
+    form().querySelectorAll('.la-hit').forEach((x) => x.classList.remove('la-hit'));
+    box.classList.add('la-hit'); clearTimeout(hitT); hitT = setTimeout(() => box.classList.remove('la-hit'), 2400);
+  }
+  /* 좁은 화면의 미리보기: 중간 폭은 오른쪽 서랍, 그보다 좁으면 바텀시트. 열린 동안 뒤쪽은 누를 수 없음 */
+  const sheetOn = () => form().classList.contains('is-pv');
+  function sheet(on) {
+    if (on === sheetOn()) return;
+    form().classList.toggle('is-pv', on); $('#laScrim').hidden = !on; $('#laPvBar').setAttribute('aria-expanded', String(on));
+    form().querySelectorAll('.la-mhead, .la-rail, .la-left, .la-mfoot, #laErr, #laPvBar').forEach((x) => { x.inert = on; });
+    if (on) $('#laPvClose').focus(); else $('#laPvBar').focus();
+  }
+  /* 저장할 수 없는 까닭 → [문구, 칸]. draft = 이름 · 시작금 · 매도 조건은 아직 안 봄 */
+  function check(draft, f = readForm()) {
+    const b = S.edit, z = toConfig(f, b ? b.strategy_config : BASE2, draft), krw = Number(String(f.initial_krw).replace(/,/g, ''));
+    if (!draft && !b && !form().elements.name.value.trim()) return ['이름을 입력해 주세요.', 'name'];
+    if (z.error) return [z.error, z.field];
+    return !draft && !b && !(krw >= 1e6 && krw <= 1e10 && krw % 1 === 0) ? ['시작금은 100만~100억 원 사이의 정수여야 합니다.', 'initial_krw'] : ['', ''];
+  }
+  /* 글자를 칠 때마다 바뀌는 것: 단계 요약 · 빨간 점 · 계산기 · 안내. 빨간 점은 늘, 위쪽 오류 줄은 저장을 한 번 누른 뒤부터 */
+  function live() {
+    const f = readForm(), u = usage(f), sums = stepSums(f), [msg, field] = check(!S.tried, f), bad = paneOf(field), diff = proDiff(f), text = (id, t) => { const n = $(id); n.textContent = t; n.hidden = !t; };
+    $('#laFormTabs').querySelectorAll('[data-ft]').forEach((t) => { const k = t.dataset.ft; $('[data-sum]', t).textContent = sums[k]; $('.la-dot', t).hidden = k !== bad; });
+    if (S.tried) err(msg, field);
+    form().querySelectorAll('.la-adv').forEach((d) => { const n = diff.filter((k) => { const x = form().elements[k]; return x && d.contains(x); }).length, c = $('[data-adv-n]', d); c.textContent = n ? `${n}개 바꿈` : ''; c.hidden = !n; });
+    $('#laProN').textContent = diff.length; $('#laProN').hidden = !diff.length;
+    text('#laSize', sizeText(f)); text('#laAnchorNote', anchorNote(f));
+    const same = dupes(f);
+    text('#laDup', same.length ? `${same.join(' · ')}: 추가 조건과 조건식에 모두 있습니다. 둘 다 맞아야 매수합니다.` : '');
+    put($('#laRR'), rrHtml(f)); $('#laRR').hidden = !$('#laRR').innerHTML;
+    put($('#laLegacy'), legacyHtml(f));
+    $('#laRsiMinT').textContent = f.anchor === 'rsi_bounce' ? '반등 기준선 (RSI, 비우면 30)' : 'RSI 하한 (14일)';
+    $('#laWeightT').textContent = f.sizing_mode === 'equal' ? '종목당 비중 (%, 1~100)' : '종목당 비중 상한 (%, 1~100)';
+    $('#laNight').hidden = !(u.ses.US || []).includes('overnight'); $('#laNightGo').hidden = !!S.edit;
+    const lose = u.fixed ? val(f.stop_loss_pct) : null, win = f.tp_mode === 'single' ? val(f.take_profit_pct) : null;
+    text('#laRisk', lose > 0 && win > 0 && lose >= win * 2 ? `이기는 날이 많아도 한 번 손절(-${lose}%)하면 익절(+${win}%) ${+(lose / win).toFixed(1)}번 몫을 잃습니다.` : '');
+  }
+  function usePreset(k, label) {
+    const F = form().elements;
+    fill(toForm(preset(k)));
+    F.initial_krw.value = PRESETS[k].krw.toLocaleString('ko-KR');
+    if (!F.name.value.trim()) F.name.value = label;
+    err(''); syncForm(); preview(0);
+  }
+  function moveLegacy(ind) {
+    const x = legacyMoves(readForm()).find((q) => q.ind === ind), b = S.edit, F = form().elements;
+    if (!x || !x.set || b && !window.confirm(`'${x.text}' 조건을 1단계 '${x.to}'(으)로 옮길까요?\n저장하면 매매한 적이 있는 봇은 보유 종목과 잔고가 초기화되고 ${b.attempt_no + 1}회차로 새로 시작합니다.`)) return;
+    Object.entries(x.set).forEach(([k, v]) => { if (F[k].type === 'checkbox') F[k].checked = v; else F[k].value = v; });
+    F.buy_rules.value = x.rules;
+    syncForm(); preview(); toast(`1단계로 옮겼습니다: ${x.to}`); ruleAdd('buy').focus();
   }
   function syncForm() {
     const F = form().elements, u0 = usage(readForm());
     if (u0.off.pool && F.source.value === 'rule_us_pool') F.source.value = 'top_turnover';
-    const f = readForm(), u = usage(f), n = proCount(f);
+    const f = readForm(), u = usage(f);
     Object.entries(u.show).forEach(([k, on]) => { const x = form().querySelector(`[data-for="${k}"]`); if (x) x.hidden = !on; });
     F.source.querySelector('[value="rule_us_pool"]').disabled = u.off.pool;
     DAY_ONLY.forEach((k) => { F.anchor.querySelector(`[value="${k}"]`).disabled = u.off.day && F.anchor.value !== k; });
@@ -799,9 +941,6 @@
     $('#laChgT').textContent = `${eve ? '애프터장' : '정규장'} 등락률 하한 (%)`;
     ['하한', '상한'].forEach((t, i) => { $(`#laUsd${i}`).textContent = `${eve ? '저녁(뉴욕 16~20시)' : '미국 하루'} 거래대금 ${t} (달러)`; });
     ['US_pre', 'US_after', 'KR_nxt'].forEach((k) => { const x = F[`s_${k}`]; x.disabled = u.off.sessions && !x.checked; });
-    const lose = u.fixed ? num(f.stop_loss_pct) : null, win = f.tp_mode === 'single' ? num(f.take_profit_pct) : null, risk = $('#laRisk');
-    risk.hidden = !(lose > 0 && win > 0 && lose >= win * 2);
-    if (!risk.hidden) risk.textContent = `이기는 날이 많아도 한 번 손절(-${lose}%)하면 익절(+${win}%) ${+(lose / win).toFixed(1)}번 몫을 잃습니다.`;
     if (u.flat && F.tp_mode.value === 'drop_retrace') { F.tp_mode.value = 'single'; syncForm(); return; }
     F.tp_mode.querySelector('[value="drop_retrace"]').disabled = u.flat;
     $('#laOffset').textContent = f.anchor === 'rsi_bounce' ? '반등 뒤 허용 폭 (%)' : u.up ? '돌파 뒤 허용 폭 (%)' : f.anchor === 'ma20_pullback' ? '20일선 대비 지정가 (%)' : '목표가 조정 (%)';
@@ -809,7 +948,7 @@
     $('#laDiscT').textContent = `최근 ${hours(num(u.show.disc_cats && f.disc_block_hours) || 336)} 악재 공시`;
     form().querySelectorAll('[data-set]').forEach((c) => { const [k, v] = c.dataset.set.split(':'), on = String(f[k]).trim() === v; c.classList.toggle('active', on); c.setAttribute('aria-pressed', String(on)); });
     paintSectors(f, u); paintRules('buy', f.buy_rules); paintRules('sell', f.sell_rules);
-    $('#laProN').textContent = n; $('#laProN').hidden = !n;
+    live();
   }
   /* 제외 섹터: 이름은 서버 표에 있는 것 그대로. 이미 고른 이름은 표에서 사라졌어도 보여 줌 */
   let sectors = null;
@@ -822,8 +961,8 @@
   const RULES_MAX = { buy: 8, sell: 6 }, ruleBox = (kind) => $(kind === 'buy' ? '#laBuyRules' : '#laSellRules'), ruleAdd = (kind) => $(kind === 'buy' ? '#laBuyAdd' : '#laSellAdd');
   function ruleRow(kind, r, i) {
     const opt = (v, t, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(t)}</option>`;
-    return `<div class="la-rl la-rl-${kind}">${i ? `<select data-r="op" aria-label="앞 줄과 잇는 방법">${opt('AND', '그리고', r.op !== 'OR')}${opt('OR', '또는', r.op === 'OR')}</select>` : '<span class="la-rl-1">조건</span>'}
-      <select data-r="ind" aria-label="지표">${Object.entries(IND[kind]).map(([g, L]) => `<optgroup label="${esc(g)}">${Object.entries(L).map(([k, v]) => opt(k, v[0], k === r.ind)).join('')}</optgroup>`).join('')}</select>
+    return `<div class="la-rl la-rl-${kind}">${i ? `<div class="la-op" role="group" aria-label="앞 줄과 잇는 방법"><input type="hidden" data-r="op" value="${r.op === 'OR' ? 'OR' : 'AND'}" />${[['AND', '그리고'], ['OR', '또는']].map(([v, t]) => `<button type="button" data-op="${v}" aria-pressed="${(r.op === 'OR') === (v === 'OR')}">${t}</button>`).join('')}</div>` : '<span class="la-rl-1">조건</span>'}
+      <select data-r="ind" aria-label="지표">${Object.entries(IND[kind]).map(([g, L]) => `<optgroup label="${esc(g)}">${Object.entries(L).filter(([k]) => k === r.ind || kind !== 'buy' || !LEGACY[k]).map(([k, v]) => opt(k, v[0] + (kind === 'buy' && k === 'rsi14' ? ' · 전일 종가 기준' : ''), k === r.ind)).join('')}</optgroup>`).join('')}</select>
       <select data-r="cmp" aria-label="비교">${Object.entries(SIGN).map(([k, t]) => opt(k, t, k === r.cmp)).join('')}</select><input data-r="val" inputmode="decimal" aria-label="값" value="${esc(r.val)}" />
       ${kind === 'sell' ? `<select data-r="sell_pct" aria-label="매도 비율">${[100, 50, 30].map((p) => opt(String(p), `${p}% 매도`, p === Number(r.sell_pct))).join('')}</select>` : ''}<button type="button" class="ab-ghost-btn" data-rdel aria-label="${i + 1}번째 조건 삭제">삭제</button></div>`;
   }
@@ -850,7 +989,14 @@
       if (to) to.focus();
     };
     ruleAdd(kind).addEventListener('click', () => edit(null));
-    box.addEventListener('click', (e) => { const d = e.target.closest('[data-rdel]'); if (d) edit(d); });
+    box.addEventListener('click', (e) => {
+      const d = e.target.closest('[data-rdel]'), o = e.target.closest('[data-op]');
+      if (d) edit(d);
+      if (!o) return;
+      const g = o.closest('.la-op');
+      $('input', g).value = o.dataset.op; g.querySelectorAll('[data-op]').forEach((x) => x.setAttribute('aria-pressed', String(x === o)));
+      setRules(kind, readRules(kind)); live(); preview();
+    });
   }
   async function loadMeta() {
     if (sectors) return;
@@ -901,19 +1047,20 @@
     pvT = setTimeout(async () => {
       const b = S.edit, z = toConfig(readForm(), b ? b.strategy_config : BASE2, true);
       paintJson(z);
-      if (z.error) { side.removeAttribute('aria-busy'); put($('#laPreview'), `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(z.error)}`); return; }
+      const cover = (t) => { $('#laCover').textContent = t; $('#laCover').hidden = !t; }, f = readForm();
+      if (z.error) { side.removeAttribute('aria-busy'); cover(''); $('#laPvSum').textContent = z.error; put($('#laPreview'), `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(z.error)}<button type="button" class="ab-ghost-btn" data-goto="${esc(z.field)}">해당 칸으로 이동</button>`); return; }
       side.setAttribute('aria-busy', 'true');
-      let html;
-      try { html = previewHtml(await api('/preview', 'POST', { strategy_config: z.config, ...(b ? { agent_id: b.id } : {}) })); } catch (e) { html = `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(e.message)}`; }
+      let html, sum = '미리보기를 받지 못했습니다', cov = '';
+      try { const p = await api('/preview', 'POST', { strategy_config: z.config, ...(b ? { agent_id: b.id } : {}) }); html = previewHtml(p); sum = pvSum(p); cov = coverText(f, p); } catch (e) { html = `<h3 class="la-pv-t">지금 감시할 종목</h3>${empty(e.message)}`; }
       if (n !== pvN) return;                        // 그새 다시 바꿨으면 버림
-      side.removeAttribute('aria-busy'); put($('#laPreview'), html);
+      side.removeAttribute('aria-busy'); $('#laPvSum').textContent = sum; cover(cov); put($('#laPreview'), html);
     }, wait);
   }
   const fill = (v) => { const F = form().elements; Object.entries(v).forEach(([k, x]) => { if (F[k].type === 'checkbox') F[k].checked = x; else F[k].value = x; }); anchorWas = v.anchor; };
   function openForm(b) {
     let v;
     try { v = toForm(b ? b.strategy_config : BASE2); } catch (e) { toast('설정을 읽지 못해 수정할 수 없습니다. 새로 만들고 이 봇은 삭제해 주세요.'); return; }
-    S.edit = b || null; aiReset();
+    S.edit = b || null; S.tried = false; aiReset(); sheet(false);
     const F = form().elements;
     fill(v);
     F.name.value = b ? b.name : ''; F.name.disabled = !!b;
@@ -931,17 +1078,18 @@
     preview(0);
     back = document.activeElement;
     $('#laModal').classList.remove('hidden');
-    $('.la-mbody').scrollTop = $('.la-left').scrollTop = 0;
+    $('.la-left').scrollTop = 0;
     (b ? $('#laTab_pool') : F.name).focus();
   }
-  function closeForm() { clearTimeout(pvT); pvN++; aiN++; $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
+  function closeForm() { sheet(false); clearTimeout(pvT); pvN++; aiN++; $('#laModal').classList.add('hidden'); if (back && back.isConnected) back.focus(); }
   async function save(e) {
     e.preventDefault();
     if (S.busy) return;
-    const f = readForm(), b = S.edit, z = toConfig(f, b ? b.strategy_config : BASE2), name = form().elements.name.value.trim(), krw = Number(String(f.initial_krw).replace(/,/g, ''));
-    const [wrong, field] = !b && !name ? ['이름을 입력해 주세요.', 'name'] : z.error ? [z.error, z.field] : !b && !(krw >= 1e6 && krw <= 1e10 && krw % 1 === 0) ? ['시작금은 100만~100억 원 사이의 정수여야 합니다.', 'initial_krw'] : [''];
-    err(wrong);
+    S.tried = true;
+    const [wrong, field] = check(false);
+    live();
     if (wrong) { goto(field); return; }
+    const f = readForm(), b = S.edit, z = toConfig(f, b ? b.strategy_config : BASE2), name = form().elements.name.value.trim(), krw = Number(String(f.initial_krw).replace(/,/g, ''));
     const btn = $('#laSave');
     btn.disabled = true;
     let msg = '';
@@ -999,7 +1147,7 @@
     m.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { close(); return; }
       if (e.key !== 'Tab') return;
-      const L = [...m.querySelectorAll('button, input, select, textarea')].filter((x) => !x.disabled && x.offsetParent && x.tabIndex >= 0), a = L[0], z = L[L.length - 1];
+      const L = [...m.querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')].filter((x) => !x.disabled && x.offsetParent && x.tabIndex >= 0 && !x.closest('[inert]')), a = L[0], z = L[L.length - 1];
       if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
     });
   }
@@ -1027,13 +1175,10 @@
     bindModal($('#laModal'), closeForm); bindModal($('#laDelModal'), closeDel);
     $('#laDelOk').addEventListener('click', remove);
     $('#laPreset').addEventListener('click', (e) => {
-      const k = (e.target.closest('[data-preset]') || { dataset: {} }).dataset.preset, F = form().elements;
-      if (!k) return;
-      fill(toForm(preset(k)));
-      F.initial_krw.value = PRESETS[k].krw.toLocaleString('ko-KR');
-      if (!F.name.value.trim()) F.name.value = e.target.textContent.trim();
-      err(''); syncForm(); preview(0);
+      const c = e.target.closest('[data-preset]');
+      if (c) usePreset(c.dataset.preset, c.textContent.trim());
     });
+    $('#laNightGo').addEventListener('click', () => usePreset('night', '주간거래 급락 줍기'));
     $('#laFormReset').addEventListener('click', () => { fill(toForm(BASE2)); aiOut(''); err(''); syncForm(); preview(0); });      // 이름 · 시작금은 그대로. 저장하기 전에는 봇이 바뀌지 않음
     $('#laFormDel').addEventListener('click', () => { const b = S.edit; if (!b || S.busy) return; closeForm(); openDel(b); });
     $('#laJsonBtn').addEventListener('click', () => { const on = $('#laJson').hidden; $('#laJson').hidden = !on; $('#laJsonBtn').setAttribute('aria-expanded', String(on)); });
@@ -1070,16 +1215,23 @@
       }
       syncForm(); preview();
     });
-    form().addEventListener('input', (e) => { if (!['name', 'initial_krw'].includes(e.target.name)) preview(); });
+    form().addEventListener('input', (e) => { live(); if (!['name', 'initial_krw'].includes(e.target.name)) preview(); });
+    form().addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetOn()) { e.stopPropagation(); sheet(false); } });      // 시트가 열려 있으면 Esc 는 시트만 닫음
+    $('#laPvBar').addEventListener('click', () => sheet(true)); $('#laPvClose').addEventListener('click', () => sheet(false)); $('#laScrim').addEventListener('click', () => sheet(false));
+    window.addEventListener('resize', () => { if (sheetOn() && getComputedStyle($('#laPvClose')).display === 'none') sheet(false); });      // 넓어져 3단이 되면 뒤쪽을 다시 풀어 줌
+    $('#laErrGo').addEventListener('click', () => goto(S.bad));
+    $('#laPreview').addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) goto(g.dataset.goto); });
+    $('#laLegacy').addEventListener('click', (e) => { const m = e.target.closest('[data-move]'); if (m) moveLegacy(m.dataset.move); });
+    $('#laToPool').addEventListener('click', () => goto(form().elements.source.value === 'manual' ? 'source' : 'ma_aligned_only'));
     $('#laLevel').addEventListener('click', (e) => { const b = e.target.closest('[data-lv]'); if (b) level(b.dataset.lv); });
     const ft = $('#laFormTabs');
     ft.addEventListener('click', (e) => { const t = e.target.closest('[data-ft]'); if (t) formTab(t.dataset.ft); });
-    ft.addEventListener('keydown', (e) => { const L = [...ft.querySelectorAll('[data-ft]')], i = L.indexOf(e.target), n = { ArrowRight: 1, ArrowLeft: L.length - 1 }[e.key]; if (n && i >= 0) { e.preventDefault(); formTab(L[(i + n) % L.length].dataset.ft, true); } });
+    ft.addEventListener('keydown', (e) => { const L = [...ft.querySelectorAll('[data-ft]')], i = L.indexOf(e.target), n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: L.length - 1, ArrowUp: L.length - 1 }[e.key]; if (n && i >= 0) { e.preventDefault(); formTab(L[(i + n) % L.length].dataset.ft, true); } });
     form().addEventListener('submit', save);
     new MutationObserver(poll).observe($('#abQuantPane'), { attributes: true, attributeFilter: ['hidden'] });
     document.addEventListener('visibilitychange', poll);
     poll();
   }
-  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, holdTools, TABS, rulesHtml, RULE_BOTS, linked, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, previewHtml, NUMS, BOXES, BASE, BASE2, IND, ruleRow, PRESETS, preset, aiHtml, slim };
+  window.__labArena = { statusHtml, chipsHtml, listHtml, headHtml, ruleB1, nocodeB1, acctsOf, totalOf, ruleHold, ruleTrades, curveOf, linesOf, legendHtml, holdTools, TABS, rulesHtml, RULE_BOTS, linked, holdHtml, ordersHtml, stockCell, watchHtml, toForm, toConfig, usage, up, down, proCount, proDiff, LEGACY, legacyMoves, legacyHtml, dupes, sizeText, rrHtml, stepSums, anchorNote, coverText, previewHtml, NUMS, BOXES, BASE, BASE2, IND, ruleRow, PRESETS, preset, aiHtml, slim };
   if ($('#laRoot')) bind();
 })();
