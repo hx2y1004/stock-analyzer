@@ -265,7 +265,7 @@ def test_move_the_five_daily_rules():
       out.lo = M({ buy_rules: R(['', 'stoch_k', '>=', 20]) }); out.hi = M({ stoch_k_max: '25', buy_rules: R(['', 'stoch_k', '<=', 30]) }); out.atr = M({ buy_rules: R(['', 'atr_pct', '<=', 5]) });
       out.out = M({ buy_rules: R(['', 'atr_pct', '<=', 500]) }); out.rsi = M({ buy_rules: R(['', 'rsi14', '<=', 30]) });
       out.html = L.legacyHtml(F({ buy_rules: R(['', 'atr_pct', '<=', 5]) })); out.swap = L.toConfig(F({ stop_loss_pct: '5', stoch_k_min: '40', stoch_k_max: '30' }), L.BASE2).field;
-      out.cover = L.coverText(F({ golden_cross_only: true }), { matched: 3, missing: 1, prefilter: { ready: false, day: '2026-12-14', have: 2, total: 9 } });
+      out.cover = L.coverText(F({ golden_cross_only: true }), { matched: 3, missing: 1, funnel: { missing: 1, unknown: 0 }, prefilter: { ready: false, day: '2026-12-14', have: 2, total: 9 } });
       out.manual = L.usage(F({ source: 'manual' })).show.golden_cross_only;""")
     assert z["gc"] == [["golden_cross", {"golden_cross_only": True}, "최근 5일 골든크로스"]] and z["macd"][0][1] == {"macd_hist_min": "0"} and z["bull"][0][1] == {"strong_bull_min": "70"}
     assert z["lo"][0][1] == {"stoch_k_min": "20"} and z["hi"][0][1] == {"stoch_k_max": "25"} and z["atr"][0][1:] == [{"atr_pct_max": "5"}, "하루 평균 변동폭 % 상한 5"]

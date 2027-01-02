@@ -8,7 +8,7 @@ from flask import Blueprint
 
 import bots.bot_risk as BR
 from market.us_names import format_display_name
-from services import arena_api as API, arena_exchange as EX, lab_ai_draft as AI, lab_config as LC, lab_rules as LR, lab_runner as RUN
+from services import arena_api as API, arena_exchange as EX, lab_ai_draft as AI, lab_config as LC, lab_rules as LR, lab_rules_eval as LE, lab_runner as RUN
 from services.arena_exchange import ArenaError, s4
 
 bp = Blueprint("lab_api", __name__, url_prefix="/api/arena/v1/lab")
@@ -237,9 +237,10 @@ def preview():
         for t, m, at in P.query.filter(P.agent_id == a.id, P.qty > 0).with_entities(P.ticker, P.market, P.opened_at):
             if at and RUN.datetime.fromtimestamp(EX._epoch(at), LR._tz(m)).date() < LR._today(m, now):
                 held.add(t)
-    lim, lists, missing, pre = LC.limits(cfg), [], 0, []
+    lim, lists, missing, pre, steps = LC.limits(cfg), [], 0, [], []
     for v in LC.views(cfg):
-        rows, n = RUN.discover(v, now)
+        rows, n, step = RUN.discover(v, now, count=True)
+        steps.append(step)
         lists.append([(v, r) for r in rows])
         missing += n
         pre += filter(None, [RUN.pre_cover(v, now)])
@@ -252,8 +253,10 @@ def preview():
         price_at = day and RUN.NM._at(date.fromisoformat(day), RUN.MH.US_NIGHT_OPEN)
     else:
         price_at = EX._epoch(at)
-    even = LC.breakeven(cfg)
-    return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(RUN.deal(lists, lim["watch"]), 1)], "matched": sum(map(len, lists)), "missing": missing,
+    even, seen = LC.breakeven(cfg), RUN.deal(lists, lim["watch"])
+    late = [x for v, r in seen for x in [RUN.late_cover(v, r["ticker"], now)] if x != "off"]
+    funnel = {**{k: sum(s[k] for s in steps) for k in steps[0]}, "watch": len(seen), "flow": len(LE.flow_tests(cfg["universe"])), "late": {"ok": late.count(True), "unknown": late.count(None), "total": len(late)} if late else None}
+    return API._resp({"rows": [_preview_row(r, i, v, held, now) for i, (v, r) in enumerate(seen, 1)], "funnel": funnel, "matched": sum(map(len, lists)), "missing": missing,
                       "limits": lim, "breakeven": even is not None and {"win_rate_pct": even, "warn": even >= 50} or None, "pending": LC.pending(cfg),
                       "price_at": price_at, "prefilter": {"ready": all(x["ready"] for x in pre), "day": min(x["day"] for x in pre), "have": sum(x["have"] for x in pre), "total": sum(x["total"] for x in pre)} if pre else None,
                       "dry_run_count": _dry_count(a) if a is not None else 0})
