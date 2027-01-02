@@ -6,7 +6,8 @@
 //   실패(onerror)·1x1 투명 이미지(naturalWidth < 8)·그림이 없는 이미지면 <img> 를 지워 이니셜만 남는다 → 깨진 이미지가 보이지 않는다.
 //   투명 배경에 흰색으로 그린 로고(Roblox·AppLovin·Uber·Visa 등)는 흰 원에 묻혀 빈 원처럼 보인다 → 픽셀을 보고 어두운 원(.on-dark)에 올린다.
 //   한 번 실패한 티커는 메모리(Set)에 기록해, 다른 목록·자동완성에서는 요청 없이 바로 이니셜로 그린다 (같은 탭 안에서는 페이지를 옮겨도 유지).
-// 로고 주소는 서버 LOGO_URL_TEMPLATE ({symbol}) → window.SA_LOGO_TPL. 한국 종목·지수(^)·환율(=)은 키 없는 공개 로고가 없어 이니셜만.
+// 로고 주소는 서버 LOGO_URL_TEMPLATE ({symbol}) → window.SA_LOGO_TPL. 지수(^)·환율(=)은 이니셜만.
+//   한국 종목(.KS·.KQ)은 LOGO_KR_URL_TEMPLATE ({symbol} 005930.KS · {code} 005930) → window.SA_LOGO_KR_TPL, 비어 있으면 이니셜만.
 (function () {
   const SIZES = { xs: 22, sm: 24, md: 32, lg: 40 };
   const failed = new Set();           // 로고가 실패한 티커 (대문자) — 메모리 Set 이 기준
@@ -71,9 +72,10 @@
       return h % 360;
     },
     url(ticker) {
-      const t = norm(ticker), tpl = window.SA_LOGO_TPL;
-      if (!t || !tpl || failed.has(t) || /\.(KS|KQ)$/.test(t) || /[\^=]/.test(t)) return null;
-      return tpl.replace('{symbol}', encodeURIComponent(t));
+      const t = norm(ticker), kr = /\.(KS|KQ)$/.test(t), tpl = kr ? window.SA_LOGO_KR_TPL : window.SA_LOGO_TPL;
+      if (!t || !tpl || failed.has(t) || /[\^=]/.test(t)) return null;
+      const u = tpl.replace('{symbol}', encodeURIComponent(t));
+      return kr ? u.replace('{code}', encodeURIComponent(t.slice(0, -3))) : u;
     },
     // <img> 이벤트 처리 (인라인 핸들러에서 호출)
     _ok(img) {

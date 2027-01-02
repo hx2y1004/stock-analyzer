@@ -2709,11 +2709,17 @@ import screening.trend_setups as trend_setups
 
 # 회사 로고: 키 없는 공개 로고 경로 ({symbol} 자리에 티커). 환경변수로 바꿀 수 있고 빈 값이면 이니셜 배지만.
 LOGO_URL_TEMPLATE = os.environ.get("LOGO_URL_TEMPLATE", "https://financialmodelingprep.com/image-stock/{symbol}.png")
+# 한국 종목(.KS · .KQ) 로고 (선택): {symbol} = 005930.KS · {code} = 005930. 둘 다 비우면 이니셜 배지만.
+#   토큰은 화면 HTML 에 그대로 나가므로 Logo.dev 의 공개용 키(pk_)만 쓴다 — 비밀 키(sk_)를 잘못 넣으면 무시한다.
+LOGO_DEV_TOKEN = os.environ.get("LOGO_DEV_TOKEN", "").strip()
+LOGO_KR_URL_TEMPLATE = os.environ.get("LOGO_KR_URL_TEMPLATE", "").strip()
+if not LOGO_KR_URL_TEMPLATE and LOGO_DEV_TOKEN and not LOGO_DEV_TOKEN.startswith("sk_"):
+    LOGO_KR_URL_TEMPLATE = f"https://img.logo.dev/ticker/{{symbol}}?token={LOGO_DEV_TOKEN}&size=64&format=png&fallback=404"
 
 
 @app.context_processor
 def _inject_logo_tpl():
-    return {"logo_url_template": LOGO_URL_TEMPLATE}
+    return {"logo_url_template": LOGO_URL_TEMPLATE, "logo_kr_url_template": LOGO_KR_URL_TEMPLATE}
 import market.krx_ref as krx_ref
 import bots.bot_risk as bot_risk
 import bots.bot_regime_ls as bot_regime_ls

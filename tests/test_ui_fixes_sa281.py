@@ -170,6 +170,48 @@ console.log(JSON.stringify({ first, okd, b: b.removed, c: c.removed, failed: [..
     assert o == {"first": [False, False, "src"], "okd": ["ok", False], "b": True, "c": True, "failed": ["ZZZ", "YYY"]}
 
 
+@need_node
+def test_korean_logo_optional():
+    o = _node(LOGO + r"""
+const KR = ['005930.KS', '035720.kq', '0080G0.KS'], urls = () => KR.map((t) => L.url(t));
+const off = [urls(), window.renderStockLogo('005930.KS', '삼성전자', 'sm')];
+window.SA_LOGO_KR_TPL = ''; const empty = urls();
+window.SA_LOGO_KR_TPL = 'https://kr.test/ticker/{symbol}?token=x&fallback=404'; const sym = urls();
+const html = window.renderStockLogo('005930.KS', '삼성전자', 'sm');
+window.SA_LOGO_KR_TPL = 'https://kr.test/{code}.png'; const code = urls();
+const us = [L.url('NVDA'), L.url('^KS11'), L.url('7203.T')];
+const white = run('035720.KQ', part(60, WHITE, CLEAR));                       // 흰 로고 → 어두운 원 (미국과 같은 판정)
+const a = mk('005930.KS'); L._fail(a);                                        // 404 → 이니셜만
+L.loaded.clear(); const b = mk('0080G0.KS'); L._fail(b); const retry = b.removed; L._fail(b);
+console.log(JSON.stringify({ off, empty, sym, html, code, us, white, retry, gone: [a.removed, b.removed], failed: [...L.failed],
+  after: [L.url('005930.KS'), window.renderStockLogo('005930.KS', '삼성전자', 'sm')] }));
+""")
+    assert o["off"][0] == o["empty"] == [None] * 3 and "<img" not in o["off"][1] and ">삼성<" in o["off"][1]
+    assert o["sym"] == ["https://kr.test/ticker/%s?token=x&fallback=404" % t for t in ("005930.KS", "035720.KQ", "0080G0.KS")]
+    assert 'src="https://kr.test/ticker/005930.KS?token=x&amp;fallback=404"' in o["html"] and 'crossorigin="anonymous"' in o["html"]
+    assert o["code"] == ["https://kr.test/%s.png" % c for c in ("005930", "035720", "0080G0")]
+    assert o["us"] == ["https://logo.test/NVDA.png", None, "https://logo.test/7203.T.png"]
+    assert o["white"] == ["ok on-dark", False] and o["retry"] is False and o["gone"] == [True, True]
+    assert o["failed"] == ["005930.KS", "0080G0.KS"]
+    assert o["after"][0] is None and "<img" not in o["after"][1] and ">삼성<" in o["after"][1]
+
+
+def test_korean_logo_env():
+    src = _read("app.py")
+    block = src[src.index("LOGO_DEV_TOKEN = os"):src.index("@app.context_processor\ndef _inject_logo_tpl")]
+
+    def tpl(**env):
+        ns = {"os": type("O", (), {"environ": env})}
+        exec(block, ns)
+        return ns["LOGO_KR_URL_TEMPLATE"]
+    assert tpl() == "" and tpl(LOGO_DEV_TOKEN=" ") == "" and tpl(LOGO_DEV_TOKEN="sk_x") == ""
+    assert tpl(LOGO_DEV_TOKEN=" pk_x ") == "https://img.logo.dev/ticker/{symbol}?token=pk_x&size=64&format=png&fallback=404"
+    assert tpl(LOGO_DEV_TOKEN="pk_x", LOGO_KR_URL_TEMPLATE="https://a/{code}") == "https://a/{code}"
+    for p in ("ai_bots", "index", "portfolio", "screener", "trading"):
+        h = _read("templates", p + ".html")
+        assert "window.SA_LOGO_KR_TPL = {{ logo_kr_url_template | tojson }};" in h and ver(h, "logo.js") >= 3, p
+
+
 def test_logo_dark_colour_matches_css():
     m = re.search(r"DARK = \[(\d+), (\d+), (\d+)\]", _read("static", "js", "logo.js"))
     assert ".sa-logo img.on-dark { background: #%02x%02x%02x; }" % tuple(int(x) for x in m.groups()) in CSS

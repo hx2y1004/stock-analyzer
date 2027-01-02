@@ -164,8 +164,8 @@
   <div id="arToast" class="ar-toast" role="status" aria-live="polite" hidden></div>
 
   {% include "_footer.html" %}
-  <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
-  <script src="/static/js/logo.js?v=2"></script>
+  <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }}; window.SA_LOGO_KR_TPL = {{ logo_kr_url_template | tojson }};</script>
+  <script src="/static/js/logo.js?v=3"></script>
   <script src="/static/js/theme.js?v=3"></script>
   <script src="/static/js/notify.js?v=22"></script>
   <script src="/static/js/ui.js?v=3"></script>
