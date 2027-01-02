@@ -101,31 +101,44 @@
       <button type="button" class="ab-ghost-btn" data-act="clone">복제</button><button type="button" class="ab-ghost-btn" data-act="edit">수정</button><button type="button" class="ab-ghost-btn" data-act="reset">초기화</button><button type="button" class="ab-ghost-btn la-del" data-act="delete">삭제</button></div>`;
     return `<div class="la-title">${dot(colorOf(ov, b))}<h3 class="card-title">${esc(b.name)}</h3>${kind(b)}${mkt(b)}${stateBadge(b, ov.runner_enabled)}${b.dry_run ? '<span class="ar-badge">가상 매수</span>' : ''}${acts}</div><p class="ar-ins-strategy">${esc(b.type === 'rule' ? (RULE_BOTS[b.id] || {}).line || '' : summary(b).line)}</p>`;
   }
-  /* 요약: 왼쪽 총 평가자산 · 비중, 오른쪽 지표. mix = {us, kr, cash} 원화 (아직 모르면 null) */
-  function b1Html(eq, ret, meta, mix, kv) {
+  /* 요약(아레나 상세와 같은 배치): 왼쪽 총 평가자산 · 누적/일간 · 비중, 오른쪽 지표. mix = {us, kr, cash} 원화 (아직 모르면 null) */
+  function b1Html(eq, ret, day, meta, mix, kv) {
     const M = mix ? [['미국', mix.us, 'ar-mix-stock'], ['국내', mix.kr, 'la-mix-kr'], ['현금', mix.cash, 'la-mix-cash']] : [], sum = M.reduce((z, m) => z + Math.max(0, m[1]), 0), pc = (v) => Math.max(0, v) / sum * 100;
-    return `<div class="ar-b1-panel"><div class="ar-b1-left"><div class="ar-b1-main"><div class="ar-b1-label">총 평가자산</div><div class="ar-b1-total">${wonOf(eq)}</div><div class="ar-b1-ret">수익률 <b class="${tone(ret)}">${sign(ret)}</b></div>${meta ? `<div class="ar-b1-meta">${meta}</div>` : ''}</div>
+    return `<div class="ar-b1-panel"><div class="ar-b1-left"><div class="ar-b1-main"><div class="ar-b1-label">총 평가자산</div><div class="ar-b1-total">${wonOf(eq)}</div><div class="ar-b1-ret">누적 <b class="${tone(ret)}">${sign(ret)}</b> · 일간 <b class="${tone(day)}">${sign(day)}</b></div>${meta ? `<div class="ar-b1-meta">${meta}</div>` : ''}</div>
       ${sum > 0 ? `<div class="ar-mix"><div class="ar-mix-bar" aria-hidden="true">${M.filter((m) => m[1] > 0).map((m) => `<span class="ar-mix-seg ${m[2]}" style="width:${pc(m[1]).toFixed(2)}%"></span>`).join('')}</div><div class="ar-mix-legend">${M.map((m) => `<span class="ar-mix-key" title="${wonOf(m[1])}"><span class="ar-mix-sw ${m[2]}"></span>${m[0]} ${pc(m[1]).toFixed(1)}%</span>`).join('')}</div></div>` : ''}</div>
       <dl class="ar-b1-right">${kv.map(([k, v, c, tip]) => `<dt class="ar-b1-k"${tip ? ` title="${esc(tip)}"` : ''}>${k}</dt><dd class="ar-b1-v ${c || ''}">${v}</dd>`).join('')}</dl></div>`;
   }
   const partName = (a) => String(a.name || '').replace(/^실험실 (미국 |한국 )?/, '');
   const mixOf = (L, val, cash) => { const m = { us: 0, kr: 0, cash: 0 }; L.forEach((p) => { m[p.currency === 'USD' ? 'us' : 'kr'] += num(val(p)) || 0; }); m.cash = Math.max(0, cash == null ? 0 : cash(m)); return m; };
-  const winOf = (st) => `${plain(st.win_rate_pct, '%', 1)}${st.trades_closed ? ` <span class="ar-b1-vs">청산 ${int(st.trades_closed)}건</span>` : ''}`;
+  /* 상세 응답(계좌마다 하나) → 합친 요약 값. 하나라도 아직 못 받았으면 모두 비움 */
+  function sumOf(D, n) {
+    if (!n || D.length !== n) return {};
+    const st = D.map((a) => a.stats || {}), add = (f) => D.reduce((z, a) => z + (num(f(a)) || 0), 0), P = D.flatMap((a) => a.positions || []), known = P.filter((p) => num(p.market_value_krw) != null);
+    const closed = st.reduce((z, x) => z + (num(x.trades_closed) || 0), 0), won = st.reduce((z, x) => z + (num(x.win_rate_pct) || 0) * (num(x.trades_closed) || 0), 0);
+    // 일간: 계좌마다 하루 기준 금액을 되돌려 합친 뒤 다시 계산
+    const open = st.map((x) => { const e = num(x.equity_krw), r = num(x.daily_return_pct); return e == null || r == null || r <= -100 ? null : e / (1 + r / 100); });
+    const base = open.reduce((z, x) => z + (x || 0), 0), day = n === 1 ? num(st[0].daily_return_pct) : open.includes(null) || !base ? null : (st.reduce((z, x) => z + num(x.equity_krw), 0) / base - 1) * 100;
+    return { day, closed, win: closed ? won / closed : null, mdd: st.map((x) => x.mdd_pct), mv: P.length && !known.length ? null : add((a) => a.market_value_krw), real: D.every((a) => num(a.realized_pnl_krw) != null) ? add((a) => a.realized_pnl_krw) : null,
+      pnl: P.length && !known.length ? null : known.reduce((z, p) => z + num(p.market_value_krw) - (num(p.cost_basis_krw) || 0), 0) };          // 시세를 모르는 종목은 평가손익에서 뺌
+  }
+  /* 왼쪽 작은 줄 끝의 MDD · 승률 (계좌가 둘이면 MDD 는 계좌 순서대로) */
+  const riskOf = (z, names = []) => [`<span${names.length > 1 ? ` title="${esc(names.join(' / '))} 순서"` : ''}>MDD ${(z.mdd || [null]).map((v) => plain(v)).join(' / ')}</span>`, `<span${z.closed === 0 ? ' title="아직 청산한 거래가 없습니다"' : ''}>승률 ${plain(z.win, '%', 1)}</span>`];
+  const moneyRows = (z) => [['주식 평가금액', `${wonOf(z.mv)}${z.pnl == null ? '' : ` <span class="ar-b1-vs ${tone(z.pnl)}" title="평가손익">${gain(z.pnl)}</span>`}`],
+    ['누적 실현손익', `<span class="${tone(z.real)}">${gain(z.real)}</span>${z.closed == null ? '' : ` <span class="ar-b1-vs">(청산 ${int(z.closed)}건)</span>`}`]];
   /* 규칙 봇: 아레나 계좌 (둘이면 합치고 오른쪽에 계좌마다) */
   function ruleB1(ov, b, d) {
     const L = acctsOf(ov, b), { eq, ret } = totalOf(ov, b);
-    if (!L.length) return b1Html(null, null, '', null, []);
-    const D = d ? d.arena.filter((a) => a.positions) : [], full = D.length === L.length, st = (a) => (D.find((x) => x.id === a.id) || {}).stats || {};
+    if (!L.length) return b1Html(null, null, null, '', null, []);
+    const D = d ? L.map((a) => d.arena.find((x) => x.id === a.id && x.positions)).filter(Boolean) : [], full = D.length === L.length, z = sumOf(D, L.length);
     const each = (f) => L.length === 1 ? f(L[0]) : L.map((a) => `<span class="la-each"><span class="ar-b1-vs">${esc(partName(a))}</span> ${f(a)}</span>`).join('');
-    const sum = (k) => L.reduce((z, a) => z + (num(a[k]) || 0), 0);
-    return b1Html(eq, ret, [L[0].start_date && `${esc(L[0].start_date)} 시작`, `보유 ${int(sum('positions_count'))}종목`].filter(Boolean).join(' · '), full ? mixOf(D.flatMap((a) => a.positions), (p) => p.market_value_krw, (m) => eq - m.us - m.kr) : null,
-      [L.length > 1 && ['계좌별 수익률', each((a) => `<span class="${tone(a.arena_return_pct)}">${sign(a.arena_return_pct)}</span>`)], ['승률', each((a) => winOf(st(a)))], ['MDD', each((a) => `<span class="${tone(st(a).mdd_pct)}">${plain(st(a).mdd_pct)}</span>`)],
-        ['보유 슬롯', each((a) => `${int(a.positions_count)} / ${int(a.max_slots)}`)]].filter(Boolean));
+    const held = L.reduce((n, a) => n + (num(a.positions_count) || 0), 0);
+    return b1Html(eq, ret, z.day, [L[0].start_date && `${esc(L[0].start_date)} 시작`, `보유 ${int(held)}종목`, ...riskOf(z, L.map(partName))].filter(Boolean).join(' · '), full ? mixOf(D.flatMap((a) => a.positions), (p) => p.market_value_krw, (m) => eq - m.us - m.kr) : null,
+      [...moneyRows(z), L.length > 1 && ['계좌별 수익률', each((a) => `<span class="${tone(a.arena_return_pct)}">${sign(a.arena_return_pct)}</span>`)], ['보유 슬롯', each((a) => `${int(a.positions_count)} / ${int(a.max_slots)}`)]].filter(Boolean));
   }
   function nocodeB1(b, d) {
-    const st = (d && d.stats) || {}, mix = d ? mixOf(d.positions, (p) => p.market_value_krw, (m) => (num(b.equity_krw) || 0) - m.us - m.kr) : null;
-    return b1Html(b.equity_krw, b.return_pct, `${int(b.attempt_no)}회차 · 가동 ${int(b.active_days)}일 · 복제 ${int(b.clone_count)}개`, mix,
-      [['승률', winOf(st)], ['MDD', plain(st.mdd_pct), tone(st.mdd_pct)], ['감시 종목 수', `${int(b.watch_count)}종목`], ['보유 슬롯', `${int(b.positions_count)} / ${int(b.max_slots)}`], (b.dry_run || b.dry_run_count) && ['가상 매수', `${int(b.dry_run_count)}건`]].filter(Boolean));
+    const z = sumOf(d ? [d] : [], 1), mix = d ? mixOf(d.positions, (p) => p.market_value_krw, (m) => (num(b.equity_krw) || 0) - m.us - m.kr) : null;
+    return b1Html(b.equity_krw, b.return_pct, z.day, [`${int(b.attempt_no)}회차`, `가동 ${int(b.active_days)}일`, `복제 ${int(b.clone_count)}개`, ...riskOf(z)].join(' · '), mix,
+      [...moneyRows(z), ['감시 종목 수', `${int(b.watch_count)}종목`], ['보유 슬롯', `${int(b.positions_count)} / ${int(b.max_slots)}`], (b.dry_run || b.dry_run_count) && ['가상 매수', `${int(b.dry_run_count)}건`]].filter(Boolean));
   }
   // 종목 칸 · 표는 아레나(arena.js stockCell · positionsView · ordersView)와 같은 모양. 로고는 logo.js(SALogo)가 그리고 실패하면 이니셜만 남긴다
   const logo = (t, n) => window.renderStockLogo ? window.renderStockLogo(t, n, 'sm') : '';
@@ -799,7 +812,7 @@
     const stale = () => my !== S.seq || S.key !== keyOf(b);
     try {
       if (b.type === 'rule') {
-        const arena = await Promise.all(linked(S.ov, b).map((a) => a.id == null ? a : api(`/agents/${a.id}`).then((d) => ({ ...a, ...d.agent, stats: d.stats, raw: d, positions: d.positions, orders: d.orders, journals: d.journals }), (e) => ({ ...a, error: e.message }))));
+        const arena = await Promise.all(linked(S.ov, b).map((a) => a.id == null ? a : api(`/agents/${a.id}`).then((d) => ({ ...a, ...d.agent, stats: d.stats, market_value_krw: d.market_value_krw, realized_pnl_krw: d.realized_pnl_krw, raw: d, positions: d.positions, orders: d.orders, journals: d.journals }), (e) => ({ ...a, error: e.message }))));
         if (stale()) return;
         arena.forEach((a) => {                     // 최신 총자산 · 기록을 목록과 차트에도
           if (!a.raw) return;

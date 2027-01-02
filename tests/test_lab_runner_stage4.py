@@ -671,6 +671,27 @@ def test_api_detail_nocode(web):
     assert z["agent"]["watch_count"] == 2 and z["orders"] and z["journals"] and z["stats"]["series"] and z["runner_enabled"] is True
 
 
+def test_api_detail_summary_counts_this_round_only(web):
+    """상단 요약: 보유 평가금액 합계 · 이번 회차에 체결이 끝난 주문의 실현손익만"""
+    i = make(web)["id"]
+    z = web.get(f"{U}/agents/{i}").get_json()
+    assert (z["market_value_krw"], z["realized_pnl_krw"], z["stats"]["daily_return_pct"]) == (0, 0, 0)
+    a, at = M.ArenaAgent.query.get(i), RUN.datetime.utcfromtimestamp(CLOCK["t"])
+    day = RUN.timedelta(days=1)
+    a.round_started_at, a.attempt_no, a.daily_start_equity_krw = at, 2, 80_000_000
+    for n, (when, pnl, st) in enumerate(((at - day, 900_000, "FILLED"), (at + day / 24, 70_000, "FILLED"), (at + day / 12, -20_000, "FILLED"), (at + day / 12, 5_000, "PARTIAL"), (None, 3_000, "CANCELLED"))):
+        M.db.session.add(M.ArenaOrder(agent_id=i, idempotency_key=f"sum{n}", request_hash="x", ticker="AAA", market="US", side="SELL", order_type="LIMIT", req_qty=1, fill_qty=1, currency="USD", status=st, filled_at=when, realized_pnl_krw=pnl))
+    for t, q in (("AAA", 10), ("BBB", 5)):
+        M.db.session.add(M.ArenaPosition(agent_id=i, ticker=t, market="US", currency="USD", qty=q, avg_price=100, avg_fx_rate=1400, cost_basis_krw=q * 140_000))
+    M.db.session.commit()
+    px("AAA", 110), px("BBB", 90)
+    z = web.get(f"{U}/agents/{i}").get_json()
+    assert z["realized_pnl_krw"] == 50_000 and z["stats"]["trades_closed"] == 2
+    assert z["market_value_krw"] == sum(p["market_value_krw"] for p in z["positions"]) > 0 and len(z["positions"]) == 2
+    eq = z["stats"]["equity_krw"]
+    assert z["stats"]["daily_return_pct"] == pytest.approx((eq - 80_000_000) / 80_000_000 * 100, abs=1e-3)
+
+
 def test_api_rule_bots(web, monkeypatch):
     z = web.get(f"{U}/overview").get_json()
     assert [b["status"] for b in z["rule_bots"]] == ["waiting"] * len(LR.BOOKS) and z["rule_bots"][0]["id"] is None and M.ArenaAgent.query.count() == 0      # 보기만 해도 계좌가 생기지 않음

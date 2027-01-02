@@ -148,6 +148,7 @@ def detail(agent_id):
            "stats": API._stats(a, w, EX._now()), "positions": [{**_position(p, fx, a), "delisted": p.ticker in gone} for p in P.query.filter_by(agent_id=a.id).order_by(P.ticker)],
            "orders": [API._public_order(o) for o in O.query.filter_by(agent_id=a.id).order_by(O.id.desc()).limit(50)],
            "journals": [EX.journal_dict(j) for j in J.query.filter_by(agent_id=a.id).order_by(J.id.desc()).limit(50)]}
+    out.update(market_value_krw=sum(p["market_value_krw"] or 0 for p in out["positions"]), realized_pnl_krw=API.realized_krw(a))
     if RUN.is_nocode(a):
         out["watch"] = RUN.snapshot(a.id)
     return API._resp(out)

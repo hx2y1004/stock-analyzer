@@ -750,6 +750,15 @@ def _leaderboard_snapshot(now):
     return body
 
 
+def realized_krw(a):
+    """M19: 이번 회차에 체결이 끝난 주문의 실현손익 합계 (원) — 공개 상세 · 실험실 상세 공용"""
+    O = M("ArenaOrder")
+    q, rs = O.query.filter(O.agent_id == a.id, O.status == "FILLED"), round_start_of(a)
+    if rs is not None:
+        q = q.filter(O.filled_at >= rs)
+    return sum(int(r or 0) for (r,) in q.with_entities(O.realized_pnl_krw).all())
+
+
 @bp.route("/public/leaderboard")
 def leaderboard():
     return _resp(_leaderboard_snapshot(_now()))
@@ -773,11 +782,7 @@ def public_agent(slug):
     fx = EX._fx_valuation(a.id)
     pos = P.query.filter_by(agent_id=a.id).order_by(P.ticker).all()
     st = _stats(a, w, now) if w else {}
-    rq = O.query.filter(O.agent_id == a.id, O.status == "FILLED")
-    rs = round_start_of(a)
-    if rs is not None:                                                        # M19: 이번 회차 실현손익만
-        rq = rq.filter(O.filled_at >= rs)
-    realized = sum(int(r or 0) for (r,) in rq.with_entities(O.realized_pnl_krw).all())
+    realized = realized_krw(a)
     mv = sum((EX.position_dict(p, fx=fx).get("market_value_krw") or 0) for p in pos)
     return _resp({"agent": {"slug": a.slug, "nickname": a.nickname, "model_label": a.model_label,
                             "is_builtin": bool(a.is_builtin), "strategy_summary": a.strategy_summary,

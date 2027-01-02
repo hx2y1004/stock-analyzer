@@ -142,9 +142,12 @@ KV = r'<dt class="ar-b1-k"[^>]*>([^<]+)</dt><dd class="ar-b1-v [^"]*">(.*?)</dd>
 kv = lambda h: {k: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", v)).strip() for k, v in re.findall(KV, h, re.S)}
 
 
+left = lambda h: [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<div class="ar-b1-(?:ret|meta)">(.*?)</div>', h, re.S)]
+
+
 ARENA_JS = """const ap = (o) => ({ ticker: 'NVDA', name: 'Nvidia', qty: 4, avg_price: '100', price: '125', market_value_krw: 700000, cost_basis_krw: 560000, currency: 'USD', opened_at: 1798470000, ...o });
       const od = (o) => ({ id: 1, ticker: 'NVDA', name: 'Nvidia', side: 'BUY', status: 'FILLED', fill_price: '100', fill_qty: 4, req_qty: 4, currency: 'USD', fx_rate: '1400', fee_krw: 280, tax_krw: 0, created_at: 1798470000, filled_at: 1798470000, ...o });
-      const full = (o) => acct({ positions: [ap()], orders: [od()], journals: [], stats: { mdd_pct: -1.5, win_rate_pct: 60, trades_closed: 5 }, ...o });
+      const full = (o) => { const x = acct({ positions: [ap()], orders: [od()], journals: [], market_value_krw: 700000, realized_pnl_krw: 250000, ...o }); return { stats: { equity_krw: x.equity_krw, daily_return_pct: 0.4, mdd_pct: -1.5, win_rate_pct: 60, trades_closed: 5 }, ...x }; };
       const DAY = { id: 2, key: 'lab-us-day', name: '실험실 미국 하루 보유', equity_krw: 55000000, arena_return_pct: 10 }, EARN = { id: 3, key: 'lab-us-earn', name: '실험실 미국 실적 급등주', equity_krw: 47500000, arena_return_pct: -5 };
       const ovOf = (...a) => ({ runner_enabled: true, today: '2026-12-29', nocode_bots: [], arena: a });
       """
@@ -161,7 +164,9 @@ def test_linked_bot_shows_one_arena_table():
     clean(*z.values())
     assert "101,400,000원" in z["list"] and "+1.40%" in z["list"] and "data-act" not in z["head"] and "data-toggle" not in z["head"]      # 규칙 봇은 읽기 전용
     assert all(t in z["b1"] for t in ("101,400,000원", "+1.40%", "2026-12-29 시작", "보유 1종목", "미국 0.7%", "현금 99.3%")) and "—" in z["wait"]
-    assert kv(z["b1"]) == {"승률": "60.0% 청산 5건", "MDD": "-1.50%", "보유 슬롯": "1 / 10"} and "ar-mix" not in z["early"]
+    assert kv(z["b1"]) == {"주식 평가금액": "700,000원 +140,000원", "누적 실현손익": "+250,000원 (청산 5건)", "보유 슬롯": "1 / 10"} and "ar-mix" not in z["early"]
+    assert left(z["b1"]) == ["누적 +1.40% · 일간 +0.40%", "2026-12-29 시작 · 보유 1종목 · MDD -1.50% · 승률 60.0%"]
+    assert left(z["early"]) == ["누적 +1.40% · 일간 —", "2026-12-29 시작 · 보유 1종목 · MDD — · 승률 —"] and kv(z["early"]) == {"주식 평가금액": "—", "누적 실현손익": "—", "보유 슬롯": "1 / 10"}
     for k in ("hold", "trades"):
         assert z[k].count("<table") == 1 and "/stock/NVDA" in z[k] and "<details" not in z[k], k
     assert "보유일" in z["hold"] and "자동 손절가" not in z["hold"] and "보유 중인 종목이 없습니다" in z["empty"] and "못 받음" in z["err"]
@@ -179,6 +184,20 @@ def test_two_accounts_are_merged():
     assert "102,500,000원" in z["b1"] and "+2.50%" in z["b1"] and kv(z["b1"])["계좌별 수익률"] == "하루 보유 +10.00%실적 급등주 -5.00%" and "보유 2종목" in z["b1"]
     main = lambda k: re.findall(r"/stock/(\w+)", z[k])
     assert main("all") == ["NVDA", "TSM"] and main("one") == ["TSM"] and main("trades") == ["TSM", "NVDA"] and z["all"].count("<table") == 1
+
+
+def test_two_account_summary():
+    """합친 일간 = 하루 기준 금액을 더해 다시 계산, 승률 = 청산 건수로 가중. 하나라도 모르면 —"""
+    z = node(ARENA_JS + """const ov = ovOf(acct(DAY), acct(EARN)), b = rule({ id: 'us-intraday' }), st = (e, r, m, w, n) => ({ equity_krw: e, daily_return_pct: r, mdd_pct: m, win_rate_pct: w, trades_closed: n });
+      const A = full({ ...DAY, stats: st(55e6, 10, -2, 75, 4) }), E = (s, o) => full({ ...EARN, realized_pnl_krw: -400000, stats: s, ...o }), f = (e) => L.ruleB1(ov, b, { arena: [e, A] });
+      out.ok = f(E(st(475e5, -5, -6.5, null, 0))); out.none = f(E(st(475e5, null, 0, null, 0))); out.part = L.ruleB1(ov, b, { arena: [A, { ...acct(EARN), positions: undefined, error: '못 받음' }] });
+      out.dark = f(E(st(475e5, 0, 0, null, 0), { market_value_krw: 0, positions: [ap({ market_value_krw: null })] }));""")
+    clean(*z.values())
+    assert left(z["ok"]) == ["누적 +2.50% · 일간 +2.50%", "2026-12-29 시작 · 보유 2종목 · MDD -2.00% / -6.50% · 승률 75.0%"] and 'title="하루 보유 / 실적 급등주 순서"' in z["ok"]      # 5,000만 + 5,000만 → 1억 250만
+    assert list(kv(z["ok"]).items()) == [("주식 평가금액", "1,400,000원 +280,000원"), ("누적 실현손익", "-150,000원 (청산 4건)"), ("계좌별 수익률", "하루 보유 +10.00%실적 급등주 -5.00%"), ("보유 슬롯", "하루 보유 1 / 10실적 급등주 1 / 10")]
+    assert "일간 —" in left(z["none"])[0]
+    assert left(z["part"])[0].endswith("일간 —") and kv(z["part"])["주식 평가금액"] == "—" == kv(z["part"])["누적 실현손익"]
+    assert kv(z["dark"])["주식 평가금액"] == "700,000원 +140,000원"                                       # 시세를 모르는 종목은 평가손익에서 뺌
 
 
 def test_hybrid_merges_its_two_accounts_and_marks_delisted():
@@ -298,7 +317,7 @@ def test_watch_reasons_and_slim_bar():
       const w = { at: 1766600000, dropped: 2, items: [it('AAA', 4, 'poll20s', '개장 5분 대기'), it('BBB', null, 'poll20s', '시세 없음'), it('CCC', -0.5, 'ws', 'VWAP 위에 있던 적 없음'), it('DDD', 1, 'poll20s', '<script>x</script>')] };
       out.w = L.watchHtml(w, bot()); out.kr = L.watchHtml({ at: 1, items: [it('005930.KS', 1, 'ws', '')] }, bot({ market: 'KR' })); out.off = L.watchHtml({ at: null, items: [] }, bot({ is_enabled: false })); out.wait = L.watchHtml(undefined, bot());
       out.head = L.headHtml({ nocode_bots: [bot()], runner_enabled: true }, bot({ is_enabled: false }));
-      out.b1 = L.nocodeB1(bot(), { stats: { win_rate_pct: 60, trades_closed: 5, mdd_pct: -3.21 }, positions: [{ currency: 'USD', market_value_krw: 19700000 }] }); out.b0 = L.nocodeB1(bot(), null);""")
+      out.b1 = L.nocodeB1(bot(), { stats: { win_rate_pct: 60, trades_closed: 5, mdd_pct: -3.21, daily_return_pct: -0.25 }, market_value_krw: 19700000, realized_pnl_krw: -50000, positions: [{ currency: 'USD', market_value_krw: 19700000, cost_basis_krw: 20000000 }] }); out.b0 = L.nocodeB1(bot({ dry_run: true, dry_run_count: 2 }), null);""")
     clean(*z.values())
     assert "ar-table ar-stack la-watch" in z["w"] and z["w"].count("ar-mkt-us") == 4 and "ar-mkt-kr" in z["kr"]
     assert re.findall(r'/stock/(\w+)"', z["w"]) == ["CCC", "DDD", "AAA", "BBB"]                                    # 목표가에 가까운 순
@@ -307,7 +326,9 @@ def test_watch_reasons_and_slim_bar():
     assert "꺼진 봇은 감시하지 않습니다" in z["off"] and "아직 감시 기록이 없습니다" in z["wait"]
     assert "눌림목 &lt;img" in z["head"] and ">꺼짐<" in z["head"] and re.findall(r'data-toggle="(\d+)"[^>]*?( checked)? />', z["head"]) == [("7", "")]
     assert re.findall(r'data-act="(\w+)">([^<]+)<', z["head"]) == [("clone", "복제"), ("edit", "수정"), ("reset", "초기화"), ("delete", "삭제")]
-    assert kv(z["b1"]) == {"승률": "60.0% 청산 5건", "MDD": "-3.21%", "감시 종목 수": "6종목", "보유 슬롯": "1 / 5"} and kv(z["b0"])["승률"] == "—"
+    assert list(kv(z["b1"]).items()) == [("주식 평가금액", "19,700,000원 -300,000원"), ("누적 실현손익", "-50,000원 (청산 5건)"), ("감시 종목 수", "6종목"), ("보유 슬롯", "1 / 5")]
+    assert left(z["b1"]) == ["누적 -1.50% · 일간 -0.25%", "3회차 · 가동 4일 · 복제 2개 · MDD -3.21% · 승률 60.0%"]
+    assert kv(z["b0"]) == {"주식 평가금액": "—", "누적 실현손익": "—", "감시 종목 수": "6종목", "보유 슬롯": "1 / 5", "가상 매수": "2건"} and "일간 —" in left(z["b0"])[0]
     assert all(t in z["b1"] for t in ("98,500,000원", "3회차 · 가동 4일 · 복제 2개", "미국 20.0%", "국내 0.0%", "현금 80.0%"))
 
 
