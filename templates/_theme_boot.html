@@ -1,0 +1,19 @@
+{#- 화면 테마 첫 그리기 (다섯 화면 공통 · CSS 보다 먼저). 라이트 모드를 켜고 끄는 곳은 아래 SA_LIGHT_ENABLED 한 줄뿐이다.
+    false 면 저장된 값 · 기기 설정과 관계없이 늘 다크이고 테마 버튼도 숨는다. 바꾸는 동작은 static/js/theme.js -#}
+<meta name="theme-color" content="#0b0e14" />
+  <script>
+    window.SA_LIGHT_ENABLED = false;
+    (function (root) {
+      var pref = 'system', light = false;
+      try {
+        if (window.SA_LIGHT_ENABLED === true) {
+          var v = localStorage.getItem('sa_theme');
+          if (v === 'light' || v === 'dark') pref = v;
+          light = pref === 'light' || (pref === 'system' && !matchMedia('(prefers-color-scheme: dark)').matches);
+        }
+      } catch (e) { light = false; }
+      root.setAttribute('data-color-mode', light ? 'light' : 'dark');
+      if (window.SA_LIGHT_ENABLED === true) root.setAttribute('data-theme-pref', pref);   // 이 속성이 있을 때만 테마 버튼이 보인다
+      if (light) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff');
+    })(document.documentElement);
+  </script>

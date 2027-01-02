@@ -560,7 +560,7 @@ def test_m4_css_tick_and_guardrails():
     assert len(re.findall(r"@media[^{]*width", css[css.index("sa-v239 홈 실시간 속보"):])) == 3
     m4 = css[css.index("아레나 PR M4"):]
     for s in (".ar-tick-up {", ".ar-tick-down {", ".ar-price-tick {", ".ar-price-tick.ar-tick-up::after", ".ar-price-tick.ar-tick-down::after",
-              ".ar-live-pill {", ".ar-live-dot {", ".ar-live-dot.ar-live-pulse", "#F04452", "#3182F6", "0.65s", "0.8s", "tabular-nums"):
+              ".ar-live-pill {", ".ar-live-dot {", ".ar-live-dot.ar-live-pulse", "var(--up)", "var(--down)", "0.65s", "0.8s", "tabular-nums"):
         assert s in m4, s
     rm = m4[m4.index("@media (prefers-reduced-motion: reduce)"):]
     assert ".ar-tick-up, .ar-tick-down, .ar-price-tick::after, .ar-live-pulse { animation: none; }" in rm
@@ -583,7 +583,7 @@ def test_m12_template_and_css():
               "border-left: 1px solid var(--border)", "border-top: 1px solid var(--border)", ".ar-b1-panel .ar-mix-bar { height: 6px;",
               ".ar-stack { table-layout: fixed; width: 100%; }", ".ar-stack thead tr { background: #181E2B; }",
               ".ar-pos-table .c-stock { width: 32%; }", ".ar-pos-table .c-stop { width: 14%; }", ".ar-pos-table .c-stock { width: 38%; }",
-              ".ar-pos-table .c-stock { width: 54%; }", ".ar-pos-table .c-pnl { width: 46%; }", "#F04452", "#5BA4FF",
+              ".ar-pos-table .c-stock { width: 54%; }", ".ar-pos-table .c-pnl { width: 46%; }", "var(--up)", "var(--info)",
               ".ar-stack .cell-main.ar-up", ".ar-stack .cell-sub.ar-down", ".ar-val-tick"):
         assert s in m12, s
     assert "gradient" not in m12
@@ -777,7 +777,7 @@ def test_m16_subtabs_short_labels_slim_counts_container():
     for s_ in ("background: transparent", "border-radius: 0", "padding: 0", "min-width: 0", "font-size: 11.5px",
                "vertical-align: baseline", "tabular-nums"):
         assert s_ in rule, s_
-    assert ".ar-subtab.active .ar-subtab-n { color: #7EB3FF; }" in css
+    assert ".ar-subtab.active .ar-subtab-n { color: var(--info); }" in css
     m16 = css[css.index("아레나 PR M16"):]
     assert "@container ar-ins (max-width: 460px)" in m16
     for s_ in (".ar-subtabs { justify-content: space-between; gap: 2px; overflow-x: visible; }",

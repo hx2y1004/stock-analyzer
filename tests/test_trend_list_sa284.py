@@ -293,7 +293,7 @@ def test_sub_badge_code_removed():
 def test_state_and_price_colours():
     """상태 배지는 앰버 · 파랑 · 초록 · 빨강, 가격 · 수익률은 한국식(상승 빨강 · 하락 파랑)."""
     rule = lambda sel: re.search(r"^%s \{([^}]*)\}" % re.escape(sel), CSS, re.M).group(1)
-    tone = {"pre": "var(--yellow)", "new": "#60a5fa", "on": "var(--green)", "broken": "var(--up)"}
+    tone = {"pre": "var(--yellow)", "new": "var(--info)", "on": "var(--green)", "broken": "var(--up)"}
     for k, c in tone.items():
         for sel in (f'.tr-states button.st-{k}[aria-pressed="true"]', f".tr-state.st-{k}", f".tr-guide-row.st-{k} dt"):
             assert c in rule(sel), (sel, rule(sel))

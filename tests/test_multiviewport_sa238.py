@@ -80,8 +80,9 @@ def test_mobile_nav_and_overlays():
     assert re.search(r"\.nav-link \{[^}]*min-height: 36px;[^}]*min-width: 36px", mob)
     assert re.search(r"\.login-btn \{[^}]*height: 32px", mob)
     assert ".ct-row.ct-scroll::after" in CSS
-    assert re.search(r"\.modal-box, \.notify-panel, \.sc-basket, \.profile-dropdown \{\s*background: var\(--bg3\); "
-                     r"border: 1px solid var\(--border-strong\); box-shadow: 0 6px 18px rgba\(0, 0, 0, 0\.36\);", CSS)
+    assert re.search(r"\.modal-box, \.notify-panel, \.sc-basket, \.profile-dropdown \{\s*background: var\(--surface-raised\); "
+                     r"border: 1px solid var\(--border-strong\); box-shadow: var\(--shadow-raised, 0 6px 18px rgba\(0, 0, 0, 0\.36\)\);", CSS)
+    assert "--surface-raised: var(--bg3);" in CSS                        # 다크에서는 예전과 같은 면
     assert "-webkit-line-clamp: 2" in CSS
 
 

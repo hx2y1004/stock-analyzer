@@ -128,7 +128,7 @@ def test_every_group_has_transparent_active_and_matching_indicator():
     assert ".analysis-tabs > .tab-ind { background: var(--text); }" in SLIDE
     assert ".ab-tabs > .tab-ind { background: var(--bot, var(--accent)); }" in SLIDE      # 봇마다 다른 밑줄 색
     assert ".ab-vtabs > .tab-ind { border-radius: 8px; }" in SLIDE and ".hm-mode > .tab-ind { border-radius: 6px; }" in SLIDE
-    assert ".tr-kpi-mode > .tab-ind { border-radius: 6px; background: rgba(255,255,255,0.1); }" in SLIDE
+    assert ".tr-kpi-mode > .tab-ind { border-radius: 6px; background: rgba(var(--ink), 0.1); }" in SLIDE
     # 원래 활성 색이 다른 묶음: 기간 토글(파랑) · 홈과 실험실 기간(회색)
     order = [SLIDE.index(s) for s in (".ah-period-tabs > .tab-ind { border-radius: 6px; background: var(--accent); }", ".pg-home .ah-period-tabs > .tab-ind { background: var(--bg3); }",
                                       ".ah-period-tabs.ab-periods > .tab-ind { border-radius: 7px; background: var(--bg3); }")]
