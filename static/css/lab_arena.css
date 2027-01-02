@@ -58,6 +58,7 @@
 .la-root .la-mix-cash { background: var(--text3); }
 .la-each { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .la-each .ar-b1-vs { overflow-wrap: normal; }
+.la-root .ar-b1-meta > span { white-space: nowrap; }                       /* MDD · 승률이 글자 중간에서 꺾이지 않게 */
 
 /* 상세 머리 */
 .la-title { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin-bottom: 10px; }
