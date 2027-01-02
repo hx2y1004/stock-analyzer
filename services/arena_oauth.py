@@ -43,6 +43,7 @@ LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
 CODE_TTL = 300
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 86400
+REFRESH_MAX_AGE = 90 * 86400            # 비회전 클라이언트(Gemini) 연결 1개의 절대 수명 — 계열 최초 발급부터
 GRACE_SEC = 10
 LAST_USED_EVERY = 300
 MAX_ACTIVE_PER_USER = 10
@@ -696,6 +697,35 @@ def _try_child(parent, now, slot):
     return row, access, refresh
 
 
+def _is_non_rotating_client(client_id):
+    """리프레시 토큰을 바꾸지 않는 클라이언트: DCR 이면서 등록 URI 가 전부 공식 Google 릴레이인 것만(Gemini 가 옛 토큰을 다시 보냄).
+    localhost 가 하나라도 섞이면 제외 → 기존 회전 · 재사용 시 계열 폐기."""
+    cl = M("ArenaOAuthClient").query.filter_by(client_id=client_id).first()
+    if cl is None or cl.client_type != "dcr":
+        return False
+    try:
+        uris = json.loads(cl.redirect_uris_json or "[]")
+    except (TypeError, ValueError):
+        return False
+    return isinstance(uris, list) and bool(uris) and all(_is_allowed_prefix(u, _parse_uri(u)) for u in uris)
+
+
+def _refresh_in_place(t, raw, now, cid_sent):
+    """비회전 갱신: 같은 행의 액세스 토큰만 새로 발급. 리프레시는 30일씩 늘리되 계열 최초 발급부터 90일까지."""
+    from sqlalchemy import func
+    T, C = M("ArenaOAuthToken"), M("ArenaOAuthClient")
+    first_ts = _epoch(T.query.filter_by(family_id=t.family_id).with_entities(func.min(T.created_at)).scalar())
+    if now - first_ts >= REFRESH_MAX_AGE:
+        return _oauth_err("invalid_grant", "리프레시 토큰 최대 유효 기간이 만료되었습니다")
+    access, nowdt = "at_" + secrets.token_urlsafe(32), _dt(now)
+    t.access_hash, t.expires_at = sha(access), _dt(now + ACCESS_TTL)
+    t.refresh_expires_at = min(_dt(now + REFRESH_TTL), _dt(first_ts + REFRESH_MAX_AGE))
+    C.query.filter_by(client_id=t.client_id).update({"last_used_at": nowdt}, synchronize_session=False)
+    _db().session.commit()
+    log.info("[ARENA-OAUTH] 비회전 갱신 (agent=%s, client=%s, cid_sent=%s)", t.agent_id, t.client_id[:12], cid_sent)
+    return _json(_token_body(access, raw, t.scope))
+
+
 def _grant_refresh(f, now):
     T = M("ArenaOAuthToken")
     raw = f.get("refresh_token") or ""
@@ -714,6 +744,8 @@ def _grant_refresh(f, now):
         return _oauth_err("invalid_target", "resource 가 일치하지 않습니다")
     if not _agent_ok_for_token(t.agent_id, t.user_id):
         return _oauth_err("invalid_grant", "에이전트를 연결할 수 없는 상태입니다")
+    if t.rotated_at is None and _is_non_rotating_client(t.client_id):          # 이미 회전된 옛 토큰은 아래 유예 · 폐기 경로 그대로
+        return _refresh_in_place(t, raw, now, cid is not None)
     got = None
     if t.rotated_at is None:
         n = T.query.filter(T.id == t.id, T.rotated_at.is_(None)).update({"rotated_at": nowdt},

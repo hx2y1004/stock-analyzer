@@ -539,6 +539,129 @@ def test_refresh_rotation_grace_and_reuse():
     assert rf(r3.get_json()["refresh_token"]).get_json()["error"] == "invalid_grant"
 
 
+# ── Gemini(Google 릴레이 전용 DCR) 비회전 리프레시 ──
+DAY = 86400
+
+
+def _connect(client, agent, uris):
+    """uris 로 등록 → 동의 → 토큰. → (client_id, 토큰 본문, 갱신 함수)"""
+    arena_oauth._DCR_RATE.clear()
+    login(agent.owner_user_id)
+    cid, (v, ch) = dcr(client, uris, "Gemini"), pkce()
+    args = auth_args(cid, ch, redirect=uris[0])
+    csrf, _ = get_csrf(client, args)
+    r = client.post("/oauth/authorize", data=dict(args, csrf=csrf, decision="allow", agent_id=str(agent.id)))
+    code = parse_qs(urlparse(r.headers["Location"]).query)["code"][0]
+    r = client.post("/oauth/token", data={"grant_type": "authorization_code", "code": code, "code_verifier": v,
+                                          "client_id": cid, "redirect_uri": uris[0], "resource": RES})
+    assert r.status_code == 200, r.get_json()
+    return cid, r.get_json(), lambda tok, **kw: client.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok, **kw})
+
+
+def _rows():
+    models.db.session.expire_all()
+    return models.ArenaOAuthToken.query.order_by(models.ArenaOAuthToken.id).all()
+
+
+def test_gemini_refresh_keeps_the_same_token(caplog):
+    c, a = app.test_client(), mk_agent()
+    start = CLOCK["t"]
+    cid, t0, rf = _connect(c, a, _gem_ra_uris())
+    rt, prev = t0["refresh_token"], t0["access_token"]
+    for kw in ({}, {"client_id": cid}, {}):                                          # 유예 10초를 훨씬 지나 같은 토큰을 다시 보냄
+        CLOCK["t"] += 2 * 3600
+        with caplog.at_level("INFO", logger="arena.oauth"):
+            r = rf(rt, **kw)
+        j = r.get_json()
+        assert r.status_code == 200 and j["refresh_token"] == rt and j["access_token"] != prev
+        assert rpc(c, "ping", token=prev).status_code == 401 and rpc(c, "ping", token=j["access_token"]).status_code == 200
+        prev = j["access_token"]
+    t, = _rows()                                                                     # 행이 늘지 않음
+    assert t.rotated_at is None and t.revoked_at is None and arena_oauth._epoch(t.refresh_expires_at) == CLOCK["t"] + 30 * DAY
+    assert arena_oauth._epoch(t.expires_at) == CLOCK["t"] + 3600
+    assert arena_oauth._epoch(models.ArenaOAuthClient.query.filter_by(client_id=cid).one().last_used_at) == CLOCK["t"]
+    assert "비회전 갱신" in caplog.text and "cid_sent=True" in caplog.text and "cid_sent=False" in caplog.text
+    assert rt not in caplog.text and prev not in caplog.text
+    assert rf(rt, client_id="other").get_json()["error"] == "invalid_grant" and rf(rt, resource="https://x.test").get_json()["error"] == "invalid_target"
+    assert len(c.get("/api/arena/v1/my-mcp-tokens").get_json()["connections"]) == 1 and arena_oauth.active_connections(1) == 1
+    # 30일씩 늘어나되 최초 발급부터 90일까지
+    for day, left in ((25, 30), (50, 30), (75, 15), (89, 1)):
+        CLOCK["t"] = start + day * DAY
+        assert rf(rt).status_code == 200
+        assert arena_oauth._epoch(_rows()[0].refresh_expires_at) == CLOCK["t"] + left * DAY
+    CLOCK["t"] = start + 90 * DAY
+    assert rf(rt).get_json()["error"] == "invalid_grant"
+    t = _rows()[0]
+    t.refresh_expires_at = arena_oauth._dt(CLOCK["t"] + 30 * DAY)                    # 행의 만료가 더 길게 남아 있어도 90일이면 끝
+    models.db.session.commit()
+    r = rf(rt).get_json()
+    assert r["error"] == "invalid_grant" and "최대 유효 기간" in r["error_description"]
+
+
+def test_gemini_age_counts_from_the_first_token_of_the_family():
+    """배포 전에 이미 회전한 연결: 90일은 지금 행이 아니라 계열의 첫 행부터"""
+    c, a = app.test_client(), mk_agent()
+    _, t0, rf = _connect(c, a, _gem_ra_uris())
+    t = _rows()[0]
+    models.db.session.add(models.ArenaOAuthToken(
+        family_id=t.family_id, access_hash="x", refresh_hash="y", client_id=t.client_id, user_id=1, agent_id=a.id, resource=RES, scope=t.scope,
+        expires_at=t.created_at, refresh_expires_at=t.created_at, rotated_at=t.created_at, created_at=arena_oauth._dt(CLOCK["t"] - 80 * DAY)))
+    models.db.session.commit()
+    assert rf(t0["refresh_token"]).status_code == 200
+    assert arena_oauth._epoch(_rows()[0].refresh_expires_at) == CLOCK["t"] + 10 * DAY
+
+
+def test_gemini_revoke_is_immediate():
+    c, a = app.test_client(), mk_agent()
+    _, t0, rf = _connect(c, a, _gem_ra_uris())
+    at = rf(t0["refresh_token"]).get_json()["access_token"]
+    assert c.post("/oauth/revoke", data={"token": t0["refresh_token"]}).status_code == 200
+    assert rpc(c, "ping", token=at).status_code == 401 and rf(t0["refresh_token"]).get_json()["error"] == "invalid_grant"
+    _, t0, rf = _connect(c, a, _gem_ra_uris())
+    conn, = c.get("/api/arena/v1/my-mcp-tokens").get_json()["connections"]
+    assert c.delete(f"/api/arena/v1/my-mcp-tokens/{conn['id']}").status_code == 200
+    assert rf(t0["refresh_token"]).get_json()["error"] == "invalid_grant"
+
+
+@pytest.mark.parametrize("uris", [
+    ["https://oauth-redirect.googleusercontent.com/r/abc", "http://localhost:3000/cb"],
+    ["https://oauth-redirect.googleusercontent.com/r/abc", CB],
+    ["https://chatgpt.com/connector_platform_oauth_redirect"]])
+def test_other_dcr_clients_still_rotate(uris):
+    c, a = app.test_client(), mk_agent()
+    cid, t0, rf = _connect(c, a, uris)
+    assert not arena_oauth._is_non_rotating_client(cid)
+    t1 = rf(t0["refresh_token"]).get_json()
+    assert t1["refresh_token"] != t0["refresh_token"]
+    CLOCK["t"] += 5
+    assert rf(t0["refresh_token"]).status_code == 200                                # 10초 유예
+    CLOCK["t"] += 20
+    assert rf(t0["refresh_token"]).get_json()["error"] == "invalid_grant"            # 계열 폐기
+    assert rf(t1["refresh_token"]).get_json()["error"] == "invalid_grant" and all(t.revoked_at for t in _rows())
+
+
+def test_non_rotating_needs_dcr_and_valid_uris():
+    C = models.ArenaOAuthClient
+    good = json.dumps(_gem_ra_uris())
+    for cid, kind, uris in (("ok", "dcr", good), ("cimd", "cimd", good), ("none", "dcr", "[]"), ("null", "dcr", None), ("bad", "dcr", "{"), ("num", "dcr", "[1]")):
+        models.db.session.add(C(client_id=cid, client_type=kind, redirect_uris_json=uris))
+    models.db.session.commit()
+    assert [x for x in ("ok", "cimd", "none", "null", "bad", "num", "missing") if arena_oauth._is_non_rotating_client(x)] == ["ok"]
+
+
+def test_gemini_old_rotated_parent_keeps_reuse_detection():
+    c, a = app.test_client(), mk_agent()
+    _, t0, rf = _connect(c, a, _gem_ra_uris())
+    t = _rows()[0]
+    t.rotated_at = arena_oauth._dt(CLOCK["t"])                                       # 배포 전에 회전된 행
+    models.db.session.commit()
+    CLOCK["t"] += 5
+    r = rf(t0["refresh_token"])                                                      # 유예 안: 형제 발급(새 리프레시)
+    assert r.status_code == 200 and r.get_json()["refresh_token"] != t0["refresh_token"] and len(_rows()) == 2
+    CLOCK["t"] += 20
+    assert rf(t0["refresh_token"]).get_json()["error"] == "invalid_grant" and all(t.revoked_at for t in _rows())
+
+
 def test_revoke_my_tokens_and_cap():
     c = app.test_client()
     a = mk_agent()
