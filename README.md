@@ -148,6 +148,7 @@ python -m pytest tests -q                 # 전체 실행 (파일마다 test_all
 | 새 규칙 봇 자료 | `RULE_DATA` | `0`이면 실험실 새 규칙 봇의 자료 받기(종목 목록 · SEC 재무 · 8-K 2.02) 중단. 기본 켜짐 (키 없음, SEC 는 기존 `SEC_USER_AGENT` 사용) |
 | 섹터맵 · 스크리너 · 추세 셋업 | `SECTORMAP_SCHEDULER`, `SCREENER_SCHEDULER`, `TRENDS_SCHEDULER` | `0`이면 각각의 백그라운드 갱신 끔 (추세 셋업은 첫 워밍업만 끄고, 장 마감 확정·장중 돌파는 봇 배치·섹터맵이 계속 갱신. 스크리너를 끄면 선행지표 수집 · 테마 뉴스 순환도 멈춤) |
 | 화면 | `LOGO_URL_TEMPLATE` | (선택) 회사 로고 이미지 주소 템플릿(`{symbol}` 자리에 티커). 비우면 기본 CDN, 실패 시 이니셜 배지 |
+| 화면 | `LOGO_DEV_TOKEN`, `LOGO_KR_URL_TEMPLATE` | (선택) 한국 종목 로고. Logo.dev 공개용 키(`pk_`)만 넣으면 주소가 자동으로 만들어짐(화면에 노출되므로 비밀 키 금지). 다른 서버는 템플릿(`{symbol}` · `{code}`)으로. 둘 다 비우면 이니셜 배지 |
 | 알림 | `NOTIFY_PROVIDERS` | 기본 `inapp` (사이트 안 알림) |
 | 웹 푸시 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | (선택) PWA 푸시. 비워 두면 푸시만 꺼지고 나머지는 정상. 키 만드는 한 줄 명령은 `.env.example`에 있음 |
 

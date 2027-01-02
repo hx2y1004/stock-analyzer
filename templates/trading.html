@@ -429,11 +429,11 @@
   </div>
 
   {% include "_footer.html" %}
-  <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }};</script>
+  <script>window.SA_LOGO_TPL = {{ logo_url_template | tojson }}; window.SA_LOGO_KR_TPL = {{ logo_kr_url_template | tojson }};</script>
 {%- if sees_lab() %}
   <script>window.SA_LAB = true;</script>
 {%- endif %}
-  <script src="/static/js/logo.js?v=2"></script>
+  <script src="/static/js/logo.js?v=3"></script>
   <script src="/static/js/theme.js?v=3"></script>
   <script src="/static/js/notify.js?v=22"></script>
   <script src="/static/js/hsort.js?v=1"></script>
