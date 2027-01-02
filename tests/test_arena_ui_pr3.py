@@ -581,7 +581,7 @@ def test_m12_template_and_css():
               "@container ar-ins (max-width: 560px)", "@container ar-ins (max-width: 780px)", "@container ar-ins (max-width: 460px)",
               ".ar-b1-panel { display: grid;", "background: var(--bg3); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;",
               "border-left: 1px solid var(--border)", "border-top: 1px solid var(--border)", ".ar-b1-panel .ar-mix-bar { height: 6px;",
-              ".ar-stack { table-layout: fixed; width: 100%; }", ".ar-stack thead tr { background: #181E2B; }",
+              ".ar-stack { table-layout: fixed; width: 100%; }", ".ar-stack thead tr { background: var(--thead, #181E2B); }",
               ".ar-pos-table .c-stock { width: 32%; }", ".ar-pos-table .c-stop { width: 14%; }", ".ar-pos-table .c-stock { width: 38%; }",
               ".ar-pos-table .c-stock { width: 54%; }", ".ar-pos-table .c-pnl { width: 46%; }", "var(--up)", "var(--info)",
               ".ar-stack .cell-main.ar-up", ".ar-stack .cell-sub.ar-down", ".ar-val-tick"):

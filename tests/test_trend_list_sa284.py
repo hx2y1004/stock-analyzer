@@ -279,7 +279,7 @@ def test_card_shows_score_and_no_sub_badge():
     assert "12.22 매도선(50일선) 이탈" in broken and "-2.0%" in broken
     assert '<b class="warn">+2.5%</b>' in near and '<b class="">+5.0%</b>' in on                       # 매도선까지 2.5% 이내면 강조
     # 가격 선 색은 상태와 관계없이 한국식 등락색
-    assert 'stroke="#f04452"' in on and 'stroke="#f04452"' in pre and 'stroke="#3182f6"' in broken
+    assert 'stroke="var(--up)"' in on and 'stroke="var(--up)"' in pre and 'stroke="var(--down)"' in broken
     assert "추세 점수 76/100 (기술 30 · 모멘텀 26 · 펀더멘탈 20) · 선행지표 가산 +5" in on
 
 

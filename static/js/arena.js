@@ -537,7 +537,8 @@
   }
   function colorOf(slug) {
     const i = S.board.findIndex((r) => r.slug === slug);
-    return LINE_COLORS[(i < 0 ? 0 : i) % LINE_COLORS.length];
+    const c = LINE_COLORS[(i < 0 ? 0 : i) % LINE_COLORS.length];
+    return window.SATheme ? window.SATheme.ink(c) : c;
   }
   function cell(text, cls) { return el('td', { class: cls || null, text: text }); }
   // M12: 데이터가 쌓이기 전 값(N/A · —)에는 안내 툴팁
@@ -684,10 +685,11 @@
   function ensureChart() {
     if (S.chart || !window.LightweightCharts) return S.chart;
     const wrap = $('#arChart'); if (!wrap) return null;
+    const look = window.SATheme.chart();
     S.chart = LightweightCharts.createChart(wrap, {
       autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: '#8b949e', fontFamily: 'inherit' },
-      grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(240,246,252,0.06)' } },
+      layout: { background: { color: 'transparent' }, textColor: look.text, fontFamily: 'inherit' },
+      grid: { vertLines: { visible: false }, horzLines: { color: look.grid } },
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false, tickMarkFormatter: (t) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; } },
       crosshair: { mode: 0 },
@@ -1331,6 +1333,13 @@
       setMode(wantsArena() ? 'arena' : 'quant', false);
       if (wantsArena()) clearStaleHash();
     }
+    // 테마가 바뀌면 선 · 점 색을 다시 고른다 (아직 안 불러왔으면 처음 그릴 때 맞는 색)
+    window.addEventListener('sa:themechange', () => {
+      if (!S.chart) return;
+      const look = window.SATheme.chart();
+      S.chart.applyOptions({ layout: { textColor: look.text }, grid: { horzLines: { color: look.grid } } });
+      renderBoard(); renderChart();
+    });
     window.addEventListener('hashchange', () => {
       if (location.hash === '#arena') setMode('arena', false);
       else followQuantHash();

@@ -300,7 +300,8 @@
   const mmdd = (iso) => (iso ? iso.slice(5).replace('-', '.') : '');
   const eps = (v, cur) => (v == null ? '—' : cur === 'KRW' ? `${Math.round(v).toLocaleString('ko-KR')}원` : `${cur ? curSym(cur) : ''}${(+v).toFixed(2)}`);
   const SEC_COLORS = ['#38BDF8', '#34D399', '#A78BFA', '#FBBF24'];
-  const secColor = (name, i) => (name === '기타' ? '#94A3B8' : SEC_COLORS[i] || '#94A3B8');
+  const secColor = (name, i) => window.SATheme.ink(name === '기타' ? '#94A3B8' : SEC_COLORS[i] || '#94A3B8');
+  window.addEventListener('sa:themechange', () => { if (S.risk.data) renderRisk(S.risk.data); });
 
   async function loadRisk() {
     const el = $('pfSubRisk');
@@ -521,6 +522,7 @@
     $('imMaskV').textContent = pct + '%';
     $('imMaskPct').disabled = !$('imMaskOn').checked;
     if ($('imMaskOn').checked && pct > 0) {
+      // 가림은 이미지에 그대로 칠해 보내는 것이라 테마와 관계없이 늘 검은색
       g.fillStyle = '#0b0f17'; g.fillRect(0, 0, w, Math.round(h * pct / 100));
       g.fillStyle = '#647082'; g.font = `${Math.max(14, Math.round(w / 40))}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       if (h * pct / 100 > 24) g.fillText('가림 처리됨', w / 2, h * pct / 200);

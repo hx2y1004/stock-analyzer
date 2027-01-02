@@ -3,7 +3,8 @@
  * 종가가 선에서 0.5 ATR 넘게 벗어나 마감해야 저항 · 지지 이름이 바뀐다. 여러 번 모인 가격대는 고점 · 저점이 새로 확인될 때만 다시 묶는다. */
 (function () {
   const BARS = 400, W = 5, YEAR = 250, NATR = 20, BAND = 0.5, TOUCH = 3, APART = 2, RECENT = 60, GAP = 1;
-  const ONE = '#b8c4d6', TWO = '#7f8ca0', EDGE = '#161b22';
+  const COLOR = { dark: ['#b8c4d6', '#7f8ca0', '#161b22'], light: ['#475569', '#7b8794', '#ffffff'] };      // [1차 선, 2차 선, 글자 테두리(차트 배경색)]
+  const colors = () => COLOR[((document.documentElement || {}).dataset || {}).colorMode] || COLOR.dark;
 
   // 앞뒤 5일 중 가장 높은(sg 1) · 낮은(sg -1) 봉 → [[봉, 가격]]. 5봉 안에 붙어 있으면 앞의 것만
   function pivots(X, sg) {
@@ -68,7 +69,7 @@
 
   // 차트 왼쪽 끝 선 위에 적는 이름 (오른쪽의 최근 봉을 가리지 않게)
   class Label {
-    constructor(text, price, color) {
+    constructor(text, price, color, edge) {
       const view = { zOrder: () => 'top', renderer: () => ({ draw: (target) => {
         const at = this.series && this.series.priceToCoordinate(price);
         if (at == null) return;
@@ -77,7 +78,7 @@
           ctx.textBaseline = 'bottom';
           ctx.lineJoin = 'round';
           ctx.lineWidth = 3;
-          ctx.strokeStyle = EDGE;
+          ctx.strokeStyle = edge;
           ctx.strokeText(text, 6, at - 2);
           ctx.fillStyle = color;
           ctx.fillText(text, 6, at - 2);
@@ -98,14 +99,15 @@
     const at = ix.slice(-BARS);
     if (!at.length) return null;
     const lv = current(at.map((i) => data.high[i]), at.map((i) => data.low[i]), at.map((i) => data.close[i]));
+    const [one, two, edge] = colors();
     [['저항', lv.up], ['지지', lv.down]].forEach(([name, vs]) => vs.forEach((v, i) => {
-      const color = i ? TWO : ONE;
+      const color = i ? two : one;
       const s = chart.addLineSeries(Object.assign({ color, lineWidth: 1, lineStyle: i ? LWC.LineStyle.Dashed : LWC.LineStyle.Solid,
         priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false },
         i ? { autoscaleInfoProvider: () => null } : {}));                                    // 먼 2차 선이 봉을 납작하게 누르지 않게
       const ends = [data.dates[0], data.dates[data.dates.length - 1]];                       // 양 끝 두 점 — 옛날 구간을 볼 때는 가격 범위에 안 들어간다
       s.setData(ends.map((time) => ({ time, value: v })));
-      s.attachPrimitive(new Label(`${i + 1}차 ${name}`, v, color));
+      s.attachPrimitive(new Label(`${i + 1}차 ${name}`, v, color, edge));
     }));
     return lv;
   }

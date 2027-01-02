@@ -150,7 +150,7 @@ def test_big_points_only(monkeypatch):
 @need_node
 def test_server_and_screen_agree():
     js = r"""
-global.window = {}; eval(require('fs').readFileSync('static/js/pattern.js', 'utf8'));
+global.window = {}; global.document = {}; eval(require('fs').readFileSync('static/js/pattern.js', 'utf8'));
 const w = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 console.log(JSON.stringify(w.map(([H, L, C]) => window.ChartPattern.shapes(H, L, C))));"""
     ws = [walk(s) for s in SEEDS]
@@ -172,7 +172,7 @@ def test_name_tag_on_chart():
     s = next(s for s in SEEDS if len(CS.shapes(*walk(s))) >= 3)
     names = [p["name"] for p in CS.shapes(*walk(s))]
     js = r"""
-global.window = { _lastStock: { ticker: 'AAA' } }; eval(require('fs').readFileSync('static/js/pattern.js', 'utf8'));
+global.window = { _lastStock: { ticker: 'AAA' } }; global.document = {}; eval(require('fs').readFileSync('static/js/pattern.js', 'utf8'));
 const [high, low, close] = JSON.parse(require('fs').readFileSync(0, 'utf8')), n = close.length;
 const data = { dates: close.map((_, i) => i), high, low, close }, BAR = 5, PANE = 680;
 function open() {
@@ -342,14 +342,14 @@ console.log(JSON.stringify({ ok: shapeSpark(x, 104, 40), flat: shapeSpark({ line
                       "|모양 ↓||완성까지 -2.1%|", "|모양 ↓||완성선 아래|", "|모양 ↕||완성까지 +1.0%|"]
     for k in ("ok", "flat", "one"):
         assert "NaN" not in o[k] and "Infinity" not in o[k], k
-    assert set(re.findall(r'stroke="(#\w+)"', o["ok"])) == {"#7d8ca1", "#f3f6fb"} and 'opacity=".6"' in o["ok"]
+    assert set(re.findall(r'stroke="([^"]+)"', o["ok"])) == {"var(--text-soft3, #7d8ca1)", "var(--text)"} and 'opacity=".6"' in o["ok"]
 
 
 @need_node
 def test_levels():
     """지지 · 저항: 위아래 가까운 2개씩 · 새 고점/저점이 확인되기 전에는 그대로 · 최근 고점/저점 · 확실히 넘거나 깨야 이름이 바뀜."""
     js = r"""
-global.window = {}; eval(require('fs').readFileSync('static/js/level.js', 'utf8'));
+global.window = {}; global.document = {}; eval(require('fs').readFileSync('static/js/level.js', 'utf8'));
 const w = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 console.log(JSON.stringify(w.map(([H, L, C]) => window.ChartLevel.current(H, L, C))));"""
     zig = [(0, 110)] + [(10 * i, 120 if i % 2 else 100) for i in range(1, 12)] + [(116, 110)]

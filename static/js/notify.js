@@ -222,7 +222,7 @@
     const wraps = !!(dimEl && dimEl.contains(sheetEl));
     const setDim = (k) => {   // k: 1 = 원래 · 0 = 투명, null = 인라인 해제
       if (!dimEl) return;
-      if (wraps) dimEl.style.backgroundColor = k == null ? '' : `rgba(0, 0, 0, ${(0.6 * k).toFixed(3)})`;
+      if (wraps) dimEl.style.backgroundColor = k == null ? '' : (document.documentElement.dataset.colorMode === 'light' ? `rgba(15, 23, 42, ${(0.42 * k).toFixed(3)})` : `rgba(0, 0, 0, ${(0.6 * k).toFixed(3)})`);
       else dimEl.style.opacity = k == null ? '' : String(k);
     };
     const setTrans = (v) => {
@@ -354,7 +354,7 @@
         <div class="sub-bots">
           ${d.strategies.map((s) => `
           <label class="sub-bot">
-            <i class="sub-bar" style="--c:${esc(s.color || SUB_BOT_COLOR[s.key] || '#94a3b8')}" aria-hidden="true"></i>
+            <i class="sub-bar" style="--c:${esc(window.SATheme ? window.SATheme.ink(s.color || SUB_BOT_COLOR[s.key] || '#94a3b8') : s.color || SUB_BOT_COLOR[s.key] || '#94a3b8')}" aria-hidden="true"></i>
             <span class="sub-bot-n">${esc(s.name)}</span>
             ${subTag(s)}
             <span class="sub-ck"><input type="checkbox" name="subBot" value="${esc(s.key)}" ${sub.strategies.includes(s.key) ? 'checked' : ''} /><span class="sub-ck-ui" aria-hidden="true"></span></span>

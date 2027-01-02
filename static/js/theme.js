@@ -76,7 +76,22 @@
     set(b.dataset.themeSet || PREFS[(PREFS.indexOf(pref) + 1) % PREFS.length]);
   });
 
-  window.SATheme = { getPreference, getResolved: () => resolve(getPreference()), isLight: () => resolve(getPreference()) === 'light', set };
+  // 자료 색(봇 · 비교 선처럼 JS 나 서버가 정한 #rrggbb)을 흰 바탕에서도 보이게 색조는 두고 어둡게만 한다. 다크에서는 그대로.
+  // min: 흰색과의 명암비 — 선 · 점 3, 글자 4.5
+  function ink(hex, min = 3) {
+    if (resolve(getPreference()) !== 'light' || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const lum = (k) => c.reduce((a, v, i) => { const x = Math.floor(v * k) / 255; return a + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); }, 0);
+    let k = 1;
+    while (k > 0 && 1.05 / (lum(k) + 0.05) < min) k -= 0.02;
+    return '#' + c.map((v) => Math.floor(v * k).toString(16).padStart(2, '0')).join('');
+  }
+  // 작은 수익률 비교 차트(아레나 · 실험실 · 모의투자 · 종목 비교)의 글자 · 격자 · 축 색
+  const chart = (dark) => (resolve(getPreference()) === 'light'
+    ? { text: '#4e5968', grid: 'rgba(15,23,42,0.07)', border: 'rgba(15,23,42,0.12)' }
+    : dark || { text: '#8b949e', grid: 'rgba(240,246,252,0.06)' });
+
+  window.SATheme = { ink, chart, getPreference, getResolved: () => resolve(getPreference()), isLight: () => resolve(getPreference()) === 'light', set };
 
   if (!enabled()) root.dataset.colorMode = 'dark';
   else if (resolve(pref) !== shown) apply();

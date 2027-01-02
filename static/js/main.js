@@ -772,7 +772,7 @@ const _bubFill = (mkt) => {
     ['up1', (c) => c >= 0.4, p.up[1], p.up[0]],          // +0.4~2%
     ['dn2', (c) => c <= -2, p.dn[2], p.dn[1]],           // -2%↓
     ['dn1', (c) => c <= -0.4, p.dn[1], p.dn[0]],         // -0.4~-2%
-    ['flat', () => true, '#475569', '#1e293b'],          // 보합(±0.4% 미만)
+    ['flat', () => true, 'var(--bub-flat1, #475569)', 'var(--bub-flat2, #1e293b)'],          // 보합(±0.4% 미만)
   ];
 };
 const _BUB_FILL = _bubFill('KR');
@@ -4126,9 +4126,9 @@ function renderSignalSummary(analysis) {
   const score = analysis.score ?? 0;
   const vcls  = analysis.verdict_color || 'neutral';
   const clsMap = {
-    'strong-buy': 'rgba(63,185,80,0.15)', 'buy': 'rgba(63,185,80,0.08)',
-    'neutral':    'rgba(210,153,34,0.08)',
-    'sell':       'rgba(248,81,73,0.08)', 'strong-sell': 'rgba(248,81,73,0.15)',
+    'strong-buy': 'var(--sig-buy2, rgba(63,185,80,0.15))', 'buy': 'var(--sig-buy1, rgba(63,185,80,0.08))',
+    'neutral':    'var(--sig-neu, rgba(210,153,34,0.08))',
+    'sell':       'var(--sig-sell1, rgba(248,81,73,0.08))', 'strong-sell': 'var(--sig-sell2, rgba(248,81,73,0.15))',
   };
   const borderMap = {
     'strong-buy': 'var(--green)', 'buy': 'var(--green)',
