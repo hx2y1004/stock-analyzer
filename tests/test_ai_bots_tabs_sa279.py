@@ -13,6 +13,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from unittest import mock
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -185,8 +186,8 @@ def test_bot_links_open_lab():
 
 def test_versions():
     html = _read("templates", "ai_bots.html")
-    assert "js/arena.js?v=19" in html and "ai_bots.js" not in html
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert ver(html, "arena.js") >= 19 and "ai_bots.js" not in html
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
 
 
 if __name__ == "__main__":

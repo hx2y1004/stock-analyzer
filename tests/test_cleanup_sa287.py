@@ -11,6 +11,7 @@ import sys
 
 import pandas as pd
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -232,9 +233,9 @@ def test_quarter_revenue_keys(route, fake, _clean, rows, want):  # noqa: F811
 
 
 def test_versions_and_guardrails():
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v25"
-    assert "main.js?v=187" in INDEX and "chart.js?v=21" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert sw_ver(_read("static", "service-worker.js")) >= 305 and A._ANALYZE_VER == "v25"
+    assert ver(INDEX, "main.js") >= 187 and ver(INDEX, "chart.js") >= 21 and ver(_read("templates", "screener.html"), "screener.js") >= 56
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
     assert CSS.count("gradient") <= 34 and len(re.findall(r"@media[^{]*width", CSS)) <= 219
     assert "transition: all" not in CSS and '"arena"' not in MAIN

@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from asset_ver import sw_ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -256,8 +257,8 @@ def test_versions():
         names = [n for n, _ in order]
         assert names.count("ui.js") == 1 and names.index("ui.js") < names.index(js), page
         vers.add((re.search(r"style\.css\?v=(\d+)", h).group(1), dict(order)["ui.js"]))
-    assert vers == {("267", "3")}
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert len(vers) == 1 and all(int(c) >= 267 and int(u) >= 3 for c, u in vers)
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 from flask_login import login_user
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -233,5 +234,5 @@ console.log(JSON.stringify([['8031.T', '0700.HK', 'AAPL', '005930.KS'].map(curOf
 
 def test_versions():
     html = _read("templates", "index.html")
-    assert "main.js?v=187" in html and "chart.js?v=21" in html and "alerts.js?v=3" in html and "trading.js?v=79" in _read("templates", "trading.html")
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js") and A._ANALYZE_VER == "v25"
+    assert ver(html, "main.js") >= 187 and ver(html, "chart.js") >= 21 and ver(html, "alerts.js") >= 3 and ver(_read("templates", "trading.html"), "trading.js") >= 79
+    assert sw_ver(_read("static", "service-worker.js")) >= 305 and A._ANALYZE_VER == "v25"

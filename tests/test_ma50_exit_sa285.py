@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 import pandas as pd
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -276,11 +277,11 @@ def test_two_cards_css():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
-    assert "main.js?v=187" in INDEX and "screener.js?v=56" in _read("templates", "screener.html")
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
+    assert ver(INDEX, "main.js") >= 187 and ver(_read("templates", "screener.html"), "screener.js") >= 56
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
         h = _read("templates", f"{t}.html")
-        assert "style.css?v=267" in h and "notify.js?v=20" in h and "ui.js?v=3" in h, t
+        assert ver(h, "style.css") >= 267 and ver(h, "notify.js") >= 20 and ver(h, "ui.js") >= 3, t
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

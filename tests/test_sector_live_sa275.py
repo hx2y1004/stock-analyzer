@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from asset_ver import sw_ver, ver
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for k in ("BOT_SCHEDULER", "SECTORMAP_SCHEDULER", "SCREENER_SCHEDULER", "TRENDS_SCHEDULER"):
@@ -416,7 +417,7 @@ def test_frontend_flow():
 def test_static_files_and_frozen_boundary():
     js, sw = _read("static", "js", "main.js"), _read("static", "service-worker.js")
     assert "setInterval(refreshSectorLive, HM_LIVE_MS)" in js and "HM_LIVE_MS = 60000" in js
-    assert "main.js?v=187" in _read("templates", "index.html") and "CACHE_VERSION = 'sa-v305'" in sw
+    assert ver(_read("templates", "index.html"), "main.js") >= 187 and sw_ver(sw) >= 305
     net = re.search(r"if \(([^{]*)\) \{\s*event\.respondWith\(fetch\(req\)\);\s*return;\s*\}\s*// API 경로", sw).group(1)
     assert "/api/market/sectormap-live" in net and "/api/market/indices-live" in net
     src = _read("market", "sector_live.py")

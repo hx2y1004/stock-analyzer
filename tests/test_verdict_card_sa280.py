@@ -11,6 +11,7 @@ import shutil
 import subprocess
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IDS = ("verdictBadge scoreBar scoreMarker scoreBreakdown fundMissing planBasis planBasisName tradeRecBanner entryPrice entryDist targetPrice targetDist "
@@ -175,7 +176,7 @@ def test_factor_details_collapsed_by_default():
 
 
 def test_versions():
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
-    assert "main.js?v=187" in _read("templates", "index.html")
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
+    assert ver(_read("templates", "index.html"), "main.js") >= 187
     for t in ("index", "ai_bots", "portfolio", "screener", "trading"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t

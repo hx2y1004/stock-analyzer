@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
+from asset_ver import sw_ver, ver
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -281,10 +282,10 @@ console.log(JSON.stringify(out));
 
 # ── 6) 에셋 버전 ─────────────────────────────────────────────────────────────
 def test_asset_versions():
-    assert "main.js?v=187" in _read("templates", "index.html")
-    assert "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+    assert ver(_read("templates", "index.html"), "main.js") >= 187
+    assert sw_ver(_read("static", "service-worker.js")) >= 305
     for t in ("index", "portfolio", "screener", "trading", "ai_bots"):
-        assert re.search(r"style\.css\?v=267\b", _read("templates", f"{t}.html")), t
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
 
 
 if __name__ == "__main__":

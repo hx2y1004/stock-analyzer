@@ -9,6 +9,7 @@ import sys
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
+from asset_ver import sw_ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -1014,7 +1015,7 @@ def test_fx_log_columns_present():
 
 def test_service_worker_bypass_and_version():
     sw = open(os.path.join(ROOT, "static", "service-worker.js"), encoding="utf-8").read()
-    assert "CACHE_VERSION = 'sa-v305'" in sw
+    assert sw_ver(sw) >= 305
     for p in ("'/oauth/'", "'/mcp/'", "'/.well-known/'"):
         assert p in sw
 

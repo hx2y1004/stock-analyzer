@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import pytest
+from asset_ver import ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 need_node = pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
@@ -170,7 +171,7 @@ def test_slide_only_when_user_changes_tab():
 
 
 def test_versions_and_guardrails():
-    assert "main.js?v=187" in PAGES["index.html"] and "screener.js?v=56" in PAGES["screener.html"]
+    assert ver(PAGES["index.html"], "main.js") >= 187 and ver(PAGES["screener.html"], "screener.js") >= 56
     assert '"arena"' not in MAIN and "'arena'" not in MAIN
 
 

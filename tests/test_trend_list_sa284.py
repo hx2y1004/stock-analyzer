@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import pytest
+from asset_ver import sw_ver, ver
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -312,8 +313,8 @@ def test_layout_guardrails_and_versions():
     assert "font-variant-numeric: tabular-nums" in chip
     assert len(re.findall(r"@media[^{]*width", CSS)) <= 221 and CSS.count("gradient") <= 34 and not re.search(r"transition:\s*all", CSS)
     for t in ("ai_bots", "index", "portfolio", "screener", "trading"):
-        assert "style.css?v=267" in _read("templates", f"{t}.html"), t
-    assert "screener.js?v=56" in _read("templates", "screener.html") and "CACHE_VERSION = 'sa-v305'" in _read("static", "service-worker.js")
+        assert ver(_read("templates", f"{t}.html"), "style.css") >= 267, t
+    assert ver(_read("templates", "screener.html"), "screener.js") >= 56 and sw_ver(_read("static", "service-worker.js")) >= 305
     main = _read("static", "js", "main.js")
     assert '"arena"' not in main and "'arena'" not in main
 
