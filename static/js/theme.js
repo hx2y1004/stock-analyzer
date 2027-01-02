@@ -66,8 +66,15 @@
     const p = read() || pref;
     if (p !== pref) { pref = p; apply(); }
   });
+  // 뒤로 가기로 되살아난 화면은 그동안의 storage 신호를 받지 못했다 → 저장된 값으로 다시 맞춘다
+  window.addEventListener('pageshow', (e) => {
+    if (!enabled() || !e.persisted) return;
+    const p = read() || pref;
+    if (p !== pref || resolve(p) !== shown) { pref = p; apply(); }
+  });
   const onSystem = () => { if (enabled() && pref === 'system' && resolve(pref) !== shown) apply(); };
   if (mq && mq.addEventListener) mq.addEventListener('change', onSystem);
+  else if (mq && mq.addListener) mq.addListener(onSystem);              // iOS 13 이하
 
   // 프로필 메뉴는 /api/me 뒤에 다시 그려지므로 document 에서 받는다
   document.addEventListener('click', (ev) => {

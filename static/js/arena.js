@@ -738,7 +738,7 @@
     for (const [slug, s] of S.lines.entries()) {
       const on = !sel || slug === sel;
       const c = colorOf(slug);
-      s.applyOptions({ lineWidth: slug === sel ? 3 : 1, color: on ? c : c + '66' });
+      s.applyOptions({ lineWidth: slug === sel ? 3 : 1, color: on ? c : c + (window.SATheme && SATheme.isLight() ? '99' : '66') });
     }
     document.querySelectorAll('#arLegend .ar-legend-item').forEach((b) => b.classList.toggle('is-sel', b.dataset.slug === sel));
   }

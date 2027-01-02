@@ -1,4 +1,4 @@
-"""sa-v306 라이트 모드 바탕 (기본 꺼짐) — 켜고 끄는 한 곳 · 첫 그리기 · theme.js · 테마 버튼 · 색 변수 (네트워크 없음).
+"""sa-v306 라이트 모드 바탕 (sa-v309 부터 켜짐) — 켜고 끄는 한 곳 · 첫 그리기 · theme.js · 테마 버튼 · 색 변수 (네트워크 없음).
 
 실행:  python tests/test_theme_sa306.py      (저장소 루트에서 · pytest 도 가능)
 """
@@ -30,8 +30,8 @@ DARK = DARK[:DARK.index("\n}")]
 
 
 # ── 1. 켜고 끄는 곳은 하나 · 화면 연결 ──────────────────────────────────────
-def test_single_switch_off_and_wiring():
-    assert BOOT.count("window.SA_LIGHT_ENABLED = false;") == 1                         # 정식으로 열 때(Step 6) 이 줄만 바꾼다
+def test_single_switch_and_wiring():
+    assert len(re.findall(r"window\.SA_LIGHT_ENABLED = (?:true|false);", BOOT)) == 1      # 다시 끄려면 이 줄만 false 로
     for f in ("static/js/theme.js", "static/js/notify.js", *(f"templates/{t}.html" for t in PAGES)):
         assert not re.search(r"SA_LIGHT_ENABLED = ", _read(f)), f
     for t in PAGES:
@@ -47,7 +47,7 @@ HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const boot = fs.readFileSync('templates/_theme_boot.html', 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
 const js = fs.readFileSync('static/js/theme.js', 'utf8');
-function run({ on, stored = null, osDark = true, block = false, reduced = false, vt = true }) {
+function run({ on, stored = null, osDark = true, block = false, reduced = false, vt = true, oldMq = false }) {
   const store = stored === null ? {} : { sa_theme: stored }, L = {}, W = {}, log = [], attrs = {};
   const meta = { c: '#0b0e14', setAttribute(k, v) { this.c = v; } };
   const key = (k) => k.replace(/^data-/, '').replace(/-(.)/g, (_, c) => c.toUpperCase());
@@ -56,6 +56,7 @@ function run({ on, stored = null, osDark = true, block = false, reduced = false,
   const seg = ['system', 'light', 'dark'].map(btn), group = { dataset: {}, querySelectorAll: () => seg };
   const cyc = { dataset: {}, setAttribute(a, v) { this[a] = v; } };
   const mq = { matches: osDark, addEventListener(k, f) { this.f = f; } };
+  if (oldMq) { delete mq.addEventListener; mq.addListener = (f) => { mq.old = f; }; }
   const ls = { getItem(k) { if (block) throw new Error('x'); return k in store ? store[k] : null; }, setItem(k, v) { if (block) throw new Error('x'); store[k] = v; } };
   const document = { documentElement: root, readyState: 'complete', hidden: false, querySelector: () => meta,
     querySelectorAll: (q) => (q === '.pd-theme' ? [group] : q === '.theme-cycle' ? [cyc] : []), addEventListener(k, f) { L[k] = f; } };
@@ -63,7 +64,7 @@ function run({ on, stored = null, osDark = true, block = false, reduced = false,
   const window = { addEventListener(k, f) { W[k] = f; }, dispatchEvent(e) { log.push(e.type + ':' + e.detail.pref + ':' + e.detail.theme + ':' + ds.colorMode + ':' + meta.c); } };
   window.matchMedia = (q) => (q.includes('reduced') ? { matches: reduced } : mq);
   const ctx = vm.createContext({ window, document, localStorage: ls, matchMedia: window.matchMedia, CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o.detail; } }, Promise });
-  vm.runInContext(boot.replace('SA_LIGHT_ENABLED = false', 'SA_LIGHT_ENABLED = ' + on), ctx);
+  vm.runInContext(boot.replace(/SA_LIGHT_ENABLED = (true|false)/, 'SA_LIGHT_ENABLED = ' + on), ctx);
   const first = [ds.colorMode, ds.themePref ?? null, meta.c];
   vm.runInContext(js, ctx);
   return { first, ds, meta, log, store, seg, group, cyc, mq, W, T: window.SATheme, click: (b) => L.click({ target: { closest: () => b } }),
@@ -79,6 +80,8 @@ function run({ on, stored = null, osDark = true, block = false, reduced = false,
     o.set = [none, r.log.slice(), r.store.sa_theme, r.state(), r.seg.map((b) => b['aria-checked']), r.group.dataset.pref, r.ds.themePref, 'themeVt' in r.ds, r.cyc['aria-label']];
     r.log.length = 0; r.store.sa_theme = 'dark'; r.W.storage({ key: 'other' }); r.W.storage({ key: 'sa_theme' }); o.tab = r.log.slice();
     r.log.length = 0; r.click(r.cyc); await 0; o.cycle = [r.store.sa_theme, r.log.slice()]; r.log.length = 0; r.mq.matches = false; r.mq.f(); r.mq.f(); o.os = r.log.slice(); }
+  { const r = run({ on: true, stored: 'dark' }); r.store.sa_theme = 'light'; r.W.pageshow({ persisted: false }); const none = r.log.length; r.W.pageshow({ persisted: true }); r.W.pageshow({ persisted: true }); o.back = [none, r.log]; }
+  { const r = run({ on: true, osDark: false, oldMq: true }); r.mq.matches = true; r.mq.old(); o.oldMq = r.log; }
   o.still = [{ reduced: true }, { vt: false }].map((x) => { const r = run({ on: true, stored: 'dark', ...x }); r.T.set('light'); return r.log; });
   { const r = run({ on: true, stored: 'dark' }); r.T.set('light', { animate: false }); o.noanim = r.log; }
   console.log(JSON.stringify(o));
@@ -105,6 +108,8 @@ def test_boot_and_theme_js():
     assert o["tab"] == ["sa:themechange:dark:dark:dark:#0b0e14"]                                            # 다른 탭: 움직임 없이
     assert o["cycle"] == ["system", ["sa:themechange:system:dark:dark:#0b0e14"]]                            # 보이는 색이 같으면 전환 없음
     assert o["os"] == ["sa:themechange:system:light:light:#ffffff"]
+    assert o["back"] == [0, ["sa:themechange:light:light:light:#ffffff"]]                                   # 뒤로 가기로 되살아난 화면만 다시 맞춤
+    assert o["oldMq"] == ["sa:themechange:system:dark:dark:#0b0e14"]                                        # 예전 iOS 의 addListener
     one = ["sa:themechange:light:light:light:#ffffff"]
     assert o["still"] == [one, one] and o["noanim"] == one
     assert "requestAnimationFrame(" not in JS                                          # 전환 콜백에서 기다리면 4초 멈춘다
