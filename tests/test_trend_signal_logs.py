@@ -80,6 +80,7 @@ def res(t, base, state=None, days=None, score=40, price=100.0, ma60=90.0, turnov
 def clean():
     L.query.filter(L.ticker.like("ZZF%")).delete(synchronize_session=False)
     A.db.session.commit()
+    CACHE.store.clear()                 # 월별 메타는 기록 번호로 묶임 — SQLite 는 지운 번호를 다시 쓰므로 같이 비움(달이 바뀌면 옛 메타가 덮었음)
 
 
 def get(t, st):
