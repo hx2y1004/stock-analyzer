@@ -8,6 +8,7 @@
      · 섹터맵 실시간 price · change_pct 오버레이(ret20 유지) · 섹터맵 updated_at 바뀌면 즉시 재계산 · 오류 폴백
   5) /api/market/sectormap: themes 추가 · 원본 캐시 비오염 · 실패 → [] · 외부 호출 0
   6) 봇 배치 통합: 테마만 +4 · 섹터+테마 +6(중복 없음) · 기준선 정량 미적용 · 프롬프트 '세부 강세 테마' 줄
+  7) 자동 포착 세부업종: 포착 조건 · 겹침 · 크기 상한 · 순위 · 강세 테마 제외(today) · 실제 이름표
 실행:  python tests/test_theme_map.py
 """
 import copy
@@ -388,6 +389,131 @@ _byid = {t["id"]: set(t["tickers"]) for t in _themes}
 _ov = len(_byid["us_smr"] & _byid["us_ai_power"]) / len(_byid["us_smr"])
 check(_ov <= 0.5, f"US SMR 원전 ↔ AI 데이터센터·전력 겹침 50% 이하 ({_ov:.0%})")
 check(sum(len(t["tickers"]) >= 7 for t in _themes) >= 20, "대부분(20개↑) 테마가 7종목 이상 → 절사평균 작동")
+
+# ── 7) 자동 포착 세부업종 (auto_subsector_themes) ─────────────────────────────────────────
+print("\n[7] 자동 포착 세부업종")
+saved_subs = MR._SUBS["map"]
+
+
+def sub(id_, n, sec="bio"):
+    return {"id": f"auto_kr_{id_}", "name": id_, "sectors": {f"{id_}{i}": sec for i in range(n)}}
+
+
+def auto(subs, snaps, fixed=()):
+    MR._SUBS["map"] = {"KR": subs}
+    try:
+        return MR.auto_subsector_themes("KR", list(fixed), snaps)
+    finally:
+        MR._SUBS["map"] = saved_subs
+
+
+def sn_of(id_, chg, r20=None, caps=None):
+    n = len(chg)
+    return {f"{id_}{i}": {"name": f"{id_}{i}", "price": 1.0, "change_pct": chg[i], "ret20": (r20 or [0.0] * n)[i],
+                          "market_cap": (caps or [1.0] * n)[i]} for i in range(n)}
+
+
+def fixed_of(tks):
+    return MR.build_theme_map([{"id": "kr_fix", "name": "고정", "market": "KR", "sector": "반도체", "tickers": tks}], {})
+
+
+try:
+    hit = auto([sub("bt", 5)], sn_of("bt", [4, 3.5, 3.5, 3, -1], [1, 1, 1, 1, 1]))
+    check(len(hit) == 1 and hit[0]["auto_basis"] == "today" and hit[0]["is_auto"] is True and hit[0]["change_pct"] == 3.5
+          and hit[0]["breadth"] == 80.0, "순환매 급등(+3.5% · 상승 80%) → 포착 (today)")
+    base_keys = set(fixed_of(["A"])[0])
+    check(set(hit[0]) == base_keys | {"is_auto", "auto_basis"} and hit[0]["is_hot_news"] is False and hit[0]["buzz_ratio"] is None
+          and hit[0]["market"] == "KR" and hit[0]["sector"] == "바이오·헬스케어" and hit[0]["ret20_count"] == 5 and hit[0]["adv20_count"] == 5
+          and len(hit[0]["members"]) == 5, "항목 모양 = 고정 테마와 같은 키 + is_auto · auto_basis (sector 는 한글)")
+    check(auto([sub("bt", 5)], sn_of("bt", [30, -1, -1, -1, -1], [49, -1, -1, -1, -1])) == [],
+          "상승 1/5종목(단순 평균은 20일 +9%) → 탈락")
+    check(auto([sub("bt", 5)], sn_of("bt", [0] * 5, [20, 12, 9, -1, -2])) == [], "20일 대표 +9% 라도 상승 3/5(60%) → 탈락")
+    check(auto([sub("bt", 5), sub("cc", 8)], {**sn_of("bt", [0.5] * 5, [2] * 5), **sn_of("cc", [0.5] * 8, [3] * 8)}) == [],
+          "평소 장세(+0.5%) → []")
+    many = auto([sub(k, 5) for k in ("s1", "s2", "s3", "s4")],
+                {**sn_of("s1", [3.5] * 5), **sn_of("s2", [5] * 5), **sn_of("s3", [2.5] * 5), **sn_of("s4", [0.1] * 5, [16.4] * 5)})
+    check([(x["name"], x["auto_basis"]) for x in many] == [("s2", "today"), ("s4", "20d")],
+          "여러 업종 급등 → 최대 2개, max(당일, 20일/4) 순 (5.0 · 16.4/4 · 3.5 · 2.5)")
+    edge = lambda c_, r_, n=10, up=7: bool(auto([sub("e", n)], sn_of("e", [c_] * up + [-1] * (n - up), [r_] * up + [-1] * (n - up))))
+    check([auto([sub("e", 4)], sn_of("e", [v] * 4)) != [] for v in (2.0, 1.99)] == [True, False]
+          and [auto([sub("e", 4)], sn_of("e", [0] * 4, [v] * 4)) != [] for v in (8.0, 7.99)] == [True, False]
+          and edge(5, 0) and not edge(5, 0, up=6), "경계: 당일 2.0% · 20일 8.0% · 상승 70% 는 포함, 바로 아래는 탈락")
+    check(auto([sub("t", 3)], sn_of("t", [9] * 3)) == [] and auto([sub("t", 5)], sn_of("t", [9, 9, 9, None, None])) == []
+          and auto([sub("t", 5)], sn_of("t", [0] * 5, [20, 20, 20, None, None])) == [] and auto([sub("t", 5)], {}) == [],
+          "유효 종목 4개 미만(값 없음 포함) → 탈락")
+    both = auto([sub("b", 4)], sn_of("b", [5] * 4, [20] * 4))
+    check(both[0]["auto_basis"] == "20d", "당일 · 20일을 모두 채우면 20d")
+
+    big = sn_of("g", [5] * 45, caps=[100 - i for i in range(45)])
+    ten = [f"g{i}" for i in range(30, 40)]                    # 시총 상위 10종목 밖에 있는 테마
+    check(auto([sub("g", 45, "semi")], big, fixed_of(ten)) == [], "45종목 업종이 10종목 테마를 품고 있으면 탈락 (시총 상위로 줄이기 전 기준)")
+    capd = auto([sub("g", 45, "semi")], dict(big, g44=dict(big["g44"], market_cap=999.0)))
+    check({m["ticker"] for m in capd[0]["members"]} == {"g44"} | {f"g{i}" for i in range(9)}, "12종목 초과 → 시총 상위 10종목만")
+    check(len(auto([sub("g", 12)], sn_of("g", [5] * 12))[0]["members"]) == 12, "12종목은 그대로")
+    ov = lambda k: auto([sub("o", 8)], sn_of("o", [5] * 8), fixed_of([f"o{i}" for i in range(k)] + [f"z{i}" for i in range(6 - k)]))
+    check(ov(3) == [] and len(ov(2)) == 1, "겹침 3/6 = 50% → 탈락 · 2/6 → 통과")
+    mix = {"id": "auto_kr_m", "name": "m", "sectors": {"m0": "auto", "m1": "bio", "m2": "bio", "m3": "bio", "m4": "auto"}}
+    check(auto([mix], sn_of("m", [5] * 5))[0]["sector"] == "바이오·헬스케어", "대섹터가 섞이면 많은 쪽")
+
+    # 강세 테마(leading_themes): 당일만 오른 항목 제외 · 20일 항목은 포함
+    td = auto([sub("bt", 5)], sn_of("bt", [5] * 5, [6, 6, 6, 6, 6]))
+    d20 = auto([sub("dd", 5)], sn_of("dd", [0] * 5, [12] * 5))
+    check(td[0]["auto_basis"] == "today" and MR.leading_themes(td) == [] and MR.leading_themes([dict(td[0], auto_basis=None)]) != [],
+          "auto_basis='today' 는 20일 +6% · 상승 100% 여도 주도 테마에서 제외")
+    lead = MR.leading_themes(td + d20)
+    check([x["id"] for x in lead] == ["auto_kr_dd"] and lead[0]["rank"] == 1, "auto_basis='20d' 는 주도 테마 후보")
+
+    # 실제 이름표 · 유니버스
+    with open(os.path.join(_root, "data", "subsector_names.json"), encoding="utf-8") as _f:
+        _NM = _json.load(_f)
+    MR._SUBS["map"] = None
+    real = {m: MR._subsectors(m) for m in ("KR", "US")}
+    raw = {m: {v.get(k) for v in _SU[m].values()} for m, k in (("KR", "industry"), ("US", "sub"))}
+    check(all((k in raw["KR"]) != (k in raw["US"]) for k in _NM), "이름표의 업종 원문이 모두 유니버스에 있음")
+    for m in ("KR", "US"):
+        pairs = {(v["id"], v["name_ko"]) for k, v in _NM.items() if k in raw[m]}
+        check(len(pairs) == len({i for i, _ in pairs}) == len({n for _, n in pairs}) == len(real[m]), f"{m}: id ↔ 한글명 1:1 ({len(pairs)}개)")
+        check(not {n for _, n in pairs} & {t["name"] for t in _themes if t["market"] == m}, f"{m}: 고정 테마와 같은 이름 없음")
+        check(not any(s_ == "etc" for x in real[m] for s_ in x["sectors"].values()), f"{m}: 지주·기타 종목 없음")
+    _all = [x["id"] for m in real for x in real[m]] + _ids
+    check(len(_all) == len(set(_all)), "자동 항목 id 는 한국 · 미국 · 고정 테마를 통틀어 유일")
+    check("복합기업" not in _NM and not {"028260.KS", "001120.KS"} & {t for x in real["KR"] for t in x["sectors"]}, "표에 없는 업종(복합기업 · 무역회사) 제외")
+    for m in ("KR", "US"):                                    # 전 종목 급등: 실제 고정 테마와 겹치지 않는 업종만 최대 2개
+        allup = {t: {"change_pct": 5.0, "ret20": 1.0, "market_cap": 1.0} for t in _SU[m]}
+        fx = MR.build_theme_map(MR.themes_for(m), allup)
+        au = MR.auto_subsector_themes(m, fx, allup)
+        check(len(au) == 2 and all(4 <= len(x["members"]) <= 12 for x in au)
+              and all(len({z["ticker"] for z in x["members"]} & {z["ticker"] for z in f["members"]}) * 2 < min(len(x["members"]), len(f["members"]))
+                      for x in au for f in fx), f"{m} 전 종목 급등 → {[x['name'] for x in au]}")
+
+    # get_theme_map: 실시간 등락률로 포착 · 다른 시장 행 미사용 · 실패해도 고정 테마 유지
+    saved_get2, saved_auto = SM.get, MR.auto_subsector_themes
+    saved_list, saved_buzz = MR._THEMES["list"], MR._theme_buzz
+    with A.app.app_context():
+        try:
+            for i in range(5):
+                A.db.session.add(Snap(ticker=f"ZZS{i}", name=f"에스{i}", market="KR", price=1.0, change_pct=0.0, ret20=1.0, market_cap=5.0))
+            A.db.session.commit()
+            MR._THEMES["list"] = [{"id": "zz_f", "name": "고정", "market": "KR", "sector": "반도체", "tickers": ["ZZF1"]}]
+            MR._theme_buzz = lambda ths: {}
+            MR._SUBS["map"] = {m: [{"id": f"auto_{m.lower()}_zz", "name": "시험업종", "sectors": {f"ZZS{i}": "semi" for i in range(5)}}] for m in ("KR", "US")}
+            SM.get = lambda m: {"updated_at": "x", "groups": [{"members": [{"ticker": f"ZZS{i}", "price": 2.0, "change_pct": 4.0} for i in range(5)]}]}
+            MR._CACHE["themes"].clear()
+            with NoNet() as nn:
+                gk, gu = MR.get_theme_map("KR"), MR.get_theme_map("US")
+            check([x["id"] for x in gk] == ["auto_kr_zz", "zz_f"] and gk[0]["change_pct"] == 4.0 and gk[0]["members"][0]["price"] == 2.0
+                  and nn.calls == [], "get_theme_map: 섹터맵 실시간 등락률로 포착 → 등락률 순으로 고정 테마와 함께 · 외부 호출 0")
+            check(gu == [] and MR.get_leading_themes("KR") == [], "다른 시장 종목은 안 씀 · today 는 주도 테마 아님")
+            MR.auto_subsector_themes = lambda *a_, **k_: 1 / 0
+            check([x["id"] for x in MR.get_theme_map("KR", force=True)] == ["zz_f"], "자동 포착이 실패해도 고정 테마는 그대로")
+        finally:
+            SM.get, MR.auto_subsector_themes = saved_get2, saved_auto
+            MR._THEMES["list"], MR._theme_buzz = saved_list, saved_buzz
+            Snap.query.filter(Snap.ticker.like("ZZ%")).delete(synchronize_session=False)
+            A.db.session.commit()
+            MR._CACHE["themes"].clear()
+finally:
+    MR._SUBS["map"] = saved_subs
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")
