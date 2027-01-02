@@ -61,6 +61,10 @@ import screening.trends_scanner as TSC
 LEAD_US = [{"rank": 1, "sector": "zz_semi", "name": "반도체", "ret_pct": 8.2, "count": 5, "basis": "20일"},
            {"rank": 2, "sector": "zz_soft", "name": "소프트웨어", "ret_pct": 4.1, "count": 4, "basis": "20일"}]
 saved_cache = dict(MR._CACHE["leading"])
+saved_tiers = MR.get_theme_tiers
+TH = {"rank": 1, "id": "zz_th", "name": "시험 테마", "ret20": 12.34, "market": "US"}
+TH2 = {**TH, "rank": 2, "id": "zz_th2", "name": "둘째 테마", "ret20": 6.0}
+MR.get_theme_tiers = lambda m: ({"ZZL9": TH, "ZZLA": TH2}, {"ZZLB"}) if m == "US" else ({}, set())
 MR._CACHE["leading"]["US"] = {"ts": time.time() + 3600, "data": LEAD_US}       # 30분 캐시에 고정 (DB · 외부 호출 없음)
 
 # ── 1) 스크리너 🧭 주도 섹터 ─────────────────────────────────────────────────────────
@@ -73,7 +77,10 @@ ROWS = [("ZZL1", "zz_semi", 100.0, 99.0, 90.0, 60.0),    # 1위 · 눌림목(+1.
         ("ZZL5", "zz_semi", 100.0, 99.0, 90.0, 40.0),    # 펀더멘털 40 → 제외
         ("ZZL6", "zz_semi", 100.0, 101.0, 90.0, None),   # 1위 · 눌림목(-1.0%) · 점수 없음 → 1위 눌림목 중 뒤
         ("ZZL7", "zz_bank", 100.0, 99.0, 90.0, 90.0),    # 주도 섹터 아님 → 제외
-        ("ZZL8", "zz_semi", 100.0, 99.0, None, 90.0)]    # MA60 없음 → 제외
+        ("ZZL8", "zz_semi", 100.0, 99.0, None, 90.0),    # MA60 없음 → 제외
+        ("ZZL9", "zz_bank", 110.0, 100.0, 90.0, 55.0),   # 주도 섹터는 아니지만 주도 테마 1위 → 맨 앞
+        ("ZZLA", "zz_semi", 100.0, 99.0, 90.0, 95.0),    # 주도 테마 2위 + 주도 섹터 1위 → 테마가 먼저
+        ("ZZLB", "zz_semi", 100.0, 99.0, 90.0, 99.0)]    # 주도 섹터 1위지만 약세 테마 → 제외
 with A.app.app_context():
     M.query.filter(M.ticker.like("ZZL%")).delete(synchronize_session=False)
     A.db.session.commit()
@@ -87,8 +94,8 @@ with A.app.app_context():
         items = [x for x in out["items"] if x["ticker"].startswith("ZZL")]
         got = [x["ticker"] for x in items]
         check(nn.calls == [], "주도 섹터 프리셋: 외부 호출 0 (market_regime 캐시 · DB 만)")
-        check(got == ["ZZL1", "ZZL6", "ZZL2", "ZZL3"],
-              f"포함 · 정렬: 주도 1위 → 20일선 눌림목 먼저 → 점수 없는 종목 뒤 → 2위 섹터 → {got}")
+        check(got == ["ZZL9", "ZZLA", "ZZL1", "ZZL6", "ZZL2", "ZZL3"],
+              f"포함 · 정렬: 주도 테마 1위 → 2위 → 주도 섹터 1위 → 20일선 눌림목 먼저 → 점수 없는 종목 뒤 → 2위 섹터 → {got}")
         b1 = next(x for x in items if x["ticker"] == "ZZL1")
         b2 = next(x for x in items if x["ticker"] == "ZZL2")
         b3 = next(x for x in items if x["ticker"] == "ZZL3")
@@ -96,6 +103,11 @@ with A.app.app_context():
               f"근거 배지: 주도 1위 · 반도체 · 20일선 눌림목 {b1['lead']} {b1['ma20_gap']}")
         check(b2["pullback"] is False and b2["ma20_gap"] == 10.0 and b3["lead"]["rank"] == 2 and b3["lead"]["name"] == "소프트웨어",
               "이격 +10% 는 눌림목 아님 · 2위 섹터 배지")
+        t9, tA = items[0], items[1]
+        check(t9["lead_theme"] == {"rank": 1, "name": "시험 테마", "ret20": 12.34} and t9["lead"] is None and tA["lead_theme"]["rank"] == 2
+              and b1["lead_theme"] is None and [x["name"] for x in out["leading_themes"]] == ["시험 테마", "둘째 테마"], "테마 배지 값 · 응답 leading_themes")
+        srt = [x["ticker"] for x in SC.query({"market": "US", "sort_by": "leading", "limit": 200})["items"] if x["ticker"].startswith("ZZL")]
+        check(srt[:2] == ["ZZL9", "ZZLA"] and set(srt[-2:]) == {"ZZLB", "ZZL7"}, f"프리셋 없이 정렬만 써도 약세 테마는 맨 뒤 {srt}")
         out_kr = SC.query({"preset": "leading_sector", "market": "KR", "limit": 200})
         check(not [x for x in out_kr["items"] if x["ticker"].startswith("ZZL")], "시장별 주도 섹터: 한국 선택이면 미국 종목 없음")
         with A.app.test_client() as cl:
@@ -138,10 +150,16 @@ check([TS.intraday_phase(True, v) for v in (0.5, 1.0, 6.0, 6.01)] == ["plain", "
       and TS.intraday_phase(False, 3.0) is None, "장중 돌파: +1~+6% 초입 · +6% 초과 과열 · 돌파 아니면 None")
 d = {"ticker": "X", "total_score": 70, "signals": ["Stage2", "BB 수축", "⚠ 약세장"], "breakout": True, "phase": "hot", "change_pct": 7.2,
      "perfect": True, "intraday_drop": False}
-ctx = {"leading": [dict(LEAD_US[0])], "flow": {"X"}, "beat": {"X"}, "earn": {"X": 2}, "caution": {"X": {"유상증자"}}}
+ctx = {"leading": [dict(LEAD_US[0])], "themes": {"X": TH}, "weak": set(), "flow": {"X"}, "beat": {"X"}, "earn": {"X": 2}, "caution": {"X": {"유상증자"}}}
 e = TS.enrich(dict(d), ctx, sector_of=lambda t: ("US", "zz_semi"))
-check(e["base_score"] == 70 and e["bonus"] == 14 and e["total_score"] == 84 and e["leading"]["rank"] == 1 and e["flow_double"] and e["beat"],
-      f"선행지표 가산: 주도 섹터 +5 · 쌍끌이 +5 · 어닝 Beat +4 → {e['base_score']}+{e['bonus']}={e['total_score']}")
+check(e["base_score"] == 70 and e["bonus"] == 14 and e["total_score"] == 84 and e["leading_theme"]["rank"] == 1 and e["leading"] is None and e["flow_double"] and e["beat"],
+      f"선행지표 가산: 주도 테마 +5 · 쌍끌이 +5 · 어닝 Beat +4 → {e['base_score']}+{e['bonus']}={e['total_score']}")
+plain = dict(d, breakout=False, phase=None, perfect=False, signals=[])
+fe = lambda **k: TS.enrich(dict(plain), {"leading": [dict(LEAD_US[0])], **k}, sector_of=lambda t: ("US", "zz_semi"))
+b_th, b_sec, b_weak = fe(themes={"X": TH}), fe(themes={"Y": TH}), fe(weak={"X"})
+check([x["bonus"] for x in (b_th, b_sec, b_weak)] == [5, 2, 0], "가산 차등: 주도 테마 +5 / 주도 섹터만 +2 / 약세 테마 소속이면 0")
+check([[b["t"] for b in x["badges"]] for x in (b_th, b_sec, b_weak)] == [["주도 테마 1위"], ["주도 섹터 1위"], []]
+      and b_th["badges"][0]["title"] == "시험 테마 20일 +12.3%" and b_sec["badges"][0]["title"] == "반도체 +8.2%", "배지: 테마는 ret20 · 섹터는 ret_pct, 둘 중 하나만")
 bt = [b["t"] for b in e["badges"]]
 check(len(bt) == 4 and bt[0] == "실적 임박 D-2" and bt[1] == "주의 공시" and bt[2].startswith("과열 주의") and bt[3] == "🔥 Perfect Setup",
       f"배지 최대 4개 · 경고(실적 임박 → 주의 공시 → 과열) 최우선 → {bt}")
@@ -204,8 +222,8 @@ with A.app.app_context():
         check(set(its) == {"ZZT1", "ZZT5", "ZZT6", "ZZT7", "ZZT8", "ZZT9"},
               f"컷오프: 총점 59 · 거래대금 $1M · 종가 < MA60 제외 → {sorted(its)}")
         z1 = its["ZZT1"]
-        check(z1["base_score"] == 70 and z1["bonus"] == 9 and z1["total_score"] == 79 and z1["earnings_dday"] == 2
-              and z1["badges"][0]["t"] == "실적 임박 D-2", f"ZZT1: 주도 섹터 +5 · 어닝 Beat +4 · 실적 D-2 경고 최우선 → {[b['t'] for b in z1['badges']]}")
+        check(z1["base_score"] == 70 and z1["bonus"] == 6 and z1["total_score"] == 76 and z1["earnings_dday"] == 2
+              and z1["badges"][0]["t"] == "실적 임박 D-2", f"ZZT1: 주도 섹터 +2 · 어닝 Beat +4 · 실적 D-2 경고 최우선 → {[b['t'] for b in z1['badges']]}")
         check(its["ZZT9"]["caution"] == "유상증자" and its["ZZT9"]["badges"][0]["t"] == "주의 공시" and its["ZZT8"]["caution"] is None,
               "주의 공시: 최근 14일 유상증자만 (20일 전 공시는 제외)")
         check(its["ZZT8"]["perfect"] is False and its["ZZT8"]["ma20_gap"] == 12.0 and its["ZZT9"]["perfect"] is True,
@@ -230,6 +248,7 @@ with A.app.app_context():
 
 MR._CACHE["leading"].clear()
 MR._CACHE["leading"].update(saved_cache)
+MR.get_theme_tiers = saved_tiers
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

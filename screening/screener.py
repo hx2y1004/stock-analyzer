@@ -568,10 +568,10 @@ PRESETS = [
     {"key": "short_squeeze", "emoji": "🩳", "name": "공매도 스퀴즈/커버링", "signal": "short",
      "desc": "미국: 공매도 비율 5% 이상 또는 청산 3일 이상 + 상승·거래량 활성 / 한국: 잔고 1% 이상이면서 5일 감소(커버링) 또는 잔고 2% 이상",
      "sort": "squeeze"},
-    # ── 🧭 AI 봇과 같은 주도 섹터 Top 2 (market_regime 30분 캐시 · 스냅샷 DB 만, 외부 호출 0) ──
+    # ── 🧭 주도 테마 Top 2 + 주도 섹터 Top 2 (market_regime 30분 캐시 · 스냅샷 DB 만, 외부 호출 0) ──
     {"key": "leading_sector", "emoji": "🧭", "name": "주도 섹터", "badges": "lead",
-     "desc": "시장별 20일 수익률 시총가중 상위 2개 섹터(지주·기타 제외) 소속 · 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) "
-             "· 주도 1위 섹터 먼저, 20일선 -2% ~ +3% 눌림목 우선", "sort": "leading"},
+     "desc": "시장별 20일 주도 테마 2개의 종목 먼저, 다음은 20일 수익률 상위 2개 섹터(지주·기타 제외) 종목(20일 수익률이 마이너스인 테마의 종목은 제외) "
+             "· 현재가 > 60일선 · 펀더멘털 50점 이상(점수 없는 종목은 뒤로) · 20일선 -2% ~ +3% 눌림목 우선", "sort": "leading"},
     # ── 📐 차트 모양 (장 마감 배치가 chart_shapes.near_shape 로 찾아 ai_cache 에 저장한 목록만, 점수 · 순위에는 쓰지 않음) ──
     {"key": "chart_shape", "emoji": "📐", "name": "차트 모양", "badges": "shape",
      "desc": "헤드앤숄더 · 쌍바닥 · 쐐기 · 깃발 등이 거의 완성된 종목", "sort": "shape"},
@@ -671,7 +671,7 @@ def query(args):
         market = next(iter(req_markets))
     if market in ("KR", "US"):
         q = q.filter(M.market == market)
-    ai_map, lead_map, shapes = {}, None, None
+    ai_map, lead_map, tiers, shapes = {}, None, None, None
     for key in preset_keys:
         cond = preset_cond(key, M, S)
         if cond is not None:
@@ -684,9 +684,11 @@ def query(args):
             ai_map = _ai_signal_tickers()
             q = q.filter(M.ticker.in_(list(ai_map) or ["__none__"]))
         elif key == "leading_sector":
-            lead_map = leading_map(market)
-            conds = [and_(M.market == mk, M.sector.in_([s for (m2, s) in lead_map if m2 == mk]))
+            lead_map, tiers = leading_map(market), theme_tiers(market)
+            conds = [and_(M.market == mk, M.sector.in_([s for (m2, s) in lead_map if m2 == mk]), M.ticker.notin_(list(tiers[1])))
                      for mk in sorted({m2 for (m2, _) in lead_map})]
+            if tiers[0]:
+                conds.append(M.ticker.in_(list(tiers[0])))
             q = q.filter(or_(*conds) if conds else M.ticker == "__none__", M.ma60.isnot(None), M.price > M.ma60,
                          or_(M.fundamental_score.is_(None), M.fundamental_score >= LS_FUND_MIN))
         elif key == "chart_shape":
@@ -720,7 +722,7 @@ def query(args):
     asc = (args.get("order") or "desc").lower() == "asc"
     special = _signal_sort(sort_key, M, S)
     if sort_key == "leading":
-        special = leading_order(M, leading_map(market) if lead_map is None else lead_map)
+        special = leading_order(M, leading_map(market) if lead_map is None else lead_map, *(tiers or theme_tiers(market)))
     if sort_key == "shape":
         special = shape_order(M, shape_map(market) if shapes is None else shapes)
     if special is not None:                          # 선행지표 프리셋 기본 정렬 (여러 열)
@@ -736,19 +738,21 @@ def query(args):
     rows = q.limit(limit).all()
     sig_meta = D["signals"].coverage(market) if any(p.get("signal") for p in pdefs) and D.get("signals") else None
     items = [row_dict(r, ai_map.get(r.ticker), s) for r, s in rows]
-    lead_meta = None
+    lead_meta = theme_meta = None
     if lead_map is not None:
         lead_meta = [{"market": mk, "rank": it["rank"], "name": it["name"], "ret_pct": it["ret_pct"], "basis": it.get("basis")}
                      for (mk, _s), it in sorted(lead_map.items(), key=lambda z: (z[0][0], z[1]["rank"]))]
         for d, (r, _s) in zip(items, rows):
-            d.update(lead_badge(r, lead_map))
+            d.update(lead_badge(r, lead_map, tiers[0]))
+        theme_meta = [{"market": x["market"], "rank": x["rank"], "name": x["name"], "ret20": x["ret20"]}
+                      for x in sorted({x["id"]: x for x in tiers[0].values()}.values(), key=lambda x: (x["market"] or "", x["rank"]))]
     if shapes is not None:
         for d in items:
             x, p = shapes[d["ticker"]], d.get("price")
             d["shape"] = {**x, "gap_pct": round((x["to"] / p - 1) * 100, 2) if p and p > 0 else None}
     return {"total": total, "items": items,
             "preset": pdefs[-1] if pdefs else None, "presets": pdefs, "sort_by": sort_key, "order": "asc" if asc else "desc", "market": market,
-            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta}
+            "meta": coverage(market), "signal_meta": sig_meta, "leading": lead_meta, "leading_themes": theme_meta}
 
 
 def _shapes_of(data, skip_day=None):
@@ -807,21 +811,42 @@ def leading_map(market="ALL"):
     return out
 
 
-def leading_order(M, lead_map):
-    """🧭 주도 섹터 정렬: 주도 1위 섹터 → 2위, 20일선 -2%~+3% 눌림목 먼저, 펀더멘털 점수 없는 종목 뒤, 펀더멘털 높은 순."""
+def theme_tiers(market="ALL"):
+    """({종목: 주도 테마 항목}, 약세 테마 종목 집합) — market_regime.get_theme_tiers 를 시장마다 (30분 메모리 캐시, 외부 호출 0)."""
+    import market.market_regime as market_regime
+    lead, weak = {}, set()
+    for mk in (["KR", "US"] if market not in ("KR", "US") else [market]):
+        try:
+            a, b = market_regime.get_theme_tiers(mk)
+            lead.update(a)
+            weak |= b
+        except Exception:
+            D["db"].session.rollback()
+    return lead, weak
+
+
+def leading_order(M, lead_map, themes=None, weak=()):
+    """🧭 주도 섹터 정렬: 주도 테마 1위 → 2위 → 주도 섹터 1위 → 2위(약세 테마 종목은 맨 뒤), 그 안에서
+    20일선 -2%~+3% 눌림목 먼저, 펀더멘털 점수 없는 종목 뒤, 펀더멘털 높은 순."""
     from sqlalchemy import and_, case
-    whens = [(and_(M.market == mk, M.sector == sec), it["rank"]) for (mk, sec), it in lead_map.items()]
-    rank = case(*whens, else_=9) if whens else case((M.id.isnot(None), 9), else_=9)
+    themes = themes or {}
+    whens = [(M.ticker.in_([t for t, x in themes.items() if x["rank"] == n]), n) for n in sorted({x["rank"] for x in themes.values()})]
+    if weak:
+        whens.append((M.ticker.in_(list(weak)), 99))
+    whens += [(and_(M.market == mk, M.sector == sec), 10 + it["rank"]) for (mk, sec), it in lead_map.items()]
+    rank = case(*whens, else_=99) if whens else case((M.id.isnot(None), 99), else_=99)
     gap = (M.price / M.ma20 - 1) * 100
     pull = case((and_(M.ma20.isnot(None), M.ma20 > 0, gap >= LS_PULL_MIN, gap <= LS_PULL_MAX), 0), else_=1)
     return [rank, pull, M.fundamental_score.is_(None), M.fundamental_score.desc()]
 
 
-def lead_badge(r, lead_map):
-    """결과 행 근거: 주도 N위 · 섹터명 (+ 기준 수익률), 20일선 이격도 · 눌림목 여부."""
+def lead_badge(r, lead_map, themes=None):
+    """결과 행 근거: 주도 테마(있으면 화면은 이것만) · 주도 섹터 N위 (+ 기준 수익률), 20일선 이격도 · 눌림목 여부."""
+    th = (themes or {}).get(r.ticker.upper())
     it = lead_map.get((r.market, r.sector))
     gap = round((r.price / r.ma20 - 1) * 100, 2) if (r.price and getattr(r, "ma20", None)) else None
     return {"lead": ({"rank": it["rank"], "name": it["name"], "ret_pct": it["ret_pct"], "basis": it.get("basis")} if it else None),
+            "lead_theme": {k: th[k] for k in ("rank", "name", "ret20")} if th else None,
             "ma20_gap": gap, "pullback": gap is not None and LS_PULL_MIN <= gap <= LS_PULL_MAX}
 
 

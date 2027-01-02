@@ -41,6 +41,7 @@ def store(monkeypatch):
         for k, v in (("db", db), ("Model", ScreenerSnapshot), ("Signal", ScreenerSignal), ("shape_get", lambda m: shapes.get(m, {}))):
             monkeypatch.setitem(SC.D, k, v)
         monkeypatch.setattr(SC, "leading_map", lambda m: {k: v for k, v in LEAD.items() if m in ("ALL", k[0])})
+        monkeypatch.setattr(SC, "theme_tiers", lambda m="ALL": ({}, set()))
         base = dict(price=100.0, market_cap=1e9, rsi14=50.0, bb_pos=50.0, fundamental_score=60.0, per=30.0, upside_pct=5.0, change_pct=0.5,
                     volume_ratio=1.0, ma20=99.0, ma60=120.0, sector="etc")
         rows = {"BOTH": dict(rsi14=30.0, fundamental_score=80.0, per=10.0, upside_pct=20.0, sector="semi", ma60=90.0),
@@ -161,6 +162,11 @@ def test_screen_shows_every_badge(store):
     assert two["on"] == ["leading_sector", "chart_shape"] and two["chip"] == [False, "🧭 주도 섹터 외 1개"]
     assert two["desc"] == "선택한 2개 프리셋을 모두 만족하는 종목: 주도 섹터 + 차트 모양" and "preset=leading_sector%2Cchart_shape" in two["url"]
     assert two["sigs"] == [["주도 1위 · 반도체", "20일선 눌림목", "쌍바닥 ↑", "완성까지 +2.0%"]] * 2 and two["svg"] == ["84x34", "124x44"]
+    th = {"rank": 2, "id": "hbm", "name": "HBM", "ret20": 9.0, "market": "US"}
+    res["leading_sector,chart_shape"]["items"][0]["lead_theme"] = th
+    r2 = subprocess.run(["node", "-e", VIEW_JS.replace("SRC", "require('fs').readFileSync('static/js/screener.js', 'utf8')")],
+                        input=json.dumps({"all": SC.PRESETS, "res": res}, default=str), capture_output=True, text=True, cwd=ROOT, timeout=60)
+    assert json.loads(r2.stdout)["leading_sector,chart_shape"]["sigs"][0][:2] == ["주도 테마 2위 · HBM", "20일선 눌림목"]      # 테마가 있으면 섹터 대신
     three = o["chart_shape,earnings_beat,leading_sector"]
     assert three["chip"][1] == "📐 차트 모양 외 2개" and three["sigs"][0] == ["쌍바닥 ↑", "완성까지 +2.0%", "5연속 Beat", "주도 1위 · 반도체", "20일선 눌림목"]
     assert "선행지표 수집 중 40/100" in three["asof"]

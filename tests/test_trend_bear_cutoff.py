@@ -64,6 +64,7 @@ FL = 3e9
 check(not TS.valid_setup(R(), FL) and TS.valid_setup(R(), FL, final_score=61) and not TS.valid_setup(R(turnover20=1e9), FL, final_score=70)
       and not TS.valid_setup(R(price=80.0), FL, final_score=70), "valid_setup: 최종 총점(가산 후) 기준 · 거래대금 · MA60 방어선 그대로")
 check(TS.MAX_BONUS == 14 and TS.VALID_SCORE == 60, "가산 최대 14점 → DB 1차는 확정 총점 46↑ 만 계산")
+check(TS.LEAD_SECTOR_BONUS == 2 and "leading_sector" not in TS.BONUS, "주도 섹터 +2 는 BONUS 밖 상수 (최대 가산 14 그대로)")
 
 TM, G = A.TrendSetup, A.ScreenerSignal
 now = datetime.utcnow()
@@ -81,14 +82,19 @@ with A.app.app_context():
     for Mdl in (TM, G):
         Mdl.query.filter(Mdl.ticker.like("ZZB%")).delete(synchronize_session=False)
     A.db.session.commit()
-    saved_sec = TS._sector_of
+    import market.market_regime as MR
+    saved_sec, saved_tiers = TS._sector_of, MR.get_theme_tiers
     try:
         A.db.session.add_all([
-            tr("ZZB1", 56),            # +5 주도 섹터 → 61 포함
+            tr("ZZB1", 56),            # +5 주도 테마 → 61 포함
             tr("ZZB2", 50),            # +5 → 55 제외
             tr("ZZB3", 46),            # +5 +5 +4 → 60 포함 (경계)
             tr("ZZB4", 45),            # +14 → 59 제외 (DB 1차에서 제외)
             tr("ZZB5", 62),            # 가산 없이 62 포함
+            tr("ZZB8", 57),            # +2 주도 섹터만 → 59 제외 (예전 +5 → 62)
+            tr("ZZBA", 58),            # +2 → 60 포함 (경계)
+            tr("ZZBB", 58),            # 주도 섹터지만 약세 테마 → 가산 0 → 제외
+            tr("ZZBC", 60),            # 약세 테마여도 60 이면 포함, 가산만 0
             tr("ZZB6", 70, turnover=1e9),           # 거래대금 미달 → 제외
             tr("ZZB7", 70, price=85.0),             # 종가 < MA60 → 제외
         ])
@@ -96,18 +102,24 @@ with A.app.app_context():
                               G(ticker="ZZB4", market="KR", flow_foreign_5d=1e9, flow_inst_5d=2e9, earn_beat_streak=3)])
         A.db.session.commit()
         lead = [{"rank": 1, "sector": "zz_lead", "name": "시험 섹터", "ret_pct": 5.0, "count": 3, "basis": "20일"}]
-        import market.market_regime as MR
         saved_lead = dict(MR._CACHE["leading"])
+        th = {"rank": 1, "id": "zz", "name": "시험 테마", "ret20": 12.0, "market": "KR"}
+        MR.get_theme_tiers = lambda m: ({t: th for t in ("ZZB1", "ZZB2", "ZZB3", "ZZB4")}, {"ZZBB", "ZZBC"}) if m == "KR" else ({}, set())
         MR._CACHE["leading"]["KR"] = {"ts": time.time() + 3600, "data": lead}
-        TS._sector_of = lambda t: ("KR", "zz_lead") if t in ("ZZB1", "ZZB2", "ZZB3", "ZZB4") else None
+        TS._sector_of = lambda t: ("KR", "zz_lead") if t in ("ZZB1", "ZZB8", "ZZBA", "ZZBB", "ZZBC") else None
         pl = TS.payload("KR")
         its = {x["ticker"]: x for x in pl["items"] if x["ticker"].startswith("ZZB")}
-        check(set(its) == {"ZZB1", "ZZB3", "ZZB5"}, f"가산 후 60↑ 만: 56+5 · 46+14 · 62 포함 / 50+5 · 45+14 · 방어선 미달 제외 → {sorted(its)}")
+        check(set(its) == {"ZZB1", "ZZB3", "ZZB5", "ZZBA", "ZZBC"}, f"가산 후 60↑ 만: 테마 56+5 · 46+14 · 62 · 섹터 58+2 · 60+0 포함 / 50+5 · 45+14 · 섹터 57+2 · 약세 테마 58+0 · 방어선 미달 제외 → {sorted(its)}")
         check(its["ZZB1"]["base_score"] == 56 and its["ZZB1"]["total_score"] == 61 and its["ZZB3"]["total_score"] == 60
               and its["ZZB3"]["bonus"] == 14, "응답: base_score(확정) · bonus · 최종 total_score")
+        check(its["ZZB1"]["leading_theme"] == {"rank": 1, "name": "시험 테마", "ret20": 12.0} and its["ZZB1"]["leading"] is None
+              and its["ZZBA"]["bonus"] == 2 and its["ZZBA"]["leading"]["ret_pct"] == 5.0 and its["ZZBA"]["leading_theme"] is None
+              and its["ZZBC"]["bonus"] == 0 and its["ZZBC"]["leading"] is None, "테마와 섹터가 겹치면 테마 +5 만 · 섹터만 +2 · 약세 테마 0")
+        check(pl["bonus"] == {"leading": 5, "flow": 5, "beat": 4, "leading_sector": 2}, "응답 가산표에 섹터 +2")
         check(pl["meta"]["KR"]["hits"] >= 3, f"한국 유효 셋업 개수 {pl['meta']['KR']['hits']} (0건 아님)")
     finally:
         TS._sector_of = saved_sec
+        MR.get_theme_tiers = saved_tiers
         MR._CACHE["leading"].clear()
         MR._CACHE["leading"].update(saved_lead)
         A.db.session.rollback()
