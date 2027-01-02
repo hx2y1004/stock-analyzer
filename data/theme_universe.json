@@ -330,6 +330,81 @@
    ]
   },
   {
+   "id": "kr_bank",
+   "name": "은행(밸류업)",
+   "market": "KR",
+   "sector": "금융",
+   "query": "은행주 밸류업",
+   "tickers": [
+    "105560.KS",
+    "055550.KS",
+    "086790.KS",
+    "316140.KS",
+    "024110.KS",
+    "323410.KS"
+   ]
+  },
+  {
+   "id": "kr_broker",
+   "name": "증권",
+   "market": "KR",
+   "sector": "금융",
+   "query": "증권주 실적",
+   "tickers": [
+    "006800.KS",
+    "071050.KS",
+    "005940.KS",
+    "016360.KS",
+    "039490.KS",
+    "138040.KS"
+   ]
+  },
+  {
+   "id": "kr_auto",
+   "name": "자동차·부품",
+   "market": "KR",
+   "sector": "자동차",
+   "query": "자동차주 현대차 기아",
+   "tickers": [
+    "005380.KS",
+    "000270.KS",
+    "012330.KS",
+    "161390.KS",
+    "018880.KS",
+    "204320.KS"
+   ]
+  },
+  {
+   "id": "kr_medtech",
+   "name": "미용·의료기기",
+   "market": "KR",
+   "sector": "바이오·헬스케어",
+   "query": "미용 의료기기주",
+   "tickers": [
+    "214450.KQ",
+    "214150.KQ",
+    "028300.KQ",
+    "290650.KQ",
+    "376900.KQ",
+    "491000.KQ"
+   ]
+  },
+  {
+   "id": "kr_telecom_eq",
+   "name": "통신장비",
+   "market": "KR",
+   "sector": "IT·전자부품",
+   "query": "통신장비 5G",
+   "tickers": [
+    "489790.KS",
+    "010170.KQ",
+    "218410.KQ",
+    "189300.KQ",
+    "032500.KQ",
+    "050890.KQ"
+   ]
+  },
+  {
    "id": "us_ai_power",
    "name": "AI 데이터센터·전력",
    "market": "US",
@@ -531,6 +606,197 @@
     "DDOG",
     "MDB",
     "TEAM"
+   ]
+  },
+  {
+   "id": "us_semi_equip",
+   "name": "반도체 장비",
+   "market": "US",
+   "sector": "반도체",
+   "query": "semiconductor equipment",
+   "tickers": [
+    "AMAT",
+    "LRCX",
+    "KLAC",
+    "TER",
+    "Q"
+   ]
+  },
+  {
+   "id": "us_network",
+   "name": "AI 네트워크·통신장비",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "AI networking stock",
+   "tickers": [
+    "ANET",
+    "CIEN",
+    "CSCO",
+    "FFIV",
+    "LITE",
+    "MSI"
+   ]
+  },
+  {
+   "id": "us_storage",
+   "name": "스토리지·AI서버",
+   "market": "US",
+   "sector": "정보기술",
+   "query": "AI server storage",
+   "tickers": [
+    "DELL",
+    "SMCI",
+    "WDC",
+    "STX",
+    "SNDK",
+    "NTAP",
+    "HPE"
+   ]
+  },
+  {
+   "id": "us_bigtech",
+   "name": "빅테크·플랫폼",
+   "market": "US",
+   "sector": "커뮤니케이션",
+   "query": "big tech stock",
+   "tickers": [
+    "META",
+    "GOOGL",
+    "AMZN",
+    "AAPL",
+    "RDDT",
+    "SPOT",
+    "NFLX"
+   ]
+  },
+  {
+   "id": "us_fintech",
+   "name": "핀테크·크립토",
+   "market": "US",
+   "sector": "금융",
+   "query": "fintech crypto stock",
+   "tickers": [
+    "COIN",
+    "HOOD",
+    "MSTR",
+    "SOFI",
+    "XYZ",
+    "PYPL"
+   ]
+  },
+  {
+   "id": "us_payments",
+   "name": "결제·카드",
+   "market": "US",
+   "sector": "금융",
+   "query": "payments card stock",
+   "tickers": [
+    "V",
+    "MA",
+    "FISV",
+    "FIS",
+    "GPN",
+    "CPAY",
+    "AXP"
+   ]
+  },
+  {
+   "id": "us_banks",
+   "name": "대형은행·IB",
+   "market": "US",
+   "sector": "금융",
+   "query": "US big banks",
+   "tickers": [
+    "JPM",
+    "BAC",
+    "WFC",
+    "C",
+    "GS",
+    "MS",
+    "BLK",
+    "SCHW"
+   ]
+  },
+  {
+   "id": "us_energy",
+   "name": "원유·에너지",
+   "market": "US",
+   "sector": "에너지",
+   "query": "oil gas stock",
+   "tickers": [
+    "XOM",
+    "CVX",
+    "COP",
+    "EOG",
+    "SLB",
+    "DVN",
+    "FANG",
+    "BKR"
+   ]
+  },
+  {
+   "id": "us_travel",
+   "name": "항공·크루즈·여행",
+   "market": "US",
+   "sector": "경기소비재",
+   "query": "airlines cruise stock",
+   "tickers": [
+    "DAL",
+    "UAL",
+    "LUV",
+    "RCL",
+    "CCL",
+    "BKNG",
+    "ABNB",
+    "MAR"
+   ]
+  },
+  {
+   "id": "us_medtech",
+   "name": "의료기기",
+   "market": "US",
+   "sector": "헬스케어",
+   "query": "medical device stock",
+   "tickers": [
+    "ISRG",
+    "BSX",
+    "ABT",
+    "SYK",
+    "DXCM",
+    "EW",
+    "MDT",
+    "BDX"
+   ]
+  },
+  {
+   "id": "us_retail",
+   "name": "리테일·대형유통",
+   "market": "US",
+   "sector": "필수소비재",
+   "query": "US retail stock",
+   "tickers": [
+    "WMT",
+    "COST",
+    "TGT",
+    "DG",
+    "DLTR",
+    "AZO",
+    "HD",
+    "LOW"
+   ]
+  },
+  {
+   "id": "us_ecommerce",
+   "name": "글로벌·중국 이커머스",
+   "market": "US",
+   "sector": "경기소비재",
+   "query": "China ecommerce stock",
+   "tickers": [
+    "BABA",
+    "PDD",
+    "JD",
+    "MELI",
+    "SE"
    ]
   }
  ]
