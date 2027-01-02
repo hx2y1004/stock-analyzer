@@ -16,15 +16,19 @@
    강세 테마 Top 2 = 유효 4종목↑ · 대표 20일 수익률 > 0 · 20일 상승 종목 60% 이상 중
    strength = ret20 × (0.5 + 0.5 × 상승 비율) 상위 2개.
    봇 가점은 대분류 주도 섹터(+6)와 겹치지 않게 max(섹터 +6, 테마 +4) 1번만.
+   자동 포착(auto_subsector_themes): 고정 테마에 없는 업종이 크게 오르면 세부업종을 최대 2개 더한다(is_auto).
+   업종 이름표는 data/subsector_names.json, 당일만 오른 것(auto_basis='today')은 강세 테마가 될 수 없다.
 
 대조군 '기준선 정량'(baseline_quant)은 이 모듈의 어떤 보정도 받지 않는다 — 호출하는 쪽(bot_engine)에서 CONTROL_KEYS 로 거른다.
 """
 import json
+import logging
 import math
 import os
 import threading
 import time
 
+log = logging.getLogger(__name__)
 D = {}                                  # app.py 가 넘겨주는 의존성: app, db, Snapshot(모델), index_trend(market), vix()
 
 EXCLUDE_SECTORS = {"etc"}               # 지주·기타
@@ -54,7 +58,13 @@ THEME_MIN_N = 4                         # 강세 테마: 20일 수익률이 있�
 SECTOR_CAP = 0.20                       # 대섹터 집계: 한 종목 비중 상한 20% (초대형주 독식 방지)
 CAP_MIN_N = 6                           # 유효 시총 종목이 이보다 적으면(5개↓) 동일 가중
 HOT_NEWS_RATIO = 2.0                    # 테마 뉴스 평소 2배 이상 → is_hot_news
+AUTO_SLOTS = 2                          # 자동 포착 세부업종 최대 개수
+AUTO_MAX_N, AUTO_TOP_N = 12, 10         # 12종목을 넘는 업종은 시총 상위 10종목만
+AUTO_OVERLAP = 0.50                     # 겹치는 종목 ÷ 둘 중 작은 쪽이 이 이상인 고정 테마가 있으면 제외
+AUTO_TODAY = (2.0, 70.0)                # 당일 포착: 대표 등락률 % · 상승 종목 비율 % (둘 다 이상)
+AUTO_20D = (8.0, 70.0)                  # 20일 포착: 대표 수익률 % · 상승 종목 비율 %
 _THEMES = {"list": None}
+_SUBS = {"map": None}                   # {시장: [{id, name, sectors: {티커: 대섹터 키}}]} (1회 읽기)
 _LOCK = threading.Lock()
 _UNI = {"map": None, "names": None}
 
@@ -450,6 +460,65 @@ def build_theme_map(themes, snaps, buzz=None):
     return out
 
 
+def _subsectors(market):
+    """자동 포착 후보 업종 [{id, name, sectors: {티커: 대섹터 키}}] — sector_universe 의 업종 원문(한국 industry · 미국 sub)을
+    subsector_names.json 으로 묶음(같은 id 는 합침). 표에 없는 업종 · 지주·기타(etc) 종목은 뺀다. 파일은 1회만 읽는다."""
+    if _SUBS["map"] is None:
+        out = {}
+        try:
+            with open(os.path.join(HERE, "data", "subsector_names.json"), encoding="utf-8") as f:
+                names = json.load(f)
+            with open(os.path.join(HERE, "data", "sector_universe.json"), encoding="utf-8") as f:
+                uni = json.load(f)
+            for mk, field in (("KR", "industry"), ("US", "sub")):
+                by = {}
+                for tk, v in (uni.get(mk) or {}).items():
+                    nm, sec = names.get(v.get(field)), v.get("sector")
+                    if not nm or not sec or sec in EXCLUDE_SECTORS:
+                        continue
+                    it = by.setdefault(nm["id"], {"id": f"auto_{mk.lower()}_{nm['id']}", "name": nm["name_ko"], "sectors": {}})
+                    it["sectors"][tk] = sec
+                out[mk] = list(by.values())
+        except Exception:
+            log.warning("세부업종 이름표를 읽지 못함 — 자동 포착 없음", exc_info=True)
+            out = {}
+        _SUBS["map"] = out
+    return _SUBS["map"].get(market) or []
+
+
+def _auto_basis(x):
+    """포착 근거 '20d' | 'today' | None. 둘 다 맞으면 '20d'(강세 테마 후보가 될 수 있는 쪽)."""
+    for basis, ret, adv, cnt, (min_ret, min_adv) in (
+            ("20d", "ret20", "breadth20", "ret20_count", AUTO_20D), ("today", "change_pct", "breadth", "total_count", AUTO_TODAY)):
+        if x[cnt] >= THEME_MIN_N and x[ret] is not None and x[ret] >= min_ret and x[adv] >= min_adv:
+            return basis
+    return None
+
+
+def auto_subsector_themes(market, fixed_items, snaps, max_slots=AUTO_SLOTS):
+    """고정 테마에 없는 급등 업종을 테마 항목으로 (순수 계산). fixed_items: build_theme_map 결과 ·
+    snaps: {ticker: {name, price, change_pct, ret20, market_cap}} → 최대 max_slots 개, 조건을 채운 업종이 없으면 [].
+    항목은 build_theme_map 과 같은 키 + is_auto · auto_basis. 순위는 max(당일 등락률, 20일 수익률 / 4)."""
+    fixed = [{m["ticker"] for m in x["members"]} for x in fixed_items or []]
+    found = []
+    for sub in _subsectors(market):
+        tks = [t for t in sub["sectors"] if t in snaps]
+        # 겹침은 시총 상위로 줄이기 전의 업종 전체로 본다 (45종목 업종이 10종목 테마를 품고 있으면 제외)
+        if len(tks) < THEME_MIN_N or any(len(f & set(tks)) >= AUTO_OVERLAP * min(len(f), len(tks)) for f in fixed if f):
+            continue
+        if len(tks) > AUTO_MAX_N:
+            tks = sorted(tks, key=lambda t: -(_f(snaps[t].get("market_cap")) or 0))[:AUTO_TOP_N]
+        secs = [sub["sectors"][t] for t in tks]
+        x = build_theme_map([{"id": sub["id"], "name": sub["name"], "market": market, "tickers": tks,
+                              "sector": sector_name(market, max(secs, key=secs.count))}], snaps)[0]
+        basis = _auto_basis(x)
+        if basis:
+            found.append(dict(x, is_auto=True, auto_basis=basis))
+    found.sort(key=lambda x: -max(x["change_pct"] if x["change_pct"] is not None else -math.inf,
+                                  x["ret20"] / 4 if x["ret20"] is not None else -math.inf))
+    return found[:max_slots]
+
+
 def theme_strength(x):
     """강세 정렬 점수 = 20일 대표 수익률 × (0.5 + 0.5 × 20일 상승 비율) — 몇 종목만 오른 테마는 깎인다."""
     return x["ret20"] * (0.5 + 0.5 * x["adv20_count"] / x["ret20_count"])
@@ -457,8 +526,9 @@ def theme_strength(x):
 
 def leading_themes(items, top_n=TOP_N, min_adv=THEME_MIN_ADV, min_n=THEME_MIN_N):
     """강세 테마 Top N: 20일 수익률 있는 대표주 min_n(4)개↑ · 대표 20일 수익률 > 0 · 20일 플러스 비율 ≥ 60% 중
-    theme_strength 큰 순 → [{rank, id, name, ret20, adv20_ratio, strength, tickers}]."""
-    ok = [x for x in items or [] if x.get("ret20") is not None and x["ret20"] > 0 and (x.get("ret20_count") or 0) >= min_n
+    theme_strength 큰 순 → [{rank, id, name, ret20, adv20_ratio, strength, tickers}].
+    당일만 오른 자동 포착 업종(auto_basis='today')은 여기서 뺀다 — 홈 · 종목 상세가 모두 이 함수를 쓴다."""
+    ok = [x for x in items or [] if x.get("auto_basis") != "today" and x.get("ret20") is not None and x["ret20"] > 0 and (x.get("ret20_count") or 0) >= min_n
           and x["adv20_count"] / x["ret20_count"] >= min_adv]
     ok.sort(key=lambda x: -theme_strength(x))
     return [{"rank": i + 1, "id": x["id"], "name": x["name"], "sector": x.get("sector"), "market": x.get("market"),
@@ -540,7 +610,7 @@ def overlay_live(snaps, sector_snap):
 
 
 def get_theme_map(market, force=False, now=None):
-    """시장별 세부 테마 집계 (30분 메모리 캐시, DB 만 · 외부 호출 0). 실패하면 이전 값 또는 [].
+    """시장별 세부 테마 + 자동 포착 세부업종 집계 (30분 메모리 캐시, DB 만 · 외부 호출 0). 실패하면 이전 값 또는 [].
     이름 · ret20 · 폴백 가격은 ScreenerSnapshot, 현재가 · 당일 등락률은 홈 섹터맵 스냅샷 값을 우선('오늘' 탭과 같은 시세).
     섹터맵 updated_at 이 바뀌면 30분 안이라도 재계산."""
     now = now or time.time()
@@ -551,12 +621,17 @@ def get_theme_map(market, force=False, now=None):
         return c["data"]
     try:
         ths = themes_for(market)
-        tks = sorted({tk for t in ths for tk in t.get("tickers") or []})
         M = D["Snapshot"]
-        snaps = {r.ticker: {"name": r.name, "price": r.price, "change_pct": r.change_pct, "ret20": getattr(r, "ret20", None)}
-                 for r in M.query.filter(M.ticker.in_(tks)).all()} if tks else {}
+        cols = ("ticker", "name", "price", "change_pct", "ret20", "market_cap")
+        snaps = {r[0]: dict(zip(cols[1:], r[1:]))
+                 for r in M.query.filter_by(market=market).with_entities(*(getattr(M, c) for c in cols)).all()}
         overlay_live(snaps, ssnap)
         data = build_theme_map(ths, snaps, _theme_buzz(ths))
+        try:
+            data = data + auto_subsector_themes(market, data, snaps)
+            data.sort(key=lambda x: (x["change_pct"] is None, -(x["change_pct"] or 0)))
+        except Exception:                      # 자동 포착이 실패해도 고정 테마는 그대로
+            log.warning("세부업종 자동 포착 실패 (%s)", market, exc_info=True)
     except Exception:
         try:
             D["db"].session.rollback()
