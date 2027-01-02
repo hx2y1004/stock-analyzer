@@ -549,6 +549,20 @@ def theme_by_ticker(leading):
     return out
 
 
+def weak_theme_tickers(items, min_n=THEME_MIN_N):
+    """약세 테마(20일 수익률 < 0 · 20일 수익률 있는 대표주 4개↑) 소속 종목 집합. 자동 포착 업종은 세지 않는다."""
+    return {m["ticker"].upper() for x in items or [] if not x.get("is_auto") and x.get("ret20") is not None and x["ret20"] < 0
+            and (x.get("ret20_count") or 0) >= min_n for m in x["members"]}
+
+
+def get_theme_tiers(market):
+    """({종목: 주도 테마 항목}, 약세 테마 종목 집합) — 스크리너 '주도 섹터' · 추세 셋업 가산 공용.
+    두 쪽에 모두 속한 종목은 주도 테마가 먼저라 약세 집합에서 뺀다. 섹터 이름이 아니라 종목으로만 맞춘다."""
+    items = get_theme_map(market)
+    lead = theme_by_ticker(leading_themes(items))
+    return lead, weak_theme_tickers(items) - set(lead)
+
+
 def combined_bonus(qs, sector_item, theme_item):
     """정량 1차 가산: max(주도 섹터 +6, 세부 강세 테마 +4) 1번만 (상한 100)."""
     b = max(LEADING_BONUS if sector_item else 0, THEME_BONUS if theme_item else 0)

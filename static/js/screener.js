@@ -284,8 +284,9 @@
       b.push(B(`기관 ${eok(g.flow_inst_5d)}`, g.flow_inst_5d > 0 ? 'up' : 'down'));
       if (g.flow_foreign_streak >= 3) b.push(B(`외인 ${g.flow_foreign_streak}일 연속`, 'good'));
       if (g.flow_inst_streak >= 3) b.push(B(`기관 ${g.flow_inst_streak}일 연속`, 'good'));
-    } else if (kind === 'lead') {                      // 🧭 주도 섹터 (AI 봇과 같은 Top 2)
-      if (r.lead) b.push(B(`주도 ${r.lead.rank}위 · ${esc(r.lead.name)}`, 'good'));
+    } else if (kind === 'lead') {                      // 🧭 주도 테마 (없으면 주도 섹터)
+      if (r.lead_theme) b.push(B(`주도 테마 ${r.lead_theme.rank}위 · ${esc(r.lead_theme.name)}`, 'good'));
+      else if (r.lead) b.push(B(`주도 ${r.lead.rank}위 · ${esc(r.lead.name)}`, 'good'));
       if (r.pullback) b.push(B('20일선 눌림목', 'hot'));
       else if (r.ma20_gap != null) b.push(B(`20일선 ${pct(r.ma20_gap, 1)}`));
       if (r.fundamental_score == null) b.push(B('펀더멘탈 집계 전'));
@@ -357,7 +358,7 @@
       const label = '60일선 지표';
       let msg = '지금은 조건에 맞는 종목이 없어요. 시장을 바꾸거나 다른 프리셋을 눌러 보세요.';
       if (need && have < need * 0.9) msg = `${label} 수집 중이에요 (${have.toLocaleString('ko-KR')}/${need.toLocaleString('ko-KR')}종목). 서버가 일봉을 받아 채우는 중이니 잠시 뒤 다시 확인해 주세요.`;
-      else if (!(d.leading || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
+      else if (!(d.leading || []).length && !(d.leading_themes || []).length) msg = '주도 섹터를 계산할 시세가 아직 부족해요. 잠시 뒤 다시 확인해 주세요.';
       list.innerHTML = `<p class="ab-empty">${msg}</p>`;
       return;
     }

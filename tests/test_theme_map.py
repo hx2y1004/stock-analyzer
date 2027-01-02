@@ -9,6 +9,7 @@
   5) /api/market/sectormap: themes 추가 · 원본 캐시 비오염 · 실패 → [] · 외부 호출 0
   6) 봇 배치 통합: 테마만 +4 · 섹터+테마 +6(중복 없음) · 기준선 정량 미적용 · 프롬프트 '세부 강세 테마' 줄
   7) 자동 포착 세부업종: 포착 조건 · 겹침 · 크기 상한 · 순위 · 강세 테마 제외(today) · 실제 이름표
+  8) 약세 테마 종목 · 주도 테마와 겹칠 때
 실행:  python tests/test_theme_map.py
 """
 import copy
@@ -514,6 +515,22 @@ try:
             MR._CACHE["themes"].clear()
 finally:
     MR._SUBS["map"] = saved_subs
+
+# ── 8) 약세 테마 · 주도/약세 겹침 (스크리너 · 추세 셋업 공용) ────────────────────────────────
+def _it(i, ret, n=4, pos=4, tk=(), **k):
+    return {"id": i, "name": i, "sector": "반도체", "market": "US", "ret20": ret, "ret20_count": n, "adv20_count": pos, "members": [{"ticker": t} for t in tk], **k}
+
+
+_items = [_it("up", 10.0, tk=("A", "B", "C")), _it("dn", -3.0, pos=1, tk=("C", "D")), _it("dn3", -9.0, n=3, pos=0, tk=("E",)),
+          _it("zero", 0.0, tk=("F",)), _it("none", None, n=0, pos=0, tk=("G",)), _it("auto", -5.0, pos=0, tk=("H",), is_auto=True, auto_basis="today")]
+check(MR.weak_theme_tickers(_items) == {"C", "D"} and MR.weak_theme_tickers(None) == set(), "약세 테마: 고정 테마 · 20일 < 0 · 4종목↑ 만 (3종목 · 0% · 값 없음 · 자동 포착 제외)")
+saved_gtm = MR.get_theme_map
+try:
+    MR.get_theme_map = lambda m: _items
+    _ld, _wk = MR.get_theme_tiers("US")
+    check(set(_ld) == {"A", "B", "C"} and _ld["C"]["id"] == "up" and _wk == {"D"}, "주도 · 약세에 모두 속하면 주도가 먼저")
+finally:
+    MR.get_theme_map = saved_gtm
 
 print(f"\n{passed} passed, {failed} failed")
 print("ALL PASS" if not failed else "SOME FAILED")

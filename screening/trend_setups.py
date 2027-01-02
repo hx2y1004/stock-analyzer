@@ -35,7 +35,8 @@ MIN_SCORE = 15            # (예전 기준 — 메타 '후보' 수 비교용) �
 VALID_SCORE = 60          # 유효 셋업: 선행지표 가산 후 최종 총점 60점 이상 + 최소 거래대금 + 종가 > MA60
 PERFECT_MA20_MAX = 10.0   # 🔥 Perfect Setup 과열 컷: 20일선 이격도 +10% 미만만
 EARLY_MIN, EARLY_MAX = 1.0, 6.0    # ⚡ 돌파 초입: 전일 종가 대비 +1% ~ +6% (초과는 과열 주의)
-BONUS = {"leading": 5, "flow": 5, "beat": 4}                       # 선행지표 가산 (주도 섹터 · 쌍끌이 · 3연속 어닝 Beat)
+BONUS = {"leading": 5, "flow": 5, "beat": 4}                       # 선행지표 가산 (주도 테마 · 쌍끌이 · 3연속 어닝 Beat)
+LEAD_SECTOR_BONUS = 2              # 주도 테마는 아니고 주도 섹터에만 속한 종목 (leading 과 겹쳐 받지 않으므로 MAX_BONUS 에 넣지 않는다)
 MAX_BONUS = sum(BONUS.values())                                    # DB 1차 거르기: 확정 총점 ≥ 60 - 14 만 가산 계산
 EARN_BEFORE, EARN_AFTER = 3, 1     # 실적 임박 경고: D-3 ~ D+1
 CAUTION_DAYS = 14                  # 주의 공시: 최근 14일 유상증자 · 내부자 대량 매도
@@ -792,8 +793,10 @@ def compose_badges(d):
         out.append({"t": "⚡ 장중 돌파", "k": "brk"})
     if d.get("perfect"):
         out.append({"t": "🔥 Perfect Setup" + (" (어제 종가 기준)" if d.get("intraday_drop") else ""), "k": "pf"})
-    lead = d.get("leading")
-    if lead:
+    th, lead = d.get("leading_theme"), d.get("leading")
+    if th:
+        out.append({"t": f"주도 테마 {th['rank']}위", "k": "lead", "title": f"{th['name']} 20일 {th['ret20']:+.1f}%"})
+    elif lead:
         out.append({"t": f"주도 섹터 {lead['rank']}위", "k": "lead", "title": f"{lead['name']} {lead['ret_pct']:+.1f}%"})
     if d.get("flow_double"):
         out.append({"t": "쌍끌이", "k": "lead", "title": "최근 5일 외국인 · 기관 동반 순매수"})
@@ -919,9 +922,9 @@ def _rank(d):
 
 
 def _context(market, tickers, today):
-    """선행지표 4종 · 경고 (DB 조인 · 메모리 캐시만, 외부 호출 0): 주도 섹터 Top 2 · 외인·기관 5일 쌍끌이(한국) ·
+    """선행지표 4종 · 경고 (DB 조인 · 메모리 캐시만, 외부 호출 0): 주도 테마 · 주도 섹터 Top 2 · 외인·기관 5일 쌍끌이(한국) ·
     3연속 어닝 Beat · 실적일(스냅샷 next_earnings_date) · 최근 14일 유상증자 · 내부자 대량 매도."""
-    ctx = {"leading": [], "flow": set(), "beat": set(), "earn": {}, "caution": {}, "warnings": None, "profit": {}}
+    ctx = {"leading": [], "themes": {}, "weak": set(), "flow": set(), "beat": set(), "earn": {}, "caution": {}, "warnings": None, "profit": {}}
     if not tickers:
         return ctx
     db = D["db"]
@@ -934,6 +937,7 @@ def _context(market, tickers, today):
     try:
         import market.market_regime as market_regime
         ctx["leading"] = market_regime.get_leading(market) or []
+        ctx["themes"], ctx["weak"] = market_regime.get_theme_tiers(market)
     except Exception:
         db.session.rollback()
     want = list(tickers)
@@ -976,16 +980,14 @@ def _context(market, tickers, today):
 
 
 def enrich(d, ctx, sector_of=None):
-    """선행지표 가산 · 경고 · 배지 (순수 계산). base_score = 확정 총점, total_score = 가산 후(상한 100)."""
+    """선행지표 가산 · 경고 · 배지 (순수 계산). 주도 테마 +5, 아니면 주도 섹터 +2(약세 테마 종목은 0). base_score = 확정 총점, total_score = 가산 후(상한 100)."""
     t = d["ticker"]
-    lead = None
-    if ctx.get("leading"):
+    lead, th = None, ctx.get("themes", {}).get(t.upper())
+    if not th and ctx.get("leading") and t.upper() not in ctx.get("weak", ()):
         so = (sector_of or _sector_of)(t)
         if so:
             lead = next((x for x in ctx["leading"] if x["sector"] == so[1]), None)
-    bonus = 0
-    if lead:
-        bonus += BONUS["leading"]
+    bonus = BONUS["leading"] if th else LEAD_SECTOR_BONUS if lead else 0
     flow, beat = t in ctx.get("flow", ()), t in ctx.get("beat", ())
     bonus += BONUS["flow"] if flow else 0
     bonus += BONUS["beat"] if beat else 0
@@ -993,6 +995,7 @@ def enrich(d, ctx, sector_of=None):
     d["bonus"] = bonus
     d["total_score"] = min(100, (d["total_score"] or 0) + bonus)
     d["leading"] = {k: lead[k] for k in ("rank", "name", "ret_pct")} if lead else None
+    d["leading_theme"] = {k: th[k] for k in ("rank", "name", "ret20")} if th else None
     d["flow_double"], d["beat"] = flow, beat
     d["profit"] = ctx.get("profit", {}).get(t)
     d["earnings_dday"] = ctx.get("earn", {}).get(t)
@@ -1742,7 +1745,7 @@ def payload(market="ALL", state="all", sort="score", pick="all"):
         "forward_summary": merge_forward([meta[m]["forward_summary"] for m in markets]),
         "state_limit": STATE_LIMIT, "regime": {m: meta[m]["regime"] for m in markets},
         "building": st["state"] == "running", "build": st if st["state"] != "idle" else None,
-        "min_score": VALID_SCORE, "bonus": BONUS,
+        "min_score": VALID_SCORE, "bonus": {**BONUS, "leading_sector": LEAD_SECTOR_BONUS},
         "cutoff": {"score": VALID_SCORE, "turnover": {"KR": bot_risk.min_turnover("KR"), "US": bot_risk.min_turnover("US")},
                    "above_ma60": True, "perfect_ma20_max": PERFECT_MA20_MAX, "early": [EARLY_MIN, EARLY_MAX]}, "intraday_drop_pct": INTRADAY_DROP_PCT, "refresh_cooldown": REFRESH_COOLDOWN,
     }
