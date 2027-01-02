@@ -217,7 +217,7 @@ with A.app.app_context():
             j = c.get("/api/screener/theme-news?market=KR&sort=ratio").get_json()
             ks = [x["id"] for x in j["themes"] if x["id"] in IDS]
             hb = next(x for x in j["themes"] if x["id"] == "kr_hbm")
-            check(j["market"] == "KR" and all(x["market"] == "KR" for x in j["themes"]) and len(j["themes"]) == 20, "market=KR → 한국 20개 테마만")
+            check(j["market"] == "KR" and all(x["market"] == "KR" for x in j["themes"]) and len(j["themes"]) == 25, "market=KR → 한국 25개 테마만")
             check(ks[0] == "kr_hbm" and ks.index("kr_ship") < ks.index("kr_ssb"), f"sort=ratio: 평소 대비 큰 순 ({ks})")
             check(hb["buzz_ratio"] == round(40 / (64 / 7), 2) and hb["count_24h"] == 40 and len(hb["sparkline"]) == 14 and hb["headlines"][0]["title"] == "HBM4 공급 확대"
                   and 5 <= len(hb["stocks"]) <= 10 and all("ticker" in s for s in hb["stocks"]) and hb["collecting"] is False,
@@ -228,10 +228,10 @@ with A.app.app_context():
             ks2 = [x["id"] for x in j2["themes"] if x["id"] in IDS]
             check(ks2[0] == "kr_ship", f"sort=count: 기사 수 큰 순 ({ks2})")
             j3 = c.get("/api/screener/theme-news?market=US").get_json()
-            check(all(x["market"] == "US" for x in j3["themes"]) and len(j3["themes"]) == 12 and j3["themes"][0]["id"] == "us_ai_chip", "market=US → 미국 12개, 기록 있는 테마가 위")
+            check(all(x["market"] == "US" for x in j3["themes"]) and len(j3["themes"]) == 24 and j3["themes"][0]["id"] == "us_ai_chip", "market=US → 미국 24개, 기록 있는 테마가 위")
             j4 = c.get("/api/screener/theme-news?market=ALL&sort=sector").get_json()
             keys = [(x["market"], x["sector"]) for x in j4["themes"]]
-            check(len(j4["themes"]) == 32 and keys == sorted(keys), "market=ALL · sort=sector → 시장 · 섹터 순으로 묶음")
+            check(len(j4["themes"]) == 49 and keys == sorted(keys), "market=ALL · sort=sector → 시장 · 섹터 순으로 묶음")
             j5 = c.get("/api/screener/theme-news?market=XX&sort=zzz").get_json()
             check(j5["market"] == "KR" and j5["sort"] == "ratio", "잘못된 파라미터 → 기본값(KR · ratio)")
         T._CACHE["metrics_ts"] = 0

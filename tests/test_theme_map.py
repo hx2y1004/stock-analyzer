@@ -264,6 +264,7 @@ try:
         j = cl.get("/api/market/sectormap?market=US").get_json()
     check(nn.calls == [], "sectormap: 외부 호출 0")
     check(j["themes"] == tm and j["groups"] == SNAP["groups"], "응답에 themes (테마별 대표주 평균 · 구성 종목)")
+    check(j["theme_pool_count"] == len(MR.themes_for("US")) == 24, f"theme_pool_count = 그 시장 세부 테마 전체 수 ({j['theme_pool_count']})")
     check(SNAP == before and "themes" not in SNAP, "원본 섹터맵 캐시 dict 오염 없음")
     MR.get_theme_map = lambda m, force=False, now=None: (_ for _ in ()).throw(RuntimeError("boom"))
     with A.app.test_client() as cl:
@@ -360,11 +361,16 @@ _ORIG_IDS = {
     "kr_kbeauty", "kr_kfood", "kr_ent", "kr_cdmo", "kr_game",
     "us_ai_power", "us_smr", "us_humanoid", "us_quantum", "us_glp1", "us_robotaxi", "us_ssb", "us_cyber",
     "us_space", "us_defense", "us_ai_chip", "us_ai_software",
+    "kr_bank", "kr_broker", "kr_auto", "kr_medtech", "kr_telecom_eq",
+    "us_semi_equip", "us_network", "us_storage", "us_bigtech", "us_fintech", "us_payments", "us_banks", "us_energy",
+    "us_travel", "us_medtech", "us_retail", "us_ecommerce",
 }
 _ids = [t["id"] for t in _themes]
-check(_ORIG_IDS <= set(_ids) and len(_ids) == len(set(_ids)), f"기존 32개 테마 id 전부 유지 · id 중복 없음 ({len(_ids)}개)")
-check(sum(t["market"] == "KR" for t in _themes) == 20 and sum(t["market"] == "US" for t in _themes) == 12,
-      "한국 20 · 미국 12 (전체 32)")
+check(_ORIG_IDS <= set(_ids) and len(_ids) == len(set(_ids)), f"49개 테마 id 전부 유지 · id 중복 없음 ({len(_ids)}개)")
+check(sum(t["market"] == "KR" for t in _themes) == 25 and sum(t["market"] == "US" for t in _themes) == 24,
+      "한국 25 · 미국 24 (전체 49)")
+_badsec = [(t["id"], t["sector"]) for t in _themes if t["sector"] not in {n for _, n in _SU["sectors"][t["market"]]}]
+check(not _badsec, f"모든 sector 가 그 시장의 한글 대섹터 이름 → 아닌 것 {_badsec}")
 check(all(t.get("query") and t.get("name") for t in _themes), "모든 테마에 name · query")
 _missing = [(t["id"], x) for t in _themes for x in t["tickers"] if x not in _SU[t["market"]]]
 check(not _missing, f"모든 티커가 data/sector_universe.json[market] 안 (외부 시세 호출 증가 0) → 없는 것 {_missing}")
